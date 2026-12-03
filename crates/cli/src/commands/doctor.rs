@@ -363,17 +363,27 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         if failed == 0 {
             ui::success(format!(
                 "No problems found{}",
-                if warned > 0 { format!(" ({warned} warnings)") } else { String::new() }
+                if warned > 0 { format!(" ({})", count(warned, "warning")) } else { String::new() }
             ));
         } else {
             let fixable = results.iter().filter(|c| c.status == Status::Fail && c.fix.is_some()).count();
-            eprintln!("{} {failed} checks failed, {warned} warnings", ui::red("✗"));
+            eprintln!("{} {} failed, {}", ui::red("✗"), count(failed, "check"), count(warned, "warning"));
             if fixable > 0 && !args.fix {
-                eprintln!("  Run {} to fix {fixable} of them.", ui::cyan("laravel-mobile doctor --fix"));
+                let what = match (fixable, failed) {
+                    (1, 1) => "it".to_owned(),
+                    (fixable, failed) if fixable == failed => "them".to_owned(),
+                    (fixable, _) => format!("{fixable} of them"),
+                };
+                eprintln!("  Run {} to fix {what}.", ui::cyan("laravel-mobile doctor --fix"));
             }
         }
     }
     Ok(u8::from(failed > 0))
+}
+
+/// `1 check`, `2 checks`.
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The fix as a process: `laravel-mobile …` fixes rerun this binary, others run through the shell.

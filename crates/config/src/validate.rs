@@ -99,12 +99,12 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     let ios = &config.ios;
     match MAJOR_MINOR.captures(&ios.minimum_version) {
         Some(version)
-            if (version[1].parse::<u32>().unwrap_or(0), version[2].parse::<u32>().unwrap_or(0)) >= (14, 0) => {}
+            if (version[1].parse::<u32>().unwrap_or(0), version[2].parse::<u32>().unwrap_or(0)) >= (15, 0) => {}
         Some(_) => invalid(
             path("ios.minimum_version"),
-            format!("iOS {} is older than Tauri supports", ios.minimum_version),
-            "below 14.0",
-            Some("Tauri v2 runs on iOS 14.0 and later".into()),
+            format!("iOS {} is older than Xcode can build for", ios.minimum_version),
+            "below 15.0",
+            Some("current Xcode builds for iOS 15.0 and later; use `15.0`".into()),
         ),
         None => invalid(
             path("ios.minimum_version"),

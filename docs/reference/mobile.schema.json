@@ -21,7 +21,7 @@
       "$ref": "#/$defs/Ios",
       "description": "iOS settings.",
       "default": {
-        "minimum_version": "14.0"
+        "minimum_version": "15.0"
       }
     },
     "android": {
@@ -190,8 +190,8 @@
       "properties": {
         "minimum_version": {
           "type": "string",
-          "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `14.0`.",
-          "default": "14.0"
+          "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `15.0`, the oldest version current Xcode builds for.",
+          "default": "15.0"
         },
         "team_id": {
           "type": [

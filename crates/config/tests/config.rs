@@ -36,7 +36,7 @@ fn a_minimal_config_fills_in_defaults() {
     assert_eq!(config.dev.host, "auto");
     assert_eq!(config.dev.port, None);
     assert_eq!(config.dev.vite_port, 5173);
-    assert_eq!(config.ios.minimum_version, "14.0");
+    assert_eq!(config.ios.minimum_version, "15.0");
     assert_eq!(config.android.min_sdk, 24);
     assert!(config.tabs.is_empty());
 }
@@ -175,8 +175,8 @@ fn every_broken_rule_is_reported_at_once() {
             (
                 "ios.minimum_version".into(),
                 Some(11),
-                "iOS 13.0 is older than Tauri supports".into(),
-                Some("Tauri v2 runs on iOS 14.0 and later".into())
+                "iOS 13.0 is older than Xcode can build for".into(),
+                Some("current Xcode builds for iOS 15.0 and later; use `15.0`".into())
             ),
             (
                 "plugins.biometric".into(),

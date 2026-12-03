@@ -93,7 +93,7 @@ impl Default for Dev {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Ios {
-    /// The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `14.0`.
+    /// The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `15.0`, the oldest version current Xcode builds for.
     #[serde(default = "default_ios_minimum")]
     pub minimum_version: String,
     /// The 10-character Apple Developer team ID. Needed to run on a device.
@@ -341,7 +341,7 @@ fn default_vite_port() -> u16 {
     5173
 }
 fn default_ios_minimum() -> String {
-    "14.0".into()
+    "15.0".into()
 }
 fn default_min_sdk() -> u32 {
     24
