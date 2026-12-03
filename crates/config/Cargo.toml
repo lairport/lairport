@@ -1,0 +1,23 @@
+[package]
+name = "laravel-mobile-config"
+description = "The mobile.toml schema, validation, and native config generators for laravel-rust-mobile."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+miette = "7.6.0"
+regex = "1.13.2"
+schemars = { version = "1.2.3", features = ["preserve_order"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+strsim = "0.11.1"
+toml = "1.2.3"
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
+url = "2.5.9"
+
+[dev-dependencies]
+indoc = "2.0.8"
+miette = { version = "7.6.0", features = ["fancy-no-backtrace"] }

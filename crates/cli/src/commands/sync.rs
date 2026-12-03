@@ -1,0 +1,122 @@
+//! `laravel-mobile sync`: writes the native files in `apps/mobile` from `mobile.toml`.
+
+use std::path::{Path, PathBuf};
+
+use laravel_mobile_config::{MobileConfig, PLUGINS};
+use miette::{IntoDiagnostic, Result, miette};
+use toml_edit::{DocumentMut, Item, Table, value};
+
+use crate::SyncArgs;
+use crate::project::{MOBILE_DIR, Project};
+use crate::ui;
+
+/// The Cargo target table that holds the plugin crates, which only build for phones.
+pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
+
+/// The files that differ from what `mobile.toml` generates.
+pub struct Plan {
+    pub writes: Vec<(PathBuf, Vec<u8>)>,
+    pub warnings: Vec<String>,
+}
+
+pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
+    let dir = project.mobile_dir();
+    let manifest = dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).map_err(|_| {
+        miette!(
+            code = "project::no_mobile_app",
+            help = "run `laravel-mobile init` to create it",
+            "{} has no {MOBILE_DIR}/Cargo.toml",
+            project.root.display()
+        )
+    })?;
+
+    let mut files: Vec<(PathBuf, Vec<u8>)> =
+        config.generated_files().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())).collect();
+    files.push((manifest, update_manifest(&text, config)?.into_bytes()));
+
+    let mut warnings = Vec::new();
+    match std::fs::read(project.path(&config.icon.source)) {
+        Ok(icon) => files.push((dir.join("icons/icon.png"), icon)),
+        Err(_) => warnings
+            .push(format!("icon.source `{}` does not exist; add a square 1024×1024 PNG there", config.icon.source)),
+    }
+
+    let writes =
+        files.into_iter().filter(|(path, contents)| std::fs::read(path).ok().as_deref() != Some(contents)).collect();
+    Ok(Plan { writes, warnings })
+}
+
+pub fn write(plan: &Plan) -> Result<()> {
+    for (path, contents) in &plan.writes {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).into_diagnostic()?;
+        }
+        std::fs::write(path, contents).map_err(|error| miette!("cannot write {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Adds the enabled plugin crates to `apps/mobile/Cargo.toml` and removes disabled ones,
+/// keeping the rest of the file and any version a developer pinned.
+pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
+    let invalid = |what: &str| miette!("`{what}` in {MOBILE_DIR}/Cargo.toml must be a table");
+    let mut doc: DocumentMut =
+        text.parse().map_err(|error| miette!("{MOBILE_DIR}/Cargo.toml is not valid TOML: {error}"))?;
+    let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
+
+    let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
+    let cfg =
+        target.entry(MOBILE_TARGET).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(MOBILE_TARGET))?;
+    let deps = cfg
+        .entry("dependencies")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| invalid("dependencies"))?;
+
+    for plugin in PLUGINS {
+        if !enabled.contains(&plugin.crate_name) {
+            deps.remove(plugin.crate_name);
+        } else if !deps.contains_key(plugin.crate_name) {
+            deps.insert(plugin.crate_name, value("2"));
+        }
+    }
+    Ok(doc.to_string())
+}
+
+fn implicit_table() -> Item {
+    let mut table = Table::new();
+    table.set_implicit(true);
+    Item::Table(table)
+}
+
+pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
+    let plan = plan(&project, &config)?;
+    for warning in &plan.warnings {
+        ui::warn(warning);
+    }
+
+    if args.check {
+        if plan.writes.is_empty() {
+            ui::success("Native files are up to date");
+            return Ok(0);
+        }
+        ui::warn(format!("{} generated files are out of date:", plan.writes.len()));
+        for (path, _) in &plan.writes {
+            eprintln!("    {}", ui::relative(path, &project.root));
+        }
+        eprintln!("  Run {} to update them.", ui::cyan("laravel-mobile sync"));
+        return Ok(1);
+    }
+
+    write(&plan)?;
+    if plan.writes.is_empty() {
+        ui::success("Native files are already up to date");
+    }
+    for (path, _) in &plan.writes {
+        ui::success(format!("Wrote {}", ui::relative(path, &project.root)));
+    }
+    Ok(0)
+}

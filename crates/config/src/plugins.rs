@@ -1,0 +1,163 @@
+use crate::{MobileConfig, Plugins};
+
+/// An official Tauri mobile plugin that `mobile.toml` can enable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plugin {
+    /// The key in `[plugins]`, such as `barcode-scanner`.
+    pub key: &'static str,
+    /// The crate, such as `tauri-plugin-barcode-scanner`.
+    pub crate_name: &'static str,
+    /// The Rust expression that builds the plugin.
+    pub init: &'static str,
+    /// The permission identifier granted in the capability file.
+    pub permission: &'static str,
+    /// The npm package of the plugin's JavaScript API.
+    pub npm: &'static str,
+    /// The `[permissions]` key the plugin needs, if any.
+    pub requires: Option<&'static str>,
+}
+
+const fn plugin(
+    key: &'static str,
+    crate_name: &'static str,
+    init: &'static str,
+    permission: &'static str,
+    npm: &'static str,
+    requires: Option<&'static str>,
+) -> Plugin {
+    Plugin { key, crate_name, init, permission, npm, requires }
+}
+
+/// Every plugin, in `[plugins]` key order.
+pub const PLUGINS: &[Plugin] = &[
+    plugin(
+        "barcode-scanner",
+        "tauri-plugin-barcode-scanner",
+        "tauri_plugin_barcode_scanner::init()",
+        "barcode-scanner:default",
+        "@tauri-apps/plugin-barcode-scanner",
+        Some("camera"),
+    ),
+    plugin(
+        "biometric",
+        "tauri-plugin-biometric",
+        "tauri_plugin_biometric::init()",
+        "biometric:default",
+        "@tauri-apps/plugin-biometric",
+        Some("biometrics"),
+    ),
+    plugin(
+        "clipboard-manager",
+        "tauri-plugin-clipboard-manager",
+        "tauri_plugin_clipboard_manager::init()",
+        "clipboard-manager:default",
+        "@tauri-apps/plugin-clipboard-manager",
+        None,
+    ),
+    plugin(
+        "deep-link",
+        "tauri-plugin-deep-link",
+        "tauri_plugin_deep_link::init()",
+        "deep-link:default",
+        "@tauri-apps/plugin-deep-link",
+        None,
+    ),
+    plugin(
+        "dialog",
+        "tauri-plugin-dialog",
+        "tauri_plugin_dialog::init()",
+        "dialog:default",
+        "@tauri-apps/plugin-dialog",
+        None,
+    ),
+    plugin(
+        "geolocation",
+        "tauri-plugin-geolocation",
+        "tauri_plugin_geolocation::init()",
+        "geolocation:default",
+        "@tauri-apps/plugin-geolocation",
+        Some("location"),
+    ),
+    plugin(
+        "haptics",
+        "tauri-plugin-haptics",
+        "tauri_plugin_haptics::init()",
+        "haptics:default",
+        "@tauri-apps/plugin-haptics",
+        None,
+    ),
+    plugin(
+        "notification",
+        "tauri-plugin-notification",
+        "tauri_plugin_notification::init()",
+        "notification:default",
+        "@tauri-apps/plugin-notification",
+        Some("notifications"),
+    ),
+    plugin(
+        "opener",
+        "tauri-plugin-opener",
+        "tauri_plugin_opener::init()",
+        "opener:default",
+        "@tauri-apps/plugin-opener",
+        None,
+    ),
+    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", "os:default", "@tauri-apps/plugin-os", None),
+    plugin(
+        "store",
+        "tauri-plugin-store",
+        "tauri_plugin_store::Builder::default().build()",
+        "store:default",
+        "@tauri-apps/plugin-store",
+        None,
+    ),
+];
+
+impl Plugins {
+    fn is_enabled(&self, key: &str) -> bool {
+        match key {
+            "barcode-scanner" => self.barcode_scanner,
+            "biometric" => self.biometric,
+            "clipboard-manager" => self.clipboard_manager,
+            "deep-link" => self.deep_link,
+            "dialog" => self.dialog,
+            "geolocation" => self.geolocation,
+            "haptics" => self.haptics,
+            "notification" => self.notification,
+            "opener" => self.opener,
+            "os" => self.os,
+            "store" => self.store,
+            _ => false,
+        }
+    }
+}
+
+impl MobileConfig {
+    /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
+    /// `[deep_links]` is set and `opener`, which opens links to other hosts in the browser.
+    pub fn enabled_plugins(&self) -> Vec<&'static Plugin> {
+        PLUGINS
+            .iter()
+            .filter(|plugin| {
+                self.plugins.is_enabled(plugin.key)
+                    || (plugin.key == "deep-link" && !self.deep_links.is_empty())
+                    || plugin.key == "opener"
+            })
+            .collect()
+    }
+
+    /// Whether the `[permissions]` key is set.
+    pub(crate) fn has_permission(&self, key: &str) -> bool {
+        let p = &self.permissions;
+        match key {
+            "camera" => p.camera.is_some(),
+            "microphone" => p.microphone.is_some(),
+            "photos" => p.photos.is_some(),
+            "location" => p.location.is_some(),
+            "contacts" => p.contacts.is_some(),
+            "biometrics" => p.biometrics.is_some(),
+            "notifications" => p.notifications,
+            _ => false,
+        }
+    }
+}

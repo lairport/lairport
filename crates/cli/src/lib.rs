@@ -1,0 +1,197 @@
+//! The `laravel-mobile` CLI. `main.rs` only parses arguments and renders errors; every command
+//! lives in [`commands`].
+
+pub mod commands;
+mod project;
+mod ui;
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+const EXAMPLES: &str = "\
+Examples:
+  laravel-mobile init              Add a mobile app to this Laravel Rust project
+  laravel-mobile doctor            Check the iOS and Android toolchains
+  laravel-mobile dev               Serve the app to phones on your network
+  laravel-mobile dev ios           Run the app in the iOS simulator
+  laravel-mobile sync              Regenerate native files after editing mobile.toml
+
+Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
+
+/// Build native iOS and Android apps from your Laravel Rust + Inertia app.
+#[derive(Debug, Parser)]
+#[command(name = "laravel-mobile", version, after_help = EXAMPLES, max_term_width = 100)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+
+    /// Run as if started in this directory.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Add a mobile app to a Laravel Rust project.
+    ///
+    /// Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds
+    /// both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal;
+    /// pass --yes to accept the defaults.
+    Init(InitArgs),
+
+    /// Check that this machine can build and run the app.
+    ///
+    /// Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and Android
+    /// toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+    Doctor(DoctorArgs),
+
+    /// Run the app on a phone, simulator, or emulator with live reload.
+    ///
+    /// Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach
+    /// them. With no platform, prints a URL and QR code to open on any phone on the same network.
+    /// With ios or android, also builds and launches the native app, pointed at this machine.
+    Dev(DevArgs),
+
+    /// Regenerate the native files in apps/mobile from mobile.toml.
+    ///
+    /// Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and
+    /// src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. Run it after editing
+    /// mobile.toml; dev runs it for you.
+    Sync(SyncArgs),
+
+    /// Validate mobile.toml and print its schema or generated config.
+    #[command(subcommand)]
+    Config(ConfigCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    /// The app's name, shown under its icon.
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// The bundle ID and Android application ID, such as com.acme.app.
+    #[arg(long)]
+    pub id: Option<String>,
+
+    /// The production URL the app loads, such as https://acme.com.
+    #[arg(long)]
+    pub url: Option<String>,
+
+    /// Accept the defaults instead of prompting.
+    #[arg(long, short)]
+    pub yes: bool,
+
+    /// Overwrite mobile.toml, apps/mobile, and crates/shared if they exist.
+    #[arg(long)]
+    pub force: bool,
+
+    /// Show the changes without writing anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Check only this platform's toolchain.
+    #[arg(long, value_enum)]
+    pub platform: Option<Platform>,
+
+    /// Run the fix for every failed check that has one, then check again.
+    #[arg(long)]
+    pub fix: bool,
+
+    /// With --fix, run fixes without asking.
+    #[arg(long, short)]
+    pub yes: bool,
+
+    /// Print the results as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DevArgs {
+    /// Also build and launch the native app on this platform.
+    #[arg(value_enum)]
+    pub platform: Option<Platform>,
+
+    /// The simulator, emulator, or device to launch, as listed by Xcode or adb.
+    #[arg(long, requires = "platform")]
+    pub device: Option<String>,
+
+    /// The address phones use to reach this machine. Overrides dev.host.
+    #[arg(long)]
+    pub host: Option<String>,
+
+    /// The Laravel Rust server's port. Overrides dev.port and SERVER_PORT.
+    #[arg(long)]
+    pub port: Option<u16>,
+
+    /// Use a server that is already running instead of starting one.
+    #[arg(long)]
+    pub no_server: bool,
+
+    /// Print the commands dev would run, then exit.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    /// Fail if any generated file is out of date, without writing. For CI.
+    #[arg(long)]
+    pub check: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Check mobile.toml and report every problem.
+    Check,
+    /// Print the JSON Schema of mobile.toml, for editor completion.
+    Schema,
+    /// Print the path-configuration.json generated from mobile.toml.
+    PathConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Platform {
+    Ios,
+    Android,
+}
+
+impl Platform {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ios => "iOS",
+            Self::Android => "Android",
+        }
+    }
+
+    /// The `cargo tauri` subcommand, such as `ios`.
+    pub fn tauri(self) -> &'static str {
+        match self {
+            Self::Ios => "ios",
+            Self::Android => "android",
+        }
+    }
+}
+
+/// Runs the command and returns the process exit code.
+pub fn run(cli: Cli) -> miette::Result<u8> {
+    let cwd =
+        match cli.cwd {
+            Some(dir) => std::path::absolute(&dir)
+                .map_err(|error| miette::miette!("cannot use --cwd {}: {error}", dir.display()))?,
+            None => std::env::current_dir()
+                .map_err(|error| miette::miette!("cannot read the current directory: {error}"))?,
+        };
+    match cli.command {
+        Command::Init(args) => commands::init::run(&cwd, args),
+        Command::Doctor(args) => commands::doctor::run(&cwd, args),
+        Command::Dev(args) => commands::dev::run(&cwd, args),
+        Command::Sync(args) => commands::sync::run(&cwd, args),
+        Command::Config(command) => commands::config::run(&cwd, command),
+    }
+}

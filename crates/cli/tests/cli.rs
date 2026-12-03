@@ -1,0 +1,225 @@
+//! End-to-end tests of the `laravel-mobile` binary against a project shaped like `laravel new --rust`.
+
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+/// A minimal Laravel Rust app: the files the CLI reads from a real skeleton.
+fn laravel_app() -> TempDir {
+    let dir = tempfile::Builder::new().prefix("acme-app").tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.1\", features = [\"database-postgres\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), "").unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "scripts": { "dev:server": "cargo run", "dev:queue": "cargo run -- queue:work", "dev:vite": "vp dev" } }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "APP_NAME=Acme\nAPP_URL=http://localhost:8000\nSERVER_PORT=8080\n").unwrap();
+    dir
+}
+
+fn cli(dir: &Path) -> Command {
+    let mut command = Command::cargo_bin("laravel-mobile").unwrap();
+    command.current_dir(dir).env("NO_COLOR", "1");
+    command
+}
+
+fn init(dir: &Path) {
+    cli(dir).args(["init", "--yes", "--id", "com.acme.app", "--url", "https://acme.com"]).assert().success();
+}
+
+#[test]
+fn init_scaffolds_the_workspace_and_generates_native_files() {
+    let app = laravel_app();
+    let root = app.path();
+
+    cli(root)
+        .args(["init", "--yes", "--id", "com.acme.app", "--url", "https://acme.com/"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Created mobile.toml, apps/mobile, and crates/shared"))
+        .stderr(predicate::str::contains("laravel-mobile dev"));
+
+    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    assert!(mobile.contains("name = \"Acme\""), "APP_NAME from .env: {mobile}");
+    assert!(mobile.contains("url = \"https://acme.com\""), "trailing slash trimmed: {mobile}");
+
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("# Keep `app` as the library name."));
+    assert!(cargo.contains("members = [\"apps/mobile\", \"crates/shared\"]"));
+    assert!(cargo.contains("shared = { path = \"crates/shared\" }"));
+
+    for file in [
+        "apps/mobile/tauri.conf.json",
+        "apps/mobile/capabilities/mobile.json",
+        "apps/mobile/src/plugins.rs",
+        "apps/mobile/icons/icon.png",
+        "crates/shared/src/lib.rs",
+        "resources/mobile/icon.png",
+    ] {
+        assert!(root.join(file).exists(), "{file} was not created");
+    }
+    let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
+    assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
+
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).args(["init", "--yes"]).assert().code(1).stderr(predicate::str::contains("already has mobile.toml"));
+}
+
+#[test]
+fn init_dry_run_writes_nothing() {
+    let app = laravel_app();
+    cli(app.path())
+        .args(["init", "--yes", "--dry-run", "--url", "https://acme.com"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("create apps/mobile/Cargo.toml"))
+        .stderr(predicate::str::contains("generate apps/mobile/tauri.conf.json"));
+    assert!(!app.path().join("mobile.toml").exists());
+}
+
+#[test]
+fn init_rejects_an_invalid_flag_value_with_the_fix() {
+    let app = laravel_app();
+    cli(app.path())
+        .args(["init", "--yes", "--id", "com.acme-corp.app"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--id: `com.acme-corp.app` is not a valid app ID"))
+        .stderr(predicate::str::contains("try `com.acme_corp.app`"));
+    assert!(!app.path().join("mobile.toml").exists());
+}
+
+#[test]
+fn editing_mobile_toml_makes_sync_check_fail_until_sync_runs() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    let path = root.join("mobile.toml");
+    let edited = std::fs::read_to_string(&path).unwrap().replace("haptics = true", "haptics = true\nstore = true");
+    std::fs::write(&path, edited).unwrap();
+
+    cli(root)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("apps/mobile/Cargo.toml"))
+        .stderr(predicate::str::contains("apps/mobile/src/plugins.rs"));
+    cli(root).arg("sync").assert().success();
+    cli(root).args(["sync", "--check"]).assert().success();
+    let plugins = std::fs::read_to_string(root.join("apps/mobile/src/plugins.rs")).unwrap();
+    assert!(plugins.contains("tauri_plugin_store::Builder::default().build()"));
+}
+
+#[test]
+fn config_errors_show_the_line_and_suggestion() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("mobile.toml");
+    let edited = std::fs::read_to_string(&path).unwrap().replace("[plugins]", "[plugin]");
+    std::fs::write(&path, edited).unwrap();
+
+    cli(root)
+        .args(["config", "check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("mobile.toml has a problem"))
+        .stderr(predicate::str::contains("unknown key `plugin`"))
+        .stderr(predicate::str::contains("did you mean `plugins`?"))
+        .stderr(predicate::str::contains("[mobile.toml:18:2]"));
+}
+
+#[test]
+fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    cli(root)
+        .args(["dev", "--dry-run", "--host", "192.168.1.20"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "SERVER_HOST=0.0.0.0 SERVER_PORT=8080 APP_URL=http://192.168.1.20:8080 npm run dev:server",
+        ))
+        .stderr(predicate::str::contains("npm run dev:vite -- --host 192.168.1.20 --port 5173 --strictPort"))
+        .stderr(predicate::str::contains("cargo tauri").not());
+
+    cli(root)
+        .args(["dev", "android", "--dry-run", "--host", "192.168.1.20", "--port", "9000", "--no-server"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("npm run").not())
+        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android dev --config"))
+        .stderr(predicate::str::contains(r#""devUrl":"http://192.168.1.20:9000""#));
+}
+
+#[test]
+fn doctor_json_reports_project_checks() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("doctor --json prints JSON on stdout");
+    let status = |name: &str| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["name"] == name)
+            .map(|check| check["status"].clone())
+    };
+    assert_eq!(status("mobile.toml"), Some("ok".into()));
+    assert_eq!(status("Cargo workspace"), Some("ok".into()));
+    assert_eq!(status("Native files"), Some("ok".into()));
+    assert_eq!(status("Xcode"), None, "--platform android skips iOS checks");
+    assert_eq!(output.status.code(), Some(if report["ok"] == true { 0 } else { 1 }));
+}
+
+#[test]
+fn commands_outside_a_project_explain_how_to_start() {
+    let dir = TempDir::new().unwrap();
+    cli(dir.path())
+        .args(["config", "check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("is not inside a Laravel Rust"))
+        .stderr(predicate::str::contains("project::not_found"));
+}
+
+/// The CLI reference and JSON Schema in docs/reference are generated. The docs site imports them,
+/// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p laravel-mobile-cli`.
+#[test]
+fn generated_docs_are_up_to_date() {
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference");
+    let cli = clap_markdown::help_markdown::<laravel_mobile_cli::Cli>();
+    let mut schema = serde_json::to_string_pretty(&laravel_mobile_config::json_schema()).unwrap();
+    schema.push('\n');
+
+    let mut stale = Vec::new();
+    for (name, contents) in [("cli.md", cli), ("mobile.schema.json", schema)] {
+        let path = docs.join(name);
+        if std::env::var_os("UPDATE_DOCS").is_some() {
+            std::fs::create_dir_all(&docs).unwrap();
+            std::fs::write(&path, contents).unwrap();
+        } else if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
+            stale.push(name);
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p laravel-mobile-cli`"
+    );
+}

@@ -1,0 +1,334 @@
+use indoc::indoc;
+use laravel_mobile_config::{ConfigError, MobileConfig, Presentation, TabIcon};
+use serde_json::json;
+
+const FULL: &str = include_str!("full.toml");
+
+const MINIMAL: &str = indoc! {r#"
+    [app]
+    name = "Acme"
+    id = "com.acme.app"
+
+    [server]
+    url = "https://acme.com"
+"#};
+
+fn errors(source: &str) -> ConfigError {
+    MobileConfig::parse(source, "mobile.toml").expect_err("expected mobile.toml to be invalid")
+}
+
+/// `(path, line, message, help)` for every issue, for compact assertions.
+fn summary(error: &ConfigError) -> Vec<(String, Option<usize>, String, Option<String>)> {
+    error
+        .issues()
+        .iter()
+        .map(|issue| (issue.path(), issue.line(), issue.message().to_owned(), issue.help_text().map(str::to_owned)))
+        .collect()
+}
+
+#[test]
+fn a_minimal_config_fills_in_defaults() {
+    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+
+    assert_eq!(config.app.version, "1.0.0");
+    assert_eq!(config.app.build, 1);
+    assert_eq!(config.server.start_path, "/");
+    assert_eq!(config.dev.host, "auto");
+    assert_eq!(config.dev.port, None);
+    assert_eq!(config.dev.vite_port, 5173);
+    assert_eq!(config.ios.minimum_version, "14.0");
+    assert_eq!(config.android.min_sdk, 24);
+    assert!(config.tabs.is_empty());
+}
+
+#[test]
+fn the_full_example_parses() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+
+    assert_eq!(config.app.build, 7);
+    assert_eq!(config.tabs[1].icon, TabIcon::Settings);
+    assert_eq!(config.rules[0].presentation, Presentation::Modal);
+    let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
+    assert_eq!(plugins, ["biometric", "deep-link", "haptics", "opener"]);
+}
+
+#[test]
+fn every_unknown_key_is_reported_with_its_line_and_a_suggestion() {
+    let error = errors(indoc! {r#"
+        [app]
+        name = "Acme"
+        id = "com.acme.app"
+        verison = "1.0.0"
+
+        [server]
+        url = "https://acme.com"
+
+        [permission]
+        camera = "Scan receipts."
+
+        [[tabs]]
+        title = "Home"
+        path = "/"
+        icon = "home"
+        colour = "red"
+    "#});
+
+    assert_eq!(
+        summary(&error),
+        [
+            ("app.verison".into(), Some(4), "unknown key `app.verison`".into(), Some("did you mean `version`?".into())),
+            (
+                "permission".into(),
+                Some(9),
+                "unknown key `permission`".into(),
+                Some("did you mean `permissions`?".into())
+            ),
+            (
+                "tabs[0].colour".into(),
+                Some(16),
+                "unknown key `tabs[0].colour`".into(),
+                Some("valid keys here: title, path, icon, sf_symbol, material_icon".into())
+            ),
+        ]
+    );
+    assert_eq!(error.to_string(), "mobile.toml has 3 problems");
+}
+
+#[test]
+fn unknown_plugins_are_unknown_keys() {
+    let error = errors(&format!("{MINIMAL}\n[plugins]\nhaptic = true\n"));
+
+    assert_eq!(error.issues()[0].path(), "plugins.haptic");
+    assert_eq!(error.issues()[0].help_text(), Some("did you mean `haptics`?"));
+}
+
+#[test]
+fn syntax_errors_point_at_the_line() {
+    let error = errors("[app]\nname = \"Acme\nid = \"x\"\n");
+
+    assert_eq!(error.issues()[0].code(), "mobile_toml::syntax");
+    assert_eq!(error.issues()[0].line(), Some(2));
+}
+
+#[test]
+fn a_missing_required_key_is_reported() {
+    let error = errors("[app]\nname = \"Acme\"\n\n[server]\nurl = \"https://acme.com\"\n");
+
+    assert_eq!(error.issues()[0].code(), "mobile_toml::invalid_type");
+    assert!(error.issues()[0].message().contains("missing field `id`"), "{error:?}");
+}
+
+#[test]
+fn an_unknown_tab_icon_suggests_the_closest_one() {
+    let error = errors(&format!("{MINIMAL}\n[[tabs]]\ntitle = \"Home\"\npath = \"/\"\nicon = \"hom\"\n"));
+
+    assert_eq!(error.issues()[0].line(), Some(11));
+    assert_eq!(error.issues()[0].help_text(), Some("did you mean `home`?"));
+}
+
+#[test]
+fn every_broken_rule_is_reported_at_once() {
+    let error = errors(indoc! {r#"
+        [app]
+        name = "Acme"
+        id = "com.acme-corp.app"
+        version = "1.0"
+
+        [server]
+        url = "http://acme.com/app"
+        allowed_hosts = ["https://auth.acme.com"]
+
+        [ios]
+        minimum_version = "13.0"
+
+        [plugins]
+        biometric = true
+    "#});
+
+    assert_eq!(
+        summary(&error),
+        [
+            (
+                "app.id".into(),
+                Some(3),
+                "`com.acme-corp.app` is not a valid app ID".into(),
+                Some("Android rejects hyphens in application IDs; try `com.acme_corp.app`".into())
+            ),
+            (
+                "app.version".into(),
+                Some(4),
+                "`1.0` is not a valid version".into(),
+                Some("use three numbers, such as `1.2.0`".into())
+            ),
+            (
+                "server.url".into(),
+                Some(7),
+                "`http://acme.com/app` must use https".into(),
+                Some("iOS App Transport Security blocks plain HTTP; serve the app over https".into())
+            ),
+            (
+                "server.allowed_hosts[0]".into(),
+                Some(8),
+                "`https://auth.acme.com` is not a hostname".into(),
+                Some("list the host only, as `auth.acme.com`".into())
+            ),
+            (
+                "ios.minimum_version".into(),
+                Some(11),
+                "iOS 13.0 is older than Tauri supports".into(),
+                Some("Tauri v2 runs on iOS 14.0 and later".into())
+            ),
+            (
+                "plugins.biometric".into(),
+                Some(14),
+                "the `biometric` plugin needs `permissions.biometrics`".into(),
+                Some("add `biometrics = \"Why the app uses this.\"` under [permissions]".into())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_server_url_with_a_path_suggests_start_path() {
+    let error = errors(&MINIMAL.replace("https://acme.com", "https://acme.com/app/home?x=1"));
+
+    assert_eq!(
+        error.issues()[0].help_text(),
+        Some("set `url = \"https://acme.com\"` and `start_path = \"/app/home?x=1\"`")
+    );
+}
+
+#[test]
+fn http_is_allowed_for_localhost_only() {
+    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "m").is_ok());
+    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://127.0.0.1:8000"), "m").is_ok());
+    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://192.168.1.2:8000"), "m").is_err());
+}
+
+#[test]
+fn tab_bars_need_two_to_five_unique_tabs() {
+    let tab = |path: &str| format!("\n[[tabs]]\ntitle = \"T\"\npath = \"{path}\"\nicon = \"home\"\n");
+
+    let one = errors(&format!("{MINIMAL}{}", tab("/")));
+    assert_eq!(one.issues()[0].path(), "tabs[0]");
+    assert_eq!(one.issues()[0].message(), "a tab bar needs 2 to 5 tabs, but mobile.toml has 1");
+
+    let six: String = (0..6).map(|i| tab(&format!("/{i}"))).collect();
+    let six = errors(&format!("{MINIMAL}{six}"));
+    assert_eq!(six.issues()[0].path(), "tabs[5]");
+    assert_eq!(six.issues()[0].line(), Some(33));
+
+    let duplicate = errors(&format!("{MINIMAL}{}{}", tab("/a"), tab("/a")));
+    assert_eq!(duplicate.issues()[0].path(), "tabs[1].path");
+    assert_eq!(duplicate.issues()[0].line(), Some(15));
+
+    assert!(MobileConfig::parse(&format!("{MINIMAL}{}{}", tab("/a"), tab("/b")), "m").is_ok());
+}
+
+#[test]
+fn invalid_rule_patterns_and_inline_arrays_point_at_the_element() {
+    let error = errors(&format!("{MINIMAL}\n[[rules]]\npatterns = [\"/ok$\", \"/edit(\"]\n"));
+
+    assert_eq!(error.issues()[0].path(), "rules[0].patterns[1]");
+    assert_eq!(error.issues()[0].line(), Some(9));
+}
+
+#[test]
+fn the_rendered_report_shows_the_line_label_and_help() {
+    let error = errors(&MINIMAL.replace("com.acme.app", "com.acme-corp.app"));
+    let mut rendered = String::new();
+    miette::GraphicalReportHandler::new_themed(miette::GraphicalTheme::unicode_nocolor())
+        .render_report(&mut rendered, &error)
+        .unwrap();
+
+    assert!(rendered.contains("mobile.toml has a problem"), "{rendered}");
+    assert!(rendered.contains("[mobile.toml:3:6]"), "{rendered}");
+    assert!(rendered.contains("invalid app ID"), "{rendered}");
+    assert!(rendered.contains("try `com.acme_corp.app`"), "{rendered}");
+}
+
+#[test]
+fn path_configuration_merges_defaults_tabs_and_rules() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+
+    assert_eq!(
+        config.path_configuration(),
+        json!({
+            "version": 1,
+            "settings": {
+                "start_path": "/dashboard",
+                "allowed_hosts": ["acme.com", "auth.acme.com"],
+                "tabs": [
+                    { "title": "Home", "path": "/dashboard", "icon": { "ios": "house", "android": "home" } },
+                    { "title": "Settings", "path": "/settings", "icon": { "ios": "gear", "android": "settings" } },
+                ],
+            },
+            "rules": [
+                { "patterns": [".*"], "properties": { "presentation": "push", "pull_to_refresh": true } },
+                { "patterns": ["/new$", "/edit$"], "properties": { "presentation": "modal", "pull_to_refresh": true } },
+            ],
+        })
+    );
+}
+
+#[test]
+fn native_files_carry_the_config() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+
+    let tauri = config.tauri_config();
+    assert_eq!(tauri["identifier"], "com.acme.app");
+    assert_eq!(tauri["build"]["frontendDist"], "https://acme.com");
+    assert_eq!(tauri["app"]["windows"][0]["url"], "/dashboard");
+    assert_eq!(tauri["bundle"]["iOS"]["developmentTeam"], "ABCDE12345");
+    assert_eq!(tauri["bundle"]["iOS"]["bundleVersion"], "7");
+    assert_eq!(tauri["bundle"]["android"]["versionCode"], 7);
+    assert_eq!(
+        tauri["plugins"]["deep-link"]["mobile"],
+        json!([
+            { "scheme": ["acme"], "appLink": false },
+            { "scheme": ["https"], "host": "acme.com", "appLink": true },
+        ])
+    );
+
+    // Only the app's own origin may call native code, not the OAuth host in allowed_hosts.
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
+    assert_eq!(
+        capability["permissions"],
+        json!(["core:default", "biometric:default", "deep-link:default", "haptics:default", "opener:default"])
+    );
+
+    let plist = config.info_plist();
+    assert!(plist.contains("<key>NSCameraUsageDescription</key>\n    <string>Scan receipts"));
+    assert!(plist.contains("Face ID &amp; Touch ID."));
+    assert!(!plist.contains("NSMicrophoneUsageDescription"));
+
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("builder.plugin(tauri_plugin_biometric::init())"));
+    assert!(!plugins.contains("tauri_plugin_store"));
+}
+
+#[test]
+fn the_schema_documents_every_table() {
+    let schema = laravel_mobile_config::json_schema();
+    let tables: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+
+    assert_eq!(
+        tables,
+        [
+            "app",
+            "server",
+            "dev",
+            "ios",
+            "android",
+            "icon",
+            "splash",
+            "deep_links",
+            "permissions",
+            "plugins",
+            "tabs",
+            "rules"
+        ]
+    );
+    assert_eq!(schema["required"], json!(["app", "server"]));
+}

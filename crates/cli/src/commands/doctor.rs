@@ -1,0 +1,395 @@
+//! `laravel-mobile doctor`: checks that this machine can build and run the app, and says how to
+//! fix each problem.
+
+use std::path::Path;
+use std::process::Command;
+
+use miette::{IntoDiagnostic, Result};
+use serde::Serialize;
+
+use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
+use crate::{DoctorArgs, Platform, ui};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Check {
+    /// The group the check belongs to, such as `Project`, `Rust`, `iOS`.
+    pub group: &'static str,
+    pub name: String,
+    pub status: Status,
+    /// What was found, such as a version or the problem.
+    pub detail: String,
+    /// The shell command that fixes a failed check, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// What to do when there is no command, such as a download link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+impl Check {
+    fn new(group: &'static str, name: impl Into<String>, status: Status, detail: impl Into<String>) -> Self {
+        Self { group, name: name.into(), status, detail: detail.into(), fix: None, hint: None }
+    }
+    fn ok(group: &'static str, name: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::new(group, name, Status::Ok, detail)
+    }
+    fn fail(group: &'static str, name: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::new(group, name, Status::Fail, detail)
+    }
+    fn warn(group: &'static str, name: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::new(group, name, Status::Warn, detail)
+    }
+    fn fix(mut self, command: impl Into<String>) -> Self {
+        self.fix = Some(command.into());
+        self
+    }
+    fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+}
+
+/// The first line of `program args` when it exits successfully.
+fn version(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = if output.stdout.is_empty() { output.stderr } else { output.stdout };
+    String::from_utf8_lossy(&text).lines().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned())
+}
+
+fn project_checks(cwd: &Path) -> Vec<Check> {
+    const G: &str = "Project";
+    let project = match Project::find(cwd) {
+        Ok(project) => project,
+        Err(error) => {
+            return vec![
+                Check::fail(G, "Laravel Rust project", error.to_string())
+                    .hint("run doctor inside a Laravel Rust app, or create one with `laravel new my-app --rust`"),
+            ];
+        }
+    };
+    let mut checks = vec![Check::ok(G, "Laravel Rust project", project.root.display().to_string())];
+
+    match project.config() {
+        Ok(_) => checks.push(Check::ok(G, "mobile.toml", "valid")),
+        Err(error) if project.config_source().is_err() => {
+            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("laravel-mobile init"));
+            return checks;
+        }
+        Err(error) => {
+            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("laravel-mobile config check"));
+        }
+    }
+
+    let members = project.workspace_members();
+    let missing: Vec<&str> = [MOBILE_DIR, SHARED_DIR].into_iter().filter(|m| !members.iter().any(|x| x == m)).collect();
+    if missing.is_empty() && project.mobile_dir().join("Cargo.toml").exists() {
+        checks.push(Check::ok(G, "Cargo workspace", format!("{MOBILE_DIR} and {SHARED_DIR} are members")));
+    } else if missing.is_empty() {
+        checks.push(
+            Check::fail(G, "Cargo workspace", format!("{MOBILE_DIR}/Cargo.toml is missing"))
+                .fix("laravel-mobile init --force"),
+        );
+    } else {
+        checks.push(
+            Check::fail(G, "Cargo workspace", format!("[workspace] members lacks {}", missing.join(" and ")))
+                .hint(format!("add {} to `[workspace] members` in Cargo.toml", missing.join(", "))),
+        );
+    }
+
+    if let Ok(config) = project.config()
+        && project.mobile_dir().join("Cargo.toml").exists()
+    {
+        match crate::commands::sync::plan(&project, &config) {
+            Ok(plan) if plan.writes.is_empty() => {
+                checks.push(Check::ok(G, "Native files", "up to date with mobile.toml"))
+            }
+            Ok(plan) => checks.push(
+                Check::warn(G, "Native files", format!("{} files are out of date with mobile.toml", plan.writes.len()))
+                    .fix("laravel-mobile sync"),
+            ),
+            Err(error) => checks.push(Check::fail(G, "Native files", error.to_string())),
+        }
+    }
+
+    let scripts = project.npm_scripts();
+    let missing: Vec<&str> =
+        ["dev:server", "dev:queue", "dev:vite"].into_iter().filter(|s| !scripts.iter().any(|x| x == s)).collect();
+    if missing.is_empty() {
+        checks.push(Check::ok(G, "package.json scripts", "dev:server, dev:queue, dev:vite"));
+    } else {
+        checks.push(
+            Check::warn(G, "package.json scripts", format!("missing {}", missing.join(", ")))
+                .hint("`laravel-mobile dev` runs these scripts; copy them from a fresh `laravel new --rust` app"),
+        );
+    }
+    if !project.path("node_modules").exists() {
+        checks.push(Check::warn(G, "node_modules", "not installed").fix("npm install"));
+    }
+    checks
+}
+
+fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
+    const G: &str = "Rust";
+    let mut checks = Vec::new();
+    match version("rustc", &["--version"]) {
+        Some(v) => checks.push(Check::ok(G, "rustc", v)),
+        None => {
+            checks.push(Check::fail(G, "rustc", "not found").hint("install Rust from https://rustup.rs"));
+            return checks;
+        }
+    }
+    match version("cargo", &["tauri", "--version"]) {
+        Some(v) if v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2')) => {
+            checks.push(Check::ok(G, "Tauri CLI", v))
+        }
+        Some(v) => checks.push(
+            Check::fail(G, "Tauri CLI", format!("{v}; Tauri v2 is required"))
+                .fix("cargo install tauri-cli --version '^2' --locked"),
+        ),
+        None => checks
+            .push(Check::fail(G, "Tauri CLI", "not installed").fix("cargo install tauri-cli --version '^2' --locked")),
+    }
+
+    let installed = version("rustup", &["target", "list", "--installed"]).map(|_| {
+        Command::new("rustup")
+            .args(["target", "list", "--installed"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect::<Vec<_>>())
+            .unwrap_or_default()
+    });
+    let wanted: Vec<(&str, &[&str])> = [
+        (Platform::Ios, &["aarch64-apple-ios", "aarch64-apple-ios-sim"][..]),
+        (
+            Platform::Android,
+            &["aarch64-linux-android", "armv7-linux-androideabi", "i686-linux-android", "x86_64-linux-android"][..],
+        ),
+    ]
+    .into_iter()
+    .filter(|(p, _)| platform.is_none_or(|want| want == *p) && (*p != Platform::Ios || cfg!(target_os = "macos")))
+    .map(|(p, targets)| (p.name(), targets))
+    .collect();
+    for (name, targets) in wanted {
+        let label = format!("{name} targets");
+        match &installed {
+            None => checks.push(
+                Check::warn(G, label, "rustup not found; cannot check targets")
+                    .hint("install Rust with https://rustup.rs"),
+            ),
+            Some(installed) => {
+                let missing: Vec<&str> =
+                    targets.iter().copied().filter(|t| !installed.iter().any(|i| i == t)).collect();
+                if missing.is_empty() {
+                    checks.push(Check::ok(G, label, targets.join(", ")));
+                } else {
+                    checks.push(
+                        Check::fail(G, label, format!("missing {}", missing.join(", ")))
+                            .fix(format!("rustup target add {}", missing.join(" "))),
+                    );
+                }
+            }
+        }
+    }
+    checks
+}
+
+fn node_checks() -> Vec<Check> {
+    const G: &str = "Node";
+    match version("node", &["--version"]) {
+        Some(v) => {
+            let major: u32 = v.trim_start_matches('v').split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
+            if major >= 22 {
+                vec![Check::ok(G, "node", v)]
+            } else {
+                vec![
+                    Check::fail(G, "node", format!("{v}; Laravel Rust needs Node 22.18 or newer"))
+                        .hint("install Node 22 or 24 from https://nodejs.org"),
+                ]
+            }
+        }
+        None => vec![Check::fail(G, "node", "not found").hint("install Node 22 or 24 from https://nodejs.org")],
+    }
+}
+
+fn ios_checks() -> Vec<Check> {
+    const G: &str = "iOS";
+    if !cfg!(target_os = "macos") {
+        return vec![Check::warn(G, "Xcode", "iOS builds need a Mac").hint(
+            "use `laravel-mobile dev` to preview on a phone from this machine; native iOS builds need macOS with Xcode",
+        )];
+    }
+    let mut checks = Vec::new();
+    match version("xcodebuild", &["-version"]) {
+        Some(v) => checks.push(Check::ok(G, "Xcode", v)),
+        None => checks.push(
+            Check::fail(G, "Xcode", "not installed or not selected")
+                .hint("install Xcode from the App Store, then run `sudo xcode-select -s /Applications/Xcode.app`"),
+        ),
+    }
+    match version("xcrun", &["simctl", "help"]) {
+        Some(_) => checks.push(Check::ok(G, "Simulator", "simctl available")),
+        None => checks.push(Check::fail(G, "Simulator", "simctl not found").fix("xcode-select --install")),
+    }
+    match version("pod", &["--version"]) {
+        Some(v) => checks.push(Check::ok(G, "CocoaPods", v)),
+        None => checks.push(Check::fail(G, "CocoaPods", "not installed").fix("brew install cocoapods")),
+    }
+    checks
+}
+
+fn android_checks() -> Vec<Check> {
+    const G: &str = "Android";
+    let mut checks = Vec::new();
+    match version("java", &["-version"]) {
+        Some(v) => checks.push(Check::ok(G, "JDK", v)),
+        None => checks.push(
+            Check::fail(G, "JDK", "not found")
+                .hint("install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME"),
+        ),
+    }
+    let sdk = std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")).ok();
+    match &sdk {
+        Some(path) if Path::new(path).exists() => checks.push(Check::ok(G, "Android SDK", path.clone())),
+        Some(path) => checks.push(
+            Check::fail(G, "Android SDK", format!("ANDROID_HOME is {path}, which does not exist"))
+                .hint("point ANDROID_HOME at the SDK, such as ~/Library/Android/sdk or ~/Android/Sdk"),
+        ),
+        None => checks.push(
+            Check::fail(G, "Android SDK", "ANDROID_HOME is not set")
+                .hint("install Android Studio, then set ANDROID_HOME to its SDK, such as ~/Android/Sdk"),
+        ),
+    }
+    let ndk = std::env::var("NDK_HOME").ok().filter(|p| Path::new(p).exists()).or_else(|| {
+        let dir = Path::new(sdk.as_deref()?).join("ndk");
+        let mut versions: Vec<_> = std::fs::read_dir(&dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        versions.sort();
+        versions.pop().map(|p| p.display().to_string())
+    });
+    match ndk {
+        Some(path) => checks.push(Check::ok(G, "Android NDK", path)),
+        None => checks.push(
+            Check::fail(G, "Android NDK", "not found")
+                .hint("install the NDK in Android Studio's SDK Manager (SDK Tools → NDK), then set NDK_HOME"),
+        ),
+    }
+    match version("adb", &["version"]) {
+        Some(v) => checks.push(Check::ok(G, "adb", v)),
+        None => checks.push(
+            Check::warn(G, "adb", "not on PATH").hint("add $ANDROID_HOME/platform-tools to PATH to launch on devices"),
+        ),
+    }
+    checks
+}
+
+pub fn checks(cwd: &Path, platform: Option<Platform>) -> Vec<Check> {
+    let mut checks = project_checks(cwd);
+    checks.extend(rust_checks(platform));
+    checks.extend(node_checks());
+    if platform.is_none_or(|p| p == Platform::Ios) {
+        checks.extend(ios_checks());
+    }
+    if platform.is_none_or(|p| p == Platform::Android) {
+        checks.extend(android_checks());
+    }
+    checks
+}
+
+fn print(checks: &[Check]) {
+    let mut group = "";
+    for check in checks {
+        if check.group != group {
+            group = check.group;
+            eprintln!();
+            ui::heading(group);
+        }
+        let line = format!("{}  {}", check.name, ui::dim(&check.detail));
+        match check.status {
+            Status::Ok => ui::success(line),
+            Status::Warn => ui::warn(line),
+            Status::Fail => eprintln!("{} {line}", ui::red("✗")),
+        }
+        if check.status != Status::Ok {
+            if let Some(fix) = &check.fix {
+                eprintln!("    fix: {}", ui::cyan(fix));
+            }
+            if let Some(hint) = &check.hint {
+                eprintln!("    {}", ui::dim(hint));
+            }
+        }
+    }
+}
+
+pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
+    let mut results = checks(cwd, args.platform);
+
+    if args.fix && !args.json {
+        let fixes: Vec<String> =
+            results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()).collect();
+        for fix in fixes {
+            if !args.yes && ui::interactive() {
+                let go = cliclack::confirm(format!("Run `{fix}`?")).initial_value(true).interact().into_diagnostic()?;
+                if !go {
+                    continue;
+                }
+            }
+            ui::info(format!("Running {}", ui::cyan(&fix)));
+            let status = fix_command(cwd, &fix).status();
+            match status {
+                Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`")),
+                _ => ui::warn(format!("`{fix}` failed; run it yourself to see why")),
+            }
+        }
+        results = checks(cwd, args.platform);
+    }
+
+    let failed = results.iter().filter(|c| c.status == Status::Fail).count();
+    let warned = results.iter().filter(|c| c.status == Status::Warn).count();
+    if args.json {
+        let out = serde_json::json!({ "ok": failed == 0, "checks": results });
+        println!("{}", serde_json::to_string_pretty(&out).into_diagnostic()?);
+    } else {
+        print(&results);
+        eprintln!();
+        if failed == 0 {
+            ui::success(format!(
+                "No problems found{}",
+                if warned > 0 { format!(" ({warned} warnings)") } else { String::new() }
+            ));
+        } else {
+            let fixable = results.iter().filter(|c| c.status == Status::Fail && c.fix.is_some()).count();
+            eprintln!("{} {failed} checks failed, {warned} warnings", ui::red("✗"));
+            if fixable > 0 && !args.fix {
+                eprintln!("  Run {} to fix {fixable} of them.", ui::cyan("laravel-mobile doctor --fix"));
+            }
+        }
+    }
+    Ok(u8::from(failed > 0))
+}
+
+/// The fix as a process: `laravel-mobile …` fixes rerun this binary, others run through the shell.
+fn fix_command(cwd: &Path, fix: &str) -> Command {
+    let mut command = match fix.strip_prefix("laravel-mobile ") {
+        Some(rest) => {
+            let mut c = Command::new(std::env::current_exe().unwrap_or_else(|_| "laravel-mobile".into()));
+            c.args(rest.split_whitespace());
+            c
+        }
+        None => {
+            let mut c = Command::new("sh");
+            c.args(["-c", fix]);
+            c
+        }
+    };
+    command.current_dir(cwd);
+    command
+}

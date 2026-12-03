@@ -1,0 +1,34 @@
+#:schema ./apps/mobile/mobile.schema.json
+# Your mobile app's configuration. After editing it, run `laravel-mobile sync`;
+# `laravel-mobile dev` syncs for you. Check it with `laravel-mobile config check`.
+
+[app]
+name = {{name}}
+id = {{id}}
+version = "1.0.0"
+# Raise the build number for every App Store or Google Play upload.
+build = 1
+
+[server]
+# The production URL the app loads. While you develop, `laravel-mobile dev`
+# points the app at this machine instead, so this stays your production URL.
+url = {{url}}
+start_path = "/"
+
+[plugins]
+haptics = true
+
+# Each permission's text is the reason iOS shows when it asks the user.
+# [permissions]
+# camera = "Scan receipts to attach them to expenses."
+
+# A native tab bar needs 2 to 5 tabs.
+# [[tabs]]
+# title = "Home"
+# path = "/"
+# icon = "home"
+#
+# [[tabs]]
+# title = "Settings"
+# path = "/settings"
+# icon = "settings"

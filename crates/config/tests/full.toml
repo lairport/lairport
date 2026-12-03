@@ -1,0 +1,57 @@
+[app]
+name = "Acme"
+id = "com.acme.app"
+version = "1.2.0"
+build = 7
+
+[server]
+url = "https://acme.com"
+start_path = "/dashboard"
+allowed_hosts = ["auth.acme.com"]
+
+[dev]
+host = "auto"
+port = 8000
+vite_port = 5173
+
+[ios]
+minimum_version = "15.0"
+team_id = "ABCDE12345"
+
+[android]
+min_sdk = 26
+
+[icon]
+source = "resources/mobile/icon.png"
+
+[splash]
+background = "#FFFFFF"
+dark_background = "#0B0B0F"
+
+[deep_links]
+schemes = ["acme"]
+hosts = ["acme.com"]
+
+[permissions]
+camera = "Scan receipts to attach them to expenses."
+biometrics = "Unlock Acme with Face ID & Touch ID."
+notifications = true
+
+[plugins]
+haptics = true
+biometric = true
+
+[[tabs]]
+title = "Home"
+path = "/dashboard"
+icon = "home"
+
+[[tabs]]
+title = "Settings"
+path = "/settings"
+icon = "settings"
+sf_symbol = "gear"
+
+[[rules]]
+patterns = ["/new$", "/edit$"]
+presentation = "modal"

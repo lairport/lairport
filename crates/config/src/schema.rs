@@ -1,0 +1,357 @@
+//! The `mobile.toml` types. Doc comments here become the JSON Schema descriptions that editors
+//! and the docs site show, so write them for app developers.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The configuration of a Laravel Rust mobile app, read from `mobile.toml` at the project root.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[schemars(title = "mobile.toml")]
+pub struct MobileConfig {
+    /// The app's name, identifier, and version.
+    pub app: App,
+    /// The Laravel Rust server the app loads.
+    pub server: Server,
+    /// How `laravel-mobile dev` serves the app to phones and simulators.
+    #[serde(default)]
+    pub dev: Dev,
+    /// iOS settings.
+    #[serde(default)]
+    pub ios: Ios,
+    /// Android settings.
+    #[serde(default)]
+    pub android: Android,
+    /// The app icon.
+    #[serde(default)]
+    pub icon: Icon,
+    /// The launch screen shown while the first page loads.
+    #[serde(default)]
+    pub splash: Splash,
+    /// Custom URL schemes and universal or app links that open the app.
+    #[serde(default)]
+    pub deep_links: DeepLinks,
+    /// Device permissions the app asks for.
+    #[serde(default)]
+    pub permissions: Permissions,
+    /// Official Tauri mobile plugins to install, such as `haptics = true`.
+    #[serde(default)]
+    pub plugins: Plugins,
+    /// The native tab bar: none, or 2 to 5 tabs.
+    #[serde(default)]
+    pub tabs: Vec<Tab>,
+    /// Navigation rules, applied in order; later matches override earlier ones.
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct App {
+    /// The name shown under the app icon, 1 to 30 characters.
+    pub name: String,
+    /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`.
+    pub id: String,
+    /// The version users see, as `MAJOR.MINOR.PATCH`.
+    #[serde(default = "default_version")]
+    pub version: String,
+    /// The build number. Raise it for every store upload.
+    #[serde(default = "default_build")]
+    #[schemars(range(min = 1, max = 2_100_000_000))]
+    pub build: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Server {
+    /// The production URL the app loads. Must use `https`, except `localhost`.
+    pub url: String,
+    /// The first page the app opens, such as `/dashboard`.
+    #[serde(default = "default_start_path")]
+    pub start_path: String,
+    /// Hosts that stay inside the app besides `url`'s host, such as an OAuth provider. Links to
+    /// every other host open in the system browser.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Dev {
+    /// The address phones use to reach this machine. `auto` picks its LAN address.
+    #[serde(default = "default_dev_host")]
+    pub host: String,
+    /// The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The Vite dev server's port.
+    #[serde(default = "default_vite_port")]
+    pub vite_port: u16,
+}
+
+impl Default for Dev {
+    fn default() -> Self {
+        Self { host: default_dev_host(), port: None, vite_port: default_vite_port() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Ios {
+    /// The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `14.0`.
+    #[serde(default = "default_ios_minimum")]
+    pub minimum_version: String,
+    /// The 10-character Apple Developer team ID. Needed to run on a device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+}
+
+impl Default for Ios {
+    fn default() -> Self {
+        Self { minimum_version: default_ios_minimum(), team_id: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Android {
+    /// The oldest Android API level the app runs on, at least 24.
+    #[serde(default = "default_min_sdk")]
+    pub min_sdk: u32,
+}
+
+impl Default for Android {
+    fn default() -> Self {
+        Self { min_sdk: default_min_sdk() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Icon {
+    /// A square PNG of at least 1024×1024, relative to the project root.
+    #[serde(default = "default_icon")]
+    pub source: String,
+}
+
+impl Default for Icon {
+    fn default() -> Self {
+        Self { source: default_icon() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Splash {
+    /// The launch screen color, as `#RRGGBB`.
+    #[serde(default = "default_background")]
+    pub background: String,
+    /// The launch screen color in dark mode, as `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_background: Option<String>,
+}
+
+impl Default for Splash {
+    fn default() -> Self {
+        Self { background: default_background(), dark_background: None }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct DeepLinks {
+    /// Custom URL schemes, such as `acme` for `acme://` links.
+    #[serde(default)]
+    pub schemes: Vec<String>,
+    /// Hosts whose `https` links open the app (iOS universal links, Android app links).
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+impl DeepLinks {
+    pub fn is_empty(&self) -> bool {
+        self.schemes.is_empty() && self.hosts.is_empty()
+    }
+}
+
+/// Each text permission is the reason iOS shows in its permission prompt. Setting one also
+/// adds the matching Android permission.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Permissions {
+    /// Why the app uses the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
+    /// Why the app uses the microphone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub microphone: Option<String>,
+    /// Why the app reads the photo library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photos: Option<String>,
+    /// Why the app uses the device's location while it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// Why the app reads contacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contacts: Option<String>,
+    /// Why the app uses Face ID or fingerprint unlock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biometrics: Option<String>,
+    /// Whether the app sends push and local notifications.
+    #[serde(default)]
+    pub notifications: bool,
+}
+
+/// Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel-mobile sync`
+/// adds its crate, registers it, and grants its default permissions.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub struct Plugins {
+    /// QR and barcode scanning. Needs `permissions.camera`.
+    #[serde(default)]
+    pub barcode_scanner: bool,
+    /// Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`.
+    #[serde(default)]
+    pub biometric: bool,
+    /// Read and write the clipboard.
+    #[serde(default)]
+    pub clipboard_manager: bool,
+    /// Handle deep links. Installed automatically when `[deep_links]` is set.
+    #[serde(default)]
+    pub deep_link: bool,
+    /// Native alert, confirm, and file dialogs.
+    #[serde(default)]
+    pub dialog: bool,
+    /// The device's location. Needs `permissions.location`.
+    #[serde(default)]
+    pub geolocation: bool,
+    /// Vibration and haptic feedback.
+    #[serde(default)]
+    pub haptics: bool,
+    /// Local and push notifications. Needs `permissions.notifications`.
+    #[serde(default)]
+    pub notification: bool,
+    /// Open links and files in other apps.
+    #[serde(default)]
+    pub opener: bool,
+    /// Information about the device's operating system.
+    #[serde(default)]
+    pub os: bool,
+    /// A persistent key-value store.
+    #[serde(default)]
+    pub store: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Tab {
+    /// The tab's label.
+    pub title: String,
+    /// The page the tab opens, such as `/dashboard`.
+    pub path: String,
+    /// A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android.
+    pub icon: TabIcon,
+    /// An SF Symbol name that overrides `icon` on iOS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sf_symbol: Option<String>,
+    /// A Material Symbols name that overrides `icon` on Android.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_icon: Option<String>,
+}
+
+/// A built-in tab icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabIcon {
+    Bell,
+    Bookmark,
+    Calendar,
+    Camera,
+    Cart,
+    Chart,
+    Chat,
+    Folder,
+    Heart,
+    Home,
+    Inbox,
+    List,
+    Map,
+    Plus,
+    Search,
+    Settings,
+    Star,
+    User,
+}
+
+impl TabIcon {
+    /// The SF Symbol (iOS) and Material Symbol (Android) names for this icon.
+    pub fn platform_names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Bell => ("bell", "notifications"),
+            Self::Bookmark => ("bookmark", "bookmark"),
+            Self::Calendar => ("calendar", "calendar_month"),
+            Self::Camera => ("camera", "photo_camera"),
+            Self::Cart => ("cart", "shopping_cart"),
+            Self::Chart => ("chart.bar", "bar_chart"),
+            Self::Chat => ("bubble.left", "chat"),
+            Self::Folder => ("folder", "folder"),
+            Self::Heart => ("heart", "favorite"),
+            Self::Home => ("house", "home"),
+            Self::Inbox => ("tray", "inbox"),
+            Self::List => ("list.bullet", "list"),
+            Self::Map => ("map", "map"),
+            Self::Plus => ("plus", "add"),
+            Self::Search => ("magnifyingglass", "search"),
+            Self::Settings => ("gearshape", "settings"),
+            Self::Star => ("star", "star"),
+            Self::User => ("person", "person"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Rule {
+    /// Regular expressions matched against the URL path, such as `/edit$`.
+    pub patterns: Vec<String>,
+    /// How matching pages open.
+    #[serde(default)]
+    pub presentation: Presentation,
+    /// Whether pulling down reloads matching pages.
+    #[serde(default = "default_true")]
+    pub pull_to_refresh: bool,
+}
+
+/// How a page opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Presentation {
+    /// Push onto the navigation stack.
+    #[default]
+    Push,
+    /// Open as a modal sheet. Falls back to `push` until v0.2.
+    Modal,
+    /// Replace the current page.
+    Replace,
+    /// Open in the system browser.
+    External,
+}
+
+fn default_version() -> String {
+    "1.0.0".into()
+}
+fn default_build() -> u32 {
+    1
+}
+fn default_start_path() -> String {
+    "/".into()
+}
+fn default_dev_host() -> String {
+    "auto".into()
+}
+fn default_vite_port() -> u16 {
+    5173
+}
+fn default_ios_minimum() -> String {
+    "14.0".into()
+}
+fn default_min_sdk() -> u32 {
+    24
+}
+fn default_icon() -> String {
+    "resources/mobile/icon.png".into()
+}
+fn default_background() -> String {
+    "#FFFFFF".into()
+}
+fn default_true() -> bool {
+    true
+}

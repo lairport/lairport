@@ -1,0 +1,21 @@
+# The Tauri v2 shell that runs your Inertia app on iOS and Android.
+[package]
+name = "mobile"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+shared = { path = "../../crates/shared" }
+tauri = { version = "2", features = [] }
+
+# `laravel-mobile sync` adds and removes the tauri-plugin-* crates below from mobile.toml's [plugins].
+# Plugins only build for phones.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

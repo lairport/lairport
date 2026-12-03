@@ -1,0 +1,344 @@
+//! Rules that the types alone cannot express. Every rule here is documented in the key's
+//! description in `schema.rs` and in the roadmap's schema table.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use url::{Host, Url};
+
+use crate::diagnostic::{Issue, KeyPath, path};
+use crate::{MobileConfig, plugins::PLUGINS};
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).unwrap()
+}
+
+static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$"));
+static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(r"^\d+\.\d+\.\d+$"));
+static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d+)\.(\d+)$"));
+static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z0-9]{10}$"));
+static COLOR: LazyLock<Regex> = LazyLock::new(|| re(r"^#[0-9A-Fa-f]{6}$"));
+static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z][a-z0-9+.-]*$"));
+static HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"));
+
+pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
+        let mut issue = Issue::new("mobile_toml::invalid_value", path, message).label(label);
+        issue.help = help;
+        issues.push(issue);
+    };
+
+    let app = &config.app;
+    let name_length = app.name.trim().chars().count();
+    if name_length == 0 || app.name.chars().count() > 30 {
+        invalid(
+            path("app.name"),
+            format!("`app.name` must be 1 to 30 characters, but it is {}", app.name.chars().count()),
+            "invalid app name",
+            Some("the App Store limits app names to 30 characters".into()),
+        );
+    }
+
+    if !APP_ID.is_match(&app.id) {
+        let help = if app.id.contains('-') {
+            format!("Android rejects hyphens in application IDs; try `{}`", app.id.replace('-', "_"))
+        } else {
+            "use reverse-DNS form with at least two segments, such as `com.acme.app`; each segment starts with a \
+             letter and uses letters, digits, and `_`"
+                .into()
+        };
+        invalid(path("app.id"), format!("`{}` is not a valid app ID", app.id), "invalid app ID", Some(help));
+    }
+
+    if !SEMVER.is_match(&app.version) {
+        invalid(
+            path("app.version"),
+            format!("`{}` is not a valid version", app.version),
+            "expected MAJOR.MINOR.PATCH",
+            Some("use three numbers, such as `1.2.0`".into()),
+        );
+    }
+
+    if !(1..=2_100_000_000).contains(&app.build) {
+        invalid(
+            path("app.build"),
+            "`app.build` must be between 1 and 2100000000".into(),
+            "out of range",
+            Some("Google Play caps version codes at 2100000000".into()),
+        );
+    }
+
+    validate_server(config, &mut invalid);
+
+    let dev = &config.dev;
+    if dev.host != "auto" && (dev.host.is_empty() || dev.host.contains("://") || dev.host.contains('/')) {
+        invalid(
+            path("dev.host"),
+            format!("`{}` is not a host", dev.host),
+            "expected an IP address or hostname",
+            Some("use `auto` to pick this machine's LAN address, or an address such as `192.168.1.20`".into()),
+        );
+    }
+    if dev.vite_port == 0 {
+        invalid(path("dev.vite_port"), "`dev.vite_port` cannot be 0".into(), "invalid port", None);
+    }
+    if dev.port == Some(0) {
+        invalid(path("dev.port"), "`dev.port` cannot be 0".into(), "invalid port", None);
+    }
+    if dev.port == Some(dev.vite_port) {
+        invalid(
+            path("dev.vite_port"),
+            "`dev.port` and `dev.vite_port` must differ".into(),
+            "same port as the server",
+            Some("Vite and the Laravel Rust server both listen during `laravel-mobile dev`".into()),
+        );
+    }
+
+    let ios = &config.ios;
+    match MAJOR_MINOR.captures(&ios.minimum_version) {
+        Some(version)
+            if (version[1].parse::<u32>().unwrap_or(0), version[2].parse::<u32>().unwrap_or(0)) >= (14, 0) => {}
+        Some(_) => invalid(
+            path("ios.minimum_version"),
+            format!("iOS {} is older than Tauri supports", ios.minimum_version),
+            "below 14.0",
+            Some("Tauri v2 runs on iOS 14.0 and later".into()),
+        ),
+        None => invalid(
+            path("ios.minimum_version"),
+            format!("`{}` is not an iOS version", ios.minimum_version),
+            "expected MAJOR.MINOR",
+            Some("use a version such as `15.0`".into()),
+        ),
+    }
+    if let Some(team_id) = &ios.team_id
+        && !TEAM_ID.is_match(team_id)
+    {
+        invalid(
+            path("ios.team_id"),
+            format!("`{team_id}` is not an Apple team ID"),
+            "expected 10 uppercase letters and digits",
+            Some("find it under Membership details at https://developer.apple.com/account".into()),
+        );
+    }
+
+    if config.android.min_sdk < 24 {
+        invalid(
+            path("android.min_sdk"),
+            format!("Android API {} is older than Tauri supports", config.android.min_sdk),
+            "below 24",
+            Some("Tauri v2 runs on Android 7.0 (API 24) and later".into()),
+        );
+    }
+
+    if !config.icon.source.to_lowercase().ends_with(".png") {
+        invalid(
+            path("icon.source"),
+            "the app icon must be a PNG".into(),
+            "not a .png file",
+            Some("export a square 1024×1024 PNG".into()),
+        );
+    }
+
+    for (key, color) in
+        [("background", Some(&config.splash.background)), ("dark_background", config.splash.dark_background.as_ref())]
+    {
+        if let Some(color) = color
+            && !COLOR.is_match(color)
+        {
+            invalid(
+                path("splash").key(key),
+                format!("`{color}` is not a color"),
+                "expected #RRGGBB",
+                Some("use six hex digits, such as `#0B0B0F`".into()),
+            );
+        }
+    }
+
+    for (index, scheme) in config.deep_links.schemes.iter().enumerate() {
+        let at = path("deep_links.schemes").index(index);
+        if scheme == "http" || scheme == "https" {
+            invalid(
+                at,
+                format!("`{scheme}` cannot be a custom scheme"),
+                "reserved scheme",
+                Some("list web domains in `deep_links.hosts` instead".into()),
+            );
+        } else if !SCHEME.is_match(scheme) {
+            let help = scheme.strip_suffix("://").map_or_else(
+                || "use lowercase letters, digits, `+`, `-`, and `.`, starting with a letter".to_owned(),
+                |bare| format!("write the scheme without `://`, as `{bare}`"),
+            );
+            invalid(at, format!("`{scheme}` is not a valid URL scheme"), "invalid scheme", Some(help));
+        }
+    }
+    check_hosts(&config.deep_links.hosts, path("deep_links.hosts"), &mut invalid);
+
+    let permissions = [
+        ("camera", &config.permissions.camera),
+        ("microphone", &config.permissions.microphone),
+        ("photos", &config.permissions.photos),
+        ("location", &config.permissions.location),
+        ("contacts", &config.permissions.contacts),
+        ("biometrics", &config.permissions.biometrics),
+    ];
+    for (key, reason) in permissions {
+        if reason.as_ref().is_some_and(|reason| reason.trim().is_empty()) {
+            invalid(
+                path("permissions").key(key),
+                format!("`permissions.{key}` needs a reason"),
+                "empty reason",
+                Some("App Review rejects empty permission prompts; say why the app needs it".into()),
+            );
+        }
+    }
+
+    for plugin in PLUGINS {
+        let Some(required) = plugin.requires else { continue };
+        if config.enabled_plugins().contains(&plugin) && !config.has_permission(required) {
+            let example = if required == "notifications" {
+                "notifications = true".to_owned()
+            } else {
+                format!("{required} = \"Why the app uses this.\"")
+            };
+            invalid(
+                path("plugins").key(plugin.key),
+                format!("the `{}` plugin needs `permissions.{required}`", plugin.key),
+                "needs a permission",
+                Some(format!("add `{example}` under [permissions]")),
+            );
+        }
+    }
+
+    validate_tabs(config, &mut invalid);
+
+    for (index, rule) in config.rules.iter().enumerate() {
+        let at = path("rules").index(index);
+        if rule.patterns.is_empty() {
+            invalid(
+                at.clone().key("patterns"),
+                "a rule needs at least one pattern".into(),
+                "empty",
+                Some("add a regular expression, such as `\"/edit$\"`".into()),
+            );
+        }
+        for (pattern_index, pattern) in rule.patterns.iter().enumerate() {
+            if let Err(error) = Regex::new(pattern) {
+                let detail = error.to_string();
+                let reason = detail.lines().last().unwrap_or("invalid").trim().trim_start_matches("error: ");
+                invalid(
+                    at.clone().key("patterns").index(pattern_index),
+                    format!("`{pattern}` is not a valid regular expression"),
+                    reason,
+                    Some("patterns use Rust regex syntax: https://docs.rs/regex/#syntax".into()),
+                );
+            }
+        }
+    }
+
+    issues
+}
+
+type Report<'a> = dyn FnMut(KeyPath, String, &str, Option<String>) + 'a;
+
+fn validate_server(config: &MobileConfig, invalid: &mut Report<'_>) {
+    let server = &config.server;
+    match Url::parse(&server.url) {
+        Err(error) => invalid(
+            path("server.url"),
+            format!("`{}` is not a URL: {error}", server.url),
+            "invalid URL",
+            Some("use the full URL of your production app, such as `https://acme.com`".into()),
+        ),
+        Ok(url) => {
+            let local = matches!(url.host(), Some(Host::Domain("localhost")))
+                || url.host().is_some_and(|host| matches!(host, Host::Ipv4(ip) if ip.is_loopback()))
+                || url.host().is_some_and(|host| matches!(host, Host::Ipv6(ip) if ip.is_loopback()));
+            if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+                let help = if url.scheme() == "http" {
+                    "iOS App Transport Security blocks plain HTTP; serve the app over https".to_owned()
+                } else {
+                    "use an https URL".to_owned()
+                };
+                invalid(path("server.url"), format!("`{}` must use https", server.url), "not https", Some(help));
+            } else if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+                invalid(
+                    path("server.url"),
+                    "`server.url` must be the app's origin, without a path".into(),
+                    "has a path",
+                    Some(format!(
+                        "set `url = \"{}\"` and `start_path = \"{}\"`",
+                        url.origin().ascii_serialization(),
+                        &url[url::Position::BeforePath..]
+                    )),
+                );
+            }
+        }
+    }
+
+    if !server.start_path.starts_with('/') {
+        invalid(
+            path("server.start_path"),
+            format!("`{}` must start with `/`", server.start_path),
+            "not an absolute path",
+            Some(format!("use `/{}`", server.start_path)),
+        );
+    }
+
+    check_hosts(&server.allowed_hosts, path("server.allowed_hosts"), invalid);
+}
+
+fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
+    for (index, host) in hosts.iter().enumerate() {
+        if HOST.is_match(host) {
+            continue;
+        }
+        let bare = Url::parse(host).ok().and_then(|url| url.host_str().map(str::to_owned));
+        let help = match bare {
+            Some(bare) => format!("list the host only, as `{bare}`"),
+            None => "use a hostname such as `auth.acme.com`, or `*.acme.com` for every subdomain".into(),
+        };
+        invalid(at.clone().index(index), format!("`{host}` is not a hostname"), "invalid host", Some(help));
+    }
+}
+
+fn validate_tabs(config: &MobileConfig, invalid: &mut Report<'_>) {
+    let tabs = &config.tabs;
+    if tabs.len() == 1 || tabs.len() > 5 {
+        invalid(
+            path("tabs").index(if tabs.len() == 1 { 0 } else { 5 }),
+            format!("a tab bar needs 2 to 5 tabs, but mobile.toml has {}", tabs.len()),
+            if tabs.len() == 1 { "only tab" } else { "sixth tab" },
+            Some(if tabs.len() == 1 {
+                "add another [[tabs]] entry, or remove the tab bar".into()
+            } else {
+                "iOS shows at most 5 tabs; move the rest into a page".into()
+            }),
+        );
+    }
+
+    let mut seen = HashSet::new();
+    for (index, tab) in tabs.iter().enumerate() {
+        let at = path("tabs").index(index);
+        if tab.title.trim().is_empty() {
+            invalid(at.clone().key("title"), "a tab needs a title".into(), "empty title", None);
+        }
+        if !tab.path.starts_with('/') {
+            invalid(
+                at.clone().key("path"),
+                format!("tab path `{}` must start with `/`", tab.path),
+                "not an absolute path",
+                Some(format!("use `/{}`", tab.path)),
+            );
+        } else if !seen.insert(tab.path.as_str()) {
+            invalid(
+                at.clone().key("path"),
+                format!("two tabs open `{}`", tab.path),
+                "duplicate path",
+                Some("each tab needs its own path".into()),
+            );
+        }
+    }
+}

@@ -1,0 +1,490 @@
+{
+  "type": "object",
+  "properties": {
+    "app": {
+      "$ref": "#/$defs/App",
+      "description": "The app's name, identifier, and version."
+    },
+    "server": {
+      "$ref": "#/$defs/Server",
+      "description": "The Laravel Rust server the app loads."
+    },
+    "dev": {
+      "$ref": "#/$defs/Dev",
+      "description": "How `laravel-mobile dev` serves the app to phones and simulators.",
+      "default": {
+        "host": "auto",
+        "vite_port": 5173
+      }
+    },
+    "ios": {
+      "$ref": "#/$defs/Ios",
+      "description": "iOS settings.",
+      "default": {
+        "minimum_version": "14.0"
+      }
+    },
+    "android": {
+      "$ref": "#/$defs/Android",
+      "description": "Android settings.",
+      "default": {
+        "min_sdk": 24
+      }
+    },
+    "icon": {
+      "$ref": "#/$defs/Icon",
+      "description": "The app icon.",
+      "default": {
+        "source": "resources/mobile/icon.png"
+      }
+    },
+    "splash": {
+      "$ref": "#/$defs/Splash",
+      "description": "The launch screen shown while the first page loads.",
+      "default": {
+        "background": "#FFFFFF"
+      }
+    },
+    "deep_links": {
+      "$ref": "#/$defs/DeepLinks",
+      "description": "Custom URL schemes and universal or app links that open the app.",
+      "default": {
+        "schemes": [],
+        "hosts": []
+      }
+    },
+    "permissions": {
+      "$ref": "#/$defs/Permissions",
+      "description": "Device permissions the app asks for.",
+      "default": {
+        "notifications": false
+      }
+    },
+    "plugins": {
+      "$ref": "#/$defs/Plugins",
+      "description": "Official Tauri mobile plugins to install, such as `haptics = true`.",
+      "default": {
+        "barcode-scanner": false,
+        "biometric": false,
+        "clipboard-manager": false,
+        "deep-link": false,
+        "dialog": false,
+        "geolocation": false,
+        "haptics": false,
+        "notification": false,
+        "opener": false,
+        "os": false,
+        "store": false
+      }
+    },
+    "tabs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Tab"
+      },
+      "description": "The native tab bar: none, or 2 to 5 tabs.",
+      "default": []
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "description": "Navigation rules, applied in order; later matches override earlier ones.",
+      "default": []
+    }
+  },
+  "required": [
+    "app",
+    "server"
+  ],
+  "title": "mobile.toml",
+  "description": "The configuration of a Laravel Rust mobile app, read from `mobile.toml` at the project root.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "App": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name shown under the app icon, 1 to 30 characters."
+        },
+        "id": {
+          "type": "string",
+          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
+          "default": "1.0.0"
+        },
+        "build": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "The build number. Raise it for every store upload.",
+          "maximum": 2100000000,
+          "default": 1
+        }
+      },
+      "required": [
+        "name",
+        "id"
+      ]
+    },
+    "Server": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The production URL the app loads. Must use `https`, except `localhost`."
+        },
+        "start_path": {
+          "type": "string",
+          "description": "The first page the app opens, such as `/dashboard`.",
+          "default": "/"
+        },
+        "allowed_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hosts that stay inside the app besides `url`'s host, such as an OAuth provider. Links to\nevery other host open in the system browser.",
+          "default": []
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "Dev": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The address phones use to reach this machine. `auto` picks its LAN address.",
+          "default": "auto"
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000."
+        },
+        "vite_port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The Vite dev server's port.",
+          "default": 5173
+        }
+      }
+    },
+    "Ios": {
+      "type": "object",
+      "properties": {
+        "minimum_version": {
+          "type": "string",
+          "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `14.0`.",
+          "default": "14.0"
+        },
+        "team_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The 10-character Apple Developer team ID. Needed to run on a device."
+        }
+      }
+    },
+    "Android": {
+      "type": "object",
+      "properties": {
+        "min_sdk": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The oldest Android API level the app runs on, at least 24.",
+          "default": 24
+        }
+      }
+    },
+    "Icon": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "A square PNG of at least 1024×1024, relative to the project root.",
+          "default": "resources/mobile/icon.png"
+        }
+      }
+    },
+    "Splash": {
+      "type": "object",
+      "properties": {
+        "background": {
+          "type": "string",
+          "description": "The launch screen color, as `#RRGGBB`.",
+          "default": "#FFFFFF"
+        },
+        "dark_background": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The launch screen color in dark mode, as `#RRGGBB`."
+        }
+      }
+    },
+    "DeepLinks": {
+      "type": "object",
+      "properties": {
+        "schemes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Custom URL schemes, such as `acme` for `acme://` links.",
+          "default": []
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hosts whose `https` links open the app (iOS universal links, Android app links).",
+          "default": []
+        }
+      }
+    },
+    "Permissions": {
+      "type": "object",
+      "properties": {
+        "camera": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app uses the camera."
+        },
+        "microphone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app uses the microphone."
+        },
+        "photos": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app reads the photo library."
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app uses the device's location while it is open."
+        },
+        "contacts": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app reads contacts."
+        },
+        "biometrics": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app uses Face ID or fingerprint unlock."
+        },
+        "notifications": {
+          "type": "boolean",
+          "description": "Whether the app sends push and local notifications.",
+          "default": false
+        }
+      },
+      "description": "Each text permission is the reason iOS shows in its permission prompt. Setting one also\nadds the matching Android permission."
+    },
+    "Plugins": {
+      "type": "object",
+      "properties": {
+        "barcode-scanner": {
+          "type": "boolean",
+          "description": "QR and barcode scanning. Needs `permissions.camera`.",
+          "default": false
+        },
+        "biometric": {
+          "type": "boolean",
+          "description": "Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`.",
+          "default": false
+        },
+        "clipboard-manager": {
+          "type": "boolean",
+          "description": "Read and write the clipboard.",
+          "default": false
+        },
+        "deep-link": {
+          "type": "boolean",
+          "description": "Handle deep links. Installed automatically when `[deep_links]` is set.",
+          "default": false
+        },
+        "dialog": {
+          "type": "boolean",
+          "description": "Native alert, confirm, and file dialogs.",
+          "default": false
+        },
+        "geolocation": {
+          "type": "boolean",
+          "description": "The device's location. Needs `permissions.location`.",
+          "default": false
+        },
+        "haptics": {
+          "type": "boolean",
+          "description": "Vibration and haptic feedback.",
+          "default": false
+        },
+        "notification": {
+          "type": "boolean",
+          "description": "Local and push notifications. Needs `permissions.notifications`.",
+          "default": false
+        },
+        "opener": {
+          "type": "boolean",
+          "description": "Open links and files in other apps.",
+          "default": false
+        },
+        "os": {
+          "type": "boolean",
+          "description": "Information about the device's operating system.",
+          "default": false
+        },
+        "store": {
+          "type": "boolean",
+          "description": "A persistent key-value store.",
+          "default": false
+        }
+      },
+      "description": "Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel-mobile sync`\nadds its crate, registers it, and grants its default permissions."
+    },
+    "Tab": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The tab's label."
+        },
+        "path": {
+          "type": "string",
+          "description": "The page the tab opens, such as `/dashboard`."
+        },
+        "icon": {
+          "$ref": "#/$defs/TabIcon",
+          "description": "A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android."
+        },
+        "sf_symbol": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An SF Symbol name that overrides `icon` on iOS."
+        },
+        "material_icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A Material Symbols name that overrides `icon` on Android."
+        }
+      },
+      "required": [
+        "title",
+        "path",
+        "icon"
+      ]
+    },
+    "TabIcon": {
+      "type": "string",
+      "enum": [
+        "bell",
+        "bookmark",
+        "calendar",
+        "camera",
+        "cart",
+        "chart",
+        "chat",
+        "folder",
+        "heart",
+        "home",
+        "inbox",
+        "list",
+        "map",
+        "plus",
+        "search",
+        "settings",
+        "star",
+        "user"
+      ],
+      "description": "A built-in tab icon."
+    },
+    "Rule": {
+      "type": "object",
+      "properties": {
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Regular expressions matched against the URL path, such as `/edit$`."
+        },
+        "presentation": {
+          "$ref": "#/$defs/Presentation",
+          "description": "How matching pages open.",
+          "default": "push"
+        },
+        "pull_to_refresh": {
+          "type": "boolean",
+          "description": "Whether pulling down reloads matching pages.",
+          "default": true
+        }
+      },
+      "required": [
+        "patterns"
+      ]
+    },
+    "Presentation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "push",
+          "description": "Push onto the navigation stack."
+        },
+        {
+          "type": "string",
+          "const": "modal",
+          "description": "Open as a modal sheet. Falls back to `push` until v0.2."
+        },
+        {
+          "type": "string",
+          "const": "replace",
+          "description": "Replace the current page."
+        },
+        {
+          "type": "string",
+          "const": "external",
+          "description": "Open in the system browser."
+        }
+      ],
+      "description": "How a page opens."
+    }
+  }
+}

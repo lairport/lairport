@@ -1,0 +1,9 @@
+# Rust shared by your Laravel Rust server and your mobile app, such as validation rules
+# and domain types. Both depend on it, so it compiles into the server binary and the app.
+[package]
+name = "shared"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
