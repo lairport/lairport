@@ -636,3 +636,58 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
     );
     cli(root).args(["sync", "--check"]).assert().success();
 }
+
+#[cfg(unix)]
+#[test]
+fn doctor_catches_a_system_rustc_ahead_of_rustup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // A distribution's rustc first on PATH, with rustup installed behind it, as on Arch.
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = |name: &str, body: &str| {
+        std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(
+        "rustc",
+        r#"case "$*" in "--print sysroot") echo /usr ;; *) echo 'rustc 1.99.0 (Arch Linux rust 1:1.99.0-1)' ;; esac"#,
+    );
+    script(
+        "rustup",
+        r#"case "$*" in "--version") echo 'rustup 1.29.0' ;; *) printf 'aarch64-linux-android\n' ;; esac"#,
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .env("PATH", &path)
+        .env("HOME", root)
+        .env_remove("RUSTUP_HOME")
+        .env_remove("CARGO_HOME")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("rustc  /usr is not a rustup toolchain, so it has no phone targets"))
+        .stderr(predicate::str::contains(format!(
+            "put {}/.cargo/bin before other directories on PATH",
+            root.display()
+        )));
+
+    script(
+        "rustc",
+        &format!(
+            r#"case "$*" in "--print sysroot") echo {}/.rustup/toolchains/stable-x86_64-unknown-linux-gnu ;; *) echo 'rustc 1.99.0' ;; esac"#,
+            root.display()
+        ),
+    );
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .env("PATH", &path)
+        .env("HOME", root)
+        .env_remove("RUSTUP_HOME")
+        .assert()
+        .stderr(predicate::str::contains("is not a rustup toolchain").not());
+}

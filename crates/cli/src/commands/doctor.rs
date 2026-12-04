@@ -240,6 +240,28 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
             return checks;
         }
     }
+    // Targets added with rustup only exist in rustup's toolchains. A system rustc earlier on
+    // PATH, such as a distribution's rust package, has no standard library for phones, and
+    // builds fail with "can't find crate for `std`".
+    if let (Some(sysroot), Some(_)) = (version("rustc", &["--print", "sysroot"]), version("rustup", &["--version"])) {
+        let rustup_home = std::env::var_os("RUSTUP_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".rustup")));
+        let from_rustup = rustup_home.is_some_and(|home| Path::new(&sysroot).starts_with(home.join("toolchains")));
+        if !from_rustup {
+            let cargo_bin = std::env::var_os("CARGO_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cargo")))
+                .map(|home| home.join("bin").display().to_string())
+                .unwrap_or_else(|| "~/.cargo/bin".into());
+            checks.push(
+                Check::fail(G, "rustc", format!("{sysroot} is not a rustup toolchain, so it has no phone targets"))
+                    .hint(format!(
+                        "put {cargo_bin} before other directories on PATH, or uninstall the system Rust package"
+                    )),
+            );
+        }
+    }
 
     let installed = version("rustup", &["target", "list", "--installed"]).map(|_| {
         Command::new("rustup")
