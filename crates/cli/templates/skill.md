@@ -21,7 +21,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 - `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine.
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
-- To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build.
+- To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build.
 
 ## Conventions
 

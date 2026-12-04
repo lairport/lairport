@@ -18,6 +18,8 @@ This document contains the help content for the `laravel-mobile` command-line pr
 * [`laravel-mobile credentials`↴](#laravel-mobile-credentials)
 * [`laravel-mobile credentials android`↴](#laravel-mobile-credentials-android)
 * [`laravel-mobile credentials android create`↴](#laravel-mobile-credentials-android-create)
+* [`laravel-mobile credentials ios`↴](#laravel-mobile-credentials-ios)
+* [`laravel-mobile credentials ios check`↴](#laravel-mobile-credentials-ios-check)
 
 ## `laravel-mobile`
 
@@ -33,6 +35,7 @@ Examples:
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
+  laravel-mobile credentials ios check   Check the App Store Connect key and app record
   laravel-mobile submit android    Upload the latest release build to Google Play
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
@@ -236,6 +239,7 @@ Create and check the keys the app stores need, on this machine
 ###### **Subcommands:**
 
 * `android` — Android upload keys
+* `ios` — App Store Connect keys
 
 
 
@@ -262,6 +266,28 @@ Writes a keystore and its password to ~/.laravel-mobile/keystores/<app.id>, outs
 ###### **Options:**
 
 * `--dry-run` — Print what would be created, then exit
+
+
+
+## `laravel-mobile credentials ios`
+
+App Store Connect keys
+
+**Usage:** `laravel-mobile credentials ios <COMMAND>`
+
+###### **Subcommands:**
+
+* `check` — Check that the App Store Connect key works and the app is set up for TestFlight
+
+
+
+## `laravel-mobile credentials ios check`
+
+Check that the App Store Connect key works and the app is set up for TestFlight.
+
+Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
+
+**Usage:** `laravel-mobile credentials ios check`
 
 
 

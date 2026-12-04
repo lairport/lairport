@@ -2,6 +2,7 @@
 //! lives in [`commands`].
 
 mod android;
+mod app_store;
 pub mod commands;
 mod native;
 mod play;
@@ -24,6 +25,7 @@ Examples:
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
+  laravel-mobile credentials ios check   Check the App Store Connect key and app record
   laravel-mobile submit android    Upload the latest release build to Google Play
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
@@ -102,6 +104,20 @@ pub enum CredentialsCommand {
     /// Android upload keys.
     #[command(subcommand)]
     Android(AndroidCredentialsCommand),
+
+    /// App Store Connect keys.
+    #[command(subcommand)]
+    Ios(IosCredentialsCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IosCredentialsCommand {
+    /// Check that the App Store Connect key works and the app is set up for TestFlight.
+    ///
+    /// Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that
+    /// app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on
+    /// any machine; nothing is changed.
+    Check,
 }
 
 #[derive(Debug, Subcommand)]

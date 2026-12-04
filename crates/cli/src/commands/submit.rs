@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use miette::{Result, miette};
 
+use crate::app_store::ApiKey;
 use crate::play::{Play, ServiceAccount};
 use crate::process::Process;
 use crate::project::Project;
@@ -80,8 +81,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             Ok(0)
         }
         Platform::Ios => {
-            let key_id = env("APPLE_API_KEY")?;
-            let issuer = env("APPLE_API_ISSUER")?;
+            let key = ApiKey::find()?;
             let mut altool = Process::new(
                 "altool",
                 "xcrun",
@@ -93,16 +93,14 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                     "--file",
                     &build.display().to_string(),
                     "--apiKey",
-                    &key_id,
+                    &key.id,
                     "--apiIssuer",
-                    &issuer,
+                    &key.issuer,
                 ],
                 "",
             );
             // altool looks for AuthKey_<id>.p8 in ~/.appstoreconnect/private_keys, or this folder.
-            if let Some(dir) =
-                std::env::var_os("APPLE_API_KEY_PATH").and_then(|p| PathBuf::from(p).parent().map(Path::to_path_buf))
-            {
+            if let Some(dir) = key.path.parent() {
                 altool.env.push(("API_PRIVATE_KEYS_DIR".into(), dir.display().to_string()));
             }
             if args.dry_run {
@@ -172,18 +170,6 @@ pub(crate) fn play_key() -> Result<PathBuf> {
         ),
         "Google Play needs a service account to accept uploads"
     ))
-}
-
-fn env(name: &str) -> Result<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty()).ok_or_else(|| {
-        miette!(
-            code = "submit::no_app_store_key",
-            help = "create an API key in App Store Connect (Users and Access, Integrations, App Store Connect API) with the App Manager role. \
-                    Set APPLE_API_KEY to its key ID and APPLE_API_ISSUER to the issuer ID, and save the .p8 to \
-                    ~/.appstoreconnect/private_keys/ or set APPLE_API_KEY_PATH to it",
-            "{name} is not set, so App Store Connect cannot tell who is uploading"
-        )
-    })
 }
 
 /// The newest file with this extension under `dir`, skipping debug builds.

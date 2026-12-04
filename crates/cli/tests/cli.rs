@@ -951,6 +951,130 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
 }
 
 #[test]
+fn credentials_ios_check_signs_in_and_checks_the_app_record() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let keys = home.join(".appstoreconnect/private_keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    let run = |server: &str| {
+        let mut command = cli(root);
+        command
+            .args(["credentials", "ios", "check"])
+            .env("HOME", &home)
+            .env("LARAVEL_MOBILE_APPLE_API", server)
+            .env("APPLE_API_KEY", "KEY1234567")
+            .env("APPLE_API_ISSUER", "issuer-uuid")
+            .env_remove("APPLE_API_KEY_PATH")
+            .env_remove("APPLE_DEVELOPMENT_TEAM");
+        command
+    };
+
+    run("http://127.0.0.1:9")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("the private key for KEY1234567 is not at"))
+        .stderr(predicate::str::contains("AuthKey_KEY1234567.p8"));
+
+    // A P-256 key in PKCS#8, like the .p8 App Store Connect downloads.
+    let openssl = |args: &[&str], input: &[u8]| {
+        use std::io::Write;
+        let mut child = std::process::Command::new("openssl")
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("openssl runs");
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap().stdout
+    };
+    let private = openssl(&["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"], b"");
+    let public = openssl(&["pkey", "-pubout"], &private);
+    std::fs::write(keys.join("AuthKey_KEY1234567.p8"), &private).unwrap();
+
+    let mut server = mockito::Server::new();
+    let token = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = token.clone();
+    let bundles = server
+        .mock("GET", "/v1/bundleIds")
+        .match_query(mockito::Matcher::UrlEncoded("filter[identifier]".into(), "com.acme.app".into()))
+        .with_body_from_request(move |request| {
+            *seen.lock().unwrap() = request.header("authorization")[0].to_str().unwrap().to_owned();
+            // The filter also returns identifiers that start with the app's.
+            br#"{"data":[{"attributes":{"identifier":"com.acme.app.widget","seedId":"ZZZZZ99999"}},
+                         {"attributes":{"identifier":"com.acme.app","seedId":"ABCDE12345"}}]}"#
+                .to_vec()
+        })
+        .expect(2)
+        .create();
+    let apps = server
+        .mock("GET", "/v1/apps")
+        .match_query(mockito::Matcher::UrlEncoded("filter[bundleId]".into(), "com.acme.app".into()))
+        .with_body(r#"{"data":[]}"#)
+        .create();
+
+    // Without a team ID or an app record: the team ID to copy, and where to create the app.
+    run(&server.url())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("The key KEY1234567 works."))
+        .stderr(predicate::str::contains("com.acme.app is registered to team ABCDE12345."))
+        .stderr(predicate::str::contains("Add team_id = \"ABCDE12345\" under [ios]"))
+        .stderr(predicate::str::contains("App Store Connect has no app for com.acme.app."));
+
+    // The token is the ES256 JWT App Store Connect expects, signed by the .p8.
+    let bearer = token.lock().unwrap().clone();
+    let jwt = bearer.strip_prefix("Bearer ").unwrap();
+    let header = jsonwebtoken::decode_header(jwt).unwrap();
+    assert_eq!((header.alg, header.kid.as_deref()), (jsonwebtoken::Algorithm::ES256, Some("KEY1234567")));
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::ES256);
+    validation.set_audience(&["appstoreconnect-v1"]);
+    validation.set_issuer(&["issuer-uuid"]);
+    let claims = jsonwebtoken::decode::<serde_json::Value>(
+        jwt,
+        &jsonwebtoken::DecodingKey::from_ec_pem(&public).unwrap(),
+        &validation,
+    )
+    .unwrap()
+    .claims;
+    assert!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap() <= 1200);
+
+    // A team ID in mobile.toml that is not the bundle ID's team is named, with the right one.
+    let toml = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("{config}\n[ios]\nteam_id = \"FGHIJ67890\"\n")).unwrap();
+    apps.remove();
+    server
+        .mock("GET", "/v1/apps")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"{"data":[{"attributes":{"bundleId":"com.acme.app","name":"Acme"}}]}"#)
+        .create();
+    run(&server.url())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "com.acme.app belongs to team ABCDE12345, but ios.team_id in mobile.toml is FGHIJ67890.",
+        ))
+        .stderr(predicate::str::contains("App Store Connect has the app Acme"));
+    bundles.assert();
+
+    // A key App Store Connect rejects says what to check.
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/bundleIds")
+        .match_query(mockito::Matcher::Any)
+        .with_status(401)
+        .with_body(r#"{"errors":[{"status":"401","detail":"Provide a properly configured and signed bearer token."}]}"#)
+        .create();
+    run(&server.url())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("App Store Connect could not read bundle IDs (401 Unauthorized)"))
+        .stderr(predicate::str::contains("APPLE_API_ISSUER is the issuer ID"));
+}
+
+#[test]
 fn doctor_release_checks_what_the_stores_need() {
     let app = laravel_app();
     let root = app.path();

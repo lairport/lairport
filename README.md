@@ -26,6 +26,7 @@ laravel-mobile dev ios               # or runs it in the iOS simulator
 | `laravel-mobile submit ios\|android` | Uploads the newest release build from this machine: the `.ipa` to App Store Connect with `xcrun altool` and an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`), or the `.aab` to a Google Play track through the Play Developer API with a service account key in `~/.laravel-mobile/google-play.json` (or `GOOGLE_APPLICATION_CREDENTIALS`). `--path`, `--track`, `--dry-run`. |
 | `laravel-mobile sync` | Regenerates `apps/mobile` native files from `mobile.toml`. `--check` fails when they are stale, for CI. |
 | `laravel-mobile credentials android create` | Creates the Android upload key in `~/.laravel-mobile/keystores`, outside the project, with a random password readable only by you. `build android --release` signs with it. `--dry-run`. |
+| `laravel-mobile credentials ios check` | Signs in to App Store Connect with your API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`, and the `.p8`) and checks that `app.id` is registered to `ios.team_id` and has an app record for TestFlight. Runs on any machine and changes nothing. |
 | `laravel-mobile config check\|schema\|path-config` | Validates `mobile.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
 
 The full reference is generated into [`docs/reference/cli.md`](docs/reference/cli.md), and the `mobile.toml` JSON Schema into [`docs/reference/mobile.schema.json`](docs/reference/mobile.schema.json). Both are checked by the test suite; regenerate them with:

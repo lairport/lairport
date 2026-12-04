@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use miette::{IntoDiagnostic, Result, miette};
 
+use crate::app_store::{ApiKey, AppStore};
 use crate::process::Process;
 use crate::project::Project;
-use crate::{AndroidCredentialsCommand, CredentialsCommand, ui};
+use crate::{AndroidCredentialsCommand, CredentialsCommand, IosCredentialsCommand, ui};
 
 /// The alias of the key inside the upload keystore.
 const ALIAS: &str = "upload";
@@ -14,7 +15,74 @@ const ALIAS: &str = "upload";
 pub fn run(cwd: &Path, command: CredentialsCommand) -> Result<u8> {
     match command {
         CredentialsCommand::Android(AndroidCredentialsCommand::Create { dry_run }) => create_android(cwd, dry_run),
+        CredentialsCommand::Ios(IosCredentialsCommand::Check) => check_ios(cwd),
     }
+}
+
+/// Checks what `submit ios` needs from App Store Connect, without changing anything: the key signs
+/// in, app.id is registered to the team, and the app has a record to upload builds to.
+fn check_ios(cwd: &Path) -> Result<u8> {
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
+    let id = &config.app.id;
+    let key = ApiKey::find()?;
+
+    ui::step(format!("Signing in to App Store Connect with key {}...", key.id));
+    let store = AppStore::sign_in(&key)?;
+    let bundle = store.bundle_id(id)?;
+    ui::success(format!("The key {} works.", key.id));
+
+    let mut failed = 0;
+    let team = config.ios.team_id.clone().or_else(|| std::env::var("APPLE_DEVELOPMENT_TEAM").ok());
+    match (&bundle, &team) {
+        (None, _) => {
+            failed += 1;
+            ui::error(format!("{id} is not registered in your Apple developer account."));
+            hint(
+                "register it at https://developer.apple.com/account/resources/identifiers/add/bundleId as an explicit App ID",
+            );
+        }
+        (Some(bundle), Some(team)) if &bundle.team != team => {
+            failed += 1;
+            ui::error(format!("{id} belongs to team {}, but ios.team_id in mobile.toml is {team}.", bundle.team));
+            hint(&format!("set team_id = \"{}\" under [ios] in mobile.toml", bundle.team));
+        }
+        (Some(bundle), _) => {
+            ui::success(format!("{id} is registered to team {}.", bundle.team));
+            if team.is_none() {
+                ui::warn(format!(
+                    "ios.team_id is not set, so device and release builds cannot be signed. Add team_id = \"{}\" under [ios] in mobile.toml.",
+                    bundle.team
+                ));
+            }
+        }
+    }
+
+    match store.app_name(id)? {
+        Some(name) => {
+            ui::success(format!("App Store Connect has the app {name}, so TestFlight builds have somewhere to go."))
+        }
+        None => {
+            failed += 1;
+            ui::error(format!("App Store Connect has no app for {id}."));
+            hint(
+                "create it at https://appstoreconnect.apple.com/apps (New App) with this bundle ID; the API cannot create apps",
+            );
+        }
+    }
+
+    if failed > 0 {
+        return Ok(1);
+    }
+    ui::next_steps(&[
+        ("laravel-mobile build ios --release", "build a signed .ipa on a Mac"),
+        ("laravel-mobile submit ios", "upload it to TestFlight"),
+    ]);
+    Ok(0)
+}
+
+fn hint(fix: &str) {
+    eprintln!("  {}", ui::dim(fix));
 }
 
 /// Creates the Android upload key that release builds are signed with: a keystore and the
