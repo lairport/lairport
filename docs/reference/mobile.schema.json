@@ -212,6 +212,11 @@
             "null"
           ],
           "description": "The 10-character Apple Developer team ID. Needed to run on a device."
+        },
+        "info_plist": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = [\"comgooglemaps\"]` or\n`UIBackgroundModes = [\"audio\"]`. Strings, numbers, booleans, arrays, and tables all work.\nThe app's name, ID, version, and `[permissions]` set their own keys."
         }
       }
     },
@@ -224,6 +229,13 @@
           "minimum": 0,
           "description": "The oldest Android API level the app runs on, at least 24.",
           "default": 24
+        },
+        "meta_data": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"AIza…\"`. A value starting with `@`, such as\n`@xml/config`, refers to a resource."
         }
       }
     },

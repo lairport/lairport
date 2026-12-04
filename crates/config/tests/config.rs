@@ -662,3 +662,95 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
     assert!(plugins.contains("let builder = builder.plugin(offline());"), "{plugins}");
     assert!(plugins.contains(r#"include_bytes!("../offline.html")"#));
 }
+
+#[test]
+fn ios_info_plist_and_android_meta_data_reach_settings_mobile_toml_has_no_key_for() {
+    let source = format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [ios.info_plist]
+            LSApplicationQueriesSchemes = ["comgooglemaps", "waze"]
+            UIRequiresFullScreen = true
+            ITSAppUsesNonExemptEncryption = false
+            GADApplicationIdentifier = "ca-app-pub-1&2"
+            UIApplicationSceneManifest = { UIApplicationSupportsMultipleScenes = false, Version = 2 }
+
+            [android.meta_data]
+            "com.google.android.geo.API_KEY" = "AIza<key>"
+            "com.example.config" = "@xml/example_config"
+        "#}
+    );
+    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+
+    let plist = config.info_plist();
+    assert!(plist.contains(&indent(indoc! {"
+            <key>LSApplicationQueriesSchemes</key>
+            <array>
+                <string>comgooglemaps</string>
+                <string>waze</string>
+            </array>
+    "})));
+    assert!(plist.contains("<key>UIRequiresFullScreen</key>\n    <true/>\n"));
+    assert!(plist.contains("<key>ITSAppUsesNonExemptEncryption</key>\n    <false/>\n"));
+    assert!(plist.contains("<string>ca-app-pub-1&amp;2</string>"));
+    assert!(plist.contains(&indent(indoc! {"
+            <key>UIApplicationSceneManifest</key>
+            <dict>
+                <key>UIApplicationSupportsMultipleScenes</key>
+                <false/>
+                <key>Version</key>
+                <integer>2</integer>
+            </dict>
+    "})));
+
+    let template = include_str!("AndroidManifest.xml");
+    let patched = config.patch_android_manifest(template);
+    let application = patched.find("<application").unwrap();
+    let meta =
+        patched.find(r#"<meta-data android:name="com.google.android.geo.API_KEY" android:value="AIza&lt;key&gt;" />"#);
+    assert!(meta.is_some_and(|at| at > application), "meta-data goes inside <application>:\n{patched}");
+    assert!(
+        patched.contains(r#"<meta-data android:name="com.example.config" android:resource="@xml/example_config" />"#)
+    );
+    assert!(patched.find("<activity").unwrap() > meta.unwrap(), "before the activity");
+    assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+
+    // Removing them from mobile.toml removes them from the manifest.
+    let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert_eq!(none.patch_android_manifest(&patched), none.patch_android_manifest(template));
+}
+
+#[test]
+fn info_plist_keys_mobile_toml_already_sets_point_at_their_own_key() {
+    let error = errors(&format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [ios.info_plist]
+            NSCameraUsageDescription = "Scan receipts"
+            CFBundleIdentifier = "com.other"
+        "#}
+    ));
+
+    assert_eq!(
+        summary(&error),
+        [
+            (
+                "ios.info_plist.CFBundleIdentifier".into(),
+                Some(9),
+                "`CFBundleIdentifier` comes from `app.id`".into(),
+                Some("remove it here and set `app.id` instead".into())
+            ),
+            (
+                "ios.info_plist.NSCameraUsageDescription".into(),
+                Some(8),
+                "`NSCameraUsageDescription` comes from `permissions.camera`".into(),
+                Some("remove it here and set `permissions.camera` instead".into())
+            ),
+        ]
+    );
+}
+
+/// Indents every line by one plist level.
+fn indent(text: &str) -> String {
+    text.lines().map(|line| format!("    {line}\n")).collect()
+}

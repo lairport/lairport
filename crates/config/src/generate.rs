@@ -643,6 +643,10 @@ impl MobileConfig {
                 plist.push_str(&format!("    <key>{key}</key>\n    <string>{}</string>\n", xml_escape(reason)));
             }
         }
+        for (key, value) in &self.ios.info_plist {
+            plist.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
+            plist_value(&mut plist, value, 1);
+        }
         plist.push_str("</dict>\n</plist>\n");
         plist
     }
@@ -805,6 +809,29 @@ impl MobileConfig {
                 handled.get(index + 1).unwrap_or(&handled[index]).chars().take_while(|c| c.is_whitespace()).collect();
             handled
                 .splice(index + 1..index + 1, BACKUP_ATTRIBUTES.iter().map(|attribute| format!("{indent}{attribute}")));
+        }
+
+        // `android.meta_data` goes inside `<application>`, after its opening tag, in its own block.
+        if !self.android.meta_data.is_empty()
+            && let Some(start) = handled.iter().position(|line| line.trim_start().starts_with("<application"))
+            && let Some(close) = (start..handled.len()).find(|&at| {
+                let line = handled[at].trim_end();
+                line.ends_with('>') && !line.ends_with("/>")
+            })
+        {
+            let indent: String = handled[start].chars().take_while(|c| c.is_whitespace()).collect();
+            let inner = format!("{indent}    ");
+            let mut block = vec![format!("{inner}{ANDROID_BLOCK_START}")];
+            block.extend(self.android.meta_data.iter().map(|(name, value)| {
+                let attribute = if value.starts_with('@') { "resource" } else { "value" };
+                format!(
+                    "{inner}<meta-data android:name=\"{}\" android:{attribute}=\"{}\" />",
+                    xml_escape(name),
+                    xml_escape(value)
+                )
+            }));
+            block.push(format!("{inner}{ANDROID_BLOCK_END}"));
+            handled.splice(close + 1..close + 1, block);
         }
         let lines: Vec<&str> = handled.iter().map(String::as_str).collect();
 
@@ -1011,18 +1038,7 @@ dependencies {{
     pub fn offline_page(&self) -> String {
         let light = &self.splash.background;
         let dark = self.splash.dark_background.as_ref().unwrap_or(light);
-        let escaped: String = self
-            .app
-            .name
-            .chars()
-            .map(|c| match c {
-                '&' => "&amp;".to_owned(),
-                '<' => "&lt;".to_owned(),
-                '>' => "&gt;".to_owned(),
-                '"' => "&quot;".to_owned(),
-                c => c.to_string(),
-            })
-            .collect();
+        let escaped = xml_escape(&self.app.name);
         OFFLINE_HTML
             .replace("LIGHT_BACKGROUND", light)
             .replace("LIGHT_TEXT", text_on(light))
@@ -1548,6 +1564,36 @@ fn pretty(value: &Value) -> String {
     let mut text = serde_json::to_string_pretty(value).expect("JSON values always serialize");
     text.push('\n');
     text
+}
+
+/// Writes `value` as a plist value, indented `depth` levels.
+fn plist_value(plist: &mut String, value: &serde_json::Value, depth: usize) {
+    use serde_json::Value;
+
+    let indent = "    ".repeat(depth);
+    match value {
+        Value::Null => {}
+        Value::Bool(true) => plist.push_str(&format!("{indent}<true/>\n")),
+        Value::Bool(false) => plist.push_str(&format!("{indent}<false/>\n")),
+        Value::Number(number) if number.is_f64() => plist.push_str(&format!("{indent}<real>{number}</real>\n")),
+        Value::Number(number) => plist.push_str(&format!("{indent}<integer>{number}</integer>\n")),
+        Value::String(text) => plist.push_str(&format!("{indent}<string>{}</string>\n", xml_escape(text))),
+        Value::Array(items) => {
+            plist.push_str(&format!("{indent}<array>\n"));
+            for item in items {
+                plist_value(plist, item, depth + 1);
+            }
+            plist.push_str(&format!("{indent}</array>\n"));
+        }
+        Value::Object(entries) => {
+            plist.push_str(&format!("{indent}<dict>\n"));
+            for (key, item) in entries {
+                plist.push_str(&format!("{indent}    <key>{}</key>\n", xml_escape(key)));
+                plist_value(plist, item, depth + 1);
+            }
+            plist.push_str(&format!("{indent}</dict>\n"));
+        }
+    }
 }
 
 fn xml_escape(text: &str) -> String {

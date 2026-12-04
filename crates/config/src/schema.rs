@@ -110,11 +110,16 @@ pub struct Ios {
     /// The 10-character Apple Developer team ID. Needed to run on a device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
+    /// Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or
+    /// `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work.
+    /// The app's name, ID, version, and `[permissions]` set their own keys.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub info_plist: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for Ios {
     fn default() -> Self {
-        Self { minimum_version: default_ios_minimum(), team_id: None }
+        Self { minimum_version: default_ios_minimum(), team_id: None, info_plist: Default::default() }
     }
 }
 
@@ -123,11 +128,16 @@ pub struct Android {
     /// The oldest Android API level the app runs on, at least 24.
     #[serde(default = "default_min_sdk")]
     pub min_sdk: u32,
+    /// `<meta-data>` entries for the app's manifest, such as
+    /// `"com.google.android.geo.API_KEY" = "AIza…"`. A value starting with `@`, such as
+    /// `@xml/config`, refers to a resource.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub meta_data: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Android {
     fn default() -> Self {
-        Self { min_sdk: default_min_sdk() }
+        Self { min_sdk: default_min_sdk(), meta_data: Default::default() }
     }
 }
 

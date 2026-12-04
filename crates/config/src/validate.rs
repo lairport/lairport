@@ -137,6 +137,32 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
         );
     }
 
+    // Keys `mobile.toml` already sets elsewhere, so a second value can't silently win.
+    let owned_keys = [
+        ("CFBundleIdentifier", "app.id"),
+        ("CFBundleShortVersionString", "app.version"),
+        ("CFBundleVersion", "app.build"),
+        ("CFBundleDisplayName", "app.name"),
+        ("CFBundleName", "app.name"),
+        ("MinimumOSVersion", "ios.minimum_version"),
+        ("NSCameraUsageDescription", "permissions.camera"),
+        ("NSMicrophoneUsageDescription", "permissions.microphone"),
+        ("NSPhotoLibraryUsageDescription", "permissions.photos"),
+        ("NSLocationWhenInUseUsageDescription", "permissions.location"),
+        ("NSContactsUsageDescription", "permissions.contacts"),
+        ("NSFaceIDUsageDescription", "permissions.biometrics"),
+    ];
+    for key in config.ios.info_plist.keys() {
+        if let Some((_, instead)) = owned_keys.iter().find(|(owned, _)| owned == key) {
+            invalid(
+                path("ios.info_plist").key(key),
+                format!("`{key}` comes from `{instead}`"),
+                "set elsewhere in mobile.toml",
+                Some(format!("remove it here and set `{instead}` instead")),
+            );
+        }
+    }
+
     if !config.icon.source.to_lowercase().ends_with(".png") {
         invalid(
             path("icon.source"),
