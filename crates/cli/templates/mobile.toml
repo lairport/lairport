@@ -8,6 +8,8 @@ id = {{id}}
 version = "1.0.0"
 # Raise the build number for every App Store or Google Play upload.
 build = 1
+# One line, at most 80 characters, for app store listings and the Linux menu.
+# description = "Keep every receipt, on the web and on your phone."
 
 [server]
 # The production URL the app loads. While you develop, `laravel-mobile dev`
