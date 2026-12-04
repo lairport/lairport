@@ -1,0 +1,176 @@
+//! `dev --tunnel`: a public HTTPS address for the dev server, for a phone that isn't on this
+//! machine's network. It uses whichever tunnel the developer has installed.
+
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use miette::{Result, miette};
+
+/// A tunnel program `dev --tunnel` can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Provider {
+    /// Cloudflare's quick tunnels, which need no account: `cloudflared`.
+    Cloudflare,
+    /// Expose, the tunnel behind Herd's and Valet's `share`: `expose`.
+    Expose,
+}
+
+impl Provider {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Cloudflare => "cloudflared",
+            Self::Expose => "expose",
+        }
+    }
+
+    fn args(self, port: u16) -> Vec<String> {
+        let local = format!("http://127.0.0.1:{port}");
+        match self {
+            Self::Cloudflare => vec!["tunnel".into(), "--no-autoupdate".into(), "--url".into(), local],
+            Self::Expose => vec!["share".into(), local],
+        }
+    }
+
+    /// The public address in a line of the program's output, such as
+    /// `https://calm-river.trycloudflare.com`.
+    fn public_url(self, line: &str) -> Option<String> {
+        let host = match self {
+            Self::Cloudflare => ".trycloudflare.com",
+            Self::Expose => "",
+        };
+        if self == Self::Expose && !line.contains("Public HTTPS") && !line.contains("Public HTTP") {
+            return None;
+        }
+        line.split(|c: char| c.is_whitespace() || c == '|')
+            .find(|word| word.starts_with("https://") && word.contains(host))
+            .map(|url| url.trim_end_matches('/').to_owned())
+    }
+
+    fn installed(self) -> bool {
+        Command::new(self.program()).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
+    }
+}
+
+/// The provider to use: the one asked for, else the first one installed.
+pub fn pick(wanted: Option<Provider>) -> Result<Provider> {
+    let provider = wanted.or_else(|| [Provider::Cloudflare, Provider::Expose].into_iter().find(|p| p.installed()));
+    match provider {
+        Some(provider) if provider.installed() => Ok(provider),
+        Some(provider) => Err(miette!(
+            code = "dev::tunnel_missing",
+            help = install_help(),
+            "`{}` is not installed",
+            provider.program()
+        )),
+        None => Err(miette!(
+            code = "dev::tunnel_missing",
+            help = install_help(),
+            "--tunnel needs cloudflared or Expose, and neither is installed"
+        )),
+    }
+}
+
+fn install_help() -> String {
+    "install cloudflared, which needs no account (`brew install cloudflared`, or see \
+     https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), \
+     or Expose (https://expose.dev), then run dev --tunnel again"
+        .into()
+}
+
+/// A running tunnel, stopped when dropped.
+pub struct Tunnel {
+    pub url: String,
+    child: Child,
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Opens a tunnel to `port` on this machine and waits for its public address.
+pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
+    let mut child = Command::new(provider.program())
+        .args(provider.args(port))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| miette!(code = "dev::tunnel_failed", "cannot start `{}`: {error}", provider.program()))?;
+
+    let (tx, rx) = mpsc::channel::<String>();
+    for stream in [
+        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child.stderr.take().map(|s| Box::new(s) as _),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let tx = tx.clone();
+        // Keep reading after the address arrives, so the tunnel never blocks on a full pipe.
+        std::thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut output = Vec::new();
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(line) => {
+                if let Some(url) = provider.public_url(&line) {
+                    std::thread::spawn(move || for _ in rx {});
+                    return Ok(Tunnel { url, child });
+                }
+                output.push(line);
+            }
+            // The program exited without an address, such as Expose without a token.
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let tail: Vec<&str> = output.iter().rev().take(8).rev().map(String::as_str).collect();
+    Err(miette!(
+        code = "dev::tunnel_failed",
+        help = match provider {
+            Provider::Expose =>
+                "Expose needs a token: run `expose token <token>` from https://expose.dev, or install cloudflared",
+            Provider::Cloudflare => "check this machine can reach the internet, then run dev --tunnel again",
+        },
+        "{} gave no public address{}",
+        provider.program(),
+        if tail.is_empty() { String::new() } else { format!(":\n{}", tail.join("\n")) }
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_public_address_from_each_tunnels_output() {
+        let cloudflare =
+            "2026-12-04T15:00:00Z INF |  https://calm-river-forest.trycloudflare.com                                |";
+        assert_eq!(
+            Provider::Cloudflare.public_url(cloudflare).as_deref(),
+            Some("https://calm-river-forest.trycloudflare.com")
+        );
+        // cloudflared also prints its own links, such as its terms, which are not the tunnel.
+        assert_eq!(Provider::Cloudflare.public_url("INF see https://www.cloudflare.com/website-terms/"), None);
+
+        assert_eq!(
+            Provider::Expose.public_url("Public HTTPS:          https://acme.sharedwithexpose.com").as_deref(),
+            Some("https://acme.sharedwithexpose.com")
+        );
+        assert_eq!(Provider::Expose.public_url("Dashboard: https://expose.dev/dashboard"), None);
+    }
+}

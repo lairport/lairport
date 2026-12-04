@@ -182,6 +182,14 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host. A connected Android phone or emulator is otherwise reached over USB
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one
+* `--tunnel <PROVIDER>` — Reach the app at a public HTTPS address, for a phone that isn't on this network. Uses cloudflared or Expose, whichever is installed; name one to choose it
+
+  Possible values:
+  - `cloudflare`:
+    Cloudflare's quick tunnels, which need no account: `cloudflared`
+  - `expose`:
+    Expose, the tunnel behind Herd's and Valet's `share`: `expose`
+
 * `--dry-run` — Print the commands dev would run, then exit
 
 

@@ -34,6 +34,8 @@ pub struct Endpoints {
     pub reverb: Option<Reverb>,
     /// The network interface `host` was picked from, when `dev.host` is `auto`.
     pub interface: Option<String>,
+    /// The tunnel's public address, which pages load from instead, with `--tunnel`.
+    pub public_url: Option<String>,
 }
 
 /// A Reverb server on this machine, from `BROADCAST_CONNECTION=reverb` with a local `REVERB_HOST`.
@@ -53,18 +55,27 @@ const LOOPBACK: &str = "127.0.0.1";
 
 impl Endpoints {
     pub fn app_url(&self) -> String {
+        if let Some(url) = &self.public_url {
+            return url.clone();
+        }
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
         format!("http://{host}:{}", self.port)
     }
 }
 
 /// The host, ports, and processes for a `dev` run. Pure apart from reading `.env` and the LAN
-/// address, so `--dry-run` and the tests see exactly what runs.
-pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<(Endpoints, Vec<Process>)> {
+/// address, so `--dry-run` and the tests see exactly what runs. `public_url` is the tunnel's
+/// address with `--tunnel`.
+pub fn plan(
+    project: &Project,
+    config: &MobileConfig,
+    args: &DevArgs,
+    public_url: Option<&str>,
+) -> Result<(Endpoints, Vec<Process>)> {
     let env = project.env();
-    // A connected Android phone or emulator is reached over USB unless --host says otherwise.
+    // A connected Android phone or emulator is reached over USB unless --host or --tunnel says otherwise.
     let devices = match args.platform {
-        Some(Platform::Android) => android::devices(),
+        Some(Platform::Android) if public_url.is_none() => android::devices(),
         _ => Vec::new(),
     };
     let device = android::pick(&devices, args.device.as_deref());
@@ -125,6 +136,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
     let desktop = args.platform == Some(Platform::Desktop) && args.host.is_none();
     let (host, interface) = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
         (Some(_), _) => (LOOPBACK.to_owned(), None),
+        (None, _) if public_url.is_some() => (LOOPBACK.to_owned(), None),
         (None, _) if desktop => (LOOPBACK.to_owned(), None),
         (None, "auto") => {
             let (interface, address) = lan_address()?;
@@ -144,7 +156,8 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         (None, None, None) => 8000,
     };
     let reverb = reverb(project, &env, args.no_server)?;
-    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb, interface };
+    let public_url = public_url.map(str::to_owned);
+    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb, interface, public_url };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -201,6 +214,12 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             // this machine at the address the phone uses rather than `localhost`, which is the phone.
             vite_env.push(("VITE_REVERB_HOST".to_owned(), endpoints.host.clone()));
         }
+        // A tunnel reaches one port, the server's, so assets are built into public/build, which the
+        // server serves, and rebuilt on each save instead of served by Vite's dev server.
+        if endpoints.public_url.is_some() {
+            processes.push(npm("vite", "build", vec!["--watch".into()], vite_env, AnsiColors::Magenta));
+            return finish(project, config, args, endpoints, processes, &device);
+        }
         // laravel-vite-plugin writes this host into public/hot, so pages load scripts and HMR from
         // an address the phone can reach. It also allows APP_URL as a CORS origin.
         processes.push(npm(
@@ -218,6 +237,19 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         ));
     }
 
+    finish(project, config, args, endpoints, processes, &device)
+}
+
+/// Adds the Tauri dev loop for `dev <platform>`, which opens the app at `endpoints`.
+fn finish(
+    project: &Project,
+    config: &MobileConfig,
+    args: &DevArgs,
+    endpoints: Endpoints,
+    mut processes: Vec<Process>,
+    device: &Option<Device>,
+) -> Result<(Endpoints, Vec<Process>)> {
+    let url = endpoints.app_url();
     if let Some(platform) = args.platform {
         // Point the app at this machine and let the LAN origin call native code, without writing
         // either into tauri.conf.json. The window opens the LAN URL itself rather than through
@@ -240,7 +272,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             },
         });
         let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
-        match (&device, &args.device) {
+        match (device, &args.device) {
             (Some(device), _) => tauri.args.push(device.name.clone()),
             (None, Some(name)) => tauri.args.push(name.clone()),
             (None, None) => {}
@@ -410,7 +442,25 @@ fn print_qr(url: &str) {
 pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let (endpoints, processes) = plan(&project, &config, &args)?;
+    // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
+    let tunnel = match args.tunnel {
+        Some(wanted) if !args.dry_run => {
+            let provider = crate::tunnel::pick(wanted)?;
+            let port = plan(&project, &config, &args, Some("https://tunnel"))?.0.port;
+            ui::step(format!(
+                "Opening a tunnel to port {port} with {}...",
+                ui::cyan(format!("{provider:?}").to_lowercase())
+            ));
+            Some(crate::tunnel::open(provider, port)?)
+        }
+        _ => None,
+    };
+    let public_url = match (&tunnel, args.tunnel) {
+        (Some(tunnel), _) => Some(tunnel.url.as_str()),
+        (None, Some(_)) => Some("https://<tunnel address>"),
+        (None, None) => None,
+    };
+    let (endpoints, processes) = plan(&project, &config, &args, public_url)?;
     let url = endpoints.app_url();
     let open = match config.server.start_path.as_str() {
         "/" => url.clone(),
@@ -440,9 +490,21 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     stop_orphans(&project);
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
-        ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
+        if tunnel.is_none() {
+            ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
+        }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;
+        }
+    }
+
+    if tunnel.is_some() {
+        // A hot file left by an earlier Vite dev server would send pages to it instead of the build.
+        let _ = std::fs::remove_file(project.path("public/hot"));
+        if args.no_server {
+            ui::warn(format!(
+                "Your server's APP_URL must be {url} for redirects and links to work through the tunnel."
+            ));
         }
     }
 
@@ -464,7 +526,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
     let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
-    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform);
+    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform, args.no_server);
     let code = if args.no_server {
         banner();
         supervise(&project, &marker, processes, None, || {})
@@ -479,9 +541,23 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     code
 }
 
-fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>) {
+fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>, no_server: bool) {
     eprintln!();
     let local = endpoints.host == LOOPBACK;
+    if endpoints.public_url.is_some() {
+        ui::success(format!("{name} is running at a public address, which any phone can open."));
+        eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
+        if !no_server {
+            eprintln!("  {}", ui::dim("Assets rebuild when you save; pull to refresh to see them."));
+        }
+        eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
+        if platform.is_none() {
+            eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
+            print_qr(open);
+        }
+        eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
+        return;
+    }
     match &endpoints.usb {
         Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
         None if local => ui::success(format!("{name} is running on this computer.")),

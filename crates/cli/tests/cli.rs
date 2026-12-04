@@ -233,6 +233,29 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
 }
 
 #[test]
+fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    // A tunnel reaches only the server's port, so Vite builds into public/build instead of serving.
+    cli(root)
+        .args(["dev", "android", "--dry-run", "--tunnel"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' npm run dev:server"))
+        .stderr(predicate::str::contains("npm run build -- --watch"))
+        .stderr(predicate::str::contains("dev:vite").not())
+        .stderr(predicate::str::contains(r#""url":"https://<tunnel address>/""#));
+
+    cli(root)
+        .args(["dev", "--tunnel", "--host", "192.168.1.20"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
+#[test]
 fn doctor_json_reports_project_checks() {
     let app = laravel_app();
     let root = app.path();

@@ -18,7 +18,7 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 
 ## Commands
 
-- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios`, `dev android`, or `dev desktop` runs the native app with live reload.
+- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios`, `dev android`, or `dev desktop` runs the native app with live reload. `dev --tunnel` serves it at a public HTTPS address through cloudflared or Expose, whichever is installed, for a phone on another network; assets rebuild on save instead of hot-reloading.
 - `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine. `build desktop` builds this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, and `.deb`, `.rpm`, and `.AppImage` on Linux. Share those yourself; `submit` uploads to the phone stores only.
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
