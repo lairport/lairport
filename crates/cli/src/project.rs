@@ -15,6 +15,18 @@ pub const SHARED_DIR: &str = "crates/shared";
 /// The command that sets `APP_KEY`, as Laravel Rust's own error message names it.
 pub const KEY_GENERATE: &str = "cargo run -- key:generate";
 
+/// Where a running `dev` writes its process ID, next to the build it holds.
+const DEV_PID_DIR: &str = "target/mobile-build";
+
+/// Removes the `dev` marker when dropped.
+pub struct DevMarker(PathBuf);
+
+impl Drop for DevMarker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// A Laravel Rust application: the directory whose `Cargo.toml` depends on `laravel-rust`.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -109,6 +121,29 @@ impl Project {
                 )
             })
             .unwrap_or_default()
+    }
+
+    /// Records that `dev` runs the native app until the guard drops. Tauri's dev loop holds Cargo's
+    /// build lock the whole time, so a `build` alongside it would wait forever.
+    pub fn mark_dev_running(&self, platform: &str) -> DevMarker {
+        let path = self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, std::process::id().to_string());
+        DevMarker(path)
+    }
+
+    /// The process ID of a `dev` that runs the native app on this platform, if one is alive.
+    pub fn running_dev(&self, platform: &str) -> Option<u32> {
+        let file = self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"));
+        let pid: u32 = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
+        #[cfg(unix)]
+        // SAFETY: signal 0 only checks that the process exists.
+        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+        #[cfg(not(unix))]
+        let alive = true;
+        alive.then_some(pid)
     }
 
     /// The features the root `Cargo.toml` turns on for `laravel-rust`.

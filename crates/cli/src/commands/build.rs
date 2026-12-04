@@ -111,6 +111,14 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         return Ok(0);
     }
 
+    if let Some(pid) = project.running_dev(args.platform.tauri()) {
+        return Err(miette!(
+            code = "build::dev_running",
+            help = "stop it with Ctrl+C in its terminal, then build again",
+            "laravel-mobile dev (process {pid}) is running the app, and Tauri holds the build until it stops"
+        ));
+    }
+
     let plan = sync::plan(&project, &config)?;
     sync::write(&plan)?;
     native::prepare(&project, &config, args.platform)?;

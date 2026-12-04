@@ -369,6 +369,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
+    let _running = args.platform.map(|platform| project.mark_dev_running(platform.tauri()));
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
     let code = if args.no_server {
         banner();
@@ -405,6 +406,13 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
                 "If pages time out on the phone, allow ports {} and {last} through this machine's firewall.",
                 ports.join(", ")
             ))
+        );
+        eprintln!(
+            "  {}",
+            ui::dim(
+                "Over the network, pages are not a secure context, so camera and microphone streams are off. \
+                 Plug an Android phone in over USB to use them."
+            )
         );
     }
     if show_qr {

@@ -977,3 +977,41 @@ fn doctor_release_checks_what_the_stores_need() {
     std::fs::write(root.join("mobile.toml"), toml.replace("https://acme.com", "http://localhost:8000")).unwrap();
     assert_eq!(release("server.url").unwrap()["status"], "fail");
 }
+
+#[cfg(unix)]
+#[test]
+fn build_stops_at_once_while_dev_runs_the_app() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let marker = root.join("target/mobile-build/laravel-mobile-dev-android.pid");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+
+    // Tauri's dev loop holds Cargo's build lock, so a build alongside it used to wait forever.
+    std::fs::write(&marker, std::process::id().to_string()).unwrap();
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(format!(
+            "laravel-mobile dev (process {}) is running the app",
+            std::process::id()
+        )))
+        .stderr(predicate::str::contains("stop it with Ctrl+C"));
+    cli(root)
+        .args(["build", "ios", "--simulator"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .stderr(predicate::str::contains("is running the app").not());
+
+    // A dev that crashed left its marker behind; its process is gone, so build goes ahead.
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    std::fs::write(&marker, gone.id().to_string()).unwrap();
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .stderr(predicate::str::contains("is running the app").not());
+}
