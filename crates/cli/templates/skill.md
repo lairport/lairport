@@ -22,7 +22,7 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 - `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine. `build desktop` builds this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, and `.deb`, `.rpm`, and `.AppImage` on Linux. Share those yourself; `submit` uploads to the phone stores only.
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
-- To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build.
+- To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build. Google Play requires `[android] target_sdk = 36` or higher for a new upload; set it in `mobile.toml` and run `laravel-mobile sync`.
 
 ## Conventions
 
