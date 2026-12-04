@@ -745,7 +745,7 @@ fn laravel_mobile<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         _api.register_android_plugin("PACKAGE", "LaravelMobilePlugin")?;
         Ok(())
     });
-    // While you develop, links that open a new window say how to keep their website in the app.
+    // While you develop, links that open a new tab say how to keep their website in the app.
     #[cfg(debug_assertions)]
     let builder = builder.js_init_script(
         NEW_WINDOW_NOTICE.replace("HOSTS", &serde_json::Value::from(HOSTS.to_vec()).to_string()),
@@ -783,8 +783,8 @@ fn laravel_mobile<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
-/// Prints the same notice for `target="_blank"` links and `window.open`, which Android hands to
-/// the browser without a navigation the plugin sees.
+/// Prints the same notice for `target="_blank"` links, which Android hands to the browser
+/// without a navigation the plugin sees. `window.open` does reach the plugin, so it needs nothing.
 #[cfg(all(mobile, debug_assertions))]
 const NEW_WINDOW_NOTICE: &str = r"(() => {
     const hosts = HOSTS;
@@ -803,11 +803,6 @@ const NEW_WINDOW_NOTICE: &str = r"(() => {
         const link = event.target instanceof Element ? event.target.closest('a[href][target]') : null;
         if (link && !['', '_self', '_top', '_parent'].includes(link.target)) notice(link.href);
     }, true);
-    const open = window.open;
-    window.open = function (url, ...rest) {
-        if (url) notice(String(url));
-        return open.call(this, url, ...rest);
-    };
 })();";
 
 #[cfg(mobile)]
