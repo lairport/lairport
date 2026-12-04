@@ -9,6 +9,7 @@ This document contains the help content for the `laravel-mobile` command-line pr
 * [`laravel-mobile doctor`↴](#laravel-mobile-doctor)
 * [`laravel-mobile dev`↴](#laravel-mobile-dev)
 * [`laravel-mobile build`↴](#laravel-mobile-build)
+* [`laravel-mobile submit`↴](#laravel-mobile-submit)
 * [`laravel-mobile sync`↴](#laravel-mobile-sync)
 * [`laravel-mobile config`↴](#laravel-mobile-config)
 * [`laravel-mobile config check`↴](#laravel-mobile-config-check)
@@ -32,6 +33,7 @@ Examples:
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
+  laravel-mobile submit android    Upload the latest release build to Google Play
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile
@@ -42,6 +44,7 @@ Documentation: https://ampcode.com/@meir/laravel-rust-mobile
 * `doctor` — Check that this machine can build and run the app
 * `dev` — Run the app on a phone, simulator, or emulator with live reload
 * `build` — Build the app on this machine
+* `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/mobile from mobile.toml
 * `config` — Validate mobile.toml and print its schema or generated config
 * `credentials` — Create and check the keys the app stores need, on this machine
@@ -142,6 +145,32 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
 * `--dry-run` — Print the commands build would run, then exit
+
+
+
+## `laravel-mobile submit`
+
+Upload the latest release build to TestFlight or Google Play.
+
+Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the Google Play Developer API with a service account key in ~/.laravel-mobile/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
+
+**Usage:** `laravel-mobile submit [OPTIONS] <PLATFORM>`
+
+###### **Arguments:**
+
+* `<PLATFORM>` — The store to upload to: ios for App Store Connect, android for Google Play
+
+  Possible values: `ios`, `android`
+
+
+###### **Options:**
+
+* `--path <FILE>` — The .ipa or .aab to upload, instead of the newest release build
+* `--track <TRACK>` — Android only: the Google Play track, instead of release.play_track
+
+  Possible values: `internal`, `alpha`, `beta`, `production`
+
+* `--dry-run` — Print what would be uploaded, then exit
 
 
 

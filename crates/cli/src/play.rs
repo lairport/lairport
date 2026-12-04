@@ -1,0 +1,151 @@
+//! A small Google Play Developer API client: it uploads an AAB to a track in one edit, signed in
+//! as a service account. https://developers.google.com/android-publisher/edits
+
+use std::path::Path;
+
+use miette::{Result, miette};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use ureq::Agent;
+
+/// Overrides the Google API hosts, for tests.
+const API_ENV: &str = "LARAVEL_MOBILE_GOOGLE_API";
+const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
+
+/// The fields of a service account's JSON key that sign in.
+#[derive(Deserialize)]
+pub struct ServiceAccount {
+    pub client_email: String,
+    private_key: String,
+    token_uri: String,
+}
+
+impl ServiceAccount {
+    pub fn read(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path).map_err(|error| miette!("cannot read {}: {error}", path.display()))?;
+        serde_json::from_str(&text).map_err(|_| {
+            miette!(
+                code = "submit::invalid_service_account",
+                help = "download a JSON key for the service account in Google Cloud Console (IAM, Service accounts, Keys, Add key, JSON)",
+                "{} is not a Google service account JSON key",
+                path.display()
+            )
+        })
+    }
+}
+
+/// What the upload did.
+pub struct Upload {
+    pub version_code: u64,
+    /// `completed`, or `draft` for an app that has never been released, whose releases Play keeps
+    /// as drafts until one is rolled out in Play Console.
+    pub status: &'static str,
+}
+
+pub struct Play {
+    agent: Agent,
+    token: String,
+    base: String,
+}
+
+impl Play {
+    /// Signs in as the service account.
+    pub fn sign_in(account: &ServiceAccount) -> Result<Self> {
+        let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+        let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://androidpublisher.googleapis.com".into());
+        let token_uri = match std::env::var(API_ENV) {
+            Ok(api) => format!("{api}/token"),
+            Err(_) => account.token_uri.clone(),
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let claims = json!({
+            "iss": account.client_email,
+            "scope": SCOPE,
+            "aud": account.token_uri,
+            "iat": now,
+            "exp": now + 3600,
+        });
+        let key = jsonwebtoken::EncodingKey::from_rsa_pem(account.private_key.as_bytes()).map_err(|error| {
+            miette!(
+                code = "submit::invalid_service_account",
+                "the service account's private_key is not usable: {error}"
+            )
+        })?;
+        let assertion = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256), &claims, &key)
+            .map_err(|error| miette!("cannot sign the Google sign-in request: {error}"))?;
+        let response = agent
+            .post(&token_uri)
+            .send_form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &assertion)]);
+        let body = read(response, "sign in to Google")?;
+        let token =
+            body["access_token"].as_str().ok_or_else(|| miette!("Google's sign-in answer has no access token"))?;
+        Ok(Self { agent, token: token.to_owned(), base })
+    }
+
+    /// Uploads `bundle` and releases it on `track`, all in one edit that Play applies at once.
+    pub fn upload(&self, package: &str, bundle: &Path, track: &str) -> Result<Upload> {
+        let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);
+        let auth = format!("Bearer {}", self.token);
+
+        let edit = read(
+            self.agent.post(&format!("{app}/edits")).header("Authorization", &auth).send_empty(),
+            "start an edit",
+        )?;
+        let edit = edit["id"].as_str().ok_or_else(|| miette!("Google Play's answer has no edit ID"))?.to_owned();
+
+        let file = std::fs::File::open(bundle).map_err(|error| miette!("cannot read {}: {error}", bundle.display()))?;
+        let uploaded = read(
+            self.agent
+                .post(&format!(
+                    "{}/upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media",
+                    self.base
+                ))
+                .header("Authorization", &auth)
+                .header("Content-Type", "application/octet-stream")
+                .send(ureq::SendBody::from_owned_reader(file)),
+            "upload the bundle",
+        )?;
+        let version_code =
+            uploaded["versionCode"].as_u64().ok_or_else(|| miette!("Google Play's answer has no versionCode"))?;
+
+        let release = |status: &str| json!({ "track": track, "releases": [{ "versionCodes": [version_code.to_string()], "status": status }] });
+        let tracks = format!("{app}/edits/{edit}/tracks/{track}");
+        let commit = format!("{app}/edits/{edit}:commit");
+        read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("completed")), "release it")?;
+        match read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release") {
+            Ok(_) => Ok(Upload { version_code, status: "completed" }),
+            // An app that has never been released only takes draft releases.
+            Err(error) if error.to_string().contains("draft") => {
+                read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("draft")), "release it")?;
+                read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release")?;
+                Ok(Upload { version_code, status: "draft" })
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// The JSON body of a successful response, or an error that says what Google Play answered.
+fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, action: &str) -> Result<Value> {
+    let mut response = response.map_err(|error| {
+        miette!(code = "submit::network", help = "check your internet connection", "cannot {action}: {error}")
+    })?;
+    let status = response.status();
+    let body: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+    if status.is_success() {
+        return Ok(body);
+    }
+    let message = body["error"]["message"]
+        .as_str()
+        .or_else(|| body["error_description"].as_str())
+        .unwrap_or("no details")
+        .to_owned();
+    let help = match status.as_u16() {
+        401 | 403 => {
+            "in Play Console, open Users and permissions, invite the service account's email, and give it Release access to this app"
+        }
+        404 => "create the app in Play Console with this application ID first; the API cannot create apps",
+        _ => "the message from Google Play says what to change",
+    };
+    Err(miette!(code = "submit::google_play", help = help, "Google Play could not {action} ({status}): {message}"))
+}

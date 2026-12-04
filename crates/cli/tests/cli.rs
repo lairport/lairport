@@ -822,3 +822,98 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
         .stderr(predicate::str::contains("com.acme.app already has an upload key"));
     assert_eq!(std::fs::read_to_string(keys.join("com.acme.app.properties")).unwrap(), properties);
 }
+
+#[test]
+fn submit_android_uploads_the_newest_bundle_to_the_track() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let bundles = root.join("apps/mobile/gen/android/app/build/outputs/bundle/universalRelease");
+    std::fs::create_dir_all(&bundles).unwrap();
+    std::fs::write(bundles.join("app-universal-release.aab"), b"signed bundle").unwrap();
+    let run = |server: &str| {
+        let mut command = cli(root);
+        command
+            .args(["submit", "android"])
+            .env("HOME", &home)
+            .env("LARAVEL_MOBILE_GOOGLE_API", server)
+            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        command
+    };
+
+    run("http://127.0.0.1:9")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Google Play needs a service account"))
+        .stderr(predicate::str::contains("~/.laravel-mobile/google-play.json"));
+
+    // A service account key like the one Google Cloud Console downloads.
+    let key = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+        .output()
+        .expect("openssl generates the test key");
+    let account = serde_json::json!({
+        "type": "service_account",
+        "client_email": "release@acme.iam.gserviceaccount.com",
+        "private_key": String::from_utf8(key.stdout).unwrap(),
+        "token_uri": "https://oauth2.googleapis.com/token",
+    });
+    std::fs::create_dir_all(home.join(".laravel-mobile")).unwrap();
+    std::fs::write(home.join(".laravel-mobile/google-play.json"), account.to_string()).unwrap();
+
+    let mut server = mockito::Server::new();
+    let api = "/androidpublisher/v3/applications/com.acme.app";
+    let mocks = [
+        server
+            .mock("POST", "/token")
+            .match_body(mockito::Matcher::Regex(
+                "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=ey".into(),
+            ))
+            .with_body(r#"{"access_token":"ya29.token"}"#)
+            .create(),
+        server
+            .mock("POST", format!("{api}/edits").as_str())
+            .match_header("authorization", "Bearer ya29.token")
+            .with_body(r#"{"id":"edit-1"}"#)
+            .create(),
+        server
+            .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/edit-1/bundles?uploadType=media")
+            .match_body("signed bundle")
+            .with_body(r#"{"versionCode":7}"#)
+            .create(),
+        server
+            .mock("PUT", format!("{api}/edits/edit-1/tracks/beta").as_str())
+            .match_body(mockito::Matcher::Json(serde_json::json!({
+                "track": "beta",
+                "releases": [{ "versionCodes": ["7"], "status": "completed" }],
+            })))
+            .with_body("{}")
+            .create(),
+        server.mock("POST", format!("{api}/edits/edit-1:commit").as_str()).with_body("{}").create(),
+    ];
+    run(&server.url())
+        .arg("--track")
+        .arg("beta")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Signing in to Google Play as release@acme.iam.gserviceaccount.com"))
+        .stderr(predicate::str::contains("Uploaded Acme version code 7 to the beta track on Google Play."));
+    for mock in mocks {
+        mock.assert();
+    }
+
+    // The API cannot create apps, so a missing one says where to create it.
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server
+        .mock("POST", format!("{api}/edits").as_str())
+        .with_status(404)
+        .with_body(r#"{"error":{"code":404,"message":"Package not found: com.acme.app."}}"#)
+        .create();
+    run(&server.url())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Google Play could not start an edit (404 Not Found): Package not found"))
+        .stderr(predicate::str::contains("create the app in Play Console"));
+}

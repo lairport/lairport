@@ -4,6 +4,7 @@
 mod android;
 pub mod commands;
 mod native;
+mod play;
 mod process;
 mod project;
 mod signals;
@@ -23,6 +24,7 @@ Examples:
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
+  laravel-mobile submit android    Upload the latest release build to Google Play
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
@@ -70,6 +72,14 @@ pub enum Command {
     /// size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
     /// builds load server.url, so it must be your production URL.
     Build(BuildArgs),
+
+    /// Upload the latest release build to TestFlight or Google Play.
+    ///
+    /// Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool
+    /// with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the
+    /// Google Play Developer API with a service account key in ~/.laravel-mobile/google-play.json
+    /// or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
+    Submit(SubmitArgs),
 
     /// Regenerate the native files in apps/mobile from mobile.toml.
     ///
@@ -228,6 +238,25 @@ pub struct BuildArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct SubmitArgs {
+    /// The store to upload to: ios for App Store Connect, android for Google Play.
+    #[arg(value_enum)]
+    pub platform: Platform,
+
+    /// The .ipa or .aab to upload, instead of the newest release build.
+    #[arg(long, value_name = "FILE")]
+    pub path: Option<PathBuf>,
+
+    /// Android only: the Google Play track, instead of release.play_track.
+    #[arg(long, value_parser = ["internal", "alpha", "beta", "production"])]
+    pub track: Option<String>,
+
+    /// Print what would be uploaded, then exit.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct SyncArgs {
     /// Fail if any generated file is out of date, without writing. For CI.
     #[arg(long)]
@@ -281,6 +310,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Doctor(args) => commands::doctor::run(&cwd, args),
         Command::Dev(args) => commands::dev::run(&cwd, args),
         Command::Build(args) => commands::build::run(&cwd, args),
+        Command::Submit(args) => commands::submit::run(&cwd, args),
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
