@@ -74,6 +74,8 @@ lairport build android --aab
 
 ### Building for Google Play
 
+Before your first release build, set `server.url` in `mobile.toml` to your production URL, as [Configuration](/configuration/#server) explains. Then create your upload key with `lairport credentials android create`, which [Your Upload Key](#your-upload-key) below describes.
+
 When you're ready to upload to Google Play, build with the `--release` option:
 
 ```sh
