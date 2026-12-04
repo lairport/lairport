@@ -105,10 +105,17 @@ fn link_ios_plugin() {
 
     println!("cargo:rerun-if-changed=ios/LaravelMobilePlugin.swift");
     let package = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("laravel-mobile-ios");
-    copy(Path::new(&std::env::var("DEP_TAURI_IOS_LIBRARY_PATH").unwrap()), &package.join("tauri-api"));
+    copy(
+        Path::new(&std::env::var("DEP_TAURI_IOS_LIBRARY_PATH").unwrap()),
+        &package.join("tauri-api"),
+    );
     let sources = package.join("Sources/laravel-mobile");
     std::fs::create_dir_all(&sources).unwrap();
-    std::fs::copy("ios/LaravelMobilePlugin.swift", sources.join("LaravelMobilePlugin.swift")).unwrap();
+    std::fs::copy(
+        "ios/LaravelMobilePlugin.swift",
+        sources.join("LaravelMobilePlugin.swift"),
+    )
+    .unwrap();
     std::fs::write(package.join("Package.swift"), PACKAGE_SWIFT).unwrap();
     tauri_utils::build::link_apple_library("laravel-mobile", &package);
 }
@@ -276,6 +283,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
@@ -344,6 +352,8 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
             val light = ColorUtils.calculateLuminance(background) > 0.5
             val foreground = if (light) Color.BLACK else Color.WHITE
             activity.window.decorView.setBackgroundColor(background)
+            // Without this, Android tints the navigation bar strip with a translucent scrim.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) activity.window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
                 isAppearanceLightStatusBars = light
                 isAppearanceLightNavigationBars = light
@@ -366,11 +376,14 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
                     setOnItemReselectedListener { item -> open(webView, tabs[item.itemId]) }
                 }
                 column.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                // The keyboard covers the tab bar rather than pushing it up above itself.
-                ViewCompat.setOnApplyWindowInsetsListener(column) { view, insets ->
-                    keyboardOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
-                    showTabBar()
-                    ViewCompat.onApplyWindowInsets(view, insets)
+                // The keyboard covers the tab bar rather than pushing it up above itself. The window
+                // resizes for the keyboard, so each layout checks whether it is open.
+                column.viewTreeObserver.addOnGlobalLayoutListener {
+                    val open = ViewCompat.getRootWindowInsets(column)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    if (open != keyboardOpen) {
+                        keyboardOpen = open
+                        showTabBar()
+                    }
                 }
                 this.tabBar = tabBar
             }

@@ -342,7 +342,13 @@ fn ios_checks() -> Vec<Check> {
     }
     let mut checks = Vec::new();
     match version("xcodebuild", &["-version"]) {
-        Some(v) => checks.push(Check::ok(G, "Xcode", v)),
+        Some(v) => {
+            let major: u32 = v.trim_start_matches("Xcode ").split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
+            checks.push(Check::ok(G, "Xcode", v));
+            if major >= 27 {
+                checks.push(llvm_tools_check());
+            }
+        }
         None => checks.push(
             Check::fail(G, "Xcode", "not installed or not selected")
                 .hint("install Xcode from the App Store, then run `sudo xcode-select -s /Applications/Xcode.app`"),
@@ -357,6 +363,22 @@ fn ios_checks() -> Vec<Check> {
         None => checks.push(Check::fail(G, "CocoaPods", "not installed").fix("brew install cocoapods")),
     }
     checks
+}
+
+/// Xcode 27 hides the entry points of the app's Swift plugins from Rust, and the build restores
+/// them with llvm-objcopy from rustup's llvm-tools. Without it, linking fails with "Undefined
+/// symbols: _init_plugin_…".
+fn llvm_tools_check() -> Check {
+    const G: &str = "iOS";
+    let objcopy = version("rustc", &["--print", "sysroot"]).map(|sysroot| {
+        Path::new(&sysroot).join(format!("lib/rustlib/{}-apple-darwin/bin/llvm-objcopy", std::env::consts::ARCH))
+    });
+    if objcopy.is_some_and(|path| path.exists()) {
+        Check::ok(G, "llvm-tools", "installed")
+    } else {
+        Check::fail(G, "llvm-tools", "missing; Xcode 27 cannot link the app's Swift plugins without it")
+            .fix("rustup component add llvm-tools")
+    }
 }
 
 fn android_checks() -> Vec<Check> {
