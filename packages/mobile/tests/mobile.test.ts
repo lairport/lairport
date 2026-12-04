@@ -195,10 +195,16 @@ describe('inside the app', () => {
     });
 
     it('scans in a window behind the page by default, and resolves null when cancelled', async () => {
-        const invoke = inApp(undefined, () => ({
-            content: 'ACME-42',
-            format: 'QR_CODE',
-        }));
+        let camera = 'denied';
+        const invoke = inApp(undefined, (command) =>
+            command.endsWith('permissions') ? { camera } : { content: 'ACME-42', format: 'QR_CODE' },
+        );
+
+        // Without the camera, it asks once and gives up instead of failing inside the plugin.
+        expect(await mobile.scanner.scan()).toBeNull();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|request_permissions', undefined);
+
+        camera = 'granted';
 
         expect(await mobile.scanner.scan()).toBe('ACME-42');
         expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|scan', {
