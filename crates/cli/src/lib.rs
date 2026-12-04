@@ -113,6 +113,10 @@ pub enum Command {
     /// Create and check the keys the app stores need, on this machine.
     #[command(subcommand)]
     Credentials(CredentialsCommand),
+
+    /// Print the cloud token for Cargo, which runs this to download paid plugins.
+    #[command(hide = true)]
+    RegistryToken,
 }
 
 #[derive(Debug, Subcommand)]
@@ -397,5 +401,6 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
+        Command::RegistryToken => paid::registry_token(),
     }
 }
