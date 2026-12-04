@@ -515,3 +515,32 @@ fn doctor_finds_emulators_hidden_under_xdg_config_home() {
         .assert()
         .stderr(predicate::str::contains(format!("Emulators  1 emulator ({})", xdg.join(".android/avd").display())));
 }
+
+#[test]
+fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let dir = root.join("target/mobile-build");
+    std::fs::create_dir_all(dir.join("debug")).unwrap();
+    std::fs::write(dir.join("debug/small"), vec![0u8; 1024]).unwrap();
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .assert()
+        .stderr(predicate::str::contains("Mobile build folder  0.0 GB in target/mobile-build"))
+        .stderr(predicate::str::contains("rm -rf target/mobile-build").not());
+
+    // A sparse file reports its full length without using the disk.
+    let big = std::fs::File::create(dir.join("debug/big")).unwrap();
+    big.set_len(11 * 1024 * 1024 * 1024).unwrap();
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .assert()
+        .stderr(predicate::str::contains("Mobile build folder  11.8 GB in target/mobile-build"))
+        .stderr(predicate::str::contains("fix: rm -rf target/mobile-build"));
+    cli(root)
+        .args(["doctor", "--platform", "android", "--fix", "--yes"])
+        .current_dir(root.join("apps/mobile"))
+        .assert();
+    assert!(!dir.exists(), "--fix empties the folder at the project root, wherever doctor runs");
+}

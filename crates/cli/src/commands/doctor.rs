@@ -156,7 +156,45 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.push(Check::warn(G, "node_modules", "not installed").fix(manager.install()));
     }
     checks.push(tauri_check(&project, manager));
+    if let Some(check) = build_dir_check(&project) {
+        checks.push(check);
+    }
     checks
+}
+
+/// Above this, the mobile build folder gets a warning with a fix that empties it.
+const BUILD_DIR_WARN_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+
+/// The size of `target/mobile-build`, where Tauri builds each app apart from Laravel Rust's
+/// shared build folder. Nothing else cleans it up, so doctor says how big it is.
+fn build_dir_check(project: &Project) -> Option<Check> {
+    const G: &str = "Project";
+    let dir = project.path(tauri::BUILD_DIR);
+    if !dir.is_dir() {
+        return None;
+    }
+    let bytes = dir_size(&dir);
+    let size = format!("{:.1} GB", bytes as f64 / 1e9);
+    let check = if bytes > BUILD_DIR_WARN_BYTES {
+        Check::warn(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR))
+            .fix(format!("rm -rf {}", tauri::BUILD_DIR))
+            .hint("the next mobile build recompiles from scratch, which takes a few minutes")
+    } else {
+        Check::ok(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR))
+    };
+    Some(check)
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => dir_size(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map(|meta| meta.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The Tauri CLI belongs in `package.json`, so `npm install` brings the same version to every
