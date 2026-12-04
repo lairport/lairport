@@ -314,6 +314,7 @@ fn release_builds_target_the_stores() {
     android(&["--build-number", "42"])
         .assert()
         .success()
+        .stderr(predicate::str::contains("chmod 600 ~/.laravel-mobile/keystores/com.acme.app.properties"))
         .stderr(predicate::str::contains(
             r#"cargo tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
         ));

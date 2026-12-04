@@ -145,6 +145,17 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 fn check_upload_key(config: &MobileConfig) -> Result<()> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let key_file = home.join(config.android_key_file());
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(&key_file) {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            ui::warn(format!(
+                "~/{} holds your keystore password but other users can read it. Run `chmod 600 ~/{}`.",
+                config.android_key_file(),
+                config.android_key_file()
+            ));
+        }
+    }
     let mut properties: Vec<(String, String)> = std::fs::read_to_string(&key_file)
         .unwrap_or_default()
         .lines()

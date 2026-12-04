@@ -400,14 +400,24 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
 #[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
-    let template =
-        "plugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";
+    let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";
 
     let patched = config.patch_android_gradle(template);
     assert!(patched.starts_with(template), "Tauri's build file is kept as is");
-    assert!(patched.contains(
-        r#"java.io.File(System.getProperty("user.home"), ".laravel-mobile/keystores/com.acme.app.properties")"#
-    ));
+    assert!(
+        patched
+            .contains(r#"File(System.getProperty("user.home"), ".laravel-mobile/keystores/com.acme.app.properties")"#)
+    );
+    // In build.gradle.kts `java` is the project's Java extension, so `java.util.Properties()`
+    // does not compile (found on a real Gradle build).
+    let block = &patched[template.len()..];
+    assert!(!block.contains("java."), "{block}");
+    assert_eq!(patched.matches("import java.util.Properties").count(), 1);
+
+    // A template without the import gets it at the top, where Kotlin requires imports.
+    let bare = config.patch_android_gradle("android {\n}\n");
+    assert!(bare.starts_with("import java.util.Properties\nandroid {"), "{bare}");
+    assert_eq!(config.patch_android_gradle(&bare), bare);
     assert!(patched.contains(r#"System.getenv("ANDROID_KEYSTORE")?.let { setProperty("storeFile", it) }"#));
     assert!(patched.contains(r#"getByName("release") { signingConfig = signingConfigs.getByName("release") }"#));
     assert_eq!(config.patch_android_gradle(&patched), patched, "patching again changes nothing");

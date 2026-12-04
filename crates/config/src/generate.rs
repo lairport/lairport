@@ -25,6 +25,7 @@ pub const ANDROID_GRADLE: &str = "gen/android/app/build.gradle.kts";
 
 const GRADLE_BLOCK_START: &str = "// laravel-mobile: release signing. Written by `laravel-mobile sync`; do not edit.";
 const GRADLE_BLOCK_END: &str = "// end laravel-mobile";
+const GRADLE_IMPORT: &str = "import java.util.Properties";
 
 /// Environment variables that sign Android release builds, overriding the upload key file.
 pub const ANDROID_SIGNING_ENV: [(&str, &str); 4] = [
@@ -258,6 +259,14 @@ impl MobileConfig {
             }
             None => gradle.to_owned(),
         };
+        // Inside build.gradle.kts, `java.` names the project's `java` extension, not the package,
+        // so the block uses `Properties` through this import (Tauri's template already has it)
+        // and `File`, which Gradle imports by default.
+        let kept = if kept.lines().any(|line| line.trim() == GRADLE_IMPORT) {
+            kept
+        } else {
+            format!("{GRADLE_IMPORT}\n{kept}")
+        };
         let overrides: String = ANDROID_SIGNING_ENV
             .iter()
             .map(|(env, key)| format!("    System.getenv(\"{env}\")?.let {{ setProperty(\"{key}\", it) }}\n"))
@@ -266,8 +275,8 @@ impl MobileConfig {
             r#"{kept}
 
 {GRADLE_BLOCK_START}
-val laravelMobileSigning = java.util.Properties().apply {{
-    val keyFile = java.io.File(System.getProperty("user.home"), "{key_file}")
+val laravelMobileSigning = Properties().apply {{
+    val keyFile = File(System.getProperty("user.home"), "{key_file}")
     if (keyFile.exists()) keyFile.inputStream().use {{ load(it) }}
 {overrides}}}
 if (laravelMobileSigning.getProperty("storeFile") != null) {{

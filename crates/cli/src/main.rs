@@ -7,7 +7,7 @@ use owo_colors::{OwoColorize, Stream::Stderr};
 
 fn main() -> ExitCode {
     miette::set_hook(Box::new(|_| {
-        Box::new(miette::MietteHandlerOpts::new().terminal_links(false).context_lines(1).build())
+        Box::new(miette::MietteHandlerOpts::new().terminal_links(false).context_lines(1).wrap_lines(false).build())
     }))
     .ok();
 
