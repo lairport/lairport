@@ -197,7 +197,8 @@ fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
 /// the upload key the same way the Gradle block `sync` writes does: the key file in the home
 /// directory, overridden by `ANDROID_KEYSTORE` and friends.
 pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    // `HOME`, or `USERPROFILE` on Windows, like the Gradle block's `user.home`.
+    let home = std::env::home_dir().unwrap_or_default();
     let key_file = home.join(config.android_key_file());
     #[cfg(unix)]
     if let Ok(meta) = std::fs::metadata(&key_file) {

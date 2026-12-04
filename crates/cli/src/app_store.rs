@@ -28,7 +28,7 @@ impl ApiKey {
         let issuer = env("APPLE_API_ISSUER")?;
         let path =
             std::env::var_os("APPLE_API_KEY_PATH").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
-                let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                let home = std::env::home_dir().unwrap_or_default();
                 home.join(format!(".appstoreconnect/private_keys/AuthKey_{id}.p8"))
             });
         Ok(Self { id, issuer, path })

@@ -24,7 +24,7 @@ pub fn default_sdk() -> Option<PathBuf> {
     if cfg!(windows) {
         return std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Android/Sdk"));
     }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = std::env::home_dir()?;
     Some(if cfg!(target_os = "macos") { home.join("Library/Android/sdk") } else { home.join("Android/Sdk") })
 }
 
@@ -151,7 +151,7 @@ pub fn avds() -> Option<Avds> {
             })
             .unwrap_or(0)
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let home = std::env::home_dir()?;
     let dir = std::env::var_os("ANDROID_AVD_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("ANDROID_USER_HOME").map(|dir| PathBuf::from(dir).join("avd")))

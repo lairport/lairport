@@ -202,11 +202,12 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
 }
 
 fn home() -> Result<PathBuf> {
-    std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from).ok_or_else(|| {
+    // `HOME`, or `USERPROFILE` on Windows, where Gradle's `user.home` also looks for the key.
+    std::env::home_dir().filter(|home| !home.as_os_str().is_empty()).ok_or_else(|| {
         miette!(
             code = "credentials::no_home",
-            help = "set HOME to your home directory",
-            "HOME is not set, so there is nowhere outside the project to keep the key"
+            help = "set HOME (USERPROFILE on Windows) to your home folder",
+            "this computer has no home folder set, so there is nowhere outside the project to keep the key"
         )
     })
 }

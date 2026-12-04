@@ -164,7 +164,7 @@ pub(crate) fn play_key() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::home_dir().unwrap_or_default();
     let path = home.join(PLAY_KEY_FILE);
     if path.exists() {
         return Ok(path);
