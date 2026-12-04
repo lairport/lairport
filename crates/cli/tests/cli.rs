@@ -69,7 +69,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("# Keep `app` as the library name."));
     assert!(cargo.contains("members = [\"apps/mobile\", \"crates/shared\"]"));
-    assert!(cargo.contains("[workspace.dependencies]\nshared = { path = \"crates/shared\" }"), "{cargo}");
+    assert!(!cargo.contains("shared ="), "an unused dependency warns on every build: {cargo}");
 
     for file in [
         "apps/mobile/tauri.conf.json",

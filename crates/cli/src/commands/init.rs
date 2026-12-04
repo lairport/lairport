@@ -5,7 +5,7 @@ use std::path::Path;
 
 use laravel_mobile_config::{FILE_NAME, MobileConfig};
 use miette::{IntoDiagnostic, Result, miette};
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
+use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
 use crate::commands::sync;
@@ -101,9 +101,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            eprintln!(
-                "  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace] and declare `shared` in [workspace.dependencies]"
-            );
+            eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace]");
         }
         if new_package.is_some() {
             eprintln!("  update package.json: add {added}");
@@ -305,10 +303,9 @@ fn list_skill(agents: &str) -> Option<String> {
     Some(format!("{}\n{SKILL_LINE}{}", &agents[..insert_at], &agents[insert_at..]))
 }
 
-/// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and declares `shared` in
-/// `[workspace.dependencies]`, keeping the file's comments and formatting. A crate opts in with
-/// `shared.workspace = true`; declaring it there instead of in `[dependencies]` keeps Cargo from
-/// warning that it is unused until the app uses it.
+/// Adds `apps/mobile` and `crates/shared` to `[workspace] members`, keeping the file's comments
+/// and formatting. `shared` is not declared as a dependency anywhere until a crate uses it,
+/// because Cargo warns on every build about a dependency nothing uses.
 fn add_to_workspace(text: &str) -> Result<String> {
     let mut doc: DocumentMut = text.parse().map_err(|error| miette!("Cargo.toml is not valid TOML: {error}"))?;
 
@@ -326,17 +323,6 @@ fn add_to_workspace(text: &str) -> Result<String> {
         if !members.iter().any(|existing| existing.as_str() == Some(member)) {
             members.push(member);
         }
-    }
-
-    let deps = workspace
-        .entry("dependencies")
-        .or_insert(Item::Table(Table::new()))
-        .as_table_like_mut()
-        .ok_or_else(|| miette!("`workspace.dependencies` in Cargo.toml must be a table"))?;
-    if !deps.contains_key("shared") {
-        let mut shared = InlineTable::new();
-        shared.insert("path", SHARED_DIR.into());
-        deps.insert("shared", value(shared));
     }
     Ok(doc.to_string())
 }
@@ -372,8 +358,8 @@ mod tests {
         assert!(once.starts_with("# My app\n"));
         assert!(once.contains("laravel-rust = \"0.1\" # pinned"));
         assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
-        assert!(once.contains("[workspace.dependencies]\nshared = { path = \"crates/shared\" }"), "{once}");
-        assert!(!once.contains("[dependencies]\nlaravel-rust = \"0.1\" # pinned\nshared"), "{once}");
+        // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
+        assert!(!once.contains("shared ="), "{once}");
         assert_eq!(add_to_workspace(&once).unwrap(), once);
     }
 }

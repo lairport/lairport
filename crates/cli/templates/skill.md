@@ -11,7 +11,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 
 - `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
 - `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
-- `crates/shared`: Rust that the server and the app both need, so they cannot disagree. It starts empty; add to it only when a second place needs something (see "Sharing Rust" below). A crate opts in with `shared.workspace = true` under `[dependencies]` in its `Cargo.toml`. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
+- `crates/shared`: Rust that the server and the app both need, so they cannot disagree. It starts empty; add to it only when a second place needs something (see "Sharing Rust" below). To use it, add `shared = { path = "crates/shared" }` under `[dependencies]` in the root `Cargo.toml` for the server, or `shared = { path = "../../crates/shared" }` in `apps/mobile/Cargo.toml` for the app. Add it only where you call it; Cargo warns about a dependency nothing uses. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
 - `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
 - Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
 
@@ -76,4 +76,4 @@ pub fn severity_label(severity: u8) -> &'static str {
 }
 ```
 
-Call it where the server builds the page's props, such as `label: shared::severity_label(log.severity)`, and have the page render `log.label` instead of its own thresholds. Don't add code nothing calls yet.
+Add `shared = { path = "crates/shared" }` to the root `Cargo.toml`'s `[dependencies]`, then call it where the server builds the page's props, such as `label: shared::severity_label(log.severity)`, and have the page render `log.label` instead of its own thresholds. Don't add code nothing calls yet.

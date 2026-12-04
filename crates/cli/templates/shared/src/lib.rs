@@ -1,6 +1,7 @@
 //! Rust shared by your server and your mobile app, so both describe the same thing the same way.
-//! Add `shared.workspace = true` to a crate's `[dependencies]` to use it there, then
-//! `use shared::...`. It also compiles for iOS and Android, so keep server-only crates such as
+//! To use it from the server, add `shared = { path = "crates/shared" }` under `[dependencies]` in
+//! the root `Cargo.toml`; from the app, `shared = { path = "../../crates/shared" }` in
+//! `apps/mobile/Cargo.toml`. Then `use shared::...`. It also compiles for iOS and Android, so keep server-only crates such as
 //! `laravel-rust` out of it.
 //!
 //! Put something here once two places need it, such as a label the server sends to every page:
