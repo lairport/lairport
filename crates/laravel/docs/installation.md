@@ -21,7 +21,7 @@ Once it finishes, the `lairport` command is available everywhere on your machine
 
 ## Adding Mobile to Your Application
 
-Once the CLI is installed, run the `init` command from the root of your Laravel Rust application:
+Once the CLI is installed, run the `init` command from the root of your Laravel Rust application. If your app was created before Laravel Rust 0.2, upgrade `laravel-rust` to `0.2` in `Cargo.toml` and run `cargo update -p laravel-rust` first.
 
 ```sh
 cd my-app

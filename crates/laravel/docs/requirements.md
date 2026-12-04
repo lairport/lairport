@@ -25,7 +25,7 @@ No matter which platform you build for, you'll need:
 
 - Rust (stable) with `cargo`.
 - Node 22.18 or newer, for Vite.
-- A Laravel Rust (`laravel-rust` v0.1.x) application using Inertia with React or Vue.
+- A Laravel Rust (`laravel-rust` 0.2 or newer) application using Inertia with React or Vue.
 
 ### The Tauri CLI
 

@@ -55,6 +55,16 @@ If your `.env` file's `APP_KEY` is empty, every page fails. The `dev` command wa
 cargo run -- key:generate
 ```
 
+## Cargo Reports a Duplicate `laravel` Crate
+
+If Cargo reports a duplicate `laravel` crate, or fails to select a version, your app still depends on `laravel-rust` 0.1. Lairport 0.2 needs `laravel-rust` 0.2, so the build ends up with two copies of the framework. Change the `laravel-rust` line in your `Cargo.toml` file to `0.2`, then update the lock file:
+
+```sh
+cargo update -p laravel-rust
+```
+
+Apps that `laravel new --rust` creates now already use 0.2.
+
 ## The Tauri CLI Isn't Installed
 
 The `tauri::not_installed` error means the Tauri CLI that `init` added to your `package.json` file hasn't been installed yet, which usually happens on a fresh clone. Install your project's dependencies:
