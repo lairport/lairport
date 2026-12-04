@@ -19,7 +19,7 @@ Native iOS builds require a Mac with Xcode. If you're on another machine, you ca
 
 > **Caution**
 >
-> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds that run without a Mac are available on request, and you can ask for access by joining the waitlist on the pricing page.
+> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds that run without a Mac are available on request. To ask for access, join the waitlist on our pricing page.
 
 ### Building for the Simulator
 

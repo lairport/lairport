@@ -77,18 +77,43 @@ To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab a
 
 ## Premium Plugins
 
-Four paid plugins add features that the free plugins don't cover. Each one is enabled in the `[plugins]` section of `mobile.toml`, such as `biometric-login = true`, or with `laravel-mobile install <feature>`:
+Four paid plugins add features that the free plugins don't cover. The paid plans, Starter and Pro, include all four. They are in alpha, so try them in a test app first, and expect their settings to change before they are stable.
 
 | Plugin | Provides | Stage |
 | --- | --- | --- |
 | `biometric-login` | Signs people back in with Face ID, Touch ID, or a fingerprint. | Alpha |
 | `secure-storage` | Keeps tokens and secrets in the iOS Keychain and the Android Keystore. | Alpha |
-| `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Beta |
-| `sqlite` | A local SQLite database, with migrations. | Beta |
+| `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Alpha |
+| `sqlite` | A local SQLite database, with migrations. | Alpha |
 
 > **Caution**
 >
-> Try them in a test app first, and expect their settings to change before they are stable.
+> The premium plugins aren't available to customers yet. The steps below are the flow they will use once the cloud account opens.
+
+To use one, sign in with your cloud account, then enable the plugin:
+
+```sh
+laravel-mobile login
+laravel-mobile install offline
+```
+
+The `install` command turns the plugin on in `mobile.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LRM_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
+
+Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `mobile.biometricLogin` returns `true`.
+
+### Offline Requests
+
+The `offline` plugin holds the requests your pages make while the phone is offline, and sends them once it's back online. A request whose response was lost may be sent twice, so your server should run it once. Add the free `idempotent` middleware to the `web` group in `src/app.rs`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.web(|web| {
+        web.append(laravel_mobile::idempotent);
+    });
+})
+```
+
+The first successful response to a `POST`, `PUT`, `PATCH`, or `DELETE` request that carries an `Idempotency-Key` header is kept for 24 hours. A retry with the same key gets that response back, with an `Idempotent-Replayed: true` header, instead of running your handler again. A retry that arrives while the first attempt is still running gets a `409`, which the offline plugin retries later. Error responses are not kept, so a retry runs again. `laravel-mobile install offline` prints this line as a next step.
 
 Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, and background geolocation, are planned for the paid plans after v0.1.
 
