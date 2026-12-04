@@ -28,6 +28,7 @@ const TEMPLATES: &[(&str, &[u8])] = &[
     ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml.stub")),
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
     (SKILL_PATH, include_bytes!("../../templates/skill.md")),
+    (DOCS_PATH_SCRIPT, include_bytes!("../../templates/skill-scripts/docs-path.sh")),
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
@@ -41,6 +42,8 @@ const MOBILE_PROP: &str = "mobile => laravel_mobile::Mobile::from(request),";
 /// The agent skill that teaches coding agents this app's mobile conventions, next to the
 /// skills a Laravel Rust app ships with.
 const SKILL_PATH: &str = ".agents/skills/building-mobile-apps/SKILL.md";
+/// Finds the docs for the app's version of laravel-rust-mobile, as Laravel Rust's own skill does.
+const DOCS_PATH_SCRIPT: &str = ".agents/skills/building-mobile-apps/scripts/docs-path.sh";
 const SKILL_LINE: &str = "- `building-mobile-apps` — The iOS and Android apps: `mobile.toml`, native plugins and permissions, `apps/mobile`, `crates/shared`, and `laravel-mobile` commands.";
 
 #[derive(Debug, Clone)]
@@ -148,6 +151,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             std::fs::create_dir_all(parent).into_diagnostic()?;
         }
         std::fs::write(&full, contents).map_err(|error| miette!("cannot write {path}: {error}"))?;
+        #[cfg(unix)]
+        if path.ends_with(".sh") {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o755)).into_diagnostic()?;
+        }
     }
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;

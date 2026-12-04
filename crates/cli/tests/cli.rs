@@ -83,6 +83,13 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
     }
+    // The skill finds the installed crate's docs as Laravel Rust's own skill does.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = root.join(".agents/skills/building-mobile-apps/scripts/docs-path.sh");
+        assert_eq!(std::fs::metadata(script).unwrap().permissions().mode() & 0o111, 0o111, "the script runs");
+    }
     let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
     assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();

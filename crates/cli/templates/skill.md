@@ -7,6 +7,30 @@ description: Builds and configures this app's native iOS, Android, and desktop a
 
 This app ships to iOS and Android, and as a desktop app for macOS, Windows, and Linux, with laravel-rust-mobile. The app is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most mobile work is ordinary Laravel Rust work. Keep it that way: reach for native code only for what a web page cannot do.
 
+## Consult the installed docs
+
+The `laravel-rust-mobile` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `mobile.toml`, native plugins, or builds, rather than guessing from Capacitor, Expo, or plain Tauri. Find the docs:
+
+```sh
+.agents/skills/building-mobile-apps/scripts/docs-path.sh
+```
+
+Start with `<docs>/documentation.md`, or open the guide you need:
+
+| Topic | Guide |
+| --- | --- |
+| Every `mobile.toml` key, with types and defaults | `configuration.md` |
+| Every command and option | `cli-reference.md` |
+| Running on phones, simulators, and emulators | `running.md`, `requirements.md` |
+| Plugins and permissions | `native-plugins.md` |
+| Device APIs from pages | `js-adapter.md` |
+| Sessions, CSRF, links, and deep links | `auth-and-security.md` |
+| Building and releasing | `building.md`, `app-store-readiness.md` |
+| Shared Rust | `shared-rust.md` |
+| Fixing problems | `troubleshooting.md` |
+
+`laravel-mobile <command> --help` describes the installed CLI, which may be newer than the docs.
+
 ## Where things go
 
 - `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
@@ -67,7 +91,49 @@ When asked to review the app for mobile, read its routes, layouts, and pages, th
 - Offline forms and SQLite (paid): when people fill in forms where the network is poor, such as in the field, suggest `offline`; for data that must live on the phone, `sqlite`.
 - Permissions: for each device API a page calls, check `[permissions]` has a reason that says what this app uses it for.
 
-Say which suggestions are paid. Finish by running `laravel-mobile doctor` and `laravel-mobile sync --check`.
+Say which suggestions are paid. Finish by running `laravel-mobile doctor` and `laravel-mobile sync --check`. `laravel-mobile install --help` lists every feature, and which are paid.
+
+### Suggestions only
+
+When asked for suggestions only, such as by a dashboard that shows them to the developer, change nothing: no file edits, no `laravel-mobile install`, and no package installs. The one file you write is the suggestions, at the path you were given or `mobile-suggestions.json` at the project root, in this format:
+
+```json
+{
+  "version": 1,
+  "suggestions": [
+    {
+      "id": "tabs",
+      "title": "Native tab bar",
+      "adds": "Dashboard, Notes, and Settings tabs from your sidebar, so the app opens on them like a native app.",
+      "command": "laravel-mobile install tabs",
+      "paid": false,
+      "recommended": true,
+      "follow_up": ["Set [[tabs]] to /dashboard, /notes, and /settings/profile", "Hide the Flux sidebar when mobile.is_app is true"]
+    }
+  ]
+}
+```
+
+- `id` is the feature's name in `laravel-mobile install --help`, or `permissions` for permission reasons, which have no command (`command` is then `null`).
+- `adds` says what the feature gives this app, in one or two sentences that name its pages, not the feature in general.
+- `recommended` is `true` for what this app clearly benefits from, and `false` for what fits only if the developer wants it.
+- `follow_up` lists the edits that complete the feature after its command runs, in plain words that can be shown as they are.
+- Each `id` appears once. `version` stays `1` when a field is added, and becomes `2` when one is renamed, removed, or changes meaning.
+
+### Applying chosen suggestions
+
+When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits. Run nothing that wasn't chosen. Finish with `laravel-mobile doctor` and `laravel-mobile sync --check`. Then write what happened next to the suggestions, as `mobile-applied.json`:
+
+```json
+{
+  "version": 1,
+  "results": [
+    { "id": "tabs", "status": "applied", "reason": "", "files": ["mobile.toml", "resources/js/layouts/AppLayout.tsx"] }
+  ]
+}
+```
+
+`status` is `applied`, `failed` (its command or a check failed; say why in `reason` and undo its edits), or `skipped` (say why). `files` lists every file the suggestion changed.
 
 ## Calling the device from a page
 

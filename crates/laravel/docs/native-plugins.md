@@ -1,0 +1,84 @@
+# Native Plugins
+
+## Introduction
+
+Native features like haptics, Face ID, and notifications are provided by Tauri v2 plugins. Adding one to your app doesn't require any Swift, Kotlin, or JSON; you simply enable it in the `plugins` section of your `mobile.toml` file:
+
+```toml title="mobile.toml"
+[plugins]
+haptics = true
+biometric = true
+
+[permissions]
+biometrics = "Unlock Acme with Face ID & Touch ID."
+```
+
+
+The next time you run `laravel-mobile sync`, or `dev` or `build`, the plugin's crate is added to `apps/mobile/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
+
+For the paid features, you may skip the edit. `laravel-mobile install <feature>` adds the `[plugins]` line for you and runs `sync`, so you only add the permission text yourself.
+
+## Available Plugins
+
+The following official plugins are available today:
+
+| Plugin | Provides |
+| --- | --- |
+| `barcode-scanner` | QR and barcode scanning. |
+| `biometric` | Face ID, Touch ID, and fingerprint prompts. |
+| `clipboard-manager` | Reading and writing the clipboard. |
+| `deep-link` | Handling deep links. |
+| `dialog` | Native alert, confirm, and file dialogs. |
+| `geolocation` | The device's location. |
+| `haptics` | Vibration and haptic feedback. |
+| `notification` | Local notifications. Remote push through APNs or Firebase isn't supported yet. |
+| `opener` | Opening links and files in other apps. |
+| `os` | Information about the device's operating system. |
+| `store` | A persistent key-value store. |
+
+The [configuration](/configuration/#plugins) documentation describes each of them in detail. To call them from your pages, use the [JavaScript adapter](/js-adapter/).
+
+## Plugin Permissions
+
+Some plugins, such as `biometric`, `barcode-scanner`, `geolocation`, and `notification`, need a matching entry in the `permissions` section. Each permission's text is the sentence iOS shows your users when it asks, so you should explain plainly why your app needs it:
+
+```toml title="mobile.toml"
+[permissions]
+camera = "Scan receipts to attach them to expenses."
+```
+
+If you forget a permission, don't worry. The `config check` command will tell you exactly which one is missing:
+
+```sh
+laravel-mobile config check
+```
+
+## Using the Camera
+
+You don't need a plugin to take a photo. In a release build, your pages load from a secure origin inside the app, so the web platform's camera features work as they do in a mobile browser. A file input with the `capture` attribute opens the phone's camera:
+
+```html
+<input type="file" accept="image/*" capture="environment" />
+```
+
+For a live preview, such as a custom scanner view, you may use `navigator.mediaDevices.getUserMedia` instead. It works in release builds, but not in `dev`, because `dev` loads your pages over plain `http://`. See [running your app](/running/) for details.
+
+Either way, add a `camera` entry to the `permissions` section. On iOS, its text is the prompt your users see. On Android, `laravel-mobile sync` also declares the camera intents the app needs; without them, Android 11 and later open the photo picker instead of the camera.
+
+> **Note**
+>
+> On Android, the camera intents are declared by `laravel-mobile-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
+
+## The Native Tab Bar
+
+Every app has a native tab bar on iOS and Android, which you define with `[[tabs]]` in your `mobile.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
+
+To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab at `/dashboard` and a Settings tab at `/settings`, and you point each tab's `path` at a page your app has.
+
+## Premium Plugins
+
+Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, background geolocation, and offline sync, are planned for the paid plans after v0.1.
+
+## Writing Your Own Plugins
+
+When the built-in plugins don't cover what you need, you may write your own Tauri plugin with Swift and Kotlin. Custom native code requires Xcode or Android Studio on your machine.
