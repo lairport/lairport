@@ -77,14 +77,14 @@ To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab a
 
 ## Premium Plugins
 
-Four paid plugins add features that the free plugins don't cover. The paid plans, Starter and Pro, include all four. The free plan includes none of them. They are in alpha, so try them in a test app first, and expect their settings to change before they are stable.
+Four paid plugins add features that the free plugins don't cover. The paid plans, Starter and Pro, include all four. The free plan includes none of them. Biometric login and secure storage are in alpha, and offline and SQLite are in beta. Try them in a test app first, and expect their settings to change before they are stable.
 
 | Plugin | Provides | Stage |
 | --- | --- | --- |
 | `biometric-login` | Signs people back in with Face ID, Touch ID, or a fingerprint. | Alpha |
 | `secure-storage` | Keeps tokens and secrets in the iOS Keychain and the Android Keystore. | Alpha |
-| `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Alpha |
-| `sqlite` | A local SQLite database, with migrations. | Alpha |
+| `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Beta |
+| `sqlite` | A local SQLite database, with migrations. | Beta |
 
 > **Caution**
 >
