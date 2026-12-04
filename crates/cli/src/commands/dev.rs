@@ -12,6 +12,7 @@ use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
+use crate::android::{self, Device};
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{KEY_GENERATE, Project};
@@ -23,7 +24,15 @@ pub struct Endpoints {
     pub host: String,
     pub port: u16,
     pub vite_port: u16,
+    /// The Android device reached over USB with `adb reverse`, which maps the phone's own
+    /// `127.0.0.1` ports to this machine. It works on Wi-Fi that isolates devices, and the page
+    /// is a secure context, so camera and microphone streams work as in release builds.
+    pub usb: Option<Device>,
 }
+
+/// The loopback address pages load from over USB. Not `localhost`, which may resolve to `::1`
+/// where Vite listens only on IPv4, or the other way round.
+const LOOPBACK: &str = "127.0.0.1";
 
 impl Endpoints {
     pub fn app_url(&self) -> String {
@@ -36,9 +45,17 @@ impl Endpoints {
 /// address, so `--dry-run` and the tests see exactly what runs.
 pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<(Endpoints, Vec<Process>)> {
     let env = project.env();
-    let host = match args.host.as_deref().unwrap_or(&config.dev.host) {
-        "auto" => lan_address()?.to_string(),
-        host => host.to_owned(),
+    // A connected Android phone or emulator is reached over USB unless --host says otherwise.
+    let devices = match args.platform {
+        Some(Platform::Android) => android::devices(),
+        _ => Vec::new(),
+    };
+    let device = android::pick(&devices, args.device.as_deref());
+    let usb = device.clone().filter(|_| args.host.is_none());
+    let host = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
+        (Some(_), _) => LOOPBACK.to_owned(),
+        (None, "auto") => lan_address()?.to_string(),
+        (None, host) => host.to_owned(),
     };
     let port = match (args.port, config.dev.port, env.get("SERVER_PORT")) {
         (Some(port), _, _) | (None, Some(port), _) => port,
@@ -51,7 +68,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         })?,
         (None, None, None) => 8000,
     };
-    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port };
+    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -114,18 +131,36 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             },
         });
         let mut tauri = crate::tauri::process(project, platform.tauri(), &[platform.tauri(), "dev"]);
-        if let Some(device) = &args.device {
-            let name = match platform {
-                Platform::Android => crate::android::device_name(device),
-                Platform::Ios => None,
-            };
-            tauri.args.push(name.unwrap_or_else(|| device.clone()));
+        match (&device, &args.device) {
+            (Some(device), _) => tauri.args.push(device.name.clone()),
+            (None, Some(name)) => tauri.args.push(name.clone()),
+            (None, None) => {}
         }
         tauri.args.extend(["--config".to_owned(), overrides.to_string()]);
         tauri.color = AnsiColors::Yellow;
         processes.push(tauri);
     }
     Ok((endpoints, processes))
+}
+
+/// The `adb reverse` commands that map the phone's server and Vite ports to this machine.
+fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
+    let Some(device) = &endpoints.usb else { return Vec::new() };
+    let adb = android::adb_path().display().to_string();
+    [endpoints.port, endpoints.vite_port]
+        .into_iter()
+        .map(|port| {
+            let tcp = format!("tcp:{port}");
+            let args: Vec<&str> = if remove {
+                vec!["-s", &device.serial, "reverse", "--remove", &tcp]
+            } else {
+                vec!["-s", &device.serial, "reverse", &tcp, &tcp]
+            };
+            let mut process = Process::new("adb", &adb, &args, "");
+            process.quiet = true;
+            process
+        })
+        .collect()
 }
 
 fn lan_address() -> Result<IpAddr> {
@@ -177,7 +212,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         if let Some(platform) = args.platform {
             crate::native::print_steps(&project, &config, platform);
         }
-        for process in &processes {
+        for process in reverse(&endpoints, false).iter().chain(&processes) {
             eprintln!("  {}", process.display());
         }
         eprintln!("  App URL: {open}");
@@ -204,6 +239,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ));
     }
 
+    for forward in reverse(&endpoints, false) {
+        forward.run(&project)?;
+    }
+
     // Show the exact Tauri command, as build does, so the device it targets is visible.
     if let Some(platform) = args.platform
         && let Some(tauri) = processes.iter().find(|process| process.name == platform.tauri())
@@ -211,18 +250,26 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
-    if args.no_server {
+    let code = if args.no_server {
         banner();
-        return supervise(&project, processes, None, || {});
+        supervise(&project, processes, None, || {})
+    } else {
+        ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
+        eprintln!();
+        supervise(&project, processes, Some(endpoints.port), banner)
+    };
+    for remove in reverse(&endpoints, true) {
+        let _ = remove.command(&project).output();
     }
-    ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
-    eprintln!();
-    supervise(&project, processes, Some(endpoints.port), banner)
+    code
 }
 
 fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
     eprintln!();
-    ui::success(format!("{name} is running on your network."));
+    match &endpoints.usb {
+        Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
+        None => ui::success(format!("{name} is running on your network.")),
+    }
     eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
     if show_qr {

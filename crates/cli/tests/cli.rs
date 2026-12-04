@@ -546,3 +546,52 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .unwrap();
     assert!(!dir.exists(), "--fix empties the folder at the project root, wherever doctor runs");
 }
+
+#[cfg(unix)]
+#[test]
+fn dev_android_reaches_a_connected_phone_over_usb() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let tools = root.join("sdk/platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let adb = tools.join("adb");
+    std::fs::write(
+        &adb,
+        r#"#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nZY22J64W7V\tdevice\n' ;;
+  "-s ZY22J64W7V shell getprop ro.product.model") echo 'moto g play - 2024' ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dev = |extra: &[&str]| {
+        let mut command = cli(root);
+        command.args(["dev", "android", "--dry-run"]).args(extra).env("ANDROID_HOME", root.join("sdk"));
+        command
+    };
+
+    // One phone plugged in: no --device or --host needed. Its own 127.0.0.1 ports are forwarded
+    // here, which works on Wi-Fi that isolates devices and is a secure context for camera APIs.
+    dev(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("{} -s ZY22J64W7V reverse tcp:8080 tcp:8080", adb.display())))
+        .stderr(predicate::str::contains("reverse tcp:5173 tcp:5173"))
+        .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
+        .stderr(predicate::str::contains("npm run dev:vite -- --host 127.0.0.1 --port 5173"))
+        .stderr(predicate::str::contains(r#"tauri android dev 'moto g play - 2024' --config"#))
+        .stderr(predicate::str::contains(r#""url":"http://127.0.0.1:8080/""#));
+
+    // --host keeps the network path for when the cable is only for installing.
+    dev(&["--host", "192.168.1.20"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("reverse").not())
+        .stderr(predicate::str::contains(r#""url":"http://192.168.1.20:8080/""#));
+}

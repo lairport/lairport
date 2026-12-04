@@ -50,27 +50,60 @@ pub fn install_ndk_command(sdk: &Path) -> String {
     format!("{} \"ndk;29.0.13846066\"", sdk.join("cmdline-tools/latest/bin/sdkmanager").display())
 }
 
-/// The name Tauri knows a device by, for an adb serial such as `ZY22J64W7V` or `emulator-5554`.
-/// Tauri matches `--device` against a phone's model name or an emulator's AVD name, and opens
-/// Android Studio when nothing matches, so a serial copied from `adb devices` must be translated.
-/// `None` when `device` is not a connected serial, so names pass through unchanged.
-pub fn device_name(device: &str) -> Option<String> {
-    let adb = adb(sdk().as_ref().map(|sdk| sdk.path.as_path()));
+/// A phone or emulator connected over adb and ready to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// The adb serial, such as `ZY22J64W7V` or `emulator-5554`.
+    pub serial: String,
+    /// The name Tauri knows it by: a phone's model or an emulator's AVD name. Tauri matches
+    /// `--device` against this and opens Android Studio when nothing matches, so a serial copied
+    /// from `adb devices` must be translated.
+    pub name: String,
+}
+
+/// The SDK's adb, or the one on `PATH`.
+pub fn adb_path() -> PathBuf {
+    adb(sdk().as_ref().map(|sdk| sdk.path.as_path()))
+}
+
+/// Every device `adb devices` lists as ready, or none when adb is missing.
+pub fn devices() -> Vec<Device> {
+    let adb = adb_path();
     let run = |args: &[&str]| {
         let output = std::process::Command::new(&adb).args(args).output().ok()?;
         output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let devices = run(&["devices"])?;
-    let connected = devices.lines().skip(1).any(|line| line.split_whitespace().next() == Some(device));
-    if !connected {
-        return None;
+    let Some(list) = run(&["devices"]) else { return Vec::new() };
+    list.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let serial = words.next()?;
+            (words.next() == Some("device")).then_some(serial)
+        })
+        .map(|serial| {
+            let name = if serial.starts_with("emulator-") {
+                run(&["-s", serial, "emu", "avd", "name"])
+            } else {
+                run(&["-s", serial, "shell", "getprop", "ro.product.model"])
+            };
+            let name = name.as_deref().and_then(|name| name.lines().next()).map(str::trim).unwrap_or_default();
+            Device {
+                serial: serial.to_owned(),
+                name: if name.is_empty() { serial.to_owned() } else { name.to_owned() },
+            }
+        })
+        .collect()
+}
+
+/// The device `dev android` should use: the one `--device` names by serial or name, or the only
+/// one connected.
+pub fn pick(devices: &[Device], wanted: Option<&str>) -> Option<Device> {
+    match wanted {
+        Some(wanted) => devices.iter().find(|d| d.serial == wanted || d.name == wanted).cloned(),
+        None if devices.len() == 1 => devices.first().cloned(),
+        None => None,
     }
-    let name = if device.starts_with("emulator-") {
-        run(&["-s", device, "emu", "avd", "name"])?
-    } else {
-        run(&["-s", device, "shell", "getprop", "ro.product.model"])?
-    };
-    name.lines().next().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
 }
 
 /// Where emulators are found and how many there are.

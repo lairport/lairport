@@ -140,7 +140,8 @@ pub struct DevArgs {
     #[arg(long, requires = "platform")]
     pub device: Option<String>,
 
-    /// The address phones use to reach this machine. Overrides dev.host.
+    /// The address phones use to reach this machine. Overrides dev.host. A connected Android
+    /// phone or emulator is otherwise reached over USB.
     #[arg(long)]
     pub host: Option<String>,
 
