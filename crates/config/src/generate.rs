@@ -129,6 +129,12 @@ impl MobileConfig {
     }
 
     /// `Info.ios.plist`, which Tauri merges into the Xcode project's `Info.plist`.
+    /// What the app adds to its user agent on `platform`, such as `LaravelMobile/1.2.0 (android)`,
+    /// so the server can tell the app, its platform, and its version from a browser.
+    pub fn user_agent_marker(&self, platform: &str) -> String {
+        format!("LaravelMobile/{} ({platform})", self.app.version)
+    }
+
     /// `app.name` without the characters Tauri refuses in `productName`, which also names files:
     /// `/ \ : * ? " < > |`. The home screen still shows the full name: Android's from
     /// `strings.xml` and iOS's from `CFBundleDisplayName` (catalog GEN-01).
@@ -406,7 +412,7 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         let mut in_block = false;
         for line in activity.lines() {
             match line.trim() {
-                l if l.starts_with(ACTIVITY_BLOCK_START) => in_block = true,
+                l if l.starts_with("// laravel-mobile:") => in_block = true,
                 GRADLE_BLOCK_END if in_block => in_block = false,
                 _ if !in_block => lines.push(line),
                 _ => {}
@@ -443,6 +449,24 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         let mut out: Vec<String> = lines[..=index].iter().map(|line| (*line).to_owned()).collect();
         out.extend(block.iter().map(|line| format!("{indent}{line}")));
         out.extend(lines[index + 1..].iter().map(|line| (*line).to_owned()));
+
+        // Every request from the app says so in its user agent, before the first page loads, so
+        // the server can tell the app from a browser.
+        if let Some(class) =
+            out.iter().position(|line| line.contains("class MainActivity") && line.trim_end().ends_with('{'))
+        {
+            let indent: String = out[class + 1].chars().take_while(|c| c.is_whitespace()).collect();
+            let marker = [
+                "// laravel-mobile: mark requests from the app. Written by `laravel-mobile sync`; do not edit."
+                    .to_owned(),
+                "override fun onWebViewCreate(webView: android.webkit.WebView) {".to_owned(),
+                "  super.onWebViewCreate(webView)".to_owned(),
+                format!("  webView.settings.userAgentString += \" {}\"", self.user_agent_marker("android")),
+                "}".to_owned(),
+                GRADLE_BLOCK_END.to_owned(),
+            ];
+            out.splice(class + 1..class + 1, marker.iter().map(|line| format!("{indent}{line}")));
+        }
         out.join("\n") + "\n"
     }
 
@@ -596,6 +620,16 @@ fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     let _ = webview.navigate(page);
                 });
                 return false;
+            }
+            // While you develop, say how to keep a website in the app instead. It shows in the
+            // `laravel-mobile dev` output: from the console on Android, from stdout on iOS.
+            #[cfg(debug_assertions)]
+            if let (Some(host), "http" | "https") = (url.host_str(), url.scheme()) {
+                let message = format!(
+                    "Opened {host} in the browser. To keep it in the app, add it to server.allowed_hosts in mobile.toml."
+                );
+                println!("{message}");
+                let _ = webview.eval(format!("console.warn({})", serde_json::Value::from(message)));
             }
             // Opening waits on the native side, which runs on this thread, so ask from another.
             let (app, url) = (webview.app_handle().clone(), url.to_string());

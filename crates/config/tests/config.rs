@@ -521,6 +521,12 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
     assert!(patched.contains("WindowInsetsCompat.Type.ime()"), "the keyboard must not cover inputs");
     assert!(patched.ends_with("    // end laravel-mobile\n  }\n}\n"), "{patched}");
     assert_eq!(config.patch_android_activity(&patched), patched, "patching again changes nothing");
+    // The WebView marks every request, from the first page on, as coming from the app.
+    assert!(
+        patched.contains("class MainActivity : TauriActivity() {\n  // laravel-mobile: mark requests from the app."),
+        "{patched}"
+    );
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" LaravelMobile/1.0.0 (android)\"\n  }\n"), "{patched}");
 
     let unknown = "class MainActivity : TauriActivity()\n";
     assert_eq!(config.patch_android_activity(unknown), unknown, "an unrecognized activity is left alone");

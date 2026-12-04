@@ -35,10 +35,12 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
   barcode-scanner = true
   ```
 
-- Scan barcodes with `scan({ windowed: true })` from `@tauri-apps/plugin-barcode-scanner`, on a page with a transparent background and a Cancel button that calls `cancel()`. The full-screen scanner covers the page, and the Back button does not close it, so a scan that finds no code traps the user.
+- Scan barcodes with `mobile.scanner.scan()`, on a page with a transparent background and a Cancel button that calls `mobile.scanner.cancel()`. It scans behind the page, because the full-screen scanner covers it and the Back button does not close it, so a scan that finds no code would trap the user.
 - On Android the page shrinks when the keyboard opens, so it stays above it, and `100vh` and `100dvh` shrink with it. Use `100lvh` for a section that should keep the full screen height.
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
-- Keep one Inertia frontend. Call device APIs through `@laravel-rust-mobile/core` (`mobile.haptics.success()`, `mobile.biometrics.authenticate(...)`, `useMobile()` in React or Vue). They do nothing in a browser and during server-side rendering, so the same page works everywhere. Branch on `mobile.isNative()` only when the experience must differ.
+- Keep one Inertia frontend. Call device APIs through `@laravel-rust-mobile/core`: `mobile.haptics`, `mobile.biometrics`, `mobile.storage`, `mobile.clipboard`, `mobile.location`, `mobile.scanner`, `mobile.network`, `mobile.notifications`, and `mobile.share` (`useMobile()` in React or Vue). In a browser they use the matching web API or do nothing, and during server-side rendering they do nothing, so the same page works everywhere. Use `mobile.invoke` only for your own commands in `apps/mobile/src/lib.rs`. Branch on `mobile.isNative()` only when the experience must differ.
+- Requests from the app end their user agent with `LaravelMobile/<app.version> (android)` on Android, so the server can tell the app from a browser.
+- When a link opens in the browser during `laravel-mobile dev`, the output says so; add the host to `server.allowed_hosts` if it should stay in the app.
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
 - Leave `server.url` as the production URL. `laravel-mobile dev` points the app at this machine for you.
