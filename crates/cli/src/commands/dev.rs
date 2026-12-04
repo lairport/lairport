@@ -198,6 +198,12 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ));
     }
 
+    // Show the exact Tauri command, as build does, so the device it targets is visible.
+    if let Some(platform) = args.platform
+        && let Some(tauri) = processes.iter().find(|process| process.name == platform.tauri())
+    {
+        ui::step(format!("Running {}...", ui::cyan(tauri.display())));
+    }
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
     if args.no_server {
         banner();
