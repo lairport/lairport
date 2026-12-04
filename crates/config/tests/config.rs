@@ -619,6 +619,14 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     let plist = config.macos_info_plist();
     assert!(plist.contains("<key>NSCameraUsageDescription</key>\n    <string>Scan receipts"), "{plist}");
     assert!(!plist.contains("NSFaceIDUsageDescription"));
+
+    // The ad-hoc signature's hardened runtime allows only the devices the app has permissions for.
+    assert_eq!(tauri["bundle"]["macOS"]["signingIdentity"], "-");
+    assert_eq!(tauri["bundle"]["macOS"]["entitlements"], "Entitlements.plist");
+    let entitlements = config.macos_entitlements();
+    assert!(entitlements.contains("<key>com.apple.security.device.camera</key>\n    <true/>"), "{entitlements}");
+    assert!(!entitlements.contains("audio-input"), "{entitlements}");
+    assert!(config.generated_files(&[]).iter().any(|file| file.path == "Entitlements.plist"));
 }
 
 #[test]

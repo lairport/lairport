@@ -14,6 +14,8 @@ pub struct Process {
     pub program: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Variables of this machine's environment that the process runs without.
+    pub unset: Vec<String>,
     /// Relative to the project root.
     pub dir: String,
     pub color: AnsiColors,
@@ -28,6 +30,7 @@ impl Process {
             program: program.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             env: Vec::new(),
+            unset: Vec::new(),
             dir: dir.to_owned(),
             color: AnsiColors::Default,
             quiet: false,
@@ -39,6 +42,10 @@ impl Process {
         let mut words: Vec<String> = Vec::new();
         if !self.dir.is_empty() {
             words.push(format!("cd {} &&", self.dir));
+        }
+        if !self.unset.is_empty() {
+            words.push("env".into());
+            words.extend(self.unset.iter().map(|name| format!("-u {name}")));
         }
         words.extend(self.env.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))));
         words.push(self.program.clone());
@@ -54,6 +61,9 @@ impl Process {
             if self.program.contains('/') { dir.join(&self.program) } else { executable(&self.program).into() };
         let mut command = Command::new(program);
         command.args(&self.args).envs(self.env.iter().cloned()).current_dir(dir);
+        for name in &self.unset {
+            command.env_remove(name);
+        }
         command
     }
 

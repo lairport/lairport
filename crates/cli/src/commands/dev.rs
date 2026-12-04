@@ -183,7 +183,16 @@ pub fn plan(
                 args.push("--".to_owned());
                 args.extend(extra);
             }
-            Process { name, program: "npm".into(), args, env, dir: String::new(), color, quiet: false }
+            Process {
+                name,
+                program: "npm".into(),
+                args,
+                env,
+                unset: Vec::new(),
+                dir: String::new(),
+                color,
+                quiet: false,
+            }
         };
         processes.push(npm("server", "dev:server", vec![], server_env.clone(), AnsiColors::Blue));
         processes.push(npm("queue", "dev:queue", vec![], server_env.clone(), AnsiColors::Green));

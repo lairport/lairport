@@ -109,7 +109,30 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
 
     let mut process = tauri::process(project, "build", &args.platform.tauri_args("build"));
     process.args.extend(tauri);
+    // Tauri notarizes whenever it finds these, such as the App Store Connect key that `submit ios`
+    // uses, and Apple refuses to notarize an ad-hoc signature.
+    if signs_ad_hoc(args.platform) {
+        process.unset = NOTARIZATION_ENV
+            .iter()
+            .filter(|name| std::env::var_os(name).is_some())
+            .map(|name| (*name).to_owned())
+            .collect();
+    }
     Ok(process)
+}
+
+/// The variables Tauri notarizes the macOS app with.
+const NOTARIZATION_ENV: [&str; 6] =
+    ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID", "APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"];
+
+/// Whether Tauri signs the macOS app with the generated ad-hoc identity, because neither of
+/// Tauri's Developer ID variables is set.
+fn signs_ad_hoc(platform: Platform) -> bool {
+    cfg!(target_os = "macos")
+        && platform == Platform::Desktop
+        && ["APPLE_SIGNING_IDENTITY", "APPLE_CERTIFICATE"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
 }
 
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
@@ -151,6 +174,12 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     sync::write(&plan)?;
     native::prepare(&project, &config, args.platform)?;
 
+    if signs_ad_hoc(args.platform) {
+        ui::info(
+            "Signing the app ad-hoc, so macOS asks people to allow it once in Privacy & Security. Set \
+             APPLE_SIGNING_IDENTITY to sign it with your Developer ID.",
+        );
+    }
     let started = SystemTime::now();
     build.run(&project)?;
 
