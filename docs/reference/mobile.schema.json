@@ -174,7 +174,7 @@
       "properties": {
         "host": {
           "type": "string",
-          "description": "The address phones use to reach this machine. `auto` picks its LAN address.",
+          "description": "The address phones use to reach this machine. `auto` picks a private address on Wi-Fi or\nEthernet over container bridges, VPNs, and link-local addresses, and `dev` names the\ninterface it chose. If your phone cannot reach it, set an IP or hostname here or pass\n`--host`. With one Android phone plugged in over USB, `dev android` uses `127.0.0.1`.",
           "default": "auto"
         },
         "port": {

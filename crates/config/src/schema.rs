@@ -81,7 +81,10 @@ pub struct Server {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Dev {
-    /// The address phones use to reach this machine. `auto` picks its LAN address.
+    /// The address phones use to reach this machine. `auto` picks a private address on Wi-Fi or
+    /// Ethernet over container bridges, VPNs, and link-local addresses, and `dev` names the
+    /// interface it chose. If your phone cannot reach it, set an IP or hostname here or pass
+    /// `--host`. With one Android phone plugged in over USB, `dev android` uses `127.0.0.1`.
     #[serde(default = "default_dev_host")]
     pub host: String,
     /// The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000.
