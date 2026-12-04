@@ -88,9 +88,9 @@ Four paid plugins add features that the free plugins don't cover. The paid plans
 
 > **Caution**
 >
-> The premium plugins aren't available to customers yet. The steps below are the flow they will use once the cloud account opens.
+> The premium plugins come with the Starter and Pro plans, which aren't open to buy yet. Signing in works now, so you can try the steps below with a plan an admin has set up.
 
-To use one, sign in with your cloud account, then enable the plugin:
+To use one, sign in with your cloud account, then enable the plugin. `lairport login` prints a code to approve at app.lairport.app/activate, and saves the token in `~/.lairport/cloud.json`, readable only by you. `lairport logout` deletes that file.
 
 ```sh
 lairport login

@@ -115,13 +115,13 @@ With `--no-server`, you run Reverb yourself, so `dev` doesn't start it. It still
 
 In `laravel-mobile-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
 
-Until 0.1.2 ships, avoid the loop by naming the device, which you can find with `adb devices`:
+Until `lairport-cli` 0.2.0 ships, avoid the loop by naming the device, which you can find with `adb devices`:
 
 ```sh
 lairport dev android --device ZY22J64W7V
 ```
 
-Or disconnect the extra device. The fix is planned for 0.1.2, where `dev` stops at once and lists the connected devices with a `--device` hint.
+Or disconnect the extra device. The fix is in `lairport-cli` 0.2.0, where `dev` stops at once and lists the connected devices with a `--device` hint.
 
 ## A Build Fails Because `dev` Is Still Running
 

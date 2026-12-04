@@ -47,7 +47,7 @@ lairport build android --release
 lairport submit android
 ```
 
-`submit` is new in 0.1.2. See [Building Your App](/building/) for the upload key and the other release steps.
+`submit` is new in `lairport-cli` 0.2.0. See [Building Your App](/building/) for the upload key and the other release steps.
 
 ## Test It
 
