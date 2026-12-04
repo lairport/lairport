@@ -1432,6 +1432,33 @@ fn changing_app_id_remakes_the_android_project() {
 }
 
 #[test]
+fn the_first_android_project_gets_the_insets_block() {
+    let app = laravel_app();
+    let root = app.path();
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--name", "Field Notes", "--id", "test.acme.fieldnotes"])
+        .args(["--url", "https://fieldnotes.acme.test"])
+        .assert()
+        .success();
+    // What `tauri android init` (Tauri CLI 2.13) writes on the first build, after init's sync ran
+    // with no Android project to patch.
+    let activity = root.join("apps/mobile/gen/android/app/src/main/java/test/acme/fieldnotes/MainActivity.kt");
+    std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
+    std::fs::write(
+        &activity,
+        "package test.acme.fieldnotes\n\nimport android.os.Bundle\nimport androidx.activity.enableEdgeToEdge\n\nclass MainActivity : TauriActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    enableEdgeToEdge()\n    super.onCreate(savedInstanceState)\n  }\n}\n",
+    )
+    .unwrap();
+
+    cli(root).arg("sync").assert().success();
+
+    let patched = std::fs::read_to_string(&activity).unwrap();
+    assert!(patched.contains("setOnApplyWindowInsetsListener"), "{patched}");
+    assert!(activity.with_file_name("LaravelMobilePlugin.kt").exists());
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
 fn an_apps_own_offline_page_replaces_the_generated_one() {
     let app = laravel_app();
     let root = app.path();
