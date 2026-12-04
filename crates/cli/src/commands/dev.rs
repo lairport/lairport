@@ -31,6 +31,8 @@ pub struct Endpoints {
     pub usb: Option<Device>,
     /// The local Reverb server, when `.env` broadcasts through one.
     pub reverb: Option<Reverb>,
+    /// The network interface `host` was picked from, when `dev.host` is `auto`.
+    pub interface: Option<String>,
 }
 
 /// A Reverb server on this machine, from `BROADCAST_CONNECTION=reverb` with a local `REVERB_HOST`.
@@ -108,10 +110,13 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         ));
     }
     let usb = device.clone().filter(|_| args.host.is_none());
-    let host = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
-        (Some(_), _) => LOOPBACK.to_owned(),
-        (None, "auto") => lan_address()?.to_string(),
-        (None, host) => host.to_owned(),
+    let (host, interface) = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
+        (Some(_), _) => (LOOPBACK.to_owned(), None),
+        (None, "auto") => {
+            let (interface, address) = lan_address()?;
+            (address.to_string(), Some(interface))
+        }
+        (None, host) => (host.to_owned(), None),
     };
     let port = match (args.port, config.dev.port, env.get("SERVER_PORT")) {
         (Some(port), _, _) | (None, Some(port), _) => port,
@@ -125,7 +130,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         (None, None, None) => 8000,
     };
     let reverb = reverb(project, &env, args.no_server)?;
-    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb };
+    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb, interface };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -301,14 +306,61 @@ fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
         .collect()
 }
 
-fn lan_address() -> Result<IpAddr> {
-    local_ip_address::local_ip().map_err(|error| {
+/// This machine's address on the network a phone is likely on, and its interface.
+fn lan_address() -> Result<(String, IpAddr)> {
+    let interfaces = local_ip_address::list_afinet_netifas().unwrap_or_default();
+    pick_lan_address(&interfaces).ok_or_else(|| {
         miette!(
             code = "dev::no_lan_address",
             help = "connect to Wi-Fi or Ethernet, or pass --host with an address your phone can reach",
-            "cannot find this machine's LAN address: {error}"
+            "cannot find this machine's LAN address"
         )
     })
+}
+
+/// The best IPv4 address for phones: a private address on a physical interface (Wi-Fi or
+/// Ethernet) over one on a container bridge, VPN, or VM network, which phones cannot reach.
+/// Loopback and link-local addresses are never picked.
+fn pick_lan_address(interfaces: &[(String, IpAddr)]) -> Option<(String, IpAddr)> {
+    const VIRTUAL: [&str; 22] = [
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vboxnet",
+        "vmnet",
+        "cfeth",
+        "cni",
+        "flannel",
+        "podman",
+        "lxc",
+        "lxd",
+        "tun",
+        "tap",
+        "utun",
+        "wg",
+        "tailscale",
+        "zt",
+        "awdl",
+        "llw",
+        "bridge",
+        "anpi",
+    ];
+    interfaces
+        .iter()
+        .filter_map(|(name, address)| match address {
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() => {
+                Some((name, v4, address))
+            }
+            _ => None,
+        })
+        .enumerate()
+        // max_by_key keeps the last of equals, so the index breaks ties towards the first listed.
+        .max_by_key(|(index, (name, v4, _))| {
+            let physical = !VIRTUAL.iter().any(|prefix| name.to_lowercase().starts_with(prefix));
+            (physical, v4.is_private(), std::cmp::Reverse(*index))
+        })
+        .map(|(_, (name, _, address))| (name.clone(), *address))
 }
 
 fn ensure_free(port: u16, what: &str, flag: &str) -> Result<()> {
@@ -411,7 +463,13 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
     eprintln!();
     match &endpoints.usb {
         Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
-        None => ui::success(format!("{name} is running on your network.")),
+        None => match &endpoints.interface {
+            Some(interface) => ui::success(format!(
+                "{name} is running on your network at {} ({interface}). Pass --host if your phone cannot reach it.",
+                endpoints.host
+            )),
+            None => ui::success(format!("{name} is running on your network.")),
+        },
     }
     eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
@@ -614,5 +672,37 @@ fn stop(children: &mut [(&'static str, Child)]) {
         }
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use super::pick_lan_address;
+
+    fn interfaces(list: &[(&str, &str)]) -> Vec<(String, IpAddr)> {
+        list.iter().map(|(name, address)| ((*name).to_owned(), address.parse().unwrap())).collect()
+    }
+
+    #[test]
+    fn the_lan_address_skips_bridges_vpns_and_link_local_addresses() {
+        // An orb lists its host-facing bridge first; a phone cannot route to it.
+        let orb = interfaces(&[("lo", "127.0.0.1"), ("cfeth0", "10.0.0.1"), ("eth0", "192.168.1.20")]);
+        assert_eq!(pick_lan_address(&orb), Some(("eth0".into(), "192.168.1.20".parse().unwrap())));
+
+        let laptop = interfaces(&[
+            ("docker0", "172.17.0.1"),
+            ("utun4", "100.101.102.103"),
+            ("en0", "169.254.10.2"),
+            ("en0", "10.0.0.42"),
+            ("fe80", "fe80::1"),
+        ]);
+        assert_eq!(pick_lan_address(&laptop), Some(("en0".into(), "10.0.0.42".parse().unwrap())));
+
+        // With only virtual networks, the first private one is still better than nothing.
+        let only_bridges = interfaces(&[("lo", "127.0.0.1"), ("cfeth0", "10.0.0.1"), ("docker0", "172.17.0.1")]);
+        assert_eq!(pick_lan_address(&only_bridges), Some(("cfeth0".into(), "10.0.0.1".parse().unwrap())));
+        assert_eq!(pick_lan_address(&interfaces(&[("lo", "127.0.0.1")])), None);
     }
 }

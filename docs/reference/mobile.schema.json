@@ -123,7 +123,7 @@
         },
         "id": {
           "type": "string",
-          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`."
+          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`."
         },
         "version": {
           "type": "string",

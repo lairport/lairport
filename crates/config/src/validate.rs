@@ -14,7 +14,7 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
 }
 
-static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$"));
+static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$"));
 static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(r"^\d+\.\d+\.\d+$"));
 static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d+)\.(\d+)$"));
 static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z0-9]{10}$"));
@@ -42,11 +42,15 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     }
 
     if !APP_ID.is_match(&app.id) {
-        let help = if app.id.contains('-') {
-            format!("Android rejects hyphens in application IDs; try `{}`", app.id.replace('-', "_"))
+        // Android rejects `-` and Tauri rejects `_`, so an ID that builds everywhere has neither.
+        let help = if app.id.contains(['-', '_']) {
+            format!(
+                "Android rejects hyphens and Tauri rejects underscores in app IDs; try `{}`",
+                app.id.replace(['-', '_'], "")
+            )
         } else {
             "use reverse-DNS form with at least two segments, such as `com.acme.app`; each segment starts with a \
-             letter and uses letters, digits, and `_`"
+             letter and uses only letters and digits"
                 .into()
         };
         invalid(path("app.id"), format!("`{}` is not a valid app ID", app.id), "invalid app ID", Some(help));

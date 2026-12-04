@@ -174,7 +174,7 @@ fn every_broken_rule_is_reported_at_once() {
                 "app.id".into(),
                 Some(3),
                 "`com.acme-corp.app` is not a valid app ID".into(),
-                Some("Android rejects hyphens in application IDs; try `com.acme_corp.app`".into())
+                Some("Android rejects hyphens and Tauri rejects underscores in app IDs; try `com.acmecorp.app`".into())
             ),
             (
                 "app.version".into(),
@@ -266,7 +266,7 @@ fn the_rendered_report_shows_the_line_label_and_help() {
     assert!(rendered.contains("mobile.toml has a problem"), "{rendered}");
     assert!(rendered.contains("[mobile.toml:3:6]"), "{rendered}");
     assert!(rendered.contains("invalid app ID"), "{rendered}");
-    assert!(rendered.contains("try `com.acme_corp.app`"), "{rendered}");
+    assert!(rendered.contains("try `com.acmecorp.app`"), "{rendered}");
 }
 
 #[test]

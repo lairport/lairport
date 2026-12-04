@@ -283,12 +283,11 @@ fn title_case(package: &str) -> String {
 
 /// `my-app` → `my_app`, a valid app ID segment.
 fn id_segment(package: &str) -> String {
-    let segment: String =
-        package.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
-    let segment = segment.trim_matches('_');
+    // Only letters and digits: Android rejects `-` and Tauri rejects `_`.
+    let segment: String = package.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
     match segment.chars().next() {
-        Some(first) if first.is_ascii_alphabetic() => segment.to_owned(),
-        Some(_) => format!("app_{segment}"),
+        Some(first) if first.is_ascii_alphabetic() => segment,
+        Some(_) => format!("app{segment}"),
         None => "app".to_owned(),
     }
 }
@@ -349,8 +348,9 @@ mod tests {
     #[test]
     fn package_names_become_names_and_ids() {
         assert_eq!(title_case("laravel-rust-skeleton"), "Laravel Rust Skeleton");
-        assert_eq!(id_segment("Acme-App"), "acme_app");
-        assert_eq!(id_segment("3d-shop"), "app_3d_shop");
+        assert_eq!(id_segment("endo-baddie"), "endobaddie");
+        assert_eq!(id_segment("my_app"), "myapp");
+        assert_eq!(id_segment("3d-shop"), "app3dshop");
     }
 
     #[test]

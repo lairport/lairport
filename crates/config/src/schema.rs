@@ -51,7 +51,9 @@ pub struct MobileConfig {
 pub struct App {
     /// The name shown under the app icon, 1 to 30 characters.
     pub name: String,
-    /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`.
+    /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment
+    /// starts with a letter and uses only letters and digits, because Android rejects `-` and
+    /// Tauri rejects `_`.
     pub id: String,
     /// The version users see, as `MAJOR.MINOR.PATCH`.
     #[serde(default = "default_version")]

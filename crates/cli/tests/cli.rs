@@ -116,7 +116,13 @@ fn init_rejects_an_invalid_flag_value_with_the_fix() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("--id: `com.acme-corp.app` is not a valid app ID"))
-        .stderr(predicate::str::contains("try `com.acme_corp.app`"));
+        .stderr(predicate::str::contains("try `com.acmecorp.app`"));
+    // Tauri refuses to build an ID with `_`, so it is rejected here rather than at build time.
+    cli(app.path())
+        .args(["init", "--yes", "--no-install", "--id", "com.example.endo_baddie"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("try `com.example.endobaddie`"));
     assert!(!app.path().join("mobile.toml").exists());
 }
 
