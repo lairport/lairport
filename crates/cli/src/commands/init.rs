@@ -307,16 +307,20 @@ fn set(answers: &mut Answers, path: &str, value: &str) {
 }
 
 /// `my-app` → `My App`.
+/// The app name a package name suggests, such as `Laravel Rust Skeleton`, in whole words up to
+/// the App Store's 30 characters, so the default always passes validation.
 fn title_case(package: &str) -> String {
-    package
-        .split(['-', '_'])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut name = String::new();
+    for word in package.split(['-', '_']).filter(|word| !word.is_empty()) {
+        let mut chars = word.chars();
+        let word: String = chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default();
+        let separator = if name.is_empty() { "" } else { " " };
+        if name.chars().count() + separator.len() + word.chars().count() > 30 {
+            break;
+        }
+        name = format!("{name}{separator}{word}");
+    }
+    name
 }
 
 /// `my-app` → `my_app`, a valid app ID segment.
@@ -421,6 +425,8 @@ mod tests {
     #[test]
     fn package_names_become_names_and_ids() {
         assert_eq!(title_case("laravel-rust-skeleton"), "Laravel Rust Skeleton");
+        // 31 characters in full; the default drops the last word rather than fail validation.
+        assert_eq!(title_case("laravel-rust-mobile-starter-kit"), "Laravel Rust Mobile Starter");
         assert_eq!(id_segment("endo-baddie"), "endobaddie");
         assert_eq!(id_segment("my_app"), "myapp");
         assert_eq!(id_segment("3d-shop"), "app3dshop");

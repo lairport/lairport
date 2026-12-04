@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/config", "crates/cli", "crates/laravel"]
-exclude = ["examples"]
+exclude = ["examples", "starter-kit"]
 
 [workspace.package]
 version = "0.1.1"
