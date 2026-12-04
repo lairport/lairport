@@ -28,7 +28,7 @@ cd my-app
 laravel-mobile init
 ```
 
-The `init` command asks for your app's name, its bundle ID, and the production URL it should load, suggesting answers from your `.env` and `Cargo.toml` files. A bundle ID suggested from a name keeps only letters and digits in each part, so a package called `endo-baddie` suggests `com.example.endobaddie`. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@laravel-rust-mobile/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
+The `init` command asks for your app's name, its bundle ID, and the production URL it should load, suggesting answers from your `.env` and `Cargo.toml` files. A bundle ID suggested from a name keeps only letters and digits in each part, so a package called `endo-baddie` suggests `com.example.endobaddie`. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Until laravel-rust-mobile is on crates.io, it also copies the package to `vendor/` and points Cargo at that copy, so commit `vendor/` with your app. Finally, it adds the `@laravel-rust-mobile/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
 
 ```text
 ◆ Created mobile.toml, apps/mobile, and crates/shared.

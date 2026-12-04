@@ -36,6 +36,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 
 - `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
 - `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
+- `vendor/`: laravel-rust-mobile and its config crate, until they are on crates.io. `[patch.crates-io]` in `Cargo.toml` points Cargo at them. Commit the folder with the app, and don't edit it.
 - `crates/shared`: Rust that the server and the app both need, so they cannot disagree. It starts empty; add to it only when a second place needs something (see "Sharing Rust" below). To use it, add `shared = { path = "crates/shared" }` under `[dependencies]` in the root `Cargo.toml` for the server, or `shared = { path = "../../crates/shared" }` in `apps/mobile/Cargo.toml` for the app. Add it only where you call it; Cargo warns about a dependency nothing uses. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
 - `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
 - `resources/mobile/offline.html`: optional. Your own page for when the server cannot be reached. Without it, the app shows a generated one.

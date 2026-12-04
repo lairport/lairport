@@ -52,7 +52,7 @@ laravel-mobile sync                        # Regenerate native files after editi
 
 Add a mobile app to a Laravel Rust project.
 
-Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
+Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds both crates to the Cargo workspace. Until laravel-rust-mobile is on crates.io, it also writes the package to `vendor/` and points Cargo at it. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
 
 **Usage:** `laravel-mobile init [OPTIONS]`
 

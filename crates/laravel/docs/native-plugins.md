@@ -77,7 +77,7 @@ To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab a
 
 ## Premium Plugins
 
-Four paid plugins add features that the free plugins don't cover. The paid plans, Starter and Pro, include all four. They are in alpha, so try them in a test app first, and expect their settings to change before they are stable.
+Four paid plugins add features that the free plugins don't cover. The paid plans, Starter and Pro, include all four. The free plan includes none of them. They are in alpha, so try them in a test app first, and expect their settings to change before they are stable.
 
 | Plugin | Provides | Stage |
 | --- | --- | --- |
