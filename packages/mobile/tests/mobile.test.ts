@@ -86,6 +86,7 @@ describe('inside the app', () => {
         expect(await mobile.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: true })).toBe(true);
         expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
             reason: 'Unlock Acme',
+            title: "Verify it's you",
             allowDeviceCredential: true,
         });
 

@@ -36,6 +36,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
   ```
 
 - Scan barcodes with `scan({ windowed: true })` from `@tauri-apps/plugin-barcode-scanner`, on a page with a transparent background and a Cancel button that calls `cancel()`. The full-screen scanner covers the page, and the Back button does not close it, so a scan that finds no code traps the user.
+- On Android the page shrinks when the keyboard opens, so it stays above it, and `100vh` and `100dvh` shrink with it. Use `100lvh` for a section that should keep the full screen height.
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
 - Keep one Inertia frontend. Call device APIs through `@laravel-rust-mobile/core` (`mobile.haptics.success()`, `mobile.biometrics.authenticate(...)`, `useMobile()` in React or Vue). They do nothing in a browser and during server-side rendering, so the same page works everywhere. Branch on `mobile.isNative()` only when the experience must differ.
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.

@@ -86,6 +86,27 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             ),
         });
     }
+    // adb's own error for these comes after the whole build and doesn't say what to do (catalog DEV-16).
+    if let Some(device) = device.as_ref().filter(|_| args.platform == Some(Platform::Android))
+        && let Some(installed) = android::installed(&device.serial, &config.app.id)
+        && (!installed.debuggable || installed.version_code > u64::from(config.app.build))
+    {
+        let what = if installed.debuggable { "a newer build" } else { "a release build" };
+        return Err(miette!(
+            code = "dev::release_installed",
+            help = format!(
+                "uninstall it with `{} -s {} uninstall {}`, which also deletes the app's data on the device",
+                android::adb_path().display(),
+                device.serial,
+                config.app.id
+            ),
+            "{} has {what} of {} installed (build {}), which a dev build (build {}) cannot replace",
+            device.name,
+            config.app.name,
+            installed.version_code,
+            config.app.build
+        ));
+    }
     let usb = device.clone().filter(|_| args.host.is_none());
     let host = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
         (Some(_), _) => LOOPBACK.to_owned(),

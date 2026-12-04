@@ -31,6 +31,8 @@ export interface NotificationOptions {
 }
 
 export interface AuthenticateOptions {
+    /** The prompt's title on Android. Defaults to "Verify it's you". */
+    title?: string;
     /** Let the user fall back to the device passcode or PIN. */
     allowDeviceCredential?: boolean;
     /** The label of the cancel button. */
@@ -118,7 +120,8 @@ const biometrics = {
         }
 
         try {
-            await call('plugin:biometric|authenticate', { reason, ...options });
+            // Without a title, Android names the sensor, such as "Fingerprint", even for a PIN fallback.
+            await call('plugin:biometric|authenticate', { reason, title: "Verify it's you", ...options });
 
             return true;
         } catch {

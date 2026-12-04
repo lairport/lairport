@@ -399,11 +399,45 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
     assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
 
+    // The WebView's cookies stay out of cloud backups and device transfers (catalog SEC-11).
+    assert!(patched.contains(
+        "    <application\n        android:fullBackupContent=\"@xml/laravel_mobile_backup_rules\"\n        android:dataExtractionRules=\"@xml/laravel_mobile_data_extraction_rules\"\n        android:icon="
+    ));
+    for rules in config.android_backup_rules() {
+        assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
+    }
+    assert!(config.android_backup_rules()[1].contents.contains("<device-transfer>"));
+
     // Removing every permission from mobile.toml removes the block; the activity keeps its changes.
     let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     assert_eq!(
         none.patch_android_manifest(&patched),
-        template.replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
+        template
+            .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
+            .replace(
+                "    <application\n",
+                "    <application\n        android:fullBackupContent=\"@xml/laravel_mobile_backup_rules\"\n        android:dataExtractionRules=\"@xml/laravel_mobile_data_extraction_rules\"\n"
+            )
+    );
+}
+
+#[test]
+fn the_android_app_name_follows_mobile_toml_after_a_rename() {
+    // What `cargo tauri android init` wrote for the app's first name (catalog GEN-01).
+    let template = "<resources>\n    <string name=\"app_name\">\"Laravel Rust Skeleton\"</string>\n    <string name=\"main_activity_title\">\"Laravel Rust Skeleton\"</string>\n</resources>\n";
+    let named = |name: &str| {
+        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", &format!("name = {name:?}"), 1), "mobile.toml")
+            .unwrap()
+    };
+    let patched = named("Bob's Bikes & Co").patch_android_strings(template);
+    assert_eq!(
+        patched,
+        "<resources>\n    <string name=\"app_name\">\"Bob's Bikes &amp; Co\"</string>\n    <string name=\"main_activity_title\">\"Bob's Bikes &amp; Co\"</string>\n</resources>\n"
+    );
+    assert_eq!(named("Bob's Bikes & Co").patch_android_strings(&patched), patched, "patching again changes nothing");
+    // aapt treats `\` and `"` as escapes even inside quotes.
+    assert!(
+        named(r#"Say "hi" \o/"#).patch_android_strings(template).contains(r#">"Say \&quot;hi\&quot; \\o/"</string>"#)
     );
 }
 

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use laravel_mobile_config::{ANDROID_GRADLE, ANDROID_MANIFEST, MobileConfig, PLUGINS};
+use laravel_mobile_config::{ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, PLUGINS};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -39,6 +39,13 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     let manifest = dir.join(ANDROID_MANIFEST);
     if let Ok(current) = std::fs::read_to_string(&manifest) {
         files.push((manifest, config.patch_android_manifest(&current).into_bytes()));
+        files.extend(
+            config.android_backup_rules().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())),
+        );
+    }
+    let strings = dir.join(ANDROID_STRINGS);
+    if let Ok(current) = std::fs::read_to_string(&strings) {
+        files.push((strings, config.patch_android_strings(&current).into_bytes()));
     }
     let activity = dir.join(config.android_activity_path());
     if let Ok(current) = std::fs::read_to_string(&activity) {

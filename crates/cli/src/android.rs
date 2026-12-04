@@ -96,6 +96,32 @@ pub fn devices() -> Vec<Device> {
         .collect()
 }
 
+/// The build of `app_id` installed on a device.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Installed {
+    pub version_code: u64,
+    /// Debug builds are debuggable and signed with the debug key; release builds are neither, so
+    /// a dev build cannot replace one.
+    pub debuggable: bool,
+}
+
+/// What `app_id` the device has installed, if anything.
+pub fn installed(serial: &str, app_id: &str) -> Option<Installed> {
+    let output = std::process::Command::new(adb_path())
+        .args(["-s", serial, "shell", "dumpsys", "package", app_id])
+        .output()
+        .ok()?;
+    parse_installed(&String::from_utf8_lossy(&output.stdout), app_id)
+}
+
+fn parse_installed(dumpsys: &str, app_id: &str) -> Option<Installed> {
+    let package = dumpsys.split(&format!("Package [{app_id}]")).nth(1)?;
+    let version_code =
+        package.split("versionCode=").nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    let flags = package.split("pkgFlags=[").nth(1)?.split(']').next()?;
+    Some(Installed { version_code, debuggable: flags.split_whitespace().any(|flag| flag == "DEBUGGABLE") })
+}
+
 /// The device `dev android` should use: the one `--device` names by serial or name, or the only
 /// one connected.
 pub fn pick(devices: &[Device], wanted: Option<&str>) -> Option<Device> {
@@ -139,4 +165,22 @@ pub fn avds() -> Option<Avds> {
         })
         .filter(|(_, n)| *n > 0);
     Some(Avds { count: count(&dir), dir, hidden })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Installed, parse_installed};
+
+    #[test]
+    fn reads_the_installed_build_from_dumpsys() {
+        let dumpsys = "Activity Resolver Table:\n  Non-Data Actions:\nPackages:\n  Package [com.example.acme] (5f3c2a1):\n    versionCode=50 minSdk=24 targetSdk=36\n    versionName=1.0.0\n    flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]\n    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]\n";
+        assert_eq!(
+            parse_installed(dumpsys, "com.example.acme"),
+            Some(Installed { version_code: 50, debuggable: false })
+        );
+        let debug = dumpsys.replace("pkgFlags=[ HAS_CODE", "pkgFlags=[ DEBUGGABLE HAS_CODE").replace("=50", "=1");
+        assert_eq!(parse_installed(&debug, "com.example.acme"), Some(Installed { version_code: 1, debuggable: true }));
+        assert_eq!(parse_installed(dumpsys, "com.example.other"), None);
+        assert_eq!(parse_installed("Unable to find package: com.example.acme\n", "com.example.acme"), None);
+    }
 }

@@ -26,7 +26,9 @@ mod schema;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};
-pub use generate::{ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_SIGNING_ENV, GeneratedFile, MAIN_WINDOW};
+pub use generate::{
+    ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW,
+};
 pub use plugins::{PLUGINS, Plugin};
 pub use properties::parse_properties;
 pub use schema::*;
