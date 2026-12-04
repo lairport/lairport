@@ -18,12 +18,12 @@ const ICON_PATH: &str = "resources/mobile/icon.png";
 
 /// The starter files, relative to the project root.
 const TEMPLATES: &[(&str, &[u8])] = &[
-    ("apps/mobile/Cargo.toml", include_bytes!("../../templates/mobile/Cargo.toml")),
+    ("apps/mobile/Cargo.toml", include_bytes!("../../templates/mobile/Cargo.toml.stub")),
     ("apps/mobile/build.rs", include_bytes!("../../templates/mobile/build.rs")),
     ("apps/mobile/src/main.rs", include_bytes!("../../templates/mobile/src/main.rs")),
     ("apps/mobile/src/lib.rs", include_bytes!("../../templates/mobile/src/lib.rs")),
     ("apps/mobile/.gitignore", include_bytes!("../../templates/mobile/gitignore.txt")),
-    ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml")),
+    ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml.stub")),
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
     (SKILL_PATH, include_bytes!("../../templates/skill.md")),
 ];
