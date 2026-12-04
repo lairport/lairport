@@ -30,7 +30,7 @@ cd my-app
 lairport init
 ```
 
-The `init` command asks for your app's name, its bundle ID, and the production URL it should load, suggesting answers from your `.env` and `Cargo.toml` files. A bundle ID suggested from a name keeps only letters and digits in each part, so a package called `my-app` suggests `com.example.myapp`. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
+The `init` command works out your app's name, its bundle ID, and the production URL it should load from your `.env` and `Cargo.toml` files, then shows all three together so you can accept them with a single <kbd>Enter</kbd> or change any of them. The bundle ID is your `APP_URL` domain reversed, plus your package name, so `https://acme.com` and a package called `my-app` suggest `com.acme.myapp`. When `APP_URL` is a local or shared hosting address, such as `localhost` or a `laravel.cloud` subdomain, it suggests `com.example.myapp` instead. Each part keeps only letters and digits. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
 
 ```text
 ◆ Created mobile.toml, apps/mobile, and crates/shared.

@@ -298,12 +298,13 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
                 .cloned()
                 .unwrap_or_else(|| title_case(&project.package_name))
         }),
-        id: args.id.clone().unwrap_or_else(|| format!("com.example.{}", id_segment(&project.package_name))),
+        id: String::new(),
         url: args.url.clone().unwrap_or_else(|| {
             env.get("APP_URL").filter(|url| !url.is_empty()).cloned().unwrap_or_else(|| "http://localhost:8000".into())
         }),
     };
     answers.url = answers.url.trim_end_matches('/').to_owned();
+    answers.id = args.id.clone().unwrap_or_else(|| suggested_id(&answers.url, &project.package_name));
     let mut features = args.with.clone();
 
     if ui::interactive() && !args.yes {
@@ -313,8 +314,15 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
             ("app.id", "Bundle ID, used by the App Store and Google Play", args.id.is_none()),
             ("server.url", "Production URL the app loads", args.url.is_none()),
         ];
+        let valid = ["app.name", "app.id", "server.url"].iter().all(|path| answers.problem(path).is_none());
+        let accepted = valid && {
+            let summary =
+                format!("App name     {}\nBundle ID    {}\nServer URL   {}", answers.name, answers.id, answers.url);
+            cliclack::note("From your .env and Cargo.toml", summary).into_diagnostic()?;
+            cliclack::confirm("Use these?").initial_value(true).interact().into_diagnostic()?
+        };
         for (path, prompt, ask) in prompts {
-            if !ask {
+            if accepted || !ask {
                 continue;
             }
             let current = answers.clone();
@@ -384,6 +392,25 @@ fn title_case(package: &str) -> String {
         name = format!("{name}{separator}{word}");
     }
     name
+}
+
+/// The bundle ID the app's domain suggests, reversed as the stores expect: `https://acme.com`
+/// and `my-app` suggest `com.acme.myapp`. Local and shared hosting addresses aren't the
+/// developer's own domain, so they fall back to `com.example`.
+fn suggested_id(url: &str, package: &str) -> String {
+    let host = url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?', '#']).next().unwrap_or("");
+    let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty() && *label != "www").collect();
+    let local = labels.last().is_none_or(|tld| ["localhost", "test", "local", "internal"].contains(tld))
+        || labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit()));
+    let shared = ["laravel.cloud", "onamp.dev", "workers.dev", "herokuapp.com", "vercel.app", "ngrok-free.app"]
+        .iter()
+        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")));
+    let domain = if labels.len() < 2 || local || shared {
+        "com.example".to_owned()
+    } else {
+        labels.iter().rev().map(|label| id_segment(label)).collect::<Vec<_>>().join(".")
+    };
+    format!("{domain}.{}", id_segment(package))
 }
 
 /// `my-app` → `my_app`, a valid app ID segment.
@@ -494,6 +521,23 @@ mod tests {
         assert_eq!(id_segment("endo-baddie"), "endobaddie");
         assert_eq!(id_segment("my_app"), "myapp");
         assert_eq!(id_segment("3d-shop"), "app3dshop");
+    }
+
+    #[test]
+    fn the_bundle_id_comes_from_the_apps_own_domain() {
+        assert_eq!(suggested_id("https://acme.com", "my-app"), "com.acme.myapp");
+        assert_eq!(suggested_id("https://www.shop.acme-corp.co.uk/", "shop"), "uk.co.acmecorp.shop.shop");
+        assert_eq!(suggested_id("https://acme.com:8443/app", "my-app"), "com.acme.myapp");
+        // Not the developer's own domain, so the placeholder stays.
+        for url in [
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "http://my-app.test",
+            "https://receipts-main-x1y2.laravel.cloud",
+            "",
+        ] {
+            assert_eq!(suggested_id(url, "my-app"), "com.example.myapp", "{url}");
+        }
     }
 
     #[test]
