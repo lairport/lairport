@@ -18,8 +18,38 @@ pub const KEY_GENERATE: &str = "cargo run -- key:generate";
 /// Where a running `dev` writes its process ID, next to the build it holds.
 const DEV_PID_DIR: &str = "target/mobile-build";
 
-/// Removes the `dev` marker when dropped.
+/// Marks a running `dev`: its process ID, then the process group of each process it started.
+/// Removed when dropped.
 pub struct DevMarker(PathBuf);
+
+impl DevMarker {
+    pub fn record(&self, groups: &[u32]) {
+        let words: Vec<String> =
+            std::iter::once(std::process::id()).chain(groups.iter().copied()).map(|n| n.to_string()).collect();
+        let _ = std::fs::write(&self.0, words.join(" "));
+    }
+}
+
+/// What a `dev` run for one platform is doing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DevState {
+    Stopped,
+    Running(u32),
+    /// `dev` died, but these process groups it started still run.
+    Orphaned(Vec<u32>),
+}
+
+/// Whether a process (a positive ID) or a process group (a negative one) exists.
+fn alive(id: i32) -> bool {
+    #[cfg(unix)]
+    // SAFETY: signal 0 only checks that the process or group exists.
+    return unsafe { libc::kill(id, 0) } == 0;
+    #[cfg(not(unix))]
+    {
+        let _ = id;
+        false
+    }
+}
 
 impl Drop for DevMarker {
     fn drop(&mut self) {
@@ -123,27 +153,38 @@ impl Project {
             .unwrap_or_default()
     }
 
-    /// Records that `dev` runs the native app until the guard drops. Tauri's dev loop holds Cargo's
-    /// build lock the whole time, so a `build` alongside it would wait forever.
+    /// Records that `dev` runs, for `platform` (`ios`, `android`, or `web`), until the marker
+    /// drops. Tauri's dev loop holds Cargo's build lock the whole time, so a `build` alongside it
+    /// would wait forever.
     pub fn mark_dev_running(&self, platform: &str) -> DevMarker {
-        let path = self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"));
-        if let Some(parent) = path.parent() {
+        let marker = DevMarker(self.dev_marker(platform));
+        if let Some(parent) = marker.0.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&path, std::process::id().to_string());
-        DevMarker(path)
+        marker.record(&[]);
+        marker
     }
 
-    /// The process ID of a `dev` that runs the native app on this platform, if one is alive.
-    pub fn running_dev(&self, platform: &str) -> Option<u32> {
-        let file = self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"));
-        let pid: u32 = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
-        #[cfg(unix)]
-        // SAFETY: signal 0 only checks that the process exists.
-        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
-        #[cfg(not(unix))]
-        let alive = true;
-        alive.then_some(pid)
+    /// Removes the marker of a `dev` that no longer runs.
+    pub fn clear_dev_marker(&self, platform: &str) {
+        let _ = std::fs::remove_file(self.dev_marker(platform));
+    }
+
+    /// What the `dev` marked for `platform` is doing.
+    pub fn dev_state(&self, platform: &str) -> DevState {
+        let Ok(text) = std::fs::read_to_string(self.dev_marker(platform)) else { return DevState::Stopped };
+        let mut numbers = text.split_whitespace().filter_map(|word| word.parse::<u32>().ok());
+        let Some(pid) = numbers.next() else { return DevState::Stopped };
+        if alive(pid as i32) {
+            return DevState::Running(pid);
+        }
+        // `dev` was killed without stopping its processes, such as with `kill -9`.
+        let groups: Vec<u32> = numbers.filter(|group| alive(-(*group as i32))).collect();
+        if groups.is_empty() { DevState::Stopped } else { DevState::Orphaned(groups) }
+    }
+
+    fn dev_marker(&self, platform: &str) -> PathBuf {
+        self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"))
     }
 
     /// The features the root `Cargo.toml` turns on for `laravel-rust`.

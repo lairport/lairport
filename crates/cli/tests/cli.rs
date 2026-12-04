@@ -1015,3 +1015,54 @@ fn build_stops_at_once_while_dev_runs_the_app() {
         .assert()
         .stderr(predicate::str::contains("is running the app").not());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // What `kill -9` on dev leaves: its marker, a dead dev process, and a live process group it
+    // started, as Tauri's dev loop holding the build lock would be. The group leader exits at once
+    // and its sleep is adopted by init, as a killed dev's children are.
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    dead.wait().unwrap();
+    let mut leader = std::process::Command::new("sh");
+    leader.args(["-c", "sleep 300 > /dev/null 2>&1 &"]);
+    std::os::unix::process::CommandExt::process_group(&mut leader, 0);
+    let mut leader = leader.spawn().unwrap();
+    let group = leader.id();
+    leader.wait().unwrap();
+    let group_alive =
+        || std::process::Command::new("kill").args(["-0", "--", &format!("-{group}")]).status().unwrap().success();
+    assert!(group_alive());
+    let marker = root.join("target/mobile-build/laravel-mobile-dev-android.pid");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, format!("{} {group}", dead.id())).unwrap();
+
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("a laravel-mobile dev that was killed left its processes running"))
+        .stderr(predicate::str::contains(format!("kill -- -{group}")));
+    assert!(group_alive(), "build only says what to stop");
+
+    // The next dev stops them first; its own server then exits at once, ending the run.
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    for script in ["dev:server", "dev:queue", "dev:vite"] {
+        package["scripts"][script] = "true".into();
+    }
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    cli(root)
+        .args(["dev", "--host", "127.0.0.1", "--port", "18080"])
+        .env("APP_KEY", "base64:test")
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .stderr(predicate::str::contains(
+            "Stopped the server, Vite, and app processes an earlier laravel-mobile dev left running.",
+        ));
+    assert!(!group_alive(), "the orphaned group was stopped");
+    assert!(!marker.exists());
+}

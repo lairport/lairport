@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::android::{self, Device};
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{KEY_GENERATE, Project};
+use crate::project::{DevMarker, DevState, KEY_GENERATE, Project};
 use crate::{DevArgs, Platform, ui};
 
 /// Where phones reach this machine.
@@ -344,6 +344,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if let Some(platform) = args.platform {
         crate::native::prepare(&project, &config, platform)?;
     }
+    stop_orphans(&project);
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
         ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
@@ -369,15 +370,15 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
-    let _running = args.platform.map(|platform| project.mark_dev_running(platform.tauri()));
+    let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
     let code = if args.no_server {
         banner();
-        supervise(&project, processes, None, || {})
+        supervise(&project, &marker, processes, None, || {})
     } else {
         ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
         eprintln!();
-        supervise(&project, processes, Some(endpoints.port), banner)
+        supervise(&project, &marker, processes, Some(endpoints.port), banner)
     };
     for remove in reverse(&endpoints, true) {
         let _ = remove.command(&project).output();
@@ -435,7 +436,13 @@ enum Event {
 
 /// Runs every process with prefixed output, and calls `ready` once the server accepts connections
 /// on `port`. When one process exits or Ctrl+C is pressed, stops the rest.
-fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, ready: impl FnOnce()) -> Result<u8> {
+fn supervise(
+    project: &Project,
+    marker: &DevMarker,
+    processes: Vec<Process>,
+    port: Option<u16>,
+    ready: impl FnOnce(),
+) -> Result<u8> {
     let mut ready = Some(ready);
     let mut last_check = std::time::Instant::now();
     let (tx, rx) = mpsc::channel::<Event>();
@@ -477,6 +484,8 @@ fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, read
             });
         }
         children.push((process.name, child));
+        // Each child leads its own process group, so a later dev can stop what this one leaves.
+        marker.record(&children.iter().map(|(_, child)| child.id()).collect::<Vec<_>>());
     }
 
     if port.is_none() {
@@ -538,6 +547,33 @@ fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, read
     }
     stop(&mut children);
     Ok(code)
+}
+
+/// Stops what a `dev` killed without cleaning up (such as with `kill -9`) left running: its
+/// server, Vite, and Tauri still hold the ports and the build lock this run needs.
+fn stop_orphans(project: &Project) {
+    for platform in ["ios", "android", "web"] {
+        let DevState::Orphaned(groups) = project.dev_state(platform) else { continue };
+        #[cfg(unix)]
+        {
+            for group in &groups {
+                // SAFETY: kill with a negative ID signals a process group the earlier dev started.
+                unsafe { libc::kill(-(*group as i32), libc::SIGTERM) };
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            // SAFETY: signal 0 only checks that the group exists.
+            let running = || groups.iter().any(|group| unsafe { libc::kill(-(*group as i32), 0) } == 0);
+            while running() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            for group in &groups {
+                // SAFETY: as above; the group ignored SIGTERM for 5 seconds.
+                unsafe { libc::kill(-(*group as i32), libc::SIGKILL) };
+            }
+        }
+        project.clear_dev_marker(platform);
+        ui::info("Stopped the server, Vite, and app processes an earlier laravel-mobile dev left running.");
+    }
 }
 
 fn stop(children: &mut [(&'static str, Child)]) {
