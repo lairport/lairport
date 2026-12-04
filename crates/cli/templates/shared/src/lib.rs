@@ -1,25 +1,16 @@
-//! Code shared by the server (`use shared::...` in `src/`) and the mobile app
-//! (`apps/mobile/src/lib.rs`). To use it from either, add `shared.workspace = true` to that
-//! crate's `[dependencies]`. Keep it free of server-only dependencies such as `laravel-rust`,
-//! because it also compiles for iOS and Android.
-
-/// The longest username both the server and the app accept.
-pub const MAX_USERNAME_LENGTH: usize = 32;
-
-/// Whether `name` is a valid username: 3 to 32 letters, digits, `_`, or `-`.
-pub fn is_valid_username(name: &str) -> bool {
-    (3..=MAX_USERNAME_LENGTH).contains(&name.chars().count())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn usernames() {
-        assert!(is_valid_username("taylor_otwell"));
-        assert!(!is_valid_username("ab"));
-        assert!(!is_valid_username("has space"));
-    }
-}
+//! Rust shared by your server and your mobile app, so both describe the same thing the same way.
+//! Add `shared.workspace = true` to a crate's `[dependencies]` to use it there, then
+//! `use shared::...`. It also compiles for iOS and Android, so keep server-only crates such as
+//! `laravel-rust` out of it.
+//!
+//! Put something here once two places need it, such as a label the server sends to every page:
+//!
+//! ```
+//! pub fn severity_label(severity: u8) -> &'static str {
+//!     match severity {
+//!         0..=3 => "Mild",
+//!         4..=6 => "Moderate",
+//!         _ => "Severe",
+//!     }
+//! }
+//! ```

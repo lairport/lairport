@@ -11,7 +11,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 
 - `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
 - `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
-- `crates/shared`: Rust used by both the server (`use shared::...` in `src/`) and the app, such as validation rules and domain types. A crate opts in with `shared.workspace = true` under `[dependencies]` in its `Cargo.toml`. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
+- `crates/shared`: Rust that the server and the app both need, so they cannot disagree. It starts empty; add to it only when a second place needs something (see "Sharing Rust" below). A crate opts in with `shared.workspace = true` under `[dependencies]` in its `Cargo.toml`. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
 - `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
 - Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
 
@@ -42,3 +42,36 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
 - Leave `server.url` as the production URL. `laravel-mobile dev` points the app at this machine for you.
+
+## Calling the device from a page
+
+Import `mobile` from `@laravel-rust-mobile/core` in any page. In the app it reaches the device; in a browser and during server-side rendering every call does nothing, so the page needs no branch:
+
+```tsx
+import { mobile } from '@laravel-rust-mobile/core';
+
+function remove(log: SymptomLog) {
+    if (confirm('Remove this symptom log?')) {
+        void mobile.haptics.impact('light');
+        router.delete(`/symptoms/${log.id}`);
+    }
+}
+```
+
+Enable the plugin first (`haptics = true` under `[plugins]` in `mobile.toml`).
+
+## Sharing Rust
+
+Share a rule when the server and a page would otherwise each keep a copy. Put it in `crates/shared/src/lib.rs`:
+
+```rust
+pub fn severity_label(severity: u8) -> &'static str {
+    match severity {
+        0..=3 => "Mild",
+        4..=6 => "Moderate",
+        _ => "Severe",
+    }
+}
+```
+
+Call it where the server builds the page's props, such as `label: shared::severity_label(log.severity)`, and have the page render `log.label` instead of its own thresholds. Don't add code nothing calls yet.

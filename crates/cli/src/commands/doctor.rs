@@ -231,11 +231,24 @@ fn tauri_check(project: &Project, manager: PackageManager) -> Check {
     }
 }
 
+/// Where rustup puts rustc and cargo: `$CARGO_HOME/bin`, else `~/.cargo/bin`.
+fn cargo_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".cargo")).join("bin")
+}
+
 fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
     const G: &str = "Rust";
     let mut checks = Vec::new();
     match version("rustc", &["--version"]) {
         Some(v) => checks.push(Check::ok(G, "rustc", v)),
+        // rustup installs into ~/.cargo/bin and only shells that source ~/.cargo/env find it.
+        None if cargo_bin().join("rustc").exists() => {
+            let dir = cargo_bin().display().to_string();
+            checks.push(Check::fail(G, "rustc", format!("installed in {dir}, which is not on PATH")).hint(format!(
+                "run `. \"$HOME/.cargo/env\"`, and add that line to your shell profile so new terminals find {dir}"
+            )));
+            return checks;
+        }
         None => {
             checks.push(Check::fail(G, "rustc", "not found").hint("install Rust from https://rustup.rs"));
             return checks;
@@ -250,11 +263,7 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
             .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".rustup")));
         let from_rustup = rustup_home.is_some_and(|home| Path::new(&sysroot).starts_with(home.join("toolchains")));
         if !from_rustup {
-            let cargo_bin = std::env::var_os("CARGO_HOME")
-                .map(std::path::PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cargo")))
-                .map(|home| home.join("bin").display().to_string())
-                .unwrap_or_else(|| "~/.cargo/bin".into());
+            let cargo_bin = cargo_bin().display().to_string();
             checks.push(
                 Check::fail(G, "rustc", format!("{sysroot} is not a rustup toolchain, so it has no phone targets"))
                     .hint(format!(

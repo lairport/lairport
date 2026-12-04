@@ -719,6 +719,26 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
 
 #[cfg(unix)]
 #[test]
+fn doctor_finds_rustup_when_cargo_bin_is_not_on_path() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // rustup installed Rust, but this shell never sourced ~/.cargo/env.
+    std::fs::create_dir_all(root.join(".cargo/bin")).unwrap();
+    std::fs::write(root.join(".cargo/bin/rustc"), "").unwrap();
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .env("PATH", "/nonexistent")
+        .env("HOME", root)
+        .env_remove("CARGO_HOME")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(format!("installed in {}/.cargo/bin, which is not on PATH", root.display())))
+        .stderr(predicate::str::contains(r#"run `. "$HOME/.cargo/env"`"#))
+        .stderr(predicate::str::contains("rustup.rs").not());
+}
+
+#[test]
 fn doctor_catches_a_system_rustc_ahead_of_rustup() {
     use std::os::unix::fs::PermissionsExt;
 
