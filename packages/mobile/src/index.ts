@@ -58,7 +58,9 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
 
-        if (/not allowed/i.test(message)) {
+        // "not allowed" when the capability lacks the command; "not found" when the plugin is
+        // not installed at all.
+        if (/not allowed|plugin .* not found/i.test(message)) {
             const plugin = command.slice('plugin:'.length).split('|')[0];
 
             throw new Error(
@@ -121,12 +123,262 @@ const biometrics = {
 
         try {
             // Without a title, Android names the sensor, such as "Fingerprint", even for a PIN fallback.
-            await call('plugin:biometric|authenticate', { reason, title: "Verify it's you", ...options });
+            await call('plugin:biometric|authenticate', {
+                reason,
+                title: "Verify it's you",
+                ...options,
+            });
 
             return true;
         } catch {
             return false;
         }
+    },
+};
+
+export interface Coordinates {
+    latitude: number;
+    longitude: number;
+    /** How far off the reading may be, in meters. */
+    accuracy: number;
+}
+
+export interface ScanOptions {
+    /**
+     * Show the camera behind the page instead of over it, so your page's Cancel button stays
+     * visible. Defaults to `true`; give the page a transparent background while scanning.
+     */
+    windowed?: boolean;
+    /** Which camera to use. Defaults to `back`. */
+    camera?: 'back' | 'front';
+}
+
+/** The file the app's key-value storage lives in. */
+const STORE = 'laravel-mobile.json';
+let store: Promise<number> | undefined;
+
+/** The native store's resource ID, loaded once per page. */
+function nativeStore(): Promise<number> {
+    store ??= call<number>('plugin:store|load', {
+        path: STORE,
+        options: {},
+    }).then(
+        (rid) => rid ?? 0,
+        (error) => {
+            store = undefined;
+            throw error;
+        },
+    );
+
+    return store;
+}
+
+function webStorage(): Storage | undefined {
+    try {
+        return typeof localStorage === 'undefined' ? undefined : localStorage;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Small values the app keeps on the device between launches, like Laravel's cache: settings,
+ * a draft, the last tab. In a browser they live in `localStorage`. Not for secrets.
+ */
+const storage = {
+    /** The value stored under `key`, or `fallback` when there is none. */
+    async get<T>(key: string, fallback?: T): Promise<T | undefined> {
+        if (internals()) {
+            const [value, exists] = (await call<[T, boolean]>('plugin:store|get', {
+                rid: await nativeStore(),
+                key,
+            })) ?? [undefined, false];
+
+            return exists ? value : fallback;
+        }
+
+        const text = webStorage()?.getItem(key);
+
+        return text == null ? fallback : (JSON.parse(text) as T);
+    },
+
+    /** Stores `value`, which must be JSON, under `key`. */
+    async put(key: string, value: unknown): Promise<void> {
+        if (internals()) {
+            await call('plugin:store|set', { rid: await nativeStore(), key, value });
+
+            return;
+        }
+
+        webStorage()?.setItem(key, JSON.stringify(value));
+    },
+
+    /** Whether anything is stored under `key`. */
+    async has(key: string): Promise<boolean> {
+        return (await storage.get(key)) !== undefined;
+    },
+
+    /** Removes `key`. */
+    async forget(key: string): Promise<void> {
+        if (internals()) {
+            await call('plugin:store|delete', { rid: await nativeStore(), key });
+
+            return;
+        }
+
+        webStorage()?.removeItem(key);
+    },
+};
+
+const clipboard = {
+    /** Copies `text`, resolving whether it was copied. */
+    async copy(text: string): Promise<boolean> {
+        if (internals()) {
+            await call('plugin:clipboard-manager|write_text', { text });
+
+            return true;
+        }
+
+        try {
+            await navigator.clipboard.writeText(text);
+
+            return true;
+        } catch {
+            return false;
+        }
+    },
+
+    /** The text on the clipboard, or `null` when there is none or it cannot be read. */
+    async read(): Promise<string | null> {
+        if (internals()) {
+            try {
+                return (await call<string>('plugin:clipboard-manager|read_text')) ?? null;
+            } catch (error) {
+                if (error instanceof Error && error.message.includes('mobile.toml')) {
+                    throw error;
+                }
+
+                return null;
+            }
+        }
+
+        try {
+            return await navigator.clipboard.readText();
+        } catch {
+            return null;
+        }
+    },
+};
+
+const geolocation = {
+    /**
+     * Where the device is now, asking the user first if needed. Resolves `null` when they say no,
+     * location is off, or there is no location, including during server-side rendering.
+     */
+    async current(): Promise<Coordinates | null> {
+        if (internals()) {
+            try {
+                const status = await call<{ location: string }>('plugin:geolocation|check_permissions');
+
+                if (status?.location !== 'granted') {
+                    const asked = await call<{ location: string }>('plugin:geolocation|request_permissions', {
+                        permissions: ['location'],
+                    });
+
+                    if (asked?.location !== 'granted') {
+                        return null;
+                    }
+                }
+
+                const position = await call<{ coords: Coordinates }>('plugin:geolocation|get_current_position', {
+                    options: {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0,
+                    },
+                });
+
+                return position ? pick(position.coords) : null;
+            } catch (error) {
+                if (error instanceof Error && error.message.includes('mobile.toml')) {
+                    throw error;
+                }
+
+                return null;
+            }
+        }
+
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            return null;
+        }
+
+        return new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+                (position) => resolve(pick(position.coords)),
+                () => resolve(null),
+                { enableHighAccuracy: true, timeout: 10000 },
+            );
+        });
+    },
+};
+
+function pick({ latitude, longitude, accuracy }: Coordinates): Coordinates {
+    return { latitude, longitude, accuracy };
+}
+
+const scanner = {
+    /**
+     * Opens the camera and resolves the first barcode or QR code it reads, or `null` when the
+     * user cancels or there is no camera scanner, as in a browser.
+     */
+    async scan(options: ScanOptions = {}): Promise<string | null> {
+        if (!internals()) {
+            return null;
+        }
+
+        try {
+            const scanned = await call<{ content: string }>('plugin:barcode-scanner|scan', {
+                windowed: options.windowed ?? true,
+                cameraDirection: options.camera ?? 'back',
+            });
+
+            return scanned?.content ?? null;
+        } catch (error) {
+            if (error instanceof Error && error.message.includes('mobile.toml')) {
+                throw error;
+            }
+
+            return null;
+        }
+    },
+
+    /** Closes the camera, resolving a pending `scan()` with `null`. */
+    async cancel(): Promise<void> {
+        await call('plugin:barcode-scanner|cancel');
+    },
+};
+
+const network = {
+    /** Whether the device has a network connection. `true` during server-side rendering. */
+    online(): boolean {
+        return typeof navigator === 'undefined' || navigator.onLine !== false;
+    },
+
+    /** Calls `callback` with `true` or `false` whenever the connection comes or goes. Returns a function that stops listening. */
+    onChange(callback: (online: boolean) => void): () => void {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+            return () => {};
+        }
+
+        const online = () => callback(true);
+        const offline = () => callback(false);
+        window.addEventListener('online', online);
+        window.addEventListener('offline', offline);
+
+        return () => {
+            window.removeEventListener('online', online);
+            window.removeEventListener('offline', offline);
+        };
     },
 };
 
@@ -171,6 +423,11 @@ export const mobile = {
     haptics,
     biometrics,
     notifications,
+    storage,
+    clipboard,
+    location: geolocation,
+    scanner,
+    network,
 
     /**
      * Opens the system share sheet. Resolves `true` when the user shared, and `false` when they
@@ -198,9 +455,7 @@ export const mobile = {
         const tauri = internals();
 
         if (!tauri) {
-            throw new Error(
-                `Cannot invoke "${command}" outside the native app. Check mobile.isNative() first.`,
-            );
+            throw new Error(`Cannot invoke "${command}" outside the native app. Check mobile.isNative() first.`);
         }
 
         return tauri.invoke<T>(command, args);

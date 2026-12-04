@@ -7,8 +7,11 @@ import { useMobile as useVueMobile } from '../src/vue';
 const globals = globalThis as Record<string, unknown>;
 
 /** Runs the page inside the native app, recording every native call. */
-function inApp(userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', reply?: (command: string) => unknown) {
-    const invoke = vi.fn(async (command: string) => reply?.(command));
+function inApp(
+    userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+    reply?: (command: string, args?: Record<string, unknown>) => unknown,
+) {
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => reply?.(command, args));
     globals.window = { __TAURI_INTERNALS__: { invoke } };
     globals.navigator = { userAgent };
 
@@ -34,6 +37,12 @@ describe('outside the app, including server-side rendering', () => {
         expect(await mobile.notifications.requestPermission()).toBe(false);
         expect(mobile.notifications.granted()).toBe(false);
         mobile.notifications.send('Hello');
+        expect(await mobile.location.current()).toBeNull();
+        expect(await mobile.scanner.scan()).toBeNull();
+        expect(await mobile.clipboard.read()).toBeNull();
+        expect(await mobile.storage.get('tab', 'home')).toBe('home');
+        expect(mobile.network.online()).toBe(true);
+        expect(mobile.network.onChange(() => {})).toBeTypeOf('function');
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
@@ -83,14 +92,21 @@ describe('inside the app', () => {
         });
 
         expect(await mobile.biometrics.available()).toBe(true);
-        expect(await mobile.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: true })).toBe(true);
+        expect(
+            await mobile.biometrics.authenticate('Unlock Acme', {
+                allowDeviceCredential: true,
+            }),
+        ).toBe(true);
         expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
             reason: 'Unlock Acme',
             title: "Verify it's you",
             allowDeviceCredential: true,
         });
 
-        invoke.mockRejectedValueOnce({ message: 'User canceled', code: 'userCancel' });
+        invoke.mockRejectedValueOnce({
+            message: 'User canceled',
+            code: 'userCancel',
+        });
         expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(false);
     });
 
@@ -103,6 +119,109 @@ describe('inside the app', () => {
         );
     });
 
+    it('says how to install a plugin the app does not have', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin store not found');
+
+        await expect(mobile.storage.put('draft', 'Hi')).rejects.toThrow(
+            'plugin store not found. Enable it with `store = true` under [plugins] in mobile.toml',
+        );
+    });
+
+    it('keeps values in the native store, loading it once', async () => {
+        const values = new Map<string, unknown>();
+        const invoke = inApp(undefined, (command, args) => {
+            const { key, value } = (args ?? {}) as { key: string; value: unknown };
+            switch (command) {
+                case 'plugin:store|load':
+                    return 7;
+                case 'plugin:store|get':
+                    return [values.get(key) ?? null, values.has(key)];
+                case 'plugin:store|set':
+                    values.set(key, value);
+                    return;
+                case 'plugin:store|delete':
+                    return values.delete(key);
+            }
+        });
+
+        expect(await mobile.storage.get('tab', 'home')).toBe('home');
+        await mobile.storage.put('tab', 'settings');
+        expect(await mobile.storage.get('tab')).toBe('settings');
+        expect(await mobile.storage.has('tab')).toBe(true);
+        await mobile.storage.forget('tab');
+        expect(await mobile.storage.has('tab')).toBe(false);
+
+        expect(invoke.mock.calls.filter(([command]) => command === 'plugin:store|load')).toEqual([
+            ['plugin:store|load', { path: 'laravel-mobile.json', options: {} }],
+        ]);
+        expect(invoke).toHaveBeenCalledWith('plugin:store|set', {
+            rid: 7,
+            key: 'tab',
+            value: 'settings',
+        });
+    });
+
+    it('returns null for a location the user will not share, and the coordinates when they do', async () => {
+        let granted = 'denied';
+        const invoke = inApp(undefined, (command) => {
+            switch (command) {
+                case 'plugin:geolocation|check_permissions':
+                    return { location: 'prompt' };
+                case 'plugin:geolocation|request_permissions':
+                    return { location: granted };
+                case 'plugin:geolocation|get_current_position':
+                    return {
+                        timestamp: 1,
+                        coords: {
+                            latitude: 51.5,
+                            longitude: -0.12,
+                            accuracy: 8,
+                            altitude: null,
+                        },
+                    };
+            }
+        });
+
+        expect(await mobile.location.current()).toBeNull();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:geolocation|get_current_position', expect.anything());
+
+        granted = 'granted';
+        expect(await mobile.location.current()).toEqual({
+            latitude: 51.5,
+            longitude: -0.12,
+            accuracy: 8,
+        });
+    });
+
+    it('scans in a window behind the page by default, and resolves null when cancelled', async () => {
+        const invoke = inApp(undefined, () => ({
+            content: 'ACME-42',
+            format: 'QR_CODE',
+        }));
+
+        expect(await mobile.scanner.scan()).toBe('ACME-42');
+        expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|scan', {
+            windowed: true,
+            cameraDirection: 'back',
+        });
+
+        invoke.mockRejectedValueOnce('cancelled');
+        expect(await mobile.scanner.scan({ windowed: false })).toBeNull();
+    });
+
+    it('copies and reads text on the native clipboard', async () => {
+        const invoke = inApp(undefined, (command) =>
+            command === 'plugin:clipboard-manager|read_text' ? 'ACME-42' : undefined,
+        );
+
+        expect(await mobile.clipboard.copy('ACME-42')).toBe(true);
+        expect(invoke).toHaveBeenCalledWith('plugin:clipboard-manager|write_text', {
+            text: 'ACME-42',
+        });
+        expect(await mobile.clipboard.read()).toBe('ACME-42');
+    });
+
     it('invokes your own commands and returns their result', async () => {
         const invoke = inApp(undefined, () => ({ saved: true }));
 
@@ -112,12 +231,49 @@ describe('inside the app', () => {
 });
 
 describe('web APIs the app and browsers share', () => {
+    it('keeps storage in localStorage in a browser', async () => {
+        const items = new Map<string, string>();
+        globals.localStorage = {
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => items.set(key, value),
+            removeItem: (key: string) => items.delete(key),
+        };
+
+        await mobile.storage.put('draft', { body: 'Hi' });
+        expect(items.get('draft')).toBe('{"body":"Hi"}');
+        expect(await mobile.storage.get('draft')).toEqual({ body: 'Hi' });
+        await mobile.storage.forget('draft');
+        expect(await mobile.storage.has('draft')).toBe(false);
+        delete globals.localStorage;
+    });
+
+    it('reports the connection and each change to it', () => {
+        const listeners = new Map<string, () => void>();
+        globals.window = {
+            addEventListener: (event: string, listener: () => void) => listeners.set(event, listener),
+            removeEventListener: (event: string) => listeners.delete(event),
+        };
+        globals.navigator = { userAgent: '', onLine: false };
+
+        expect(mobile.network.online()).toBe(false);
+        const changes: boolean[] = [];
+        const stop = mobile.network.onChange((online) => changes.push(online));
+        listeners.get('online')?.();
+        listeners.get('offline')?.();
+        expect(changes).toEqual([true, false]);
+        stop();
+        expect(listeners.size).toBe(0);
+    });
+
     it('shares through the share sheet, resolving false when the user cancels', async () => {
         const share = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('AbortError'));
         globals.navigator = { userAgent: '', share };
 
         expect(await mobile.share({ title: 'Acme', url: 'https://acme.com' })).toBe(true);
-        expect(share).toHaveBeenCalledWith({ title: 'Acme', url: 'https://acme.com' });
+        expect(share).toHaveBeenCalledWith({
+            title: 'Acme',
+            url: 'https://acme.com',
+        });
         expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
     });
 
