@@ -1371,9 +1371,11 @@ pub const OFFLINE_PAGE_PATH: &str = "offline.html";
 const OFFLINE_RS: &str = r#"
 /// Shows `offline.html`, bundled in the app, instead of the system's error page when a page of the
 /// app can't load because the device is offline or the server can't be reached. The page tries
-/// again when asked, and on its own as soon as the server answers.
+/// again when asked, and on its own as soon as the server answers. Inertia visits that fail the
+/// same way, such as a tapped link, go there too.
 fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("laravel-mobile-offline")
+        .js_init_script(OFFLINE_SCRIPT.replace("OFFLINE_PAGE", offline_page()))
         .register_uri_scheme_protocol("laravel-mobile", |_context, _request| {
             tauri::http::Response::builder()
                 .header("Content-Type", "text/html; charset=utf-8")
@@ -1395,12 +1397,7 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 if reachable(&url) {
                     return;
                 }
-                let base = if cfg!(any(target_os = "android", target_os = "windows")) {
-                    "http://laravel-mobile.localhost/"
-                } else {
-                    "laravel-mobile://localhost/"
-                };
-                if let Ok(mut page) = tauri::Url::parse(base) {
+                if let Ok(mut page) = tauri::Url::parse(offline_page()) {
                     page.query_pairs_mut().append_pair("to", url.as_str());
                     let _ = webview.navigate(page);
                 }
@@ -1408,6 +1405,32 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         })
         .build()
 }
+
+/// Where the app serves `offline.html`.
+fn offline_page() -> &'static str {
+    if cfg!(any(target_os = "android", target_os = "windows")) {
+        "http://laravel-mobile.localhost/"
+    } else {
+        "laravel-mobile://localhost/"
+    }
+}
+
+/// Sends an Inertia visit that fails because the server can't be reached to the offline page,
+/// which returns to it once the server answers. Inertia keeps the page as it is otherwise, so the
+/// tap looks like it did nothing. Only GET visits go, so a form keeps what was typed into it.
+const OFFLINE_SCRIPT: &str = r"
+(() => {
+    let visit = null;
+    document.addEventListener('inertia:start', (event) => { visit = event.detail.visit; });
+    document.addEventListener('inertia:finish', () => { visit = null; });
+    document.addEventListener('inertia:networkError', (event) => {
+        if (!visit || String(visit.method).toLowerCase() !== 'get') return;
+        event.preventDefault();
+        const to = new URL(visit.url, location.href).href;
+        location.href = 'OFFLINE_PAGE?to=' + encodeURIComponent(to);
+    });
+})();
+";
 
 /// Whether the server behind `url` accepts a connection within a few seconds.
 fn reachable(url: &tauri::Url) -> bool {
