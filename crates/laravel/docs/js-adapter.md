@@ -20,8 +20,12 @@ if (await mobile.biometrics.authenticate('Unlock your wallet')) {
 If you created your mobile app with `laravel-mobile init`, the package is already in your `package.json` file and installed. Otherwise, install it with npm:
 
 ```sh
-npm install @laravel-rust-mobile/core
+npm install @lairport/core
 ```
+
+> **Note**
+>
+> `@lairport/core` is published when Lairport launches. [Join the waitlist](https://lairport.app/pricing/#waitlist) to hear when it is out.
 
 The package has no dependencies of its own. React and Vue are optional peer dependencies, so you only need the framework your app already uses.
 

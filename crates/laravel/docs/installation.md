@@ -10,8 +10,12 @@ In this guide, you'll add a mobile app to an existing Laravel Rust and Inertia a
 Before you begin, make sure your machine meets the [requirements](/requirements/). Then, install the `laravel-mobile` CLI from crates.io using Cargo:
 
 ```sh
-cargo install laravel-mobile-cli
+cargo install lairport-cli
 ```
+
+> **Note**
+>
+> The `lairport-cli` crate and the `@lairport/core` npm package are published when Lairport launches. [Join the waitlist](https://lairport.app/pricing/#waitlist) to hear when they are out.
 
 > **Caution**
 >

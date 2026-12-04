@@ -2,23 +2,20 @@
 
 ## Introduction
 
-Lairport's framework and CLI are MIT licensed, so you may use, change, and redistribute them under the MIT license. The JavaScript adapter, `@laravel-rust-mobile/core`, is source-available under the Lairport Source License. You may read it, use it, and change it for your own apps, including apps you sell.
+Lairport's framework, CLI, and JavaScript adapter are licensed under the Lairport Source License, version 1.0. You may use them, read them, change them for your own apps, and redistribute them, for any purpose except a Competing Use: a product or service that substitutes for Lairport, or offers substantially the same functionality.
+
+Building and shipping your own apps with Lairport is not a Competing Use, so you may sell those apps under any terms you choose.
 
 ## Which License Covers What
 
-The Rust crates, the `laravel-mobile` CLI, and the config crate are MIT licensed, and so are the versions already published. The JavaScript adapter is licensed under the Lairport Source License from the version published after this change. Earlier npm releases remain MIT. The premium plugins and the cloud services are not covered by these licenses. They are offered under their own terms, as described in [Premium Plugins](/native-plugins/#premium-plugins) and on the [Cloud Services](/cloud-services/) page.
+- The framework, the CLI, the config crate, and the JavaScript adapter (`@lairport/core`) are licensed under the Lairport Source License. This covers every release from the one after the change.
+- Each release becomes MIT two years after it is published, so you may then use it under the MIT license instead.
+- Versions published before this change keep the MIT license they shipped under. That covers `laravel-mobile-cli` and `laravel-mobile-config` 0.1.1, and `@laravel-rust-mobile/core` 0.1.0.
+- The premium plugins are commercial and are not covered by this license. The cloud services are private. Both are offered under their own terms, as described in [Premium Plugins](/native-plugins/#premium-plugins) and on the [Cloud Services](/cloud-services/) page.
 
-## Building Your Own Apps
+## Modifying Lairport
 
-Building and shipping your own apps with Lairport is never restricted, so you may sell those apps under any terms you choose.
-
-## Modifying the Adapter
-
-You may modify the adapter for your own apps. You may not modify it to commercialize it, such as offering a modified version, or a service based on it, to others for a fee. You may not modify it to avoid or circumvent Lairport's paid offerings, including the paid plugins and the cloud build service.
-
-## Each Release Becomes MIT
-
-Two years after a release is published, you may use it under the MIT license instead. The MIT license has neither limit above.
+You may modify Lairport for your own apps. You may not modify it to commercialize it, such as offering a modified version, or a service based on it, to others for a fee. You may not modify it to avoid or circumvent Lairport's paid offerings, including the paid plugins, the cloud build service, and the licenses that cover them.
 
 ## Laravel
 
@@ -26,4 +23,4 @@ Lairport is not affiliated with, endorsed by, or sponsored by Laravel. Laravel i
 
 ## Next Steps
 
-The full text of the Lairport Source License is in the `LICENSE` file in `packages/mobile`. If you would like to read how the license applies to a specific use, read that file first.
+The full text of the Lairport Source License is in the `LICENSE` file at the root of the repository.
