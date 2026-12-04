@@ -77,7 +77,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
                 args.push("--".to_owned());
                 args.extend(extra);
             }
-            Process { name, program: "npm".into(), args, env, dir: String::new(), color }
+            Process { name, program: "npm".into(), args, env, dir: String::new(), color, quiet: false }
         };
         processes.push(npm("server", "dev:server", vec![], server_env.clone(), AnsiColors::Blue));
         processes.push(npm("queue", "dev:queue", vec![], server_env, AnsiColors::Green));
@@ -119,6 +119,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             env: vec![],
             dir: crate::project::MOBILE_DIR.into(),
             color: AnsiColors::Yellow,
+            quiet: false,
         });
     }
     Ok((endpoints, processes))

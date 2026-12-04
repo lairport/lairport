@@ -114,10 +114,15 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
             Ok(plan) if plan.writes.is_empty() => {
                 checks.push(Check::ok(G, "Native files", "up to date with mobile.toml"))
             }
-            Ok(plan) => checks.push(
-                Check::warn(G, "Native files", format!("{} files are out of date with mobile.toml", plan.writes.len()))
-                    .fix("laravel-mobile sync"),
-            ),
+            Ok(plan) => {
+                let names: Vec<String> =
+                    plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.mobile_dir())).collect();
+                let detail = match names.as_slice() {
+                    [one] => format!("{one} is out of date with mobile.toml"),
+                    many => format!("{} are out of date with mobile.toml", many.join(", ")),
+                };
+                checks.push(Check::warn(G, "Native files", detail).fix("laravel-mobile sync"));
+            }
             Err(error) => checks.push(Check::fail(G, "Native files", error.to_string())),
         }
     }
@@ -269,35 +274,44 @@ fn android_checks() -> Vec<Check> {
                 .hint("install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME"),
         ),
     }
-    let sdk = std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")).ok();
+    let sdk = crate::android::sdk();
     match &sdk {
-        Some(path) if Path::new(path).exists() => checks.push(Check::ok(G, "Android SDK", path.clone())),
-        Some(path) => checks.push(
-            Check::fail(G, "Android SDK", format!("ANDROID_HOME is {path}, which does not exist"))
-                .hint("point ANDROID_HOME at the SDK, such as ~/Library/Android/sdk or ~/Android/Sdk"),
-        ),
-        None => checks.push(
-            Check::fail(G, "Android SDK", "ANDROID_HOME is not set")
-                .hint("install Android Studio, then set ANDROID_HOME to its SDK, such as ~/Android/Sdk"),
-        ),
+        Some(sdk) if sdk.from_env => checks.push(Check::ok(G, "Android SDK", sdk.path.display().to_string())),
+        Some(sdk) => checks.push(Check::ok(
+            G,
+            "Android SDK",
+            format!("{} (found at Android Studio's default location)", sdk.path.display()),
+        )),
+        None => {
+            let default = crate::android::default_sdk().map_or("~/Android/Sdk".into(), |p| p.display().to_string());
+            checks.push(Check::fail(G, "Android SDK", "not found").hint(format!(
+                "install it with Android Studio or the command-line tools at {default}, or set ANDROID_HOME to where it is"
+            )))
+        }
     }
-    let ndk = std::env::var("NDK_HOME").ok().filter(|p| Path::new(p).exists()).or_else(|| {
-        let dir = Path::new(sdk.as_deref()?).join("ndk");
-        let mut versions: Vec<_> = std::fs::read_dir(&dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-        versions.sort();
-        versions.pop().map(|p| p.display().to_string())
-    });
-    match ndk {
-        Some(path) => checks.push(Check::ok(G, "Android NDK", path)),
-        None => checks.push(
-            Check::fail(G, "Android NDK", "not found")
-                .hint("install the NDK in Android Studio's SDK Manager (SDK Tools → NDK), then set NDK_HOME"),
+    let sdk_path = sdk.as_ref().map(|sdk| sdk.path.as_path());
+    match crate::android::ndk(sdk_path) {
+        Some(path) => checks.push(Check::ok(G, "Android NDK", path.display().to_string())),
+        None if std::env::var_os("NDK_HOME").is_some() => checks.push(
+            Check::fail(G, "Android NDK", "NDK_HOME does not point to a directory")
+                .hint("point NDK_HOME at an installed NDK, or unset it to use the newest NDK in the SDK"),
         ),
+        None => {
+            let check = Check::fail(G, "Android NDK", "not installed in the SDK");
+            checks.push(match sdk_path {
+                Some(sdk) if sdk.join("cmdline-tools/latest/bin/sdkmanager").exists() => {
+                    check.fix(crate::android::install_ndk_command(sdk))
+                }
+                _ => check.hint("install it in Android Studio's SDK Manager (SDK Tools, then NDK)"),
+            });
+        }
     }
-    match version("adb", &["version"]) {
-        Some(v) => checks.push(Check::ok(G, "adb", v)),
+    let adb = crate::android::adb(sdk_path);
+    match version(&adb.display().to_string(), &["version"]) {
+        Some(v) => checks.push(Check::ok(G, "adb", format!("{v} ({})", adb.display()))),
         None => checks.push(
-            Check::warn(G, "adb", "not on PATH").hint("add $ANDROID_HOME/platform-tools to PATH to launch on devices"),
+            Check::warn(G, "adb", "not found")
+                .hint("install the SDK's platform tools to launch on emulators and devices"),
         ),
     }
     checks
@@ -378,16 +392,12 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                 if warned > 0 { format!(" ({})", count(warned, "warning")) } else { String::new() }
             ));
         } else {
-            let fixable = results.iter().filter(|c| c.status == Status::Fail && c.fix.is_some()).count();
             ui::error(format!("{} failed, {}.", count(failed, "check"), count(warned, "warning")));
-            if fixable > 0 && !args.fix {
-                let what = match (fixable, failed) {
-                    (1, 1) => "it".to_owned(),
-                    (fixable, failed) if fixable == failed => "them".to_owned(),
-                    (fixable, _) => format!("{fixable} of them"),
-                };
-                eprintln!("  Run {} to fix {what}.", ui::cyan("laravel-mobile doctor --fix"));
-            }
+        }
+        // --fix runs the fix of every failure and warning that has one.
+        let fixable = results.iter().filter(|c| c.status != Status::Ok && c.fix.is_some()).count();
+        if fixable > 0 && !args.fix {
+            eprintln!("  Run {} to fix {}.", ui::cyan("laravel-mobile doctor --fix"), count(fixable, "problem"));
         }
     }
     Ok(u8::from(failed > 0))

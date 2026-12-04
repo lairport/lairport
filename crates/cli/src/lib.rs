@@ -1,6 +1,7 @@
 //! The `laravel-mobile` CLI. `main.rs` only parses arguments and renders errors; every command
 //! lives in [`commands`].
 
+mod android;
 pub mod commands;
 mod native;
 mod process;

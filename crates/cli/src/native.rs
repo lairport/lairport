@@ -30,7 +30,10 @@ pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Ve
     if icon.exists() {
         let icon = icon.display().to_string();
         // With `gen/` present, `cargo tauri icon` also fills the Xcode and Gradle icon sets.
-        steps.push(Process::new("icon", "cargo", &["tauri", "icon", &icon, "--output", "icons"], MOBILE_DIR));
+        let mut step = Process::new("icon", "cargo", &["tauri", "icon", &icon, "--output", "icons"], MOBILE_DIR);
+        // It also writes desktop and other-platform icons, one line each; show its output only on failure.
+        step.quiet = true;
+        steps.push(step);
     }
     steps
 }

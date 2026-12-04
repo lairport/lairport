@@ -109,7 +109,10 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
             ui::success("Native files are up to date.");
             return Ok(0);
         }
-        ui::warn(format!("{} generated files are out of date:", plan.writes.len()));
+        ui::warn(match plan.writes.len() {
+            1 => "1 generated file is out of date:".to_owned(),
+            n => format!("{n} generated files are out of date:"),
+        });
         for (path, _) in &plan.writes {
             eprintln!("    {}", ui::relative(path, &project.root));
         }

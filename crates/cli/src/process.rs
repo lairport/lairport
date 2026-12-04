@@ -17,6 +17,8 @@ pub struct Process {
     /// Relative to the project root.
     pub dir: String,
     pub color: AnsiColors,
+    /// Hide the output unless the process fails.
+    pub quiet: bool,
 }
 
 impl Process {
@@ -28,6 +30,7 @@ impl Process {
             env: Vec::new(),
             dir: dir.to_owned(),
             color: AnsiColors::Default,
+            quiet: false,
         }
     }
 
@@ -52,7 +55,13 @@ impl Process {
     /// Runs the process in the foreground with its output shown, failing if it fails.
     pub fn run(&self, project: &Project) -> Result<()> {
         crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
-        let status = self.command(project).status().map_err(|error| {
+        let mut command = self.command(project);
+        let (status, output) = if self.quiet {
+            command.output().map(|output| (output.status, [output.stdout, output.stderr].concat()))
+        } else {
+            command.status().map(|status| (status, Vec::new()))
+        }
+        .map_err(|error| {
             miette!(
                 code = "process::spawn_failed",
                 help = "run `laravel-mobile doctor` to check your toolchain",
@@ -60,6 +69,9 @@ impl Process {
                 self.display()
             )
         })?;
+        if !status.success() {
+            eprint!("{}", String::from_utf8_lossy(&output));
+        }
         if status.success() {
             Ok(())
         } else {
