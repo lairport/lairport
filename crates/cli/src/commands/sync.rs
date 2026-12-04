@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use laravel_mobile_config::{ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, PLUGINS};
+use laravel_mobile_config::{
+    ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, OFFLINE_PAGE_PATH, PLUGINS,
+};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -18,6 +20,9 @@ pub const DESKTOP_TARGET: &str = r#"cfg(not(any(target_os = "android", target_os
 
 /// The plugin that keeps the desktop app to one window, which `src/plugins.rs` registers first.
 const SINGLE_INSTANCE: &str = "tauri-plugin-single-instance";
+
+/// Where an app keeps its own offline page, next to its icon.
+pub const OWN_OFFLINE_PAGE: &str = "resources/mobile/offline.html";
 
 /// The files that differ from what `mobile.toml` generates.
 pub struct Plan {
@@ -38,10 +43,15 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     })?;
 
     let commands = app_commands(&dir.join("src"));
+    // The app's own offline page, when it has one, replaces the generated one.
+    let own_offline_page = std::fs::read(project.path(OWN_OFFLINE_PAGE)).ok();
     let mut files: Vec<(PathBuf, Vec<u8>)> = config
         .generated_files(&commands)
         .into_iter()
-        .map(|file| (dir.join(file.path), file.contents.into_bytes()))
+        .map(|file| match &own_offline_page {
+            Some(page) if file.path == OFFLINE_PAGE_PATH => (dir.join(file.path), page.clone()),
+            _ => (dir.join(file.path), file.contents.into_bytes()),
+        })
         .collect();
     files.push((manifest, update_manifest(&text, config)?.into_bytes()));
 

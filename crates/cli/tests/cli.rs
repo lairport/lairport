@@ -1380,3 +1380,18 @@ fn changing_app_id_remakes_the_android_project() {
         .stderr(predicate::str::contains("remove apps/mobile/gen/android, which was made for another app.id"))
         .stderr(predicate::str::contains("android init --ci"));
 }
+
+#[test]
+fn an_apps_own_offline_page_replaces_the_generated_one() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let generated = std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap();
+    assert!(generated.contains("can't reach its server"));
+
+    std::fs::write(root.join("resources/mobile/offline.html"), "<h1>Back soon</h1>").unwrap();
+    cli(root).args(["sync", "--check"]).assert().failure();
+    cli(root).args(["sync"]).assert().success();
+    assert_eq!(std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap(), "<h1>Back soon</h1>");
+    cli(root).args(["sync", "--check"]).assert().success();
+}

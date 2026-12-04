@@ -29,6 +29,7 @@ mod validate;
 pub use diagnostic::{ConfigError, Issue};
 pub use generate::{
     ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW,
+    OFFLINE_PAGE_PATH,
 };
 pub use plugins::{PLUGINS, Plugin};
 pub use properties::parse_properties;

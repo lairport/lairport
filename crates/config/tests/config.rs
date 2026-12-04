@@ -644,3 +644,21 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
     let unknown = "class MainActivity : TauriActivity()\n";
     assert_eq!(config.patch_android_activity(unknown), unknown, "an unrecognized activity is left alone");
 }
+
+#[test]
+fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let page = config.offline_page();
+    // A white background gets dark text, and dark mode's near-black background light text.
+    assert!(page.contains("--background: #FFFFFF; --text: #18181B;"), "{page}");
+    assert!(page.contains("--background: #0B0B0F; --text: #FAFAFA;"), "{page}");
+    assert!(page.contains("Acme can't reach its server."));
+
+    let named =
+        MobileConfig::parse(&FULL.replace("name = \"Acme\"", "name = \"Tom & <Jerry>\""), "mobile.toml").unwrap();
+    assert!(named.offline_page().contains("Tom &amp; &lt;Jerry&gt; can't reach"));
+
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("let builder = builder.plugin(offline());"), "{plugins}");
+    assert!(plugins.contains(r#"include_bytes!("../offline.html")"#));
+}

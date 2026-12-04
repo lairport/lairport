@@ -494,6 +494,7 @@ impl MobileConfig {
             GeneratedFile { path: APP_COMMANDS_PERMISSION_FILE.into(), contents: app_commands_permission(commands) },
             GeneratedFile { path: "build.rs".into(), contents: BUILD_RS.to_owned() },
             GeneratedFile { path: IOS_PLUGIN_PATH.into(), contents: self.ios_plugin() },
+            GeneratedFile { path: OFFLINE_PAGE_PATH.into(), contents: self.offline_page() },
         ]
     }
 
@@ -1005,6 +1006,31 @@ dependencies {{
             .replace("MARKER", &self.user_agent_marker("ios"))
     }
 
+    /// `offline.html`, the page the app shows when it can't reach the server, in the splash
+    /// screen's colors, with text that stays readable on them.
+    pub fn offline_page(&self) -> String {
+        let light = &self.splash.background;
+        let dark = self.splash.dark_background.as_ref().unwrap_or(light);
+        let escaped: String = self
+            .app
+            .name
+            .chars()
+            .map(|c| match c {
+                '&' => "&amp;".to_owned(),
+                '<' => "&lt;".to_owned(),
+                '>' => "&gt;".to_owned(),
+                '"' => "&quot;".to_owned(),
+                c => c.to_string(),
+            })
+            .collect();
+        OFFLINE_HTML
+            .replace("LIGHT_BACKGROUND", light)
+            .replace("LIGHT_TEXT", text_on(light))
+            .replace("DARK_BACKGROUND", dark)
+            .replace("DARK_TEXT", text_on(dark))
+            .replace("APP_NAME", &escaped)
+    }
+
     /// The Material Symbols name a tab shows on Android: its `material_icon` when we ship that
     /// icon, and otherwise its built-in `icon`'s.
     fn android_icon<'a>(&self, tab: &'a crate::Tab) -> &'a str {
@@ -1139,6 +1165,7 @@ dependencies {{
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(laravel_mobile());\n");
+        source.push_str("    let builder = builder.plugin(offline());\n");
         if deep_links {
             source.push_str("    let builder = builder.plugin(deep_links());\n");
         }
@@ -1148,6 +1175,7 @@ dependencies {{
             .map(|host| format!("{host:?}"))
             .collect();
         source.push_str(&LINKS_RS.replace("HOSTS_PLACEHOLDER", &hosts.join(", ")).replace("PACKAGE", &self.app.id));
+        source.push_str(OFFLINE_RS);
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
             source.push_str(
@@ -1264,6 +1292,109 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
 }
 "#;
 
+/// The page the app shows when it can't reach the server, which `sync` writes and `plugins.rs`
+/// bundles. Put your own at `resources/mobile/offline.html` to replace it.
+pub const OFFLINE_PAGE_PATH: &str = "offline.html";
+
+/// The offline page in `src/plugins.rs`.
+const OFFLINE_RS: &str = r#"
+/// Shows `offline.html`, bundled in the app, instead of the system's error page when a page of the
+/// app can't load because the device is offline or the server can't be reached. The page tries
+/// again when asked, and on its own once the phone is back online.
+fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("laravel-mobile-offline")
+        .register_uri_scheme_protocol("laravel-mobile", |_context, _request| {
+            tauri::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .body(include_bytes!("../offline.html").to_vec())
+                .expect("a static response")
+        })
+        .on_page_load(|webview, payload| {
+            let url = payload.url().clone();
+            let host = url.host_str().unwrap_or_default();
+            if payload.event() != tauri::webview::PageLoadEvent::Started
+                || !matches!(url.scheme(), "http" | "https")
+                || host.ends_with(".localhost")
+            {
+                return;
+            }
+            // Checking waits on the network, so it happens off the main thread.
+            let webview = webview.clone();
+            std::thread::spawn(move || {
+                if reachable(&url) {
+                    return;
+                }
+                let base = if cfg!(any(target_os = "android", target_os = "windows")) {
+                    "http://laravel-mobile.localhost/"
+                } else {
+                    "laravel-mobile://localhost/"
+                };
+                if let Ok(mut page) = tauri::Url::parse(base) {
+                    page.query_pairs_mut().append_pair("to", url.as_str());
+                    let _ = webview.navigate(page);
+                }
+            });
+        })
+        .build()
+}
+
+/// Whether the server behind `url` accepts a connection within a few seconds.
+fn reachable(url: &tauri::Url) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs as _};
+
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return true;
+    };
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addresses.into_iter().any(|address| {
+        TcpStream::connect_timeout(&address, std::time::Duration::from_secs(5)).is_ok()
+    })
+}
+"#;
+
+const OFFLINE_HTML: &str = r#"<!doctype html>
+<!-- @generated by `laravel-mobile sync` from mobile.toml. Put your own page at resources/mobile/offline.html. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>You're offline</title>
+<style>
+    :root { color-scheme: light dark; --background: LIGHT_BACKGROUND; --text: LIGHT_TEXT; }
+    @media (prefers-color-scheme: dark) { :root { --background: DARK_BACKGROUND; --text: DARK_TEXT; } }
+    html, body { height: 100%; margin: 0; }
+    body {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+        padding: 24px; box-sizing: border-box; text-align: center;
+        background: var(--background); color: var(--text);
+        font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    p { margin: 0; max-width: 320px; opacity: 0.7; }
+    button {
+        margin-top: 12px; padding: 12px 28px; border: 0; border-radius: 10px;
+        background: var(--text); color: var(--background); font: inherit; font-weight: 600;
+    }
+</style>
+</head>
+<body>
+<h1>You're offline</h1>
+<p>APP_NAME can't reach its server. Check your connection, then try again.</p>
+<button id="retry" type="button">Try again</button>
+<script>
+    const to = new URLSearchParams(location.search).get('to');
+    const retry = () => {
+        if (to && /^https?:/.test(to)) location.href = to;
+    };
+    document.getElementById('retry').addEventListener('click', retry);
+    addEventListener('online', retry);
+</script>
+</body>
+</html>
+"#;
+
 /// The link routing in `src/plugins.rs`. Hosts come from `server.url` and `server.allowed_hosts`.
 const LINKS_RS: &str = r#"
 #[cfg(target_os = "ios")]
@@ -1374,7 +1505,7 @@ fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url
 
     match url.scheme() {
         "http" | "https" => {}
-        "about" | "blob" | "data" | "javascript" | "tauri" | "asset" => return true,
+        "about" | "blob" | "data" | "javascript" | "tauri" | "asset" | "laravel-mobile" => return true,
         _ => return false,
     }
     let Some(host) = url.host_str() else { return true };
@@ -1391,6 +1522,13 @@ fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url
         })
 }
 "#;
+
+/// Black or white, whichever reads better on `background`, a validated `#RRGGBB` color.
+fn text_on(background: &str) -> &'static str {
+    let channel = |at: usize| u8::from_str_radix(&background[at..at + 2], 16).map_or(0.0, |v| f64::from(v) / 255.0);
+    let luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+    if luminance > 0.5 { "#18181B" } else { "#FAFAFA" }
+}
 
 /// `line` with `changes` added to the `android:configChanges` it sets, if it sets one.
 fn with_config_changes(line: &str, changes: &[&str]) -> String {
