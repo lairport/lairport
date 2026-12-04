@@ -27,7 +27,7 @@ my-app/
 
 ## Your Server
 
-Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/mobile` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. Until laravel-rust-mobile is on crates.io, it also writes the package to `vendor/` and adds a `[patch.crates-io]` entry that points at it. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
+Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/mobile` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. Until Lairport is on crates.io, it also writes the package to `vendor/` and adds a `[patch.crates-io]` entry that points at it. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
 
 Your app talks to your server using ordinary Inertia requests, so there's no separate mobile API to write.
 

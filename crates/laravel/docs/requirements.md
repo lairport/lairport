@@ -2,7 +2,7 @@
 
 ## Introduction
 
-laravel-rust-mobile is built on Tauri v2, so your machine needs the same toolchains Tauri does. Thankfully, you don't need to check them by hand. The `doctor` command checks every one of them for you:
+Lairport is built on Tauri v2, so your machine needs the same toolchains Tauri does. Thankfully, you don't need to check them by hand. The `doctor` command checks every one of them for you:
 
 ```sh
 laravel-mobile doctor

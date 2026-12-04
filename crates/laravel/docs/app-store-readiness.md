@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Apple rejects apps that feel like a website in a wrapper, under guideline 4.2 (minimum functionality). Thankfully, avoiding that is mostly a matter of giving your app the native touches reviewers look for, and laravel-rust-mobile lets you add them with configuration rather than code.
+Apple rejects apps that feel like a website in a wrapper, under guideline 4.2 (minimum functionality). Thankfully, avoiding that is mostly a matter of giving your app the native touches reviewers look for, and Lairport lets you add them with configuration rather than code.
 
 
 ## Native Touches
