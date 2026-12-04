@@ -1,6 +1,6 @@
+use lairport::{Mobile, MobileServiceProvider, Platform};
 use laravel::Application;
 use laravel::testing::prelude::*;
-use lairport::{Mobile, MobileServiceProvider, Platform};
 use serde_json::json;
 
 const ANDROID: &str = "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 Lairport/1.2.0 (android)";

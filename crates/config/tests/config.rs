@@ -695,11 +695,7 @@ fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("offline:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_offline::init())"));
     for rules in config.android_backup_rules() {
-        assert!(
-            rules.contents.contains(r#"<exclude domain="root" path="lairport-outbox" />"#),
-            "{}",
-            rules.contents
-        );
+        assert!(rules.contents.contains(r#"<exclude domain="root" path="lairport-outbox" />"#), "{}", rules.contents);
     }
 }
 
@@ -711,8 +707,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let patched = config.patch_android_gradle(template);
     assert!(patched.starts_with(template), "Tauri's build file is kept as is");
     assert!(
-        patched
-            .contains(r#"File(System.getProperty("user.home"), ".lairport/keystores/com.acme.app.properties")"#)
+        patched.contains(r#"File(System.getProperty("user.home"), ".lairport/keystores/com.acme.app.properties")"#)
     );
     // In build.gradle.kts `java` is the project's Java extension, so `java.util.Properties()`
     // does not compile (found on a real Gradle build).

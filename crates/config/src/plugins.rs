@@ -184,13 +184,7 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
-    paid(
-        "offline",
-        "lairport-offline",
-        "lairport_offline::init()",
-        &["offline:default"],
-        &["root:lairport-outbox"],
-    ),
+    paid("offline", "lairport-offline", "lairport_offline::init()", &["offline:default"], &["root:lairport-outbox"]),
     plugin(
         "opener",
         "tauri-plugin-opener",

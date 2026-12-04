@@ -541,8 +541,11 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
         });
         match target {
             Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
-                Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}"))
-                    .hint(format!("set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `lairport sync`")),
+                Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}")).hint(
+                    format!(
+                        "set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `lairport sync`"
+                    ),
+                ),
             ),
             Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", sdk.to_string())),
             None => {}

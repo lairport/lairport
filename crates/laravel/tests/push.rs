@@ -1,9 +1,9 @@
+use lairport::MobileServiceProvider;
+use lairport::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use laravel::Application;
 use laravel::http::client;
 use laravel::notification;
 use laravel::notification::Receives;
-use lairport::MobileServiceProvider;
-use lairport::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use serde_json::{Value, json};
 
 struct User {

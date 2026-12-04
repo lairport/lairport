@@ -158,15 +158,15 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     // Not through `Process::run`, which shows the command with its environment.
     ui::step(format!("Running {}...", ui::cyan(process.display())));
     let output =
-        process.command(&project).env("LAIRPORT_KEYSTORE_PASSWORD", &password).output().map_err(|error| {
-            match error.kind() {
-                std::io::ErrorKind::NotFound => miette!(
-                    code = "credentials::no_keytool",
-                    help = "install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME",
-                    "keytool, which creates the key, is not installed"
-                ),
-                _ => miette!("cannot run keytool: {error}"),
-            }
+        process.command(&project).env("LAIRPORT_KEYSTORE_PASSWORD", &password).output().map_err(|error| match error
+            .kind()
+        {
+            std::io::ErrorKind::NotFound => miette!(
+                code = "credentials::no_keytool",
+                help = "install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME",
+                "keytool, which creates the key, is not installed"
+            ),
+            _ => miette!("cannot run keytool: {error}"),
         })?;
     if !output.status.success() {
         eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));

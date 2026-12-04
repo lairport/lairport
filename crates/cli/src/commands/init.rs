@@ -446,9 +446,9 @@ fn add_to_workspace(text: &str, vendored: bool) -> Result<String> {
         let mut implicit = Table::new();
         implicit.set_implicit(true);
         let mut commented = Table::new();
-        commented.decor_mut().set_prefix(format!(
-            "\n# Until {PACKAGE} is on crates.io, build it from the copy `lairport init` made.\n"
-        ));
+        commented
+            .decor_mut()
+            .set_prefix(format!("\n# Until {PACKAGE} is on crates.io, build it from the copy `lairport init` made.\n"));
         let crates_io = doc
             .entry("patch")
             .or_insert(Item::Table(implicit))
@@ -550,9 +550,11 @@ mod tests {
         );
         assert_eq!(add_to_workspace(&vendored, true).unwrap(), vendored);
         let own_patch = "[dependencies]\n\n[patch.crates-io]\nfoo = { path = \"../foo\" }\n";
-        assert!(add_to_workspace(own_patch, true).unwrap().contains(
-            "[patch.crates-io]\nfoo = { path = \"../foo\" }\nlairport = { path = \"vendor/lairport\" }\n"
-        ));
+        assert!(
+            add_to_workspace(own_patch, true).unwrap().contains(
+                "[patch.crates-io]\nfoo = { path = \"../foo\" }\nlairport = { path = \"vendor/lairport\" }\n"
+            )
+        );
     }
 
     #[test]
@@ -575,9 +577,7 @@ mod tests {
         let middleware = "    async fn share(&self, request: &Request) -> laravel::Result<Props> {\n        Ok(props! {\n            name => laravel::config().app.name.clone(),\n        })\n";
         let shared = share_mobile_prop(middleware).unwrap();
         assert!(
-            shared.contains(
-                "Ok(props! {\n            mobile => lairport::Mobile::from(request),\n            name =>"
-            ),
+            shared.contains("Ok(props! {\n            mobile => lairport::Mobile::from(request),\n            name =>"),
             "{shared}"
         );
         assert_eq!(share_mobile_prop(&shared), None);

@@ -13,8 +13,7 @@ pub struct GeneratedFile {
     pub contents: String,
 }
 
-const ANDROID_BLOCK_START: &str =
-    "<!-- lairport: permissions from mobile.toml. Edit mobile.toml, not this block. -->";
+const ANDROID_BLOCK_START: &str = "<!-- lairport: permissions from mobile.toml. Edit mobile.toml, not this block. -->";
 const ANDROID_BLOCK_END: &str = "<!-- end lairport -->";
 
 /// The path of the Android manifest inside `apps/mobile`, once `cargo tauri android init` ran.
@@ -43,7 +42,8 @@ const APS_ENVIRONMENT: &str = "\t<key>aps-environment</key>\n\t<string>developme
 const GRADLE_BLOCK_START: &str = "// lairport: release signing. Written by `lairport sync`; do not edit.";
 const GRADLE_BLOCK_END: &str = "// end lairport";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
-const ACTIVITY_BLOCK_START: &str = "// lairport: keep pages clear of the system bars and keyboard. Written by `lairport sync`; do not edit.";
+const ACTIVITY_BLOCK_START: &str =
+    "// lairport: keep pages clear of the system bars and keyboard. Written by `lairport sync`; do not edit.";
 
 /// The Android string resources `cargo tauri android init` wrote, inside `apps/mobile`.
 pub const ANDROID_STRINGS: &str = "gen/android/app/src/main/res/values/strings.xml";
@@ -1359,8 +1359,7 @@ dependencies {{
         {
             let indent: String = out[class + 1].chars().take_while(|c| c.is_whitespace()).collect();
             let marker = [
-                "// lairport: mark requests from the app. Written by `lairport sync`; do not edit."
-                    .to_owned(),
+                "// lairport: mark requests from the app. Written by `lairport sync`; do not edit.".to_owned(),
                 "override fun onWebViewCreate(webView: android.webkit.WebView) {".to_owned(),
                 "  super.onWebViewCreate(webView)".to_owned(),
                 format!("  webView.settings.userAgentString += \" {}\"", self.user_agent_marker("android")),

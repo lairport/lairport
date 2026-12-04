@@ -106,7 +106,8 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
     if platform == Platform::Ios && !cfg!(target_os = "macos") {
         return Err(miette!(
             code = "native::needs_macos",
-            help = "preview on any phone from this machine with `lairport dev`; native iOS builds need macOS with Xcode",
+            help =
+                "preview on any phone from this machine with `lairport dev`; native iOS builds need macOS with Xcode",
             "iOS apps can only be built on a Mac"
         ));
     }
@@ -117,8 +118,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
         return Err(miette!(
             code = "native::desktop_prerequisites",
             help = match &missing.fix {
-                Some(fix) =>
-                    format!("install it with `{fix}`; `lairport doctor --platform desktop` checks again"),
+                Some(fix) => format!("install it with `{fix}`; `lairport doctor --platform desktop` checks again"),
                 None => missing.hint.clone(),
             },
             "the {} app needs {}, which is not installed",

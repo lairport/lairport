@@ -20,11 +20,11 @@ mod request;
 
 use std::sync::Arc;
 
+use lairport_config::MobileConfig;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Json, Next, Request, Response, middleware};
-use lairport_config::MobileConfig;
 use serde_json::Value;
 
 pub use idempotency::idempotent;
@@ -58,9 +58,9 @@ impl ServiceProvider for MobileServiceProvider {
         let path = app.config().app.base_path.join("mobile.toml");
         // Without mobile.toml there is no app yet; `lairport init` makes one.
         let Ok(source) = std::fs::read_to_string(&path) else { return };
-        let config = MobileConfig::parse(&source, "mobile.toml").map(Arc::new).map_err(|error| {
-            format!("mobile.toml is invalid; run `lairport config validate` to see why: {error}")
-        });
+        let config = MobileConfig::parse(&source, "mobile.toml")
+            .map(Arc::new)
+            .map_err(|error| format!("mobile.toml is invalid; run `lairport config validate` to see why: {error}"));
         let routes = config.clone().ok();
         app.instance(Manifest(config));
 
