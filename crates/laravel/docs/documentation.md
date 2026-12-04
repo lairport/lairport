@@ -17,3 +17,4 @@ These guides match the version of `laravel-rust-mobile` this application depends
 - [Troubleshooting](troubleshooting.md): Fixes for the problems you're most likely to hit while running and building your app, from unreachable dev servers to failed Android builds.
 - [CLI Reference](cli-reference.md): Every laravel-mobile command, argument and option, generated from the CLI's own help.
 - [Example App](example-app.md): Read the Receipts reference app, a Laravel Rust app with sign-in, camera photos, shared validation, biometrics, and notifications, and run it on your own machine.
+- [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.

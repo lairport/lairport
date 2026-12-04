@@ -41,3 +41,7 @@ In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/re
 Calling a feature whose plugin is not enabled throws an error that names the `[plugins]` line to add to `mobile.toml`.
 
 In the desktop app, the phone-only features act as they do in a browser: haptics do nothing, `biometrics.available()` is `false`, and `scanner.scan()` resolves `null`. Location uses the WebView's, and storage, clipboard, notifications, and your own commands work as on phones.
+
+## License
+
+This package is licensed under the Lairport Source License. You may use it and change it for your own apps, but you may not modify it to commercialize it or to avoid Lairport's paid offerings. Each version becomes MIT two years after it is published. See [LICENSE](./LICENSE). Lairport is not affiliated with, endorsed by, or sponsored by Laravel.

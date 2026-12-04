@@ -51,4 +51,6 @@ Every command, config key, message, and template here should feel like it shippe
 
 ## License
 
-MIT
+The framework and CLI are MIT licensed. The JavaScript adapter in `packages/mobile` is source-available under the Lairport Source License, see [its LICENSE](packages/mobile/LICENSE).
+
+Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
