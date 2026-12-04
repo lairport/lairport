@@ -1,6 +1,7 @@
 //! `laravel-mobile dev`: runs the app's server, queue worker, and Vite on the LAN, plus the Tauri
 //! dev loop or a QR code, and stops them all together.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, TcpListener};
 use std::path::Path;
@@ -28,6 +29,19 @@ pub struct Endpoints {
     /// `127.0.0.1` ports to this machine. It works on Wi-Fi that isolates devices, and the page
     /// is a secure context, so camera and microphone streams work as in release builds.
     pub usb: Option<Device>,
+    /// The local Reverb server, when `.env` broadcasts through one.
+    pub reverb: Option<Reverb>,
+}
+
+/// A Reverb server on this machine, from `BROADCAST_CONNECTION=reverb` with a local `REVERB_HOST`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reverb {
+    /// The port pages connect to: `REVERB_PORT`, which Vite passes to Echo.
+    pub port: u16,
+    /// The port the server listens on: `REVERB_SERVER_PORT`.
+    pub server_port: u16,
+    /// Whether dev starts it. Not without `--no-server` or the `reverb` feature.
+    pub started: bool,
 }
 
 /// The loopback address pages load from over USB. Not `localhost`, which may resolve to `::1`
@@ -89,7 +103,8 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         })?,
         (None, None, None) => 8000,
     };
-    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb };
+    let reverb = reverb(project, &env, args.no_server)?;
+    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -119,6 +134,24 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         };
         processes.push(npm("server", "dev:server", vec![], server_env.clone(), AnsiColors::Blue));
         processes.push(npm("queue", "dev:queue", vec![], server_env, AnsiColors::Green));
+        let mut vite_env = vec![("APP_URL".to_owned(), url.clone())];
+        if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
+            let port = reverb.server_port.to_string();
+            let mut process = match scripts.iter().any(|s| s == "dev:reverb") {
+                true => npm("reverb", "dev:reverb", vec![], vec![], AnsiColors::Cyan),
+                false => Process::new(
+                    "reverb",
+                    "cargo",
+                    &["run", "--quiet", "--", "reverb:start", "--host", "0.0.0.0", "--port", &port],
+                    "",
+                ),
+            };
+            process.color = AnsiColors::Cyan;
+            processes.push(process);
+            // Vite lets variables already in its environment win over `.env`, so Echo connects to
+            // this machine at the address the phone uses rather than `localhost`, which is the phone.
+            vite_env.push(("VITE_REVERB_HOST".to_owned(), endpoints.host.clone()));
+        }
         // laravel-vite-plugin writes this host into public/hot, so pages load scripts and HMR from
         // an address the phone can reach. It also allows APP_URL as a CORS origin.
         processes.push(npm(
@@ -131,7 +164,7 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
                 endpoints.vite_port.to_string(),
                 "--strictPort".into(),
             ],
-            vec![("APP_URL".to_owned(), url.clone())],
+            vite_env,
             AnsiColors::Magenta,
         ));
     }
@@ -164,18 +197,44 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
     Ok((endpoints, processes))
 }
 
-/// The `adb reverse` commands that map the phone's server and Vite ports to this machine.
+/// The Reverb server `.env` broadcasts through, when it runs on this machine. A remote one, such
+/// as Laravel Cloud's, needs nothing from dev.
+fn reverb(project: &Project, env: &HashMap<String, String>, no_server: bool) -> Result<Option<Reverb>> {
+    let var = |key: &str| std::env::var(key).ok().or_else(|| env.get(key).cloned());
+    if var("BROADCAST_CONNECTION").as_deref() != Some("reverb") {
+        return Ok(None);
+    }
+    if !matches!(var("REVERB_HOST").as_deref(), None | Some("" | "localhost" | "127.0.0.1" | "0.0.0.0")) {
+        return Ok(None);
+    }
+    let port = |key: &str| match var(key).filter(|text| !text.is_empty()) {
+        None => Ok(8080),
+        Some(text) => text.parse::<u16>().map_err(|_| {
+            miette!(
+                code = "dev::invalid_port",
+                help = format!("set {key} in .env to a port number such as 8080"),
+                "{key} in .env is `{text}`, not a port"
+            )
+        }),
+    };
+    let started = !no_server && project.laravel_features().iter().any(|feature| feature == "reverb");
+    Ok(Some(Reverb { port: port("REVERB_PORT")?, server_port: port("REVERB_SERVER_PORT")?, started }))
+}
+
+/// The `adb reverse` commands that map the phone's server, Vite, and Reverb ports to this machine.
 fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
     let Some(device) = &endpoints.usb else { return Vec::new() };
     let adb = android::adb_path().display().to_string();
-    [endpoints.port, endpoints.vite_port]
+    let reverb = endpoints.reverb.as_ref().map(|reverb| (reverb.port, reverb.server_port));
+    [(endpoints.port, endpoints.port), (endpoints.vite_port, endpoints.vite_port)]
         .into_iter()
-        .map(|port| {
-            let tcp = format!("tcp:{port}");
+        .chain(reverb)
+        .map(|(phone, here)| {
+            let (phone, here) = (format!("tcp:{phone}"), format!("tcp:{here}"));
             let args: Vec<&str> = if remove {
-                vec!["-s", &device.serial, "reverse", "--remove", &tcp]
+                vec!["-s", &device.serial, "reverse", "--remove", &phone]
             } else {
-                vec!["-s", &device.serial, "reverse", &tcp, &tcp]
+                vec!["-s", &device.serial, "reverse", &phone, &here]
             };
             let mut process = Process::new("adb", &adb, &args, "");
             process.quiet = true;
@@ -251,6 +310,15 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
         ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
+        if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
+            ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;
+        }
+    }
+    if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| !reverb.started && !args.no_server) {
+        ui::warn(format!(
+            "BROADCAST_CONNECTION is reverb, but laravel-rust is missing its `reverb` feature, so dev won't start Reverb on port {}. Add \"reverb\" to its features in Cargo.toml.",
+            reverb.server_port
+        ));
     }
 
     if !args.no_server && project.app_key_missing() {
@@ -293,6 +361,9 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
     }
     eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
+    if let Some(reverb) = &endpoints.reverb {
+        eprintln!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port);
+    }
     if show_qr {
         eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
         print_qr(open);

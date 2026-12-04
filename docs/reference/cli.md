@@ -91,7 +91,7 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and An
 
 Run the app on a phone, simulator, or emulator with live reload.
 
-Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine.
+Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
 
 **Usage:** `laravel-mobile dev [OPTIONS] [PLATFORM]`
 

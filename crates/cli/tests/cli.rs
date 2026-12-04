@@ -532,7 +532,11 @@ esac
     std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
     let dev = |extra: &[&str]| {
         let mut command = cli(root);
-        command.args(["dev", "android", "--dry-run"]).args(extra).env("ANDROID_HOME", root.join("sdk"));
+        command
+            .args(["dev", "android", "--dry-run"])
+            .args(extra)
+            .env("ANDROID_HOME", root.join("sdk"))
+            .env_remove("BROADCAST_CONNECTION");
         command
     };
 
@@ -554,6 +558,36 @@ esac
         .success()
         .stderr(predicate::str::contains("reverse").not())
         .stderr(predicate::str::contains(r#""url":"http://192.168.1.20:8080/""#));
+
+    // A local Reverb: dev starts it, forwards the port Echo connects to onto the one it listens
+    // on, and points Echo at the address the phone uses instead of its own localhost.
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        manifest.replace(r#"["database-postgres"]"#, r#"["database-postgres", "reverb"]"#),
+    )
+    .unwrap();
+    let env = std::fs::read_to_string(root.join(".env")).unwrap();
+    let reverb = "BROADCAST_CONNECTION=reverb\nREVERB_HOST=localhost\nREVERB_PORT=6001\nREVERB_SERVER_PORT=6002\n";
+    std::fs::write(root.join(".env"), format!("{env}{reverb}")).unwrap();
+    dev(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("-s ZY22J64W7V reverse tcp:6001 tcp:6002"))
+        .stderr(predicate::str::contains("cargo run --quiet -- reverb:start --host 0.0.0.0 --port 6002"))
+        .stderr(predicate::str::contains("VITE_REVERB_HOST=127.0.0.1 npm run dev:vite"));
+    dev(&["--host", "192.168.1.20"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("VITE_REVERB_HOST=192.168.1.20 npm run dev:vite"));
+
+    // A remote Reverb, such as Laravel Cloud's, is left alone.
+    std::fs::write(root.join(".env"), format!("{env}{}", reverb.replace("localhost", "ws.acme.com"))).unwrap();
+    dev(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("reverb").not())
+        .stderr(predicate::str::contains("tcp:6001").not());
 }
 
 #[cfg(unix)]
@@ -581,7 +615,11 @@ esac
     std::fs::set_permissions(tools.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let dev = |extra: &[&str]| {
         let mut command = cli(root);
-        command.args(["dev", "android", "--dry-run"]).args(extra).env("ANDROID_HOME", root.join("sdk"));
+        command
+            .args(["dev", "android", "--dry-run"])
+            .args(extra)
+            .env("ANDROID_HOME", root.join("sdk"))
+            .env_remove("BROADCAST_CONNECTION");
         command
     };
 

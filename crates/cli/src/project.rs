@@ -98,6 +98,18 @@ impl Project {
             .unwrap_or_default()
     }
 
+    /// The features the root `Cargo.toml` turns on for `laravel-rust`.
+    pub fn laravel_features(&self) -> Vec<String> {
+        std::fs::read_to_string(self.path("Cargo.toml"))
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok())
+            .and_then(|doc| {
+                let features = doc.get("dependencies")?.get("laravel-rust")?.get("features")?.as_array()?;
+                Some(features.iter().filter_map(|feature| feature.as_str().map(str::to_owned)).collect())
+            })
+            .unwrap_or_default()
+    }
+
     /// The members of `[workspace]` in the root `Cargo.toml`.
     pub fn workspace_members(&self) -> Vec<String> {
         std::fs::read_to_string(self.path("Cargo.toml"))
