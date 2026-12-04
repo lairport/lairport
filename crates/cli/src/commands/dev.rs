@@ -40,7 +40,7 @@ pub struct Reverb {
     pub port: u16,
     /// The port the server listens on: `REVERB_SERVER_PORT`.
     pub server_port: u16,
-    /// Whether dev starts it. Not without `--no-server` or the `reverb` feature.
+    /// Whether dev starts it: not with `--no-server`.
     pub started: bool,
 }
 
@@ -217,8 +217,16 @@ fn reverb(project: &Project, env: &HashMap<String, String>, no_server: bool) -> 
             )
         }),
     };
-    let started = !no_server && project.laravel_features().iter().any(|feature| feature == "reverb");
-    Ok(Some(Reverb { port: port("REVERB_PORT")?, server_port: port("REVERB_SERVER_PORT")?, started }))
+    let reverb = Reverb { port: port("REVERB_PORT")?, server_port: port("REVERB_SERVER_PORT")?, started: !no_server };
+    // With --no-server, the developer runs Reverb themselves, so only forward its port.
+    if !no_server && !project.laravel_features().iter().any(|feature| feature == "reverb") {
+        ui::warn(format!(
+            "BROADCAST_CONNECTION is reverb, but laravel-rust is missing its `reverb` feature, so dev won't start Reverb on port {}. Add \"reverb\" to its features in Cargo.toml.",
+            reverb.server_port
+        ));
+        return Ok(None);
+    }
+    Ok(Some(reverb))
 }
 
 /// The `adb reverse` commands that map the phone's server, Vite, and Reverb ports to this machine.
@@ -314,12 +322,6 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;
         }
     }
-    if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| !reverb.started && !args.no_server) {
-        ui::warn(format!(
-            "BROADCAST_CONNECTION is reverb, but laravel-rust is missing its `reverb` feature, so dev won't start Reverb on port {}. Add \"reverb\" to its features in Cargo.toml.",
-            reverb.server_port
-        ));
-    }
 
     if !args.no_server && project.app_key_missing() {
         ui::warn(format!(
@@ -363,6 +365,18 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
     if let Some(reverb) = &endpoints.reverb {
         eprintln!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port);
+    }
+    if endpoints.usb.is_none() {
+        let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
+        ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
+        let last = ports.pop().expect("at least two ports");
+        eprintln!(
+            "  {}",
+            ui::dim(format!(
+                "If pages time out on the phone, allow ports {} and {last} through this machine's firewall.",
+                ports.join(", ")
+            ))
+        );
     }
     if show_qr {
         eprintln!("\n  Scan with your phone's camera to open the app in its browser:");

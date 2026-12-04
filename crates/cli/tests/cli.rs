@@ -581,6 +581,20 @@ esac
         .success()
         .stderr(predicate::str::contains("VITE_REVERB_HOST=192.168.1.20 npm run dev:vite"));
 
+    // Without the `reverb` feature there is no Reverb to start or forward to, so dev says so.
+    std::fs::write(root.join("Cargo.toml"), &manifest).unwrap();
+    dev(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("missing its `reverb` feature"))
+        .stderr(predicate::str::contains("tcp:6001").not())
+        .stderr(predicate::str::contains("reverb:start").not());
+    std::fs::write(
+        root.join("Cargo.toml"),
+        manifest.replace(r#"["database-postgres"]"#, r#"["database-postgres", "reverb"]"#),
+    )
+    .unwrap();
+
     // A remote Reverb, such as Laravel Cloud's, is left alone.
     std::fs::write(root.join(".env"), format!("{env}{}", reverb.replace("localhost", "ws.acme.com"))).unwrap();
     dev(&[])
