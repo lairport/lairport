@@ -9,8 +9,10 @@ pub struct Plugin {
     pub crate_name: &'static str,
     /// The Rust expression that builds the plugin.
     pub init: &'static str,
-    /// The permission identifier granted in the capability file.
-    pub permission: &'static str,
+    /// The permissions granted in the capability file. A plugin's `:default` set is used only when
+    /// it grants something; haptics and geolocation ship none, and clipboard-manager's is empty, so
+    /// those list their commands one by one (checked against tauri-apps/plugins-workspace v2).
+    pub permissions: &'static [&'static str],
     /// The npm package of the plugin's JavaScript API.
     pub npm: &'static str,
     /// The `[permissions]` key the plugin needs, if any.
@@ -21,11 +23,11 @@ const fn plugin(
     key: &'static str,
     crate_name: &'static str,
     init: &'static str,
-    permission: &'static str,
+    permissions: &'static [&'static str],
     npm: &'static str,
     requires: Option<&'static str>,
 ) -> Plugin {
-    Plugin { key, crate_name, init, permission, npm, requires }
+    Plugin { key, crate_name, init, permissions, npm, requires }
 }
 
 /// Every plugin, in `[plugins]` key order.
@@ -34,7 +36,7 @@ pub const PLUGINS: &[Plugin] = &[
         "barcode-scanner",
         "tauri-plugin-barcode-scanner",
         "tauri_plugin_barcode_scanner::init()",
-        "barcode-scanner:default",
+        &["barcode-scanner:default"],
         "@tauri-apps/plugin-barcode-scanner",
         Some("camera"),
     ),
@@ -42,7 +44,7 @@ pub const PLUGINS: &[Plugin] = &[
         "biometric",
         "tauri-plugin-biometric",
         "tauri_plugin_biometric::init()",
-        "biometric:default",
+        &["biometric:default"],
         "@tauri-apps/plugin-biometric",
         Some("biometrics"),
     ),
@@ -50,7 +52,7 @@ pub const PLUGINS: &[Plugin] = &[
         "clipboard-manager",
         "tauri-plugin-clipboard-manager",
         "tauri_plugin_clipboard_manager::init()",
-        "clipboard-manager:default",
+        &["clipboard-manager:allow-read-text", "clipboard-manager:allow-write-text"],
         "@tauri-apps/plugin-clipboard-manager",
         None,
     ),
@@ -58,7 +60,7 @@ pub const PLUGINS: &[Plugin] = &[
         "deep-link",
         "tauri-plugin-deep-link",
         "tauri_plugin_deep_link::init()",
-        "deep-link:default",
+        &["deep-link:default"],
         "@tauri-apps/plugin-deep-link",
         None,
     ),
@@ -66,7 +68,7 @@ pub const PLUGINS: &[Plugin] = &[
         "dialog",
         "tauri-plugin-dialog",
         "tauri_plugin_dialog::init()",
-        "dialog:default",
+        &["dialog:default"],
         "@tauri-apps/plugin-dialog",
         None,
     ),
@@ -74,7 +76,13 @@ pub const PLUGINS: &[Plugin] = &[
         "geolocation",
         "tauri-plugin-geolocation",
         "tauri_plugin_geolocation::init()",
-        "geolocation:default",
+        &[
+            "geolocation:allow-check-permissions",
+            "geolocation:allow-request-permissions",
+            "geolocation:allow-get-current-position",
+            "geolocation:allow-watch-position",
+            "geolocation:allow-clear-watch",
+        ],
         "@tauri-apps/plugin-geolocation",
         Some("location"),
     ),
@@ -82,7 +90,12 @@ pub const PLUGINS: &[Plugin] = &[
         "haptics",
         "tauri-plugin-haptics",
         "tauri_plugin_haptics::init()",
-        "haptics:default",
+        &[
+            "haptics:allow-impact-feedback",
+            "haptics:allow-notification-feedback",
+            "haptics:allow-selection-feedback",
+            "haptics:allow-vibrate",
+        ],
         "@tauri-apps/plugin-haptics",
         None,
     ),
@@ -90,7 +103,7 @@ pub const PLUGINS: &[Plugin] = &[
         "notification",
         "tauri-plugin-notification",
         "tauri_plugin_notification::init()",
-        "notification:default",
+        &["notification:default"],
         "@tauri-apps/plugin-notification",
         Some("notifications"),
     ),
@@ -98,16 +111,16 @@ pub const PLUGINS: &[Plugin] = &[
         "opener",
         "tauri-plugin-opener",
         "tauri_plugin_opener::init()",
-        "opener:default",
+        &["opener:default"],
         "@tauri-apps/plugin-opener",
         None,
     ),
-    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", "os:default", "@tauri-apps/plugin-os", None),
+    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None),
     plugin(
         "store",
         "tauri-plugin-store",
         "tauri_plugin_store::Builder::default().build()",
-        "store:default",
+        &["store:default"],
         "@tauri-apps/plugin-store",
         None,
     ),

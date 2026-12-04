@@ -295,7 +295,16 @@ fn native_files_carry_the_config() {
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     assert_eq!(
         capability["permissions"],
-        json!(["core:default", "biometric:default", "deep-link:default", "haptics:default", "opener:default"])
+        json!([
+            "core:default",
+            "biometric:default",
+            "deep-link:default",
+            "haptics:allow-impact-feedback",
+            "haptics:allow-notification-feedback",
+            "haptics:allow-selection-feedback",
+            "haptics:allow-vibrate",
+            "opener:default"
+        ])
     );
 
     let plist = config.info_plist();
@@ -351,4 +360,16 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     // Removing every permission from mobile.toml removes the block and restores the template.
     let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     assert_eq!(none.patch_android_manifest(&patched), template);
+}
+
+#[test]
+fn plugins_without_a_useful_default_permission_set_grant_each_command() {
+    // Upstream, `haptics:default` and `geolocation:default` don't exist and
+    // `clipboard-manager:default` is empty, so granting them allows nothing.
+    for plugin in laravel_mobile_config::PLUGINS {
+        assert!(!plugin.permissions.is_empty(), "{} grants nothing", plugin.key);
+        for empty in ["haptics:default", "geolocation:default", "clipboard-manager:default"] {
+            assert!(!plugin.permissions.contains(&empty), "{} grants {empty}, which allows nothing", plugin.key);
+        }
+    }
 }

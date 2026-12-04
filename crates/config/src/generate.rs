@@ -91,7 +91,7 @@ impl MobileConfig {
     /// origins, including `server.allowed_hosts`, cannot call native code.
     pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
         let permissions: Vec<&str> = std::iter::once("core:default")
-            .chain(self.enabled_plugins().iter().map(|plugin| plugin.permission))
+            .chain(self.enabled_plugins().iter().flat_map(|plugin| plugin.permissions.iter().copied()))
             .collect();
         json!({
             "identifier": identifier,

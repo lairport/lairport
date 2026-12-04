@@ -93,6 +93,15 @@ describe('inside the app', () => {
         expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(false);
     });
 
+    it('explains how to allow a plugin command the app was not granted', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('haptics.notification_feedback not allowed');
+
+        await expect(mobile.haptics.success()).rejects.toThrow(
+            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in mobile.toml, then run `laravel-mobile sync` and rebuild the app.',
+        );
+    });
+
     it('invokes your own commands and returns their result', async () => {
         const invoke = inApp(undefined, () => ({ saved: true }));
 

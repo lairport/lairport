@@ -51,7 +51,21 @@ function internals(): TauriInternals | undefined {
 
 /** Calls a native plugin command, or does nothing outside the app. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
-    return internals()?.invoke<T>(command, args);
+    try {
+        return await internals()?.invoke<T>(command, args);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (/not allowed/i.test(message)) {
+            const plugin = command.slice('plugin:'.length).split('|')[0];
+
+            throw new Error(
+                `${message}. Enable it with \`${plugin} = true\` under [plugins] in mobile.toml, then run \`laravel-mobile sync\` and rebuild the app.`,
+            );
+        }
+
+        throw error;
+    }
 }
 
 const haptics = {
