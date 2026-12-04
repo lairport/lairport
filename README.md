@@ -38,7 +38,7 @@ UPDATE_DOCS=1 cargo test -p lairport-cli
 
 ## The Laravel way
 
-Every command, config key, message, and template here should feel like it shipped with Laravel. The standard is the [`writing-the-laravel-way`](.agents/skills/writing-the-laravel-way/SKILL.md) skill, which coding agents load before changing the CLI. `lairport init` also installs a `building-mobile-apps` skill into each app, so agents working on an app follow the same conventions.
+Every command, config key, message, and template here should feel like it shipped with Laravel. To add Lairport to an app through your coding agent, give it the [`adding-mobile-apps`](skills/adding-mobile-apps/SKILL.md) skill. `lairport init` then installs a `building-mobile-apps` skill into the app, so agents working on it follow the same conventions.
 
 ## Repository layout
 

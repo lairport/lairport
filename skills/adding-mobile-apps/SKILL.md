@@ -28,6 +28,7 @@ Read the routes, layouts, and pages. Then tell the developer, in a few sentences
   - Face ID sign-in if it has a login.
   - The camera, haptics, or sharing where pages would use them.
 - That native features are added one at a time later with `lairport install <feature>`, and that some are paid.
+- What is ready: Android built with the CLI on Linux is in beta. iOS, the desktop apps, the CLI on macOS and Windows, biometric login, secure storage, and store submission are in alpha. When you suggest an alpha feature, say it is in alpha.
 
 Keep it short, and ask whether to go ahead.
 
