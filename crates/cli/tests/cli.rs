@@ -473,3 +473,39 @@ esac
     dev("emulator-5554").assert().success().stderr(predicate::str::contains("tauri android dev lrm_test --config"));
     dev("Pixel 9").assert().success().stderr(predicate::str::contains("tauri android dev 'Pixel 9' --config"));
 }
+
+#[test]
+fn doctor_finds_emulators_hidden_under_xdg_config_home() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // avdmanager writes to $XDG_CONFIG_HOME/.android/avd when XDG_CONFIG_HOME is set, but the
+    // emulator and Tauri only look in ~/.android/avd unless ANDROID_AVD_HOME says otherwise.
+    let xdg = root.join("xdg");
+    std::fs::create_dir_all(xdg.join(".android/avd")).unwrap();
+    std::fs::write(xdg.join(".android/avd/lrm_test.ini"), "").unwrap();
+    let doctor = |avd_home: Option<&std::path::Path>| {
+        let mut command = cli(root);
+        command
+            .args(["doctor", "--platform", "android"])
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env_remove("ANDROID_USER_HOME");
+        match avd_home {
+            Some(dir) => command.env("ANDROID_AVD_HOME", dir),
+            None => command.env_remove("ANDROID_AVD_HOME"),
+        };
+        command
+    };
+
+    doctor(None)
+        .assert()
+        .stderr(predicate::str::contains(format!(
+            "Emulators  1 emulator in {}, where the emulator does not look",
+            xdg.join(".android/avd").display()
+        )))
+        .stderr(predicate::str::contains(format!("export ANDROID_AVD_HOME={}", xdg.join(".android/avd").display())));
+    doctor(Some(&xdg.join(".android/avd")))
+        .assert()
+        .stderr(predicate::str::contains(format!("Emulators  1 emulator ({})", xdg.join(".android/avd").display())));
+}

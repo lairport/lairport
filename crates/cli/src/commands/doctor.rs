@@ -339,6 +339,23 @@ fn android_checks() -> Vec<Check> {
                 .hint("install the SDK's platform tools to launch on emulators and devices"),
         ),
     }
+    if let Some(avds) = crate::android::avds() {
+        let plural = |n: usize| if n == 1 { "1 emulator".to_owned() } else { format!("{n} emulators") };
+        match avds.hidden {
+            Some((xdg, n)) if avds.count == 0 => checks.push(
+                Check::warn(G, "Emulators", format!("{} in {}, where the emulator does not look", plural(n), xdg.display()))
+                    .hint(format!(
+                        "add `export ANDROID_AVD_HOME={}` to your shell profile; avdmanager put them there because XDG_CONFIG_HOME is set",
+                        xdg.display()
+                    )),
+            ),
+            _ if avds.count > 0 => checks.push(Check::ok(G, "Emulators", format!("{} ({})", plural(avds.count), avds.dir.display()))),
+            _ => checks.push(
+                Check::warn(G, "Emulators", "none")
+                    .hint("create one in Android Studio's Device Manager, or connect a phone with USB debugging on"),
+            ),
+        }
+    }
     checks
 }
 

@@ -72,3 +72,38 @@ pub fn device_name(device: &str) -> Option<String> {
     };
     name.lines().next().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
 }
+
+/// Where emulators are found and how many there are.
+pub struct Avds {
+    pub dir: PathBuf,
+    pub count: usize,
+    /// Emulators that exist under `$XDG_CONFIG_HOME/.android/avd` but are invisible to the
+    /// emulator and Tauri, which look in `ANDROID_AVD_HOME`, `ANDROID_USER_HOME/avd`, or
+    /// `~/.android/avd`. `avdmanager` writes there when `XDG_CONFIG_HOME` is set.
+    pub hidden: Option<(PathBuf, usize)>,
+}
+
+/// The emulators the Android emulator, and so `tauri android dev`, will list.
+pub fn avds() -> Option<Avds> {
+    let count = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().filter(|entry| entry.path().extension().is_some_and(|ext| ext == "ini")).count()
+            })
+            .unwrap_or(0)
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let dir = std::env::var_os("ANDROID_AVD_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("ANDROID_USER_HOME").map(|dir| PathBuf::from(dir).join("avd")))
+        .unwrap_or_else(|| home.join(".android/avd"));
+    let hidden = std::env::var_os("XDG_CONFIG_HOME")
+        .map(|xdg| PathBuf::from(xdg).join(".android/avd"))
+        .filter(|xdg| *xdg != dir)
+        .map(|xdg| {
+            let n = count(&xdg);
+            (xdg, n)
+        })
+        .filter(|(_, n)| *n > 0);
+    Some(Avds { count: count(&dir), dir, hidden })
+}
