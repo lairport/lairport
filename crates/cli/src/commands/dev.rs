@@ -51,6 +51,27 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         _ => Vec::new(),
     };
     let device = android::pick(&devices, args.device.as_deref());
+    // Tauri asks which device to use when it cannot tell, and `dev` cannot answer: its output
+    // is piped, so the prompt repeats forever. Choose here, or say how to.
+    if args.platform == Some(Platform::Android) && device.is_none() && devices.len() > 1 {
+        let list: Vec<String> = devices.iter().map(|d| format!("{} ({})", d.name, d.serial)).collect();
+        let first = &devices[0].serial;
+        return Err(match &args.device {
+            Some(wanted) => miette!(
+                code = "dev::unknown_device",
+                help = format!("pass one of them, such as `--device {first}`"),
+                "no connected device is called `{wanted}`; connected: {}",
+                list.join(", ")
+            ),
+            None => miette!(
+                code = "dev::several_devices",
+                help = format!("pass the one to use, such as `--device {first}`"),
+                "{} Android devices are connected: {}",
+                devices.len(),
+                list.join(", ")
+            ),
+        });
+    }
     let usb = device.clone().filter(|_| args.host.is_none());
     let host = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
         (Some(_), _) => LOOPBACK.to_owned(),
@@ -340,13 +361,23 @@ fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, read
         ready.take().expect("not yet called")();
     }
 
+    // A flag, not only a message: a child printing faster than the terminal keeps the channel
+    // full, and the interrupt must not wait behind its lines.
+    let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = interrupted.clone();
     let ctrlc_tx = tx.clone();
     crate::signals::on_interrupt(move || {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = ctrlc_tx.send(Event::Interrupted);
     })?;
 
     let mut code = 0;
     loop {
+        if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
+            eprintln!();
+            ui::info("Stopping...");
+            break;
+        }
         if let Some(port) = port
             && ready.is_some()
             && last_check.elapsed() >= std::time::Duration::from_millis(300)

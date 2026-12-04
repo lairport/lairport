@@ -440,46 +440,6 @@ fn a_failing_tauri_cli_is_not_reported_as_missing() {
         .stderr(predicate::str::contains("installed, but `tauri --version` failed: Blocking waiting"));
 }
 
-#[cfg(unix)]
-#[test]
-fn dev_android_accepts_an_adb_serial_for_device() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let app = laravel_app();
-    let root = app.path();
-    init(root);
-    // Tauri knows a phone by its model and an emulator by its AVD name, not by its adb serial.
-    let tools = root.join("sdk/platform-tools");
-    std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(
-        tools.join("adb"),
-        r#"#!/bin/sh
-case "$*" in
-  devices) printf 'List of devices attached\nZY22J64W7V\tdevice\nemulator-5554\tdevice\n' ;;
-  "-s ZY22J64W7V shell getprop ro.product.model") echo 'moto g play - 2024' ;;
-  "-s emulator-5554 emu avd name") printf 'lrm_test\r\nOK\r\n' ;;
-  *) exit 1 ;;
-esac
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(tools.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    let dev = |device: &str| {
-        let mut command = cli(root);
-        command
-            .args(["dev", "android", "--dry-run", "--no-server", "--host", "192.168.1.20", "--device", device])
-            .env("ANDROID_HOME", root.join("sdk"));
-        command
-    };
-    dev("ZY22J64W7V")
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("tauri android dev 'moto g play - 2024' --config"));
-    dev("emulator-5554").assert().success().stderr(predicate::str::contains("tauri android dev lrm_test --config"));
-    dev("Pixel 9").assert().success().stderr(predicate::str::contains("tauri android dev 'Pixel 9' --config"));
-}
-
 #[test]
 fn doctor_finds_emulators_hidden_under_xdg_config_home() {
     let app = laravel_app();
@@ -594,4 +554,58 @@ esac
         .success()
         .stderr(predicate::str::contains("reverse").not())
         .stderr(predicate::str::contains(r#""url":"http://192.168.1.20:8080/""#));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_android_asks_which_device_when_several_are_connected() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let tools = root.join("sdk/platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(
+        tools.join("adb"),
+        r#"#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nZY22J64W7V\tdevice\nemulator-5554\tdevice\nR58N\toffline\n' ;;
+  "-s ZY22J64W7V shell getprop ro.product.model") echo 'moto g play - 2024' ;;
+  "-s emulator-5554 emu avd name") printf 'lrm_test\r\nOK\r\n' ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(tools.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dev = |extra: &[&str]| {
+        let mut command = cli(root);
+        command.args(["dev", "android", "--dry-run"]).args(extra).env("ANDROID_HOME", root.join("sdk"));
+        command
+    };
+
+    // Without a device, Tauri prompts for one, and dev's piped output turned that into an
+    // endless loop that filled the disk. Offline devices do not count.
+    dev(&[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "2 Android devices are connected: moto g play - 2024 (ZY22J64W7V), lrm_test (emulator-5554)",
+        ))
+        .stderr(predicate::str::contains("--device ZY22J64W7V"));
+    dev(&["--device", "Pixel 9"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("no connected device is called `Pixel 9`"));
+    // A serial maps to the name Tauri expects: the model for a phone, the AVD for an emulator.
+    dev(&["--device", "ZY22J64W7V"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("tauri android dev 'moto g play - 2024' --config"));
+    dev(&["--device", "lrm_test"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("-s emulator-5554 reverse tcp:8080 tcp:8080"))
+        .stderr(predicate::str::contains("tauri android dev lrm_test --config"));
 }
