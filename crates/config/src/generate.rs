@@ -365,15 +365,83 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         for plugin in self.enabled_plugins() {
             source.push_str(&format!("    #[cfg(mobile)]\n    let builder = builder.plugin({});\n", plugin.init));
         }
-        source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(links());\n    builder\n}\n");
+        let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
+        source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(links());\n");
+        if deep_links {
+            source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(deep_links());\n");
+        }
+        source.push_str("    builder\n}\n");
         let hosts: Vec<String> = std::iter::once(self.server_host())
             .chain(self.server.allowed_hosts.iter().cloned())
             .map(|host| format!("{host:?}"))
             .collect();
         source.push_str(&LINKS_RS.replace("HOSTS_PLACEHOLDER", &hosts.join(", ")));
+        if deep_links {
+            source.push_str(DEEP_LINKS_RS);
+        }
         source
     }
 }
+
+/// The deep link routing in `src/plugins.rs`, when the `deep-link` plugin is installed.
+const DEEP_LINKS_RS: &str = r#"
+/// Opens deep links, such as `acme://receipts/42` or an app link to `https://acme.com/receipts/42`,
+/// on that page of the app, so an OAuth provider that sends people back with one signs them in.
+#[cfg(mobile)]
+fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri::Manager as _;
+    use tauri_plugin_deep_link::DeepLinkExt as _;
+
+    // A link that launches the app can arrive before its page exists; open it once it does.
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(None::<tauri::Url>));
+    let ready = pending.clone();
+    tauri::plugin::Builder::new("laravel-mobile-deep-links")
+        .setup(move |app, _api| {
+            let handle = app.clone();
+            app.deep_link().on_open_url(move |event| {
+                let Some(page) = event.urls().first().and_then(|link| page_for(handle.config(), link)) else {
+                    return;
+                };
+                match handle.get_webview_window("main") {
+                    Some(webview) => {
+                        let _ = webview.navigate(page);
+                    }
+                    None => *pending.lock().unwrap() = Some(page),
+                }
+            });
+            Ok(())
+        })
+        .on_webview_ready(move |webview| {
+            if let Some(page) = ready.lock().unwrap().take() {
+                let _ = webview.navigate(page);
+            }
+        })
+        .build()
+}
+
+/// The app's page for a deep link: the link's path, query, and fragment on the app's server,
+/// which is this machine's address under `laravel-mobile dev`.
+#[cfg(mobile)]
+fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
+    let window = config.app.windows.iter().find_map(|window| match &window.url {
+        tauri::WebviewUrl::External(url) => Some(url.clone()),
+        _ => None,
+    });
+    let mut page = window.or_else(|| match &config.build.frontend_dist {
+        Some(tauri::utils::config::FrontendDist::Url(url)) => Some(url.clone()),
+        _ => None,
+    })?;
+    // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
+    let path = match (link.scheme(), link.host_str()) {
+        ("http" | "https", _) | (_, None) => link.path().to_owned(),
+        (_, Some(host)) => format!("/{host}{}", link.path()),
+    };
+    page.set_path(&path);
+    page.set_query(link.query());
+    page.set_fragment(link.fragment());
+    Some(page)
+}
+"#;
 
 /// The link routing in `src/plugins.rs`. Hosts come from `server.url` and `server.allowed_hosts`.
 const LINKS_RS: &str = r#"

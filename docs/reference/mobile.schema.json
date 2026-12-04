@@ -261,7 +261,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Custom URL schemes, such as `acme` for `acme://` links.",
+          "description": "Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42`\non `/receipts/42` of `server.url`.",
           "default": []
         },
         "hosts": {
@@ -269,7 +269,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Hosts whose `https` links open the app (iOS universal links, Android app links).",
+          "description": "Hosts whose `https` links open the app (iOS universal links, Android app links), on the\nlink's path of `server.url`.",
           "default": []
         }
       }

@@ -156,10 +156,12 @@ impl Default for Splash {
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct DeepLinks {
-    /// Custom URL schemes, such as `acme` for `acme://` links.
+    /// Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42`
+    /// on `/receipts/42` of `server.url`.
     #[serde(default)]
     pub schemes: Vec<String>,
-    /// Hosts whose `https` links open the app (iOS universal links, Android app links).
+    /// Hosts whose `https` links open the app (iOS universal links, Android app links), on the
+    /// link's path of `server.url`.
     #[serde(default)]
     pub hosts: Vec<String>,
 }

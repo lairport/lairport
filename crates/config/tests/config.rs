@@ -340,6 +340,11 @@ fn native_files_carry_the_config() {
     // Pages from server.url and allowed_hosts stay in the app; other links open with the system.
     assert!(plugins.contains("builder.plugin(links())"));
     assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "auth.acme.com"];"#), "{plugins}");
+    // [deep_links] opens each link on its page, which is how OAuth returns to the app.
+    assert!(plugins.contains("builder.plugin(deep_links())"));
+    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
+    assert!(minimal.contains("builder.plugin(links())"));
+    assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
 }
 
 #[test]
