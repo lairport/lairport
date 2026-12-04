@@ -35,7 +35,7 @@ Examples:
   lairport submit android    Upload the latest release build to Google Play
   lairport sync              Regenerate native files after editing mobile.toml
 
-Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
+Documentation: https://docs.lairport.app";
 
 /// Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app.
 #[derive(Debug, Parser)]

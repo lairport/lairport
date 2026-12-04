@@ -4,6 +4,8 @@
 
 In this guide, you'll add a mobile app to an existing Laravel Rust and Inertia application and open it on your phone. Every step works with its defaults, so feel free to press Enter through the prompts. You can always change your answers later in `mobile.toml`.
 
+If you would rather have your coding agent do the work, you may paste the [starter prompt](#setting-up-from-scratch) into it instead. The agent installs the CLI and adds mobile for you, asking before it changes anything.
+
 
 ## Installing the CLI
 
@@ -28,7 +30,7 @@ cd my-app
 lairport init
 ```
 
-The `init` command asks for your app's name, its bundle ID, and the production URL it should load, suggesting answers from your `.env` and `Cargo.toml` files. A bundle ID suggested from a name keeps only letters and digits in each part, so a package called `endo-baddie` suggests `com.example.endobaddie`. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
+The `init` command asks for your app's name, its bundle ID, and the production URL it should load, suggesting answers from your `.env` and `Cargo.toml` files. A bundle ID suggested from a name keeps only letters and digits in each part, so a package called `my-app` suggests `com.example.myapp`. It then creates `mobile.toml`, the Tauri shell in `apps/mobile`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
 
 ```text
 ◆ Created mobile.toml, apps/mobile, and crates/shared.
@@ -70,15 +72,36 @@ lairport init --dry-run
 
 ## Adding Mobile with Your Coding Agent
 
-If you would rather your coding agent add mobile to your application, you may install the `adding-mobile-apps` skill before you run `init`. The skill reads your application, explains what a mobile app would add, runs `lairport init` for you, and helps you with any output it doesn't expect. It supports Laravel Rust applications only, and it costs nothing to use.
+Your coding agent can help at two points: setting Lairport up from scratch, and suggesting native features once it's in your app. Each has its own prompt.
 
-To install it, copy the `adding-mobile-apps` folder from the `skills` directory of the lairport repository into your project's `.agents/skills` directory. Then ask your agent to add mobile to the application:
+### Setting Up from Scratch
+
+If you would rather your coding agent do the whole setup, open it in the root of your application and paste this starter prompt. You don't need to install anything first; the prompt tells the agent what to download and walks it through every step, using the `adding-mobile-apps` skill from the Lairport repository:
 
 ```text
-Add mobile to this app with the adding-mobile-apps skill
+Set up Lairport in this Laravel Rust app, so it gets
+native iOS and Android apps.
+
+1. Copy the skills/adding-mobile-apps folder from
+   https://github.com/lairport/lairport into this project's
+   .agents/skills directory, then follow that skill.
+2. Check this is a Laravel Rust app, review it, and tell me
+   what a mobile app would add. Ask before you change anything.
+3. If `lairport` isn't installed, run `cargo install lairport-cli`.
+4. Work out the app's name, bundle ID, and production URL
+   from .env and Cargo.toml. Show me all three together, so
+   I can accept them or change any of them.
+5. Run `lairport init` with my answers, then `lairport doctor`,
+   and fix what it reports.
+6. Finish by telling me how to open the app on my phone
+   with `lairport dev`.
 ```
 
-Of course, you may also run `init` yourself. In a terminal, `init` then asks whether to have your coding agent review the application and suggest mobile features. If you say yes, it prints a prompt to paste into your agent:
+The skill supports Laravel Rust applications only, and it costs nothing to use.
+
+### Adding Features Once Lairport Is Installed
+
+Once `init` has run, your application has its own `building-mobile-apps` skill, which knows the commands and `mobile.toml`. When you run `init` yourself in a terminal, it asks whether to have your coding agent review the application and suggest mobile features. If you say yes, it prints this prompt to paste into your agent:
 
 ```text
 Review this app for mobile with the building-mobile-apps skill
