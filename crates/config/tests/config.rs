@@ -377,7 +377,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Home", "/dashboard", R.drawable.laravel_mobile_tab_home),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.laravel_mobile_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
-    assert!(plugin.contains(r#"        Rule(listOf(Regex("/new\$"), Regex("/edit\$")), true),"#), "{plugin}");
+    assert!(plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true),"#), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
     assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
     let light_only = MobileConfig::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "mobile.toml").unwrap();
@@ -399,7 +399,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
 
     // An app without tabs keeps one full-height WebView, and pull to refresh everywhere.
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
-    assert!(minimal.android_plugin().contains("private val tabs = listOf(\n    )"));
+    assert!(minimal.android_plugin().contains("private val tabs = listOf<Tab>(\n    )"));
     assert!(minimal.android_tab_icons().is_empty());
 }
 

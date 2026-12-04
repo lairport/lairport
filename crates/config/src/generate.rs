@@ -318,10 +318,10 @@ class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean)
 
 @TauriPlugin
 class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
-    private val tabs = listOf(
+    private val tabs = listOf<Tab>(
         TABS
     )
-    private val rules = listOf(
+    private val rules = listOf<Rule>(
         Rule(listOf(Regex(".*")), true),
         RULES
     )
@@ -1013,7 +1013,7 @@ dependencies {{
             .map(|rule| {
                 let patterns: Vec<String> =
                     rule.patterns.iter().map(|pattern| format!("Regex({})", quote(pattern))).collect();
-                format!("        Rule(listOf({}), {}),", patterns.join(", "), rule.pull_to_refresh)
+                format!("        Rule(listOf<Regex>({}), {}),", patterns.join(", "), rule.pull_to_refresh)
             })
             .collect();
         ANDROID_PLUGIN
