@@ -179,7 +179,7 @@ impl MobileConfig {
         })
     }
 
-    /// The `<uses-permission>` elements for `[permissions]`, in the order of that table.
+    /// The `<uses-permission>` and `<queries>` elements for `[permissions]`, in the order of that table.
     pub fn android_permissions(&self) -> Vec<&'static str> {
         let p = &self.permissions;
         let mut permissions = Vec::new();
@@ -188,7 +188,16 @@ impl MobileConfig {
                 permissions.extend_from_slice(elements);
             }
         };
-        add(p.camera.is_some(), &[r#"<uses-permission android:name="android.permission.CAMERA" />"#]);
+        add(
+            p.camera.is_some(),
+            &[
+                r#"<uses-permission android:name="android.permission.CAMERA" />"#,
+                // Android 11+ hides other apps' activities unless declared, so without these the
+                // WebView's `<input capture>` cannot find the camera app and opens the file picker.
+                r#"<queries><intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent></queries>"#,
+                r#"<queries><intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent></queries>"#,
+            ],
+        );
         add(p.microphone.is_some(), &[r#"<uses-permission android:name="android.permission.RECORD_AUDIO" />"#]);
         add(
             p.photos.is_some(),

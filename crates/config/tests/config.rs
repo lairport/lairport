@@ -374,6 +374,10 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     let block_start = patched.find("<!-- laravel-mobile: permissions").expect("block inserted");
     assert!(block_start < patched.find("<application").unwrap(), "permissions go before <application");
     assert!(patched.contains("    <uses-permission android:name=\"android.permission.CAMERA\" />\n"));
+    // `<input capture>` needs the camera app to be visible to the WebView (found on a Moto G Play).
+    assert!(patched.contains(
+        r#"<queries><intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent></queries>"#
+    ));
     assert!(patched.contains("android.permission.USE_BIOMETRIC"));
     assert!(patched.contains("android.permission.POST_NOTIFICATIONS"));
     assert!(!patched.contains("RECORD_AUDIO"));
