@@ -79,6 +79,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "crates/shared/src/lib.rs",
         "resources/mobile/icon.png",
         ".agents/skills/building-mobile-apps/SKILL.md",
+        "apps/mobile/ios/LaravelMobilePlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
     }
@@ -701,8 +702,13 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
         "# tauri::generate_context! calls serde_json when tauri.conf.json has plugin settings, such as\n# the deep links sync writes.\nserde_json = \"1\"\n",
         "",
     );
+    // And before build.rs linked the iOS plugin with tauri-utils, as with 0.1.2.
+    let old = old.replace(
+        "# Builds and links ios/LaravelMobilePlugin.swift on iOS.\ntauri-utils = { version = \"2\", features = [\"build-2\"] }\n",
+        "",
+    );
     std::fs::write(&manifest, &old).unwrap();
-    assert!(!old.contains("serde_json"));
+    assert!(!old.contains("serde_json") && !old.contains("tauri-utils"));
 
     // Deep links put plugin settings in tauri.conf.json, which generate_context! reads with serde_json.
     let mobile = root.join("mobile.toml");
@@ -714,6 +720,7 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
         synced.contains("[dependencies]\ntauri = { version = \"2\", features = [] }\nserde_json = \"1\"\n"),
         "{synced}"
     );
+    assert!(synced.contains("tauri-utils = { version = \"2\", features = [\"build-2\"] }"), "{synced}");
     cli(root).args(["sync", "--check"]).assert().success();
 }
 

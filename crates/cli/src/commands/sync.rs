@@ -167,6 +167,17 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         regular.insert("serde_json", value("1"));
     }
 
+    // build.rs links ios/LaravelMobilePlugin.swift with tauri-utils. Apps made before it get it here.
+    let build = doc.entry("build-dependencies").or_insert(Item::Table(Table::new()));
+    if let Some(build) = build.as_table_mut()
+        && !build.contains_key("tauri-utils")
+    {
+        let mut utils = toml_edit::InlineTable::new();
+        utils.insert("version", "2".into());
+        utils.insert("features", toml_edit::Array::from_iter(["build-2"]).into());
+        build.insert("tauri-utils", value(utils));
+    }
+
     let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
     let cfg =
         target.entry(MOBILE_TARGET).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(MOBILE_TARGET))?;

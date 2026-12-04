@@ -360,6 +360,17 @@ fn native_files_carry_the_config() {
 }
 
 #[test]
+fn the_ios_tab_bar_comes_from_tabs_and_rules() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let plugin = config.ios_plugin();
+    assert!(plugin.contains(r#"        Tab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
+    assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
+    assert!(plugin.contains(r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true),"#), "{plugin}");
+    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") LaravelMobile/1.2.0 (ios)""#), "{plugin}");
+    assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("MARKER"));
+}
+
+#[test]
 fn the_android_tab_bar_comes_from_tabs_and_rules() {
     let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
     let plugin = config.android_plugin();
