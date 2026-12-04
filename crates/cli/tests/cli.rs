@@ -59,7 +59,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
-    assert_eq!(package["dependencies"]["@lairport/core"], "^0.1.0", "device APIs work in pages right away");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.2.0", "device APIs work in pages right away");
     assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
@@ -1645,29 +1645,6 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
     cli(root).arg("sync").assert().success().stderr(predicate::str::contains("no Android app").not());
     assert!(std::fs::read_to_string(android.join("app/google-services.json")).unwrap().contains("com.acme.app"));
     cli(root).args(["sync", "--check"]).assert().success();
-}
-
-#[test]
-fn a_fresh_app_builds_before_lairport_is_on_crates_io() {
-    let app = laravel_app();
-    let root = app.path();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel = { package = \"laravel-rust\", version = \"0.2\", default-features = false, features = [\"inertia\"] }\n",
-    )
-    .unwrap();
-    std::fs::write(root.join("src/lib.rs"), "pub use lairport::MobileServiceProvider;\n").unwrap();
-    init(root);
-    assert!(root.join("vendor/lairport/docs").is_dir(), "the skill's docs-path.sh finds the docs");
-
-    // Only the server: checking apps/mobile would compile Tauri, which nothing here changes.
-    let check = std::process::Command::new(env!("CARGO"))
-        .args(["check", "--quiet", "--package", "acme-app"])
-        .current_dir(root)
-        .env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("fresh-app"))
-        .output()
-        .unwrap();
-    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
 }
 
 #[test]

@@ -4,7 +4,7 @@ members = ["crates/config", "crates/cli", "crates/laravel"]
 exclude = ["examples", "starter-kit"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 repository = "https://ampcode.com/@meir/laravel-rust-mobile"
