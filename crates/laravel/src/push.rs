@@ -214,7 +214,7 @@ fn remember(key: String, token: &str, lifetime: u64) {
 /// A credential's contents: the value itself, or the file it names, relative to the application.
 fn contents(value: &str, name: &str, looks_inline: impl Fn(&str) -> bool) -> Result<String, String> {
     if looks_inline(value) {
-        return Ok(value.replace("\\n", "\n"));
+        return Ok(value.to_owned());
     }
     let path = laravel::config().app.base_path.join(value);
     std::fs::read_to_string(&path)
@@ -300,7 +300,9 @@ async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> R
     let team_id =
         settings.apns_team_id.as_deref().ok_or_else(|| missing("APNS_TEAM_ID or ios.team_id in mobile.toml"))?;
     let topic = settings.apns_topic.as_deref().ok_or_else(|| missing("APNS_TOPIC or app.id in mobile.toml"))?;
-    let bearer = apple_token(&contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?, key_id, team_id)?;
+    // A one-line key in `.env` writes its line breaks as `\n`.
+    let key = contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?.replace("\\n", "\n");
+    let bearer = apple_token(&key, key_id, team_id)?;
 
     let endpoint =
         if settings.apns_production { "https://api.push.apple.com" } else { "https://api.sandbox.push.apple.com" };

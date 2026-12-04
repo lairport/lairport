@@ -158,6 +158,22 @@ async fn a_refused_message_fails_the_send_with_the_providers_reason() {
 }
 
 #[tokio::test]
+async fn the_firebase_key_may_be_the_json_itself() {
+    // As Laravel Cloud and other hosts pass it: the file's contents, with `\n` escapes in the key.
+    let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/push/firebase.json")).unwrap();
+    app(&[("FIREBASE_CREDENTIALS", json.as_str())])
+        .scope(async || {
+            let http = fake_providers();
+            let user = User { devices: vec![phone("fcm-token", Platform::Android)] };
+
+            notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
+
+            assert!(http.sent().iter().any(|request| request.url().contains("fcm.googleapis.com")));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn missing_credentials_name_the_variable_to_set() {
     app(&[])
         .scope(async || {
