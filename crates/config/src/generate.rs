@@ -448,7 +448,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         tabBar?.visibility = if (onTabPage && !keyboardOpen) View.VISIBLE else View.GONE
     }
 
-    // Back closes an open dialog first, as it does in Chrome. On the offline page it also skips the
+    // Back closes an open sheet, menu, or dialog first, as it does in Chrome. On the offline page it also skips the
     // visit that failed, which would only show the offline page again, so each Back goes one page
     // back and the first page leaves the app. A failed Inertia visit leaves no entry to skip.
     private fun goBack() {
@@ -478,8 +478,13 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private companion object {
-        // Closes the top modal <dialog> the way Escape does, and says whether there was one.
+        // Closes the top open popover (a sheet or menu), else the top modal <dialog>, the way Escape
+        // does, and says whether there was one. WebViews older than popover support have neither.
         const val CLOSE_DIALOG = """(() => {
+            let popovers = [];
+            try { popovers = [...document.querySelectorAll(':popover-open')]; } catch {}
+            const popover = popovers.filter(el => el.getAttribute('popover') !== 'manual').pop();
+            if (popover) { popover.hidePopover(); return true; }
             const dialog = [...document.querySelectorAll('dialog:modal')].pop();
             if (!dialog) return false;
             if (dialog.requestClose) dialog.requestClose();
