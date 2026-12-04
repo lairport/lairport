@@ -641,10 +641,6 @@ impl MobileConfig {
                 config["plugins"]["deep-link"]["desktop"] = json!({ "schemes": self.deep_links.schemes });
             }
         }
-        // Notifications on Android use the white small icon, not the full-colour app icon.
-        if let Some(plugin) = self.android_notification_plugin() {
-            config["plugins"][plugin] = json!({ "icon": ANDROID_NOTIFICATION_ICON });
-        }
         config
     }
 
@@ -1095,8 +1091,9 @@ dependencies {{
         self.plugins.push_notifications
     }
 
-    /// The plugin that shows notifications on Android, by its `tauri.conf.json` name: the push
-    /// plugin when push is on, which replaces `notification` on phones.
+    /// The plugin that shows notifications on Android: the push plugin when push is on, which
+    /// replaces `notification` on phones. Neither takes settings in `tauri.conf.json`, so pages
+    /// name the small icon with each notification instead.
     pub fn android_notification_plugin(&self) -> Option<&'static str> {
         if self.push_notifications() {
             Some("notifications")

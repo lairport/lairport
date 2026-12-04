@@ -770,7 +770,7 @@ describe('push notifications', () => {
         expect(mobile.notifications.granted()).toBe(true);
         mobile.notifications.send('Order shipped', { body: 'Arrives Friday.' });
         expect(invoke).toHaveBeenCalledWith('plugin:notifications|notify', {
-            options: { title: 'Order shipped', body: 'Arrives Friday.' },
+            options: { title: 'Order shipped', body: 'Arrives Friday.', icon: 'ic_notification' },
         });
     });
 

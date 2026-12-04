@@ -1052,8 +1052,33 @@ fn push_shows_background_notifications_with_the_small_icon_on_the_default_channe
         r#"<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="receipts" />"#
     ));
     assert_eq!(config.patch_android_manifest(&patched), patched);
-    assert_eq!(config.tauri_config()["plugins"]["notifications"]["icon"], "ic_notification");
+    // The push plugin takes no settings, and any it is given stops the app at launch.
+    assert_eq!(config.tauri_config()["plugins"].get("notifications"), None);
 
     let without_push = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     assert!(!without_push.patch_android_manifest(include_str!("AndroidManifest.xml")).contains("firebase"));
+}
+
+#[test]
+fn tauri_config_only_configures_plugins_that_take_settings() {
+    // A plugin built without a config type refuses any settings, and the app stops at launch.
+    let plugins: String = laravel_mobile_config::PLUGINS
+        .iter()
+        .filter(|plugin| plugin.key != "opener")
+        .map(|plugin| format!("{} = true\n", plugin.key))
+        .collect();
+    let source = format!(
+        "{MINIMAL}\n[plugins]\n{plugins}\n[permissions]\n{}\n[deep_links]\nhosts = [\"acme.com\"]\nschemes = [\"acme\"]\n",
+        ["camera", "microphone", "photos", "location", "contacts", "biometrics"]
+            .map(|key| format!("{key} = \"Acme uses it.\"\n"))
+            .concat()
+            + "notifications = true\n"
+    );
+    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+
+    let configured: Vec<String> = config.tauri_config()["plugins"]
+        .as_object()
+        .map(|plugins| plugins.keys().cloned().collect())
+        .unwrap_or_default();
+    assert_eq!(configured, ["deep-link"]);
 }

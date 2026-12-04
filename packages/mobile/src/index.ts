@@ -528,7 +528,8 @@ const notifications = {
         }
 
         if (throughPush()) {
-            void call('plugin:notifications|notify', { options: { title, body: options.body } });
+            // `laravel-mobile sync` draws Android's small icon from the app icon under this name.
+            void call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } });
         } else {
             new Notification(title, options);
         }
