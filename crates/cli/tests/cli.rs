@@ -903,6 +903,35 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         mock.assert();
     }
 
+    // After a rejected review, Play refuses to send changes for review from the API and asks for
+    // changesNotSentForReview; the commit is retried with it once (catalog SUB-08).
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server.mock("POST", format!("{api}/edits").as_str()).with_body(r#"{"id":"e"}"#).create();
+    server
+        .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/e/bundles?uploadType=media")
+        .with_body(r#"{"versionCode":8}"#)
+        .create();
+    server.mock("PUT", format!("{api}/edits/e/tracks/internal").as_str()).with_body("{}").create();
+    let refused = server
+        .mock("POST", format!("{api}/edits/e:commit").as_str())
+        .match_query(mockito::Matcher::Missing)
+        .with_status(400)
+        .with_body(r#"{"error":{"code":400,"message":"Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true."}}"#)
+        .create();
+    let retried = server
+        .mock("POST", format!("{api}/edits/e:commit").as_str())
+        .match_query(mockito::Matcher::UrlEncoded("changesNotSentForReview".into(), "true".into()))
+        .with_body("{}")
+        .create();
+    run(&server.url())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Uploaded Acme version code 8 to the internal track"))
+        .stderr(predicate::str::contains("Send it from Play Console"));
+    refused.assert();
+    retried.assert();
+
     // The API cannot create apps, so a missing one says where to create it.
     let mut server = mockito::Server::new();
     server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();

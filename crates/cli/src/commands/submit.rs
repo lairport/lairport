@@ -65,6 +65,12 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 "Uploaded {} version code {} to the {track} track on Google Play.",
                 config.app.name, upload.version_code
             ));
+            if !upload.sent_for_review {
+                ui::warn(
+                    "Google Play would not send this change for review on its own. Send it from Play Console \
+                     (Publishing overview, then Send changes for review).",
+                );
+            }
             if upload.status == "draft" {
                 ui::warn(
                     "Google Play keeps releases of an app that has never been released as drafts. Roll this one out in \
@@ -111,13 +117,39 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                     "uploading to App Store Connect needs Xcode's altool, which only runs on macOS"
                 ));
             }
-            altool.run(&project)?;
+            // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
+            ui::step(format!("Running {}...", ui::cyan(altool.display())));
+            let output = altool
+                .command(&project)
+                .output()
+                .map_err(|error| miette!(code = "submit::altool", "cannot run xcrun altool: {error}"))?;
+            let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+            eprint!("{text}");
+            if let Some(problem) =
+                altool_failure(&text).or_else(|| (!output.status.success()).then(|| output.status.to_string()))
+            {
+                return Err(miette!(
+                    code = "submit::altool",
+                    help = "altool's output above has Apple's full message",
+                    "App Store Connect did not accept the upload: {problem}"
+                ));
+            }
             ui::success(format!(
                 "Uploaded {shown} to App Store Connect. It reaches TestFlight once Apple finishes processing it, usually within 30 minutes."
             ));
             Ok(0)
         }
     }
+}
+
+/// The first line of altool's output that reports a failed upload. altool has exited 0 while
+/// printing these, so they are checked whatever its exit code.
+fn altool_failure(output: &str) -> Option<String> {
+    const FAILED: [&str; 4] = ["*** error", "error itms-", "upload failed", "failed to upload"];
+    output
+        .lines()
+        .find(|line| FAILED.iter().any(|marker| line.to_lowercase().contains(marker)))
+        .map(|line| line.trim().to_owned())
 }
 
 /// The service account key: `GOOGLE_APPLICATION_CREDENTIALS`, Google's own variable for it, or
@@ -175,4 +207,18 @@ fn newest(dir: &Path, extension: &str) -> Option<PathBuf> {
     let mut best = None;
     walk(dir, extension, &mut best);
     best.map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::altool_failure;
+
+    #[test]
+    fn altool_output_decides_whether_the_upload_failed() {
+        let rejected = "Running altool...\n*** Error: Error uploading 'Acme.ipa'.\n*** Error: ERROR ITMS-90189: \"Redundant Binary Upload.\"\n";
+        assert_eq!(altool_failure(rejected).as_deref(), Some("*** Error: Error uploading 'Acme.ipa'."));
+        assert!(altool_failure("UPLOAD FAILED with 1 error.\n").is_some());
+        assert_eq!(altool_failure("UPLOAD SUCCEEDED with no errors\nDelivery UUID: 1234\n"), None);
+        assert_eq!(altool_failure("No errors uploading 'Acme.ipa'\n"), None);
+    }
 }

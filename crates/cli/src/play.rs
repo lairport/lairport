@@ -40,6 +40,9 @@ pub struct Upload {
     /// `completed`, or `draft` for an app that has never been released, whose releases Play keeps
     /// as drafts until one is rolled out in Play Console.
     pub status: &'static str,
+    /// False when Play would not send the change for review automatically, so someone must send it
+    /// from Play Console.
+    pub sent_for_review: bool,
 }
 
 pub struct Play {
@@ -112,13 +115,27 @@ impl Play {
         let tracks = format!("{app}/edits/{edit}/tracks/{track}");
         let commit = format!("{app}/edits/{edit}:commit");
         read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("completed")), "release it")?;
-        match read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release") {
-            Ok(_) => Ok(Upload { version_code, status: "completed" }),
+        let commit_edit =
+            || read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release");
+        match commit_edit() {
+            Ok(_) => Ok(Upload { version_code, status: "completed", sent_for_review: true }),
             // An app that has never been released only takes draft releases.
             Err(error) if error.to_string().contains("draft") => {
                 read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("draft")), "release it")?;
-                read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release")?;
-                Ok(Upload { version_code, status: "draft" })
+                commit_edit()?;
+                Ok(Upload { version_code, status: "draft", sent_for_review: true })
+            }
+            // After a rejected review, or with managed publishing on, Play will not send changes for
+            // review from the API and asks for this flag instead (catalog SUB-08).
+            Err(error) if error.to_string().contains("changesNotSentForReview") => {
+                read(
+                    self.agent
+                        .post(&format!("{commit}?changesNotSentForReview=true"))
+                        .header("Authorization", &auth)
+                        .send_empty(),
+                    "commit the release",
+                )?;
+                Ok(Upload { version_code, status: "completed", sent_for_review: false })
             }
             Err(error) => Err(error),
         }
