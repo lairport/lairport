@@ -538,9 +538,11 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .assert()
         .stderr(predicate::str::contains("Mobile build folder  11.8 GB in target/mobile-build"))
         .stderr(predicate::str::contains("fix: rm -rf target/mobile-build"));
-    cli(root)
+    // Other checks (no Android SDK here) may still fail, so only the folder is asserted.
+    let _fixed = cli(root)
         .args(["doctor", "--platform", "android", "--fix", "--yes"])
         .current_dir(root.join("apps/mobile"))
-        .assert();
+        .output()
+        .unwrap();
     assert!(!dir.exists(), "--fix empties the folder at the project root, wherever doctor runs");
 }
