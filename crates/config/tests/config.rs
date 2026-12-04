@@ -368,6 +368,12 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(plugin.contains(r#"        Rule(listOf(Regex("/new\$"), Regex("/edit\$")), true),"#), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
+    assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
+    let light_only = MobileConfig::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "mobile.toml").unwrap();
+    assert!(
+        light_only.android_plugin().contains(r##"if (night) "#FFFFFF" else "#FFFFFF""##),
+        "dark mode keeps the background"
+    );
 
     let icons = config.android_tab_icons();
     let paths: Vec<&str> = icons.iter().map(|icon| icon.path.as_str()).collect();

@@ -85,12 +85,19 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.view.Menu
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.LinearLayout
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -125,6 +132,8 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
     )
     private var tabBar: BottomNavigationView? = null
     private var refresh: SwipeRefreshLayout? = null
+    private var onTabPage = false
+    private var keyboardOpen = false
 
     // Wraps the WebView in pull to refresh, and puts the tab bar under it.
     override fun load(webView: WebView) {
@@ -140,20 +149,46 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
             }
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             column.addView(refresh, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+            // The strips behind the status and navigation bars, and the tab bar, match the splash
+            // screen, in dark mode too, with icons that stay readable on it.
+            val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val background = Color.parseColor(if (night) "DARK_BACKGROUND" else "BACKGROUND")
+            val light = ColorUtils.calculateLuminance(background) > 0.5
+            val foreground = if (light) Color.BLACK else Color.WHITE
+            activity.window.decorView.setBackgroundColor(background)
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+
             if (tabs.isNotEmpty()) {
+                val colors = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(foreground, ColorUtils.setAlphaComponent(foreground, 0x99)),
+                )
                 val tabBar = BottomNavigationView(activity).apply {
                     labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+                    setBackgroundColor(background)
+                    itemIconTintList = colors
+                    itemTextColor = colors
+                    itemActiveIndicatorColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(foreground, 0x1F))
                     tabs.forEachIndexed { index, tab -> menu.add(Menu.NONE, index, index, tab.title).setIcon(tab.icon) }
                     setOnItemSelectedListener { item -> open(webView, tabs[item.itemId]); true }
+                    // Tapping the current tab again goes back to its page, or reloads it when already there.
                     setOnItemReselectedListener { item -> open(webView, tabs[item.itemId]) }
                 }
                 column.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                // The keyboard covers the tab bar rather than pushing it up above itself.
+                ViewCompat.setOnApplyWindowInsetsListener(column) { view, insets ->
+                    keyboardOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    showTabBar()
+                    ViewCompat.onApplyWindowInsets(view, insets)
+                }
                 this.tabBar = tabBar
             }
             parent.addView(column, index, params)
             this.refresh = refresh
-            // The strips behind the status and navigation bars match the splash screen.
-            activity.window.decorView.setBackgroundColor(Color.parseColor("BACKGROUND"))
             follow(webView)
         }
     }
@@ -175,13 +210,20 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
         if (current != null && tabBar.selectedItemId != current) {
             tabBar.menu.findItem(current).isChecked = true
         }
+        // Pages under no tab, such as the login page, show no tab bar.
+        onTabPage = current != null
+        showTabBar()
+    }
+
+    private fun showTabBar() {
+        tabBar?.visibility = if (onTabPage && !keyboardOpen) View.VISIBLE else View.GONE
     }
 
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
     private fun open(webView: WebView, tab: Tab) {
         val current = Uri.parse(webView.url ?: return)
         val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
-        if (target.toString() != webView.url) webView.loadUrl(target.toString())
+        if (target.toString() == webView.url) webView.reload() else webView.loadUrl(target.toString())
     }
 
     // Android's WebView has no Web Share API, so `mobile.share` opens the system sheet here.
@@ -646,6 +688,7 @@ dependencies {{
             .replace("PACKAGE", &self.app.id)
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())
+            .replace("DARK_BACKGROUND", self.splash.dark_background.as_ref().unwrap_or(&self.splash.background))
             .replace("BACKGROUND", &self.splash.background)
     }
 

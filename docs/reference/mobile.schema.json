@@ -83,7 +83,7 @@
       "items": {
         "$ref": "#/$defs/Tab"
       },
-      "description": "The native tab bar: none, or 2 to 5 tabs.",
+      "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open.",
       "default": []
     },
     "rules": {
@@ -242,7 +242,7 @@
       "properties": {
         "background": {
           "type": "string",
-          "description": "The launch screen color, as `#RRGGBB`.",
+          "description": "The launch screen color, as `#RRGGBB`. On Android it also colors the tab bar and the strips\nbehind the status and navigation bars.",
           "default": "#FFFFFF"
         },
         "dark_background": {
@@ -250,7 +250,7 @@
             "string",
             "null"
           ],
-          "description": "The launch screen color in dark mode, as `#RRGGBB`."
+          "description": "The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.\nWithout it, dark mode keeps `background`."
         }
       }
     },

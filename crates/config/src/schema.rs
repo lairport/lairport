@@ -36,7 +36,8 @@ pub struct MobileConfig {
     /// Official Tauri mobile plugins to install, such as `haptics = true`.
     #[serde(default)]
     pub plugins: Plugins,
-    /// The native tab bar: none, or 2 to 5 tabs.
+    /// The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides
+    /// on others, such as the login page, and while the keyboard is open.
     #[serde(default)]
     pub tabs: Vec<Tab>,
     /// Navigation rules, applied in order; later matches override earlier ones.
@@ -145,10 +146,12 @@ impl Default for Icon {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Splash {
-    /// The launch screen color, as `#RRGGBB`.
+    /// The launch screen color, as `#RRGGBB`. On Android it also colors the tab bar and the strips
+    /// behind the status and navigation bars.
     #[serde(default = "default_background")]
     pub background: String,
-    /// The launch screen color in dark mode, as `#RRGGBB`.
+    /// The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.
+    /// Without it, dark mode keeps `background`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark_background: Option<String>,
 }
