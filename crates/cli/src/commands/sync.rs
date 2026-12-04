@@ -49,6 +49,17 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
         files.push((gradle, config.patch_android_gradle(&current).into_bytes()));
     }
 
+    // Gradle writes HTML reports under apps/mobile/gen, and Vite reloads the page on any HTML change.
+    for name in ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"] {
+        let path = project.path(name);
+        if let Ok(current) = std::fs::read_to_string(&path) {
+            if let Some(updated) = ignore_mobile_in_vite(&current) {
+                files.push((path, updated.into_bytes()));
+            }
+            break;
+        }
+    }
+
     let mut warnings = Vec::new();
     match std::fs::read(project.path(&config.icon.source)) {
         Ok(icon) => files.push((dir.join("icons/icon.png"), icon)),
@@ -109,6 +120,28 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
     Ok(doc.to_string())
 }
 
+/// The glob Vite's watcher skips, so native builds in `apps/mobile` never reload the page.
+const VITE_IGNORE: &str = "'**/apps/mobile/**'";
+
+/// Adds `apps/mobile` to the `server.watch.ignored` list a `laravel new --rust` app's Vite config
+/// has. A config without that list, or one that already names `apps/mobile`, is left alone.
+fn ignore_mobile_in_vite(text: &str) -> Option<String> {
+    if text.contains("apps/mobile") {
+        return None;
+    }
+    let start = text.find("ignored: [")? + "ignored: [".len();
+    let end = start + text[start..].find(']')?;
+    // Keep the list's style: one line or several, with or without a trailing comma.
+    let before = text[..end].trim_end();
+    let space = &text[before.len()..end];
+    let entry = match before.chars().last() {
+        Some('[') => VITE_IGNORE.to_owned(),
+        Some(',') => format!(" {VITE_IGNORE},"),
+        _ => format!(", {VITE_IGNORE}"),
+    };
+    Some(format!("{before}{entry}{space}{}", &text[end..]))
+}
+
 fn implicit_table() -> Item {
     let mut table = Table::new();
     table.set_implicit(true);
@@ -147,4 +180,27 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
         ui::step(format!("Wrote {}.", ui::relative(path, &project.root)));
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ignore_mobile_in_vite;
+
+    #[test]
+    fn vite_ignores_the_mobile_app_in_any_list_style() {
+        // The line `laravel new --rust` writes.
+        assert_eq!(
+            ignore_mobile_in_vite("watch: { ignored: ['**/storage/**', '**/target/**'] },").unwrap(),
+            "watch: { ignored: ['**/storage/**', '**/target/**', '**/apps/mobile/**'] },"
+        );
+        assert_eq!(
+            ignore_mobile_in_vite("ignored: [\n    '**/storage/**',\n],").unwrap(),
+            "ignored: [\n    '**/storage/**', '**/apps/mobile/**',\n],"
+        );
+        assert_eq!(ignore_mobile_in_vite("ignored: []").unwrap(), "ignored: ['**/apps/mobile/**']");
+        // Already ignored, or no list to add to: left alone, so sync stays idempotent.
+        let once = ignore_mobile_in_vite("ignored: ['**/target/**']").unwrap();
+        assert_eq!(ignore_mobile_in_vite(&once), None);
+        assert_eq!(ignore_mobile_in_vite("server: { host: 'localhost' }"), None);
+    }
 }
