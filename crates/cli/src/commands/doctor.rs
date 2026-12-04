@@ -133,6 +133,18 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
                 .hint("`laravel-mobile dev` runs these scripts; copy them from a fresh `laravel new --rust` app"),
         );
     }
+    if !project.path(".env").exists() {
+        checks.push(
+            Check::fail(G, "APP_KEY", ".env is missing")
+                .fix(format!("cp .env.example .env && {}", crate::project::KEY_GENERATE)),
+        );
+    } else if project.app_key_missing() {
+        checks.push(
+            Check::fail(G, "APP_KEY", "empty, so every page fails with a 500 error").fix(crate::project::KEY_GENERATE),
+        );
+    } else {
+        checks.push(Check::ok(G, "APP_KEY", "set"));
+    }
     if !project.path("node_modules").exists() {
         checks.push(Check::warn(G, "node_modules", "not installed").fix("npm install"));
     }

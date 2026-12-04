@@ -29,6 +29,15 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
                     ),
                 ),
                 ("Server", format!("{}{}", config.server.url, config.server.start_path)),
+                (
+                    "Dev",
+                    format!(
+                        "host {}, port {}, Vite port {}",
+                        config.dev.host,
+                        config.dev.port.map_or("from SERVER_PORT, else 8000".into(), |port| port.to_string()),
+                        config.dev.vite_port
+                    ),
+                ),
                 ("Plugins", plugins.join(", ")),
                 ("Tabs", if config.tabs.is_empty() { "none".into() } else { config.tabs.len().to_string() }),
             ];

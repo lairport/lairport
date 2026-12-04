@@ -11,7 +11,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 
 - `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
 - `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
-- `crates/shared`: Rust used by both the server (`use shared::...` in `src/`) and the app, such as validation rules and domain types. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
+- `crates/shared`: Rust used by both the server (`use shared::...` in `src/`) and the app, such as validation rules and domain types. A crate opts in with `shared.workspace = true` under `[dependencies]` in its `Cargo.toml`. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
 - `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
 - Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
 

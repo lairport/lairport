@@ -91,7 +91,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace] and depend on `shared`");
+            eprintln!(
+                "  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace] and declare `shared` in [workspace.dependencies]"
+            );
         }
         if std::fs::read_to_string(project.path("AGENTS.md")).ok().and_then(|agents| list_skill(&agents)).is_some() {
             eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
@@ -255,8 +257,10 @@ fn list_skill(agents: &str) -> Option<String> {
     Some(format!("{}\n{SKILL_LINE}{}", &agents[..insert_at], &agents[insert_at..]))
 }
 
-/// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and `shared` to the server's
-/// dependencies, keeping the file's comments and formatting.
+/// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and declares `shared` in
+/// `[workspace.dependencies]`, keeping the file's comments and formatting. A crate opts in with
+/// `shared.workspace = true`; declaring it there instead of in `[dependencies]` keeps Cargo from
+/// warning that it is unused until the app uses it.
 fn add_to_workspace(text: &str) -> Result<String> {
     let mut doc: DocumentMut = text.parse().map_err(|error| miette!("Cargo.toml is not valid TOML: {error}"))?;
 
@@ -276,11 +280,11 @@ fn add_to_workspace(text: &str) -> Result<String> {
         }
     }
 
-    let deps = doc
+    let deps = workspace
         .entry("dependencies")
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
-        .ok_or_else(|| miette!("`dependencies` in Cargo.toml must be a table"))?;
+        .ok_or_else(|| miette!("`workspace.dependencies` in Cargo.toml must be a table"))?;
     if !deps.contains_key("shared") {
         let mut shared = InlineTable::new();
         shared.insert("path", SHARED_DIR.into());
@@ -318,8 +322,9 @@ mod tests {
         let once = add_to_workspace(original).unwrap();
         assert!(once.starts_with("# My app\n"));
         assert!(once.contains("laravel-rust = \"0.1\" # pinned"));
-        assert!(once.contains("shared = { path = \"crates/shared\" }"));
         assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
+        assert!(once.contains("[workspace.dependencies]\nshared = { path = \"crates/shared\" }"), "{once}");
+        assert!(!once.contains("[dependencies]\nlaravel-rust = \"0.1\" # pinned\nshared"), "{once}");
         assert_eq!(add_to_workspace(&once).unwrap(), once);
     }
 }

@@ -1,5 +1,6 @@
 //! Code shared by the server (`use shared::...` in `src/`) and the mobile app
-//! (`apps/mobile/src/lib.rs`). Keep it free of server-only dependencies such as `laravel-rust`,
+//! (`apps/mobile/src/lib.rs`). To use it from either, add `shared.workspace = true` to that
+//! crate's `[dependencies]`. Keep it free of server-only dependencies such as `laravel-rust`,
 //! because it also compiles for iOS and Android.
 
 /// The longest username both the server and the app accept.

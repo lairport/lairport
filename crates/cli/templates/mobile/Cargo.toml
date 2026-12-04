@@ -13,7 +13,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-shared = { path = "../../crates/shared" }
 tauri = { version = "2", features = [] }
 
 # `laravel-mobile sync` adds and removes the tauri-plugin-* crates below from mobile.toml's [plugins].

@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::Project;
+use crate::project::{KEY_GENERATE, Project};
 use crate::{DevArgs, ui};
 
 /// Where phones reach this machine.
@@ -193,13 +193,31 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
     }
 
+    if !args.no_server && project.app_key_missing() {
+        ui::warn(format!(
+            "APP_KEY in .env is empty, so every page will fail with a 500 error. Run {} first.",
+            ui::cyan(KEY_GENERATE)
+        ));
+    }
+
+    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
+    if args.no_server {
+        banner();
+        return supervise(&project, processes, None, || {});
+    }
+    ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
     eprintln!();
-    ui::heading(format!("{} is running on your network.", config.app.name));
-    eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(&open));
+    supervise(&project, processes, Some(endpoints.port), banner)
+}
+
+fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
+    eprintln!();
+    ui::success(format!("{name} is running on your network."));
+    eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
-    if args.platform.is_none() {
+    if show_qr {
         eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
-        print_qr(&open);
+        print_qr(open);
         eprintln!(
             "  {}",
             ui::dim(
@@ -208,8 +226,6 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         );
     }
     eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
-
-    supervise(&project, processes)
 }
 
 enum Event {
@@ -217,8 +233,11 @@ enum Event {
     Interrupted,
 }
 
-/// Runs every process with prefixed output. When one exits or Ctrl+C is pressed, stops the rest.
-fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
+/// Runs every process with prefixed output, and calls `ready` once the server accepts connections
+/// on `port`. When one process exits or Ctrl+C is pressed, stops the rest.
+fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, ready: impl FnOnce()) -> Result<u8> {
+    let mut ready = Some(ready);
+    let mut last_check = std::time::Instant::now();
     let (tx, rx) = mpsc::channel::<Event>();
     let mut children: Vec<(&'static str, Child)> = Vec::new();
     let width = processes.iter().map(|p| p.name.len()).max().unwrap_or(0);
@@ -260,6 +279,10 @@ fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
         children.push((process.name, child));
     }
 
+    if port.is_none() {
+        ready.take().expect("not yet called")();
+    }
+
     let ctrlc_tx = tx.clone();
     ctrlc::set_handler(move || {
         let _ = ctrlc_tx.send(Event::Interrupted);
@@ -268,6 +291,16 @@ fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
 
     let mut code = 0;
     loop {
+        if let Some(port) = port
+            && ready.is_some()
+            && last_check.elapsed() >= std::time::Duration::from_millis(300)
+        {
+            last_check = std::time::Instant::now();
+            let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            if std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(100)).is_ok() {
+                ready.take().expect("checked above")();
+            }
+        }
         match rx.recv_timeout(std::time::Duration::from_millis(250)) {
             Ok(Event::Line(name, color, line)) => {
                 let prefix = format!("{name:>width$} │");

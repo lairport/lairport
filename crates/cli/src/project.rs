@@ -12,6 +12,9 @@ pub const MOBILE_DIR: &str = "apps/mobile";
 /// The directory of the crate shared by the server and the app, relative to the project root.
 pub const SHARED_DIR: &str = "crates/shared";
 
+/// The command that sets `APP_KEY`, as Laravel Rust's own error message names it.
+pub const KEY_GENERATE: &str = "cargo run -- key:generate";
+
 /// A Laravel Rust application: the directory whose `Cargo.toml` depends on `laravel-rust`.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -78,6 +81,12 @@ impl Project {
     /// The variables in `.env`, or none when it does not exist.
     pub fn env(&self) -> HashMap<String, String> {
         dotenvy::from_path_iter(self.path(".env")).map(|vars| vars.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
+    /// Whether the app has no encryption key, so every request fails until `key:generate` runs.
+    pub fn app_key_missing(&self) -> bool {
+        let set = |value: Option<&str>| value.is_some_and(|key| !key.trim().is_empty());
+        !set(self.env().get("APP_KEY").map(String::as_str)) && !set(std::env::var("APP_KEY").ok().as_deref())
     }
 
     /// The scripts in `package.json`.
