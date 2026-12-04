@@ -81,6 +81,14 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         }
     };
     let mut checks = vec![Check::ok(G, "Laravel Rust project", project.root.display().to_string())];
+    match (project.outdated_laravel_rust(), project.laravel_rust_version()) {
+        (Some(version), _) => checks.push(
+            Check::fail(G, "laravel-rust", format!("{version}; lairport needs 0.2 or newer"))
+                .hint(crate::project::LARAVEL_RUST_UPGRADE),
+        ),
+        (None, Some(version)) => checks.push(Check::ok(G, "laravel-rust", version)),
+        (None, None) => {}
+    }
 
     match project.config() {
         Ok(_) => checks.push(Check::ok(G, "mobile.toml", "valid")),

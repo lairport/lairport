@@ -199,6 +199,33 @@ impl Project {
             .unwrap_or_default()
     }
 
+    /// The `laravel-rust` version the app builds with: the oldest in `Cargo.lock`, which is the
+    /// app's own when lairport pulled in a second one, else the version `Cargo.toml` asks for.
+    pub fn laravel_rust_version(&self) -> Option<String> {
+        let locked = std::fs::read_to_string(self.path("Cargo.lock"))
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok())
+            .and_then(|lock| {
+                let packages = lock.get("package")?.as_array_of_tables()?;
+                packages
+                    .iter()
+                    .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some("laravel-rust"))
+                    .filter_map(|package| package.get("version")?.as_str().map(str::to_owned))
+                    .min_by_key(|version| minor_version(version))
+            });
+        locked.or_else(|| {
+            let text = std::fs::read_to_string(self.path("Cargo.toml")).ok()?;
+            let dep = text.parse::<DocumentMut>().ok()?.get("dependencies")?.get("laravel-rust")?.clone();
+            let requirement = dep.as_str().or_else(|| dep.get("version")?.as_str())?.to_owned();
+            Some(requirement.trim_start_matches(['^', '=', '~', '>', ' ']).to_owned())
+        })
+    }
+
+    /// The app's `laravel-rust` version when it is older than 0.2, which lairport needs.
+    pub fn outdated_laravel_rust(&self) -> Option<String> {
+        self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v < (0, 2)))
+    }
+
     /// The members of `[workspace]` in the root `Cargo.toml`.
     pub fn workspace_members(&self) -> Vec<String> {
         std::fs::read_to_string(self.path("Cargo.toml"))
@@ -210,6 +237,15 @@ impl Project {
             })
             .unwrap_or_default()
     }
+}
+
+/// How to move an app to the `laravel-rust` lairport needs.
+pub const LARAVEL_RUST_UPGRADE: &str = "set `laravel-rust = \"0.2\"` in Cargo.toml and run `cargo update -p laravel-rust`; Laravel Rust's upgrade guide (docs/upgrade.md) lists the code changes";
+
+/// The major and minor parts of a version such as `0.1.4` or `0.2`.
+fn minor_version(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split(['.', ',', ' ']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 fn depends_on_laravel(doc: &DocumentMut) -> bool {

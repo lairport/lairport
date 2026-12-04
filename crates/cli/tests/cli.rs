@@ -13,7 +13,7 @@ fn laravel_app() -> TempDir {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.1\", features = [\"database-postgres\"] }\n",
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.2\", features = [\"database-postgres\"] }\n",
     )
     .unwrap();
     std::fs::write(root.join("src/lib.rs"), "").unwrap();
@@ -284,6 +284,40 @@ fn doctor_json_reports_project_checks() {
     assert_eq!(status("Native files"), Some("ok".into()));
     assert_eq!(status("Xcode"), None, "--platform android skips iOS checks");
     assert_eq!(output.status.code(), Some(if report["ok"] == true { 0 } else { 1 }));
+}
+
+#[test]
+fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
+    let app = laravel_app();
+    let root = app.path();
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.2\"", "version = \"0.1\"")).unwrap();
+
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport needs 0.2 or newer"))
+        .stderr(predicate::str::contains("cargo update -p laravel-rust"));
+    assert!(!root.join("mobile.toml").exists(), "init writes nothing for a 0.1 app");
+
+    // After lairport joined a 0.1 app, its lock holds both versions; the app's own is the old one.
+    let package = |version: &str| format!("[[package]]\nname = \"laravel-rust\"\nversion = \"{version}\"\n\n");
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}{}", package("0.2.0"), package("0.1.4")))
+        .unwrap();
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
+    assert_eq!(check["status"], "fail");
+    assert_eq!(check["detail"], "0.1.4; lairport needs 0.2 or newer");
+    assert_eq!(output.status.code(), Some(1));
+
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.2.0"))).unwrap();
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
+    assert_eq!(check["status"], "ok");
+    assert_eq!(check["detail"], "0.2.0");
 }
 
 #[test]
