@@ -187,7 +187,7 @@ pub struct Permissions {
     /// Why the app uses Face ID or fingerprint unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biometrics: Option<String>,
-    /// Whether the app sends push and local notifications.
+    /// Whether the app shows notifications (POST_NOTIFICATIONS on Android).
     #[serde(default)]
     pub notifications: bool,
 }
@@ -218,7 +218,7 @@ pub struct Plugins {
     /// Vibration and haptic feedback.
     #[serde(default)]
     pub haptics: bool,
-    /// Local and push notifications. Needs `permissions.notifications`.
+    /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
     /// Open links and files in other apps.

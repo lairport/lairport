@@ -309,7 +309,7 @@
         },
         "notifications": {
           "type": "boolean",
-          "description": "Whether the app sends push and local notifications.",
+          "description": "Whether the app shows notifications (POST_NOTIFICATIONS on Android).",
           "default": false
         }
       },
@@ -355,7 +355,7 @@
         },
         "notification": {
           "type": "boolean",
-          "description": "Local and push notifications. Needs `permissions.notifications`.",
+          "description": "Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
           "default": false
         },
         "opener": {
