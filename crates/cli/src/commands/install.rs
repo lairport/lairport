@@ -127,6 +127,11 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
             sync::GOOGLE_SERVICES
         ));
     }
+    if feature == Feature::Offline {
+        ui::info(
+            "So a resent form never runs twice, add `middleware.web(|web| { web.append(laravel_mobile::idempotent); })` to src/app.rs.",
+        );
+    }
     for path in stubs {
         ui::success(format!("Created {path}."));
     }
