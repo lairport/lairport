@@ -956,8 +956,9 @@ async function flush(): Promise<SyncSummary> {
             continue;
         }
 
-        // Logged out (401, 419), rate limited, or a server error: try again later, in order.
-        const retry = [401, 419, 429].includes(response.status) || response.status >= 500;
+        // Logged out (401, 419), the first attempt still running (409), rate limited, or a server
+        // error: try again later, in order.
+        const retry = [401, 409, 419, 429].includes(response.status) || response.status >= 500;
         await callPaid('Offline support', 'plugin:offline|record', {
             id: request.id,
             status: retry ? 'pending' : 'failed',
@@ -983,7 +984,8 @@ async function flush(): Promise<SyncSummary> {
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
  * phone is offline they queue it on the phone instead, where it survives the app closing, and
  * send it once the connection is back, in order. Each request carries an `Idempotency-Key`
- * header, the same on every attempt, so your server can ignore a request it has seen.
+ * header, the same on every attempt; add `laravel_mobile::idempotent` to your `web` middleware,
+ * and a request resent after a lost response runs once.
  *
  * ```ts
  * const result = await mobile.offline.post('/drafts', { title: 'Lunch' });

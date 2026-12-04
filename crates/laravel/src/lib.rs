@@ -14,6 +14,7 @@
 //! [`Mobile`] and [`MobileRequest`], and [`mobile`] keeps a route to the app.
 
 mod commands;
+mod idempotency;
 pub mod push;
 mod request;
 
@@ -26,6 +27,7 @@ use laravel::http::{Json, Next, Request, Response, middleware};
 use laravel_mobile_config::MobileConfig;
 use serde_json::Value;
 
+pub use idempotency::idempotent;
 pub use request::{Mobile, MobileRequest, Platform};
 
 /// Registers the `mobile:*` commands and the routes below, which come from `mobile.toml` at the

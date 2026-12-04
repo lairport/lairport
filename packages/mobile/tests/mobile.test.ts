@@ -537,6 +537,7 @@ describe('offline support, a paid plugin', () => {
 
     it('keeps validation failures, and waits for a login before sending the rest', async () => {
         let online = false;
+        let expired = 419;
         const { outbox } = offlineApp((url) => {
             if (!online) {
                 down();
@@ -545,7 +546,7 @@ describe('offline support, a paid plugin', () => {
                 return new Response('{"errors":{"title":["The title field is required."]}}', { status: 422 });
             }
             if (url.endsWith('/expired')) {
-                return new Response('Page Expired', { status: 419 });
+                return new Response('Page Expired', { status: expired });
             }
 
             return new Response('{}', { status: 200 });
@@ -572,6 +573,14 @@ describe('offline support, a paid plugin', () => {
         // A failed request stays until the page forgets it, and later syncs skip it.
         await mobile.offline.forget(outbox[0].id);
         expect((await mobile.offline.queued()).map((request) => request.url)).toEqual(['/expired', '/after']);
+
+        // The server still running the first attempt (409, from laravel_mobile::idempotent) waits too.
+        expired = 409;
+        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
+        expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
+            ['/expired', 'pending', 2],
+            ['/after', 'pending', 0],
+        ]);
     });
 
     it('rethrows errors that are not about the connection instead of queueing', async () => {
