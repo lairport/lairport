@@ -21,6 +21,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 const EXAMPLES: &str = "\
 Examples:
   laravel-mobile init              Add a mobile app to this Laravel Rust project
+  laravel-mobile install tabs      Add a native tab bar
   laravel-mobile doctor            Check the iOS, Android, and desktop toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
@@ -55,6 +56,12 @@ pub enum Command {
     /// both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal;
     /// pass --yes to accept the defaults.
     Init(InitArgs),
+
+    /// Add an optional feature to the app.
+    ///
+    /// Updates mobile.toml, adds the feature's files without replacing any you have, and
+    /// regenerates the native files. Paid features are named after their [plugins] key.
+    Install(InstallArgs),
 
     /// Check that this machine can build and run the app.
     ///
@@ -171,6 +178,17 @@ pub struct InitArgs {
     /// Show the changes without writing anything.
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Also add these features, as `laravel-mobile install` does. In a terminal, init asks.
+    #[arg(long, value_enum, value_delimiter = ',', value_name = "FEATURES")]
+    pub with: Vec<commands::install::Feature>,
+}
+
+#[derive(Debug, Args)]
+pub struct InstallArgs {
+    /// The feature to add.
+    #[arg(value_enum)]
+    pub feature: commands::install::Feature,
 }
 
 #[derive(Debug, Args)]
@@ -364,6 +382,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         };
     match cli.command {
         Command::Init(args) => commands::init::run(&cwd, args),
+        Command::Install(args) => commands::install::run(&cwd, args),
         Command::Doctor(args) => commands::doctor::run(&cwd, args),
         Command::Dev(args) => commands::dev::run(&cwd, args),
         Command::Build(args) => commands::build::run(&cwd, args),

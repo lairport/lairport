@@ -18,7 +18,6 @@ pub fn dependency(registry: &str) -> Item {
 }
 
 /// Tells the developer where a paid plugin's crate comes from, by its `[plugins]` key.
-#[expect(dead_code, reason = "`laravel-mobile install` will call it")]
 pub fn notice(key: &str) {
     let Some(plugin) = PLUGINS.iter().find(|plugin| plugin.key == key) else { return };
     let Some(registry) = plugin.registry else { return };

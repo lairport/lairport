@@ -3,11 +3,13 @@
 
 use std::path::Path;
 
+use clap::ValueEnum as _;
 use laravel_mobile_config::{FILE_NAME, MobileConfig};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
+use crate::commands::install::{self, Feature};
 use crate::commands::sync;
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
 use crate::tauri::{self, PackageManager};
@@ -82,7 +84,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    let answers = ask(&project, &args)?;
+    let (answers, features) = ask(&project, &args)?;
     let cargo_path = project.path("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
     let new_cargo = add_to_workspace(&cargo)?;
@@ -133,6 +135,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         let config = MobileConfig::parse(&answers.render(), FILE_NAME)?;
         for file in config.generated_files(&[]) {
             eprintln!("  generate {MOBILE_DIR}/{}", file.path);
+        }
+        for feature in &features {
+            eprintln!("  install {}", feature.name());
         }
         return Ok(0);
     }
@@ -226,16 +231,26 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    ui::next_steps(&[
-        ("laravel-mobile doctor", "check the iOS and Android toolchains"),
-        ("laravel-mobile dev", "open the app on a phone on your network"),
-        ("laravel-mobile dev ios", "or run it in the iOS simulator (dev android for Android)"),
-    ]);
+    for feature in &features {
+        install::add(&project, *feature)?;
+    }
+
+    let mut steps = vec![
+        ("laravel-mobile doctor".to_owned(), "check the iOS and Android toolchains"),
+        ("laravel-mobile dev".to_owned(), "open the app on a phone on your network"),
+        ("laravel-mobile dev ios".to_owned(), "or run it in the iOS simulator (dev android for Android)"),
+    ];
+    if !features.contains(&Feature::Tabs) {
+        steps.push(("laravel-mobile install tabs".to_owned(), "add a native tab bar when you're ready"));
+    }
+    let steps: Vec<(&str, &str)> = steps.iter().map(|(command, why)| (command.as_str(), *why)).collect();
+    ui::next_steps(&steps);
     Ok(0)
 }
 
-/// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`.
-fn ask(project: &Project, args: &InitArgs) -> Result<Answers> {
+/// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`,
+/// and the features to add.
+fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
     let env = project.env();
     let mut answers = Answers {
         name: args.name.clone().unwrap_or_else(|| {
@@ -250,6 +265,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<Answers> {
         }),
     };
     answers.url = answers.url.trim_end_matches('/').to_owned();
+    let mut features = args.with.clone();
 
     if ui::interactive() && !args.yes {
         cliclack::intro("laravel-mobile init").into_diagnostic()?;
@@ -280,6 +296,14 @@ fn ask(project: &Project, args: &InitArgs) -> Result<Answers> {
                 .into_diagnostic()?;
             set(&mut answers, path, answer.trim());
         }
+        if args.with.is_empty() {
+            let mut prompt =
+                cliclack::multiselect("Add any of these now? (space to pick, enter to go on)").required(false);
+            for feature in Feature::value_variants() {
+                prompt = prompt.item(*feature, feature.name(), feature.about());
+            }
+            features = prompt.interact().into_diagnostic()?;
+        }
         cliclack::outro("Writing your mobile app").into_diagnostic()?;
     }
 
@@ -295,7 +319,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<Answers> {
             problems.join("\n")
         ));
     }
-    Ok(answers)
+    Ok((answers, features))
 }
 
 fn set(answers: &mut Answers, path: &str, value: &str) {

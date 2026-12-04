@@ -1,0 +1,160 @@
+//! `laravel-mobile install`: adds an optional feature to the app. `init` offers the same list.
+
+use std::path::Path;
+
+use clap::ValueEnum;
+use laravel_mobile_config::{FILE_NAME, MobileConfig, OFFLINE_PAGE_PATH};
+use miette::{IntoDiagnostic, Result};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+
+use crate::InstallArgs;
+use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
+use crate::paid;
+use crate::project::Project;
+use crate::ui;
+
+/// A feature `install` adds. Paid features are named after their `[plugins]` key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Feature {
+    /// A native tab bar with Home and Settings tabs.
+    Tabs,
+    /// Your own copy of the offline page, at resources/mobile/offline.html, to edit.
+    OfflinePage,
+    /// Paid: sign people back in with Face ID or a fingerprint.
+    BiometricLogin,
+    /// Paid: keep tokens in the iOS Keychain and Android Keystore.
+    SecureStorage,
+    /// Paid: forms that wait for a connection and send once the phone is back online.
+    Offline,
+    /// Paid: a SQLite database on the phone.
+    Sqlite,
+}
+
+impl Feature {
+    /// The feature's name on the command line, such as `biometric-login`.
+    pub fn name(self) -> String {
+        self.to_possible_value().expect("no skipped features").get_name().to_owned()
+    }
+
+    /// The one-line description `init` shows next to the name.
+    pub fn about(self) -> String {
+        self.to_possible_value().and_then(|value| value.get_help().map(|help| help.to_string())).unwrap_or_default()
+    }
+
+    /// Whether the feature is a paid plugin, whose `[plugins]` key is its name.
+    fn paid(self) -> bool {
+        !matches!(self, Feature::Tabs | Feature::OfflinePage)
+    }
+}
+
+/// The reason iOS shows before Face ID unlocks a login, when `[permissions] biometrics` has none.
+const BIOMETRICS_REASON: &str = "Sign you back in with Face ID.";
+
+/// Files a feature adds, relative to the project root. A file the app already has is kept.
+const STUBS: &[(Feature, &str, &[u8])] = &[];
+
+pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
+    let project = Project::find(cwd)?;
+    add(&project, args.feature)?;
+    Ok(0)
+}
+
+/// Adds `feature` to the project's `mobile.toml` and files, then regenerates the native files.
+pub fn add(project: &Project, feature: Feature) -> Result<()> {
+    let source = project.config_source()?;
+    // Check mobile.toml first, so its own problems aren't blamed on the feature.
+    let config = MobileConfig::parse(&source, FILE_NAME)?;
+    let mut document: DocumentMut = source.parse().into_diagnostic()?;
+    let name = feature.name();
+
+    let added = match feature {
+        Feature::Tabs => add_tabs(&mut document),
+        Feature::OfflinePage => {
+            let path = project.path(OWN_OFFLINE_PAGE);
+            if path.exists() {
+                false
+            } else {
+                let page = config
+                    .generated_files(&[])
+                    .into_iter()
+                    .find(|file| file.path == OFFLINE_PAGE_PATH)
+                    .expect("sync generates the offline page");
+                std::fs::create_dir_all(path.parent().expect("a folder")).into_diagnostic()?;
+                std::fs::write(&path, page.contents).into_diagnostic()?;
+                true
+            }
+        }
+        _ => add_plugin(&mut document, &name, feature == Feature::BiometricLogin),
+    };
+    let mut stubs = Vec::new();
+    for (_, path, contents) in STUBS.iter().filter(|(owner, ..)| *owner == feature) {
+        let full = project.path(path);
+        if !full.exists() {
+            std::fs::create_dir_all(full.parent().expect("a folder")).into_diagnostic()?;
+            std::fs::write(&full, contents).into_diagnostic()?;
+            stubs.push(*path);
+        }
+    }
+
+    if !added && stubs.is_empty() {
+        ui::info(format!("This app already has {name}."));
+        return Ok(());
+    }
+    let updated = document.to_string();
+    if updated != source {
+        MobileConfig::parse(&updated, FILE_NAME)?;
+        std::fs::write(project.path(FILE_NAME), &updated).into_diagnostic()?;
+    }
+    let config = project.config()?;
+    sync::write(&sync::plan(project, &config)?)?;
+
+    match feature {
+        Feature::Tabs => ui::success(format!(
+            "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
+        )),
+        Feature::OfflinePage => ui::success(format!(
+            "Copied the offline page to {OWN_OFFLINE_PAGE}. Edit it there; `sync` bundles it in the app."
+        )),
+        _ => ui::success(format!("Added `{name} = true` to [plugins] in {FILE_NAME}.")),
+    }
+    for path in stubs {
+        ui::success(format!("Created {path}."));
+    }
+    if feature.paid() {
+        paid::notice(&name);
+    }
+    Ok(())
+}
+
+/// Two tabs, when `mobile.toml` has none.
+fn add_tabs(document: &mut DocumentMut) -> bool {
+    if document.contains_key("tabs") {
+        return false;
+    }
+    let mut tabs = ArrayOfTables::new();
+    for (title, path, icon) in [("Home", "/dashboard", "home"), ("Settings", "/settings", "settings")] {
+        let mut tab = Table::new();
+        tab.insert("title", value(title));
+        tab.insert("path", value(path));
+        tab.insert("icon", value(icon));
+        tabs.push(tab);
+    }
+    document.insert("tabs", Item::ArrayOfTables(tabs));
+    true
+}
+
+/// `[plugins] key = true`, and a Face ID reason for biometric login when there is none.
+fn add_plugin(document: &mut DocumentMut, key: &str, biometrics: bool) -> bool {
+    let plugins = document.entry("plugins").or_insert(Item::Table(Table::new()));
+    if plugins.get(key).and_then(Item::as_bool) == Some(true) {
+        return false;
+    }
+    plugins[key] = value(true);
+    if biometrics {
+        let permissions = document.entry("permissions").or_insert(Item::Table(Table::new()));
+        if permissions.get("biometrics").is_none() {
+            permissions["biometrics"] = value(BIOMETRICS_REASON);
+        }
+    }
+    true
+}

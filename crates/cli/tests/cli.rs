@@ -1462,3 +1462,79 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     assert!(std::fs::read_to_string(&manifest).unwrap().contains(r#"android:value="from-environment""#));
     assert!(!std::fs::read_to_string(root.join("apps/mobile/Info.ios.plist")).unwrap().contains("from-"));
 }
+
+#[test]
+fn install_adds_features_once_and_keeps_the_app_in_sync() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mobile = || std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+
+    cli(root)
+        .args(["install", "tabs"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Added a Home and a Settings tab"));
+    assert!(mobile().contains("[[tabs]]\ntitle = \"Home\"\npath = \"/dashboard\"\nicon = \"home\""), "{}", mobile());
+    assert!(mobile().contains("# Each permission's text"), "comments are kept");
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).args(["install", "tabs"]).assert().success().stderr(predicate::str::contains("already has tabs"));
+    assert_eq!(mobile().matches("[[tabs]]\ntitle").count(), 2, "installing again adds nothing");
+
+    // A paid plugin: its [plugins] key, a Face ID reason, and where its crate comes from.
+    cli(root)
+        .args(["install", "biometric-login"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Added `biometric-login = true` to [plugins]"))
+        .stderr(predicate::str::contains("is a paid plugin"));
+    assert!(mobile().contains("biometric-login = true"));
+    assert!(mobile().contains("biometrics = \"Sign you back in with Face ID.\""));
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // The offline page to edit, which sync then bundles instead of its own.
+    cli(root).args(["install", "offline-page"]).assert().success();
+    let page = std::fs::read_to_string(root.join("resources/mobile/offline.html")).unwrap();
+    assert!(page.contains("You're offline"));
+    std::fs::write(root.join("resources/mobile/offline.html"), "<p>Ours</p>").unwrap();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap(), "<p>Ours</p>");
+    cli(root)
+        .args(["install", "offline-page"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("already has offline-page"));
+    assert_eq!(std::fs::read_to_string(root.join("resources/mobile/offline.html")).unwrap(), "<p>Ours</p>");
+
+    cli(root).args(["install", "biometrics"]).assert().failure().stderr(predicate::str::contains("biometric-login"));
+}
+
+#[test]
+fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
+    let app = laravel_app();
+    let root = app.path();
+    cli(root)
+        .args([
+            "init",
+            "--yes",
+            "--no-install",
+            "--id",
+            "com.acme.app",
+            "--url",
+            "https://acme.com",
+            "--with",
+            "tabs,sqlite",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("laravel-mobile install tabs").not());
+    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    assert!(mobile.contains("[[tabs]]") && mobile.contains("sqlite = true"), "{mobile}");
+
+    let plain = laravel_app();
+    cli(plain.path())
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("laravel-mobile install tabs"));
+}

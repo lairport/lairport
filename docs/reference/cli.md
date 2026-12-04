@@ -6,6 +6,7 @@ This document contains the help content for the `laravel-mobile` command-line pr
 
 * [`laravel-mobile`↴](#laravel-mobile)
 * [`laravel-mobile init`↴](#laravel-mobile-init)
+* [`laravel-mobile install`↴](#laravel-mobile-install)
 * [`laravel-mobile doctor`↴](#laravel-mobile-doctor)
 * [`laravel-mobile dev`↴](#laravel-mobile-dev)
 * [`laravel-mobile build`↴](#laravel-mobile-build)
@@ -29,6 +30,7 @@ Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app
 
 Examples:
   laravel-mobile init              Add a mobile app to this Laravel Rust project
+  laravel-mobile install tabs      Add a native tab bar
   laravel-mobile doctor            Check the iOS, Android, and desktop toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
@@ -46,6 +48,7 @@ Documentation: https://ampcode.com/@meir/laravel-rust-mobile
 ###### **Subcommands:**
 
 * `init` — Add a mobile app to a Laravel Rust project
+* `install` — Add an optional feature to the app
 * `doctor` — Check that this machine can build and run the app
 * `dev` — Run the app on a phone, simulator, or emulator with live reload
 * `build` — Build the app on this machine
@@ -77,6 +80,51 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 * `--force` — Overwrite mobile.toml, apps/mobile, and crates/shared if they exist
 * `--no-install` — Add the Tauri CLI to package.json without running `npm install`
 * `--dry-run` — Show the changes without writing anything
+* `--with <FEATURES>` — Also add these features, as `laravel-mobile install` does. In a terminal, init asks
+
+  Possible values:
+  - `tabs`:
+    A native tab bar with Home and Settings tabs
+  - `offline-page`:
+    Your own copy of the offline page, at resources/mobile/offline.html, to edit
+  - `biometric-login`:
+    Paid: sign people back in with Face ID or a fingerprint
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+
+
+
+
+## `laravel-mobile install`
+
+Add an optional feature to the app.
+
+Updates mobile.toml, adds the feature's files without replacing any you have, and regenerates the native files. Paid features are named after their [plugins] key.
+
+**Usage:** `laravel-mobile install <FEATURE>`
+
+###### **Arguments:**
+
+* `<FEATURE>` — The feature to add
+
+  Possible values:
+  - `tabs`:
+    A native tab bar with Home and Settings tabs
+  - `offline-page`:
+    Your own copy of the offline page, at resources/mobile/offline.html, to edit
+  - `biometric-login`:
+    Paid: sign people back in with Face ID or a fingerprint
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+
 
 
 

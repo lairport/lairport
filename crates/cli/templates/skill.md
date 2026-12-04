@@ -26,6 +26,8 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 
 ## Conventions
 
+- Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
+
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
 
   ```toml
