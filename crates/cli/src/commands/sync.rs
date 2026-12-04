@@ -9,6 +9,7 @@ use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::SyncArgs;
+use crate::paid;
 use crate::project::{MOBILE_DIR, Project};
 use crate::ui;
 
@@ -266,14 +267,9 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
     Ok(doc.to_string())
 }
 
-/// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry,
-/// which the app's `.cargo/config.toml` defines.
+/// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry.
 fn dependency(plugin: &Plugin) -> Item {
-    let Some(registry) = plugin.registry else { return value("2") };
-    let mut table = toml_edit::InlineTable::new();
-    table.insert("version", "0.1".into());
-    table.insert("registry", registry.into());
-    value(table)
+    plugin.registry.map_or_else(|| value("2"), paid::dependency)
 }
 
 /// `[dependencies]`.

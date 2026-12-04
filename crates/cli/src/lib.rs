@@ -6,6 +6,7 @@ mod app_store;
 pub mod commands;
 mod desktop;
 mod native;
+mod paid;
 mod play;
 mod process;
 mod project;
