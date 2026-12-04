@@ -501,6 +501,7 @@ fn names_with_file_name_characters_still_build_and_show_in_full() {
         MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = 'Say "Hi": Bikes'"#, 1), "mobile.toml")
             .unwrap();
     assert_eq!(config.tauri_config()["productName"], "Say Hi Bikes");
+    assert_eq!(config.binary_name(), "say-hi-bikes");
     assert!(
         config.info_plist().contains("<key>CFBundleDisplayName</key>\n    <string>Say &quot;Hi&quot;: Bikes</string>")
     );
@@ -512,6 +513,7 @@ fn names_with_file_name_characters_still_build_and_show_in_full() {
     let only_symbols =
         MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = "???""#, 1), "mobile.toml").unwrap();
     assert_eq!(only_symbols.product_name(), "app");
+    assert_eq!(only_symbols.binary_name(), "app");
 }
 
 #[test]
@@ -548,6 +550,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert_eq!(config.capability("mobile", &[])["platforms"], json!(["iOS", "android"]));
 
     let tauri = config.tauri_config();
+    assert_eq!(tauri["mainBinaryName"], "acme", "not every app's Cargo package name, `mobile`");
     assert_eq!(tauri["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
     assert_eq!(tauri["plugins"]["deep-link"]["desktop"], json!({ "schemes": ["acme"] }));
     assert_eq!(tauri["bundle"]["macOS"]["bundleVersion"], "7");

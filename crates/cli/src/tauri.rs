@@ -206,7 +206,7 @@ impl PackageManager {
 
     /// `install` as a command run in `root`.
     pub fn install_command(self, root: &Path) -> Command {
-        let mut command = Command::new(self.name());
+        let mut command = Command::new(crate::process::executable(self.name()));
         command.arg("install").current_dir(root);
         command
     }

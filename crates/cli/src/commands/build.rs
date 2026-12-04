@@ -156,7 +156,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 
     let outputs = match native::gen_dir(args.platform) {
         Some(dir) => outputs(&project.mobile_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
-        None => outputs(&bundle_dir(&project, args.debug), started, &DESKTOP_BUNDLES),
+        None => outputs(&bundle_dir(&project, &args), started, &DESKTOP_BUNDLES),
     };
     eprintln!();
     let number = args.build_number.unwrap_or(config.app.build);
@@ -183,10 +183,14 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 const DESKTOP_BUNDLES: [&str; 7] = ["deb", "rpm", "AppImage", "app", "dmg", "msi", "exe"];
 
 /// Where `tauri build` writes the desktop bundles: `target/release/bundle` in the project, or the
-/// Cargo target directory set by `CARGO_TARGET_DIR`.
-fn bundle_dir(project: &Project, debug: bool) -> PathBuf {
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| project.path("target"));
-    target.join(if debug { "debug" } else { "release" }).join("bundle")
+/// Cargo target directory set by `CARGO_TARGET_DIR`, under the `--target` passed on to Tauri, such
+/// as `x86_64-pc-windows-msvc` for Windows installers built elsewhere.
+fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
+    let mut dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| project.path("target"));
+    if let Some(pair) = args.tauri_args.windows(2).find(|pair| pair[0] == "--target" || pair[0] == "-t") {
+        dir.push(&pair[1]);
+    }
+    dir.join(if args.debug { "debug" } else { "release" }).join("bundle")
 }
 
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
@@ -251,8 +255,7 @@ pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
     Ok(())
 }
 
-/// The files under `dir` with one of `extensions` written since `since`, newest first, without
-/// Gradle's intermediate bundles.
+/// The files under `dir` with one of `extensions` written since `since`, newest first.
 fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
     fn walk(dir: &Path, since: SystemTime, extensions: &[&str], found: &mut Vec<(SystemTime, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -264,7 +267,10 @@ fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
                 if modified >= since {
                     found.push((modified, path));
                 }
-            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name() != "intermediates" {
+            // Gradle's intermediate bundles, and the AppImage tools Tauri downloads, are not outputs.
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !["intermediates", "tools"].iter().any(|skip| entry.file_name() == *skip)
+            {
                 walk(&path, since, extensions, found);
             }
         }

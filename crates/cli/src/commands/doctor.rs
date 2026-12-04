@@ -682,8 +682,9 @@ fn fix_command(cwd: &Path, fix: &str) -> Command {
             c
         }
         None => {
-            let mut c = Command::new("sh");
-            c.args(["-c", fix]);
+            let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+            let mut c = Command::new(shell);
+            c.args([flag, fix]);
             c
         }
     };

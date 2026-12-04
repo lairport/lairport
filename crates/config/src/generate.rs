@@ -515,6 +515,7 @@ impl MobileConfig {
         let mut config = json!({
             "$schema": "https://schema.tauri.app/config/2",
             "productName": self.product_name(),
+            "mainBinaryName": self.binary_name(),
             "version": self.app.version,
             "identifier": self.app.id,
             "build": { "frontendDist": self.server.url },
@@ -607,6 +608,20 @@ impl MobileConfig {
     /// so the server can tell the app, its platform, and its version from a browser.
     pub fn user_agent_marker(&self, platform: &str) -> String {
         format!("LaravelMobile/{} ({platform})", self.app.version)
+    }
+
+    /// The desktop app's executable, such as `receipts` for `Receipts`: `app.name` in lowercase
+    /// with dashes. Every app's Cargo package is `mobile`, so without it two apps installed on one
+    /// Linux machine would both be `/usr/bin/mobile`.
+    pub fn binary_name(&self) -> String {
+        let name: String = self
+            .app
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+            .collect();
+        let name = name.split_whitespace().collect::<Vec<_>>().join("-");
+        if name.is_empty() { self.app.id.rsplit('.').next().unwrap_or("app").to_lowercase() } else { name }
     }
 
     /// `app.name` without the characters Tauri refuses in `productName`, which also names files:

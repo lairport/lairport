@@ -655,6 +655,8 @@ fn supervise(
 fn stop_orphans(project: &Project) {
     for platform in ["ios", "android", "desktop", "web"] {
         let DevState::Orphaned(groups) = project.dev_state(platform) else { continue };
+        #[cfg(not(unix))]
+        let _ = groups;
         #[cfg(unix)]
         {
             for group in &groups {
@@ -684,8 +686,10 @@ fn stop(children: &mut [(&'static str, Child)]) {
         unsafe {
             libc::kill(-(child.id() as i32), libc::SIGTERM);
         }
+        // Windows has no process groups to signal: end the child's whole tree, such as npm's
+        // node and cargo, which would otherwise keep the ports.
         #[cfg(not(unix))]
-        let _ = child.kill();
+        let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     for (_, child) in children.iter_mut() {

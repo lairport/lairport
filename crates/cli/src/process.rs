@@ -50,7 +50,8 @@ impl Process {
         let dir = project.path(&self.dir);
         // A relative program path, such as the project's `node_modules/.bin/tauri`, is relative
         // to `dir`, as in the displayed `cd dir && program` line.
-        let program = if self.program.contains('/') { dir.join(&self.program) } else { self.program.clone().into() };
+        let program =
+            if self.program.contains('/') { dir.join(&self.program) } else { executable(&self.program).into() };
         let mut command = Command::new(program);
         command.args(&self.args).envs(self.env.iter().cloned()).current_dir(dir);
         command
@@ -113,6 +114,16 @@ impl Process {
                 self.display()
             ))
         }
+    }
+}
+
+/// The executable `Command` runs for `program`. On Windows, npm and the package managers it
+/// installs are `.cmd` scripts, which `Command` finds only by their full name.
+pub fn executable(program: &str) -> String {
+    if cfg!(windows) && ["npm", "npx", "pnpm", "yarn"].contains(&program) {
+        format!("{program}.cmd")
+    } else {
+        program.to_owned()
     }
 }
 
