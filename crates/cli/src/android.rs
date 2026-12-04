@@ -49,3 +49,26 @@ pub fn adb(sdk: Option<&Path>) -> PathBuf {
 pub fn install_ndk_command(sdk: &Path) -> String {
     format!("{} \"ndk;29.0.13846066\"", sdk.join("cmdline-tools/latest/bin/sdkmanager").display())
 }
+
+/// The name Tauri knows a device by, for an adb serial such as `ZY22J64W7V` or `emulator-5554`.
+/// Tauri matches `--device` against a phone's model name or an emulator's AVD name, and opens
+/// Android Studio when nothing matches, so a serial copied from `adb devices` must be translated.
+/// `None` when `device` is not a connected serial, so names pass through unchanged.
+pub fn device_name(device: &str) -> Option<String> {
+    let adb = adb(sdk().as_ref().map(|sdk| sdk.path.as_path()));
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(&adb).args(args).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let devices = run(&["devices"])?;
+    let connected = devices.lines().skip(1).any(|line| line.split_whitespace().next() == Some(device));
+    if !connected {
+        return None;
+    }
+    let name = if device.starts_with("emulator-") {
+        run(&["-s", device, "emu", "avd", "name"])?
+    } else {
+        run(&["-s", device, "shell", "getprop", "ro.product.model"])?
+    };
+    name.lines().next().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
+}

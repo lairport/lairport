@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{KEY_GENERATE, Project};
-use crate::{DevArgs, ui};
+use crate::{DevArgs, Platform, ui};
 
 /// Where phones reach this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +109,11 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         });
         let mut tauri = crate::tauri::process(project, platform.tauri(), &[platform.tauri(), "dev"]);
         if let Some(device) = &args.device {
-            tauri.args.push(device.clone());
+            let name = match platform {
+                Platform::Android => crate::android::device_name(device),
+                Platform::Ios => None,
+            };
+            tauri.args.push(name.unwrap_or_else(|| device.clone()));
         }
         tauri.args.extend(["--config".to_owned(), overrides.to_string()]);
         tauri.color = AnsiColors::Yellow;

@@ -104,7 +104,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 ###### **Options:**
 
-* `--device <DEVICE>` — The simulator, emulator, or device to launch, as listed by Xcode or adb
+* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name, such as "iPhone 17 Pro" or "Pixel 9", or an adb serial from `adb devices`
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one

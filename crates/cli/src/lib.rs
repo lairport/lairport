@@ -135,7 +135,8 @@ pub struct DevArgs {
     #[arg(value_enum)]
     pub platform: Option<Platform>,
 
-    /// The simulator, emulator, or device to launch, as listed by Xcode or adb.
+    /// The simulator, emulator, or device to launch: its name, such as "iPhone 17 Pro" or
+    /// "Pixel 9", or an adb serial from `adb devices`.
     #[arg(long, requires = "platform")]
     pub device: Option<String>,
 
