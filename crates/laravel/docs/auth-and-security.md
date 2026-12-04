@@ -40,3 +40,5 @@ hosts = ["acme.com"]
 A link opens on the matching page of your app's server, keeping its query and fragment. `acme://receipts/42`, `acme:///receipts/42` and `https://acme.com/receipts/42` all open `/receipts/42`. Under `dev`, that page loads from the dev server on your machine. To send an OAuth provider's callback back to the app, point it at `acme://oauth/callback`, or at a path on one of your app-link hosts. A link that launches a closed app waits until the first page loads, so the sign-in completes even on a cold start.
 
 We confirmed this round trip on a phone: the sign-in page opened, and the callback returned the user to the app, signed in.
+
+`sync` doesn't write the app link intent filters into `apps/mobile/gen/AndroidManifest.xml`. Tauri adds them when it builds the app, so if they're missing from that file after `sync`, that's expected.

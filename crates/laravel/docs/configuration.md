@@ -88,7 +88,7 @@ The app's name, identifier, and version. Required.
 | `version` | string | `"1.0.0"` | The version users see, as `MAJOR.MINOR.PATCH`. |
 | `build` | integer | `1` | The build number. Raise it for every store upload. |
 | `description` | string | unset | One line about the app, at most 80 characters, such as `Keep every receipt with a photo.` Linux shows it under the app's name in menus and package managers. |
-| `category` | string | `"productivity"` | Where the desktop app is filed: the Linux menu section and the macOS app category. One of `business`, `developer-tool`, `education`, `entertainment`, `finance`, `game`, `graphics-and-design`, `healthcare-and-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utility`, `video`, or `weather`. |
+| `category` | `business`, `developer-tool`, `education`, `entertainment`, `finance`, `game`, `graphics-and-design`, `healthcare-and-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utility`, `video`, `weather` | `"productivity"` | Where the desktop app is filed: the Linux menu section and the macOS app category. |
 
 ## `[server]`
 
