@@ -2391,8 +2391,10 @@ dependencies = [
 name = "laravel-rust-mobile"
 version = "0.1.1"
 dependencies = [
+ "jsonwebtoken",
  "laravel-mobile-config",
  "laravel-rust",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -3320,6 +3322,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",

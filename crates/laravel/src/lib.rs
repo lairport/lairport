@@ -14,10 +14,12 @@
 //! [`Mobile`] and [`MobileRequest`], and [`mobile`] keeps a route to the app.
 
 mod commands;
+pub mod push;
 mod request;
 
 use std::sync::Arc;
 
+use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Json, Next, Request, Response, middleware};
@@ -41,6 +43,13 @@ pub struct MobileServiceProvider;
 struct Manifest(Result<Arc<MobileConfig>, String>);
 
 impl ServiceProvider for MobileServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        let path = config.app.base_path.join("mobile.toml");
+        let manifest =
+            std::fs::read_to_string(path).ok().and_then(|source| MobileConfig::parse(&source, "mobile.toml").ok());
+        push::configure(config, env, manifest.as_ref());
+    }
+
     fn register(&self, app: &mut Registrar) {
         commands::register(app.commands());
 

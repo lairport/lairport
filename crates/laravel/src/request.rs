@@ -1,8 +1,8 @@
 use laravel::http::Request;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The phone platform an app request came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Ios,

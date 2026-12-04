@@ -1,0 +1,366 @@
+//! Push notifications, sent as a notification channel.
+//!
+//! The app registers for push with `mobile.push.register()` and posts the [`Device`] it returns
+//! to your server. A user receives push on the devices you stored for them:
+//!
+//! ```ignore
+//! use laravel::notification::{self, Receives};
+//! use laravel_mobile::push::{Device, Push, PushMessage};
+//!
+//! impl Receives<Push> for User {
+//!     fn route(&self) -> Option<Vec<Device>> {
+//!         Some(self.devices.clone())
+//!     }
+//! }
+//!
+//! #[notification]
+//! impl ReceiptApproved {
+//!     #[via(Push)]
+//!     fn push(&self, _user: &User) -> PushMessage {
+//!         PushMessage::new("Receipt approved")
+//!             .body(format!("{} was approved.", self.merchant))
+//!             .url(format!("/receipts/{}", self.id))
+//!     }
+//! }
+//! ```
+//!
+//! Android devices receive push through Firebase Cloud Messaging and iPhones through the Apple
+//! Push Notification service. Set the credentials in `.env`; each takes a file path, relative to
+//! the application, or the file's contents:
+//!
+//! - `FIREBASE_CREDENTIALS`: the Firebase service account's JSON key.
+//! - `APNS_KEY`, `APNS_KEY_ID`: the `.p8` key from Apple, and its ID.
+//! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `mobile.toml`.
+//! - `APNS_PRODUCTION=true` sends to App Store and TestFlight builds rather than development
+//!   builds.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use laravel::config::{Config, Env, Section};
+use laravel::http::client::{self, Client};
+use laravel::notification;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub use crate::request::Platform;
+
+/// The most an Apple or Firebase push payload may hold.
+const PAYLOAD_LIMIT: usize = 4096;
+
+const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+/// The push channel. Notifiables implement `Receives<Push>` with the devices they use.
+#[derive(Debug, Clone, Copy)]
+pub struct Push;
+
+/// A phone that registered for push, as `mobile.push.register()` returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// The token Firebase or Apple gave the app.
+    pub token: String,
+    pub platform: Platform,
+}
+
+/// What a push notification says. Tapping it opens the app at [`url`](Self::url).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushMessage {
+    pub title: String,
+    pub body: Option<String>,
+    /// A path in the app to open when the notification is tapped, such as `/receipts/42`.
+    pub url: Option<String>,
+    /// Extra values the app receives with the notification.
+    pub data: BTreeMap<String, String>,
+}
+
+impl PushMessage {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self { title: title.into(), ..Self::default() }
+    }
+
+    #[must_use]
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    #[must_use]
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    #[must_use]
+    pub fn data(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.data.insert(key.into(), value.into());
+        self
+    }
+
+    /// The values the app receives, with the tap's `url` among them.
+    fn values(&self) -> BTreeMap<String, String> {
+        let mut values = self.data.clone();
+        if let Some(url) = &self.url {
+            values.insert("url".into(), url.clone());
+        }
+        values
+    }
+}
+
+impl From<&str> for PushMessage {
+    fn from(title: &str) -> Self {
+        Self::new(title)
+    }
+}
+
+impl From<String> for PushMessage {
+    fn from(title: String) -> Self {
+        Self::new(title)
+    }
+}
+
+/// The push credentials, read from `.env`.
+#[derive(Debug, Clone, Section)]
+pub struct PushSettings {
+    /// The Firebase service account's JSON key: a path, or the JSON itself.
+    #[env("FIREBASE_CREDENTIALS")]
+    pub firebase_credentials: Option<String>,
+    /// Apple's `.p8` push key: a path, or the key itself.
+    #[env("APNS_KEY")]
+    pub apns_key: Option<String>,
+    #[env("APNS_KEY_ID")]
+    pub apns_key_id: Option<String>,
+    /// Defaults to `ios.team_id` in `mobile.toml`.
+    #[env("APNS_TEAM_ID")]
+    pub apns_team_id: Option<String>,
+    /// Defaults to `app.id` in `mobile.toml`.
+    #[env("APNS_TOPIC")]
+    pub apns_topic: Option<String>,
+    /// Send to App Store and TestFlight builds rather than development builds.
+    #[env("APNS_PRODUCTION", default = false)]
+    pub apns_production: bool,
+}
+
+/// Reads the settings from `.env`, with the APNs team and topic from `mobile.toml`.
+pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&laravel_mobile_config::MobileConfig>) {
+    config.discover(env!("CARGO_CRATE_NAME"), env);
+    let Some(manifest) = manifest else { return };
+    let settings = config.section_mut::<PushSettings>();
+    settings.apns_topic.get_or_insert_with(|| manifest.app.id.clone());
+    if settings.apns_team_id.is_none() {
+        settings.apns_team_id.clone_from(&manifest.ios.team_id);
+    }
+}
+
+#[notification::channel(name = "push")]
+impl Push {
+    async fn send(devices: Vec<Device>, message: PushMessage) -> laravel::Result<()> {
+        let settings = laravel::config().section::<PushSettings>().clone();
+        for device in devices {
+            let sent = match device.platform {
+                Platform::Android => firebase(&settings, &device.token, &message).await,
+                Platform::Ios => apple(&settings, &device.token, &message).await,
+            };
+            match sent {
+                Ok(()) => {}
+                // The app was uninstalled, or the token replaced; the other devices still get it.
+                Err(SendError::Provider(error)) if gone(&error) => {}
+                Err(SendError::Provider(error)) => {
+                    return Err(laravel::Error::from(error).context("couldn't send the push notification"));
+                }
+                Err(SendError::Setup(message)) => return Err(laravel::Error::msg(message)),
+            }
+        }
+        Ok(())
+    }
+
+    fn check(message: &PushMessage) -> laravel::Result<()> {
+        if message.title.trim().is_empty() {
+            return Err(laravel::Error::msg("a push notification needs a title"));
+        }
+        let size = serde_json::to_vec(message).map_or(0, |payload| payload.len());
+        if size > PAYLOAD_LIMIT {
+            return Err(laravel::Error::msg(format!(
+                "the push notification is {size} bytes; phones accept at most {PAYLOAD_LIMIT}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+    Client::new().configure_transport(|transport| {
+        transport.redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
+    })
+});
+
+/// Bearer tokens by credential, with the second they expire, so each send doesn't sign in again.
+static TOKENS: LazyLock<Mutex<HashMap<String, (String, u64)>>> = LazyLock::new(Mutex::default);
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn cached(key: &str) -> Option<String> {
+    let tokens = TOKENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    tokens.get(key).filter(|(_, expires)| *expires > now() + 60).map(|(token, _)| token.clone())
+}
+
+fn remember(key: String, token: &str, lifetime: u64) {
+    let mut tokens = TOKENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    tokens.insert(key, (token.to_owned(), now() + lifetime));
+}
+
+/// A credential's contents: the value itself, or the file it names, relative to the application.
+fn contents(value: &str, name: &str, looks_inline: impl Fn(&str) -> bool) -> Result<String, String> {
+    if looks_inline(value) {
+        return Ok(value.replace("\\n", "\n"));
+    }
+    let path = laravel::config().app.base_path.join(value);
+    std::fs::read_to_string(&path)
+        .map_err(|error| format!("`{name}` names {}, which can't be read: {error}", path.display()))
+}
+
+/// Whether the provider said the device no longer exists.
+fn gone(error: &client::Error) -> bool {
+    error.response().is_some_and(|response| {
+        let status = response.status().as_u16();
+        let reason = response.json::<Value>().unwrap_or_default();
+        status == 410
+            || reason["error"]["status"] == "UNREGISTERED"
+            || reason["reason"] == "BadDeviceToken"
+            || reason["reason"] == "Unregistered"
+    })
+}
+
+#[derive(Deserialize)]
+struct ServiceAccount {
+    project_id: String,
+    client_email: String,
+    private_key: String,
+}
+
+async fn firebase(settings: &PushSettings, token: &str, message: &PushMessage) -> Result<(), SendError> {
+    let credentials = settings.firebase_credentials.as_deref().ok_or(SendError::Setup(
+        "Android push needs `FIREBASE_CREDENTIALS`, the Firebase service account's JSON key".into(),
+    ))?;
+    let account: ServiceAccount = serde_json::from_str(&contents(credentials, "FIREBASE_CREDENTIALS", |value| {
+        value.trim_start().starts_with('{')
+    })?)
+    .map_err(|error| format!("`FIREBASE_CREDENTIALS` isn't a service account's JSON key: {error}"))?;
+    let bearer = google_token(&account).await?;
+
+    let mut notification = json!({ "title": message.title });
+    if let Some(body) = &message.body {
+        notification["body"] = json!(body);
+    }
+    CLIENT
+        .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", account.project_id))
+        .token(bearer)
+        .json(json!({ "message": { "token": token, "notification": notification, "data": message.values() } }))
+        .timeout(std::time::Duration::from_secs(30))
+        .ensure_successful()
+        .send()
+        .await?;
+    Ok(())
+}
+
+async fn google_token(account: &ServiceAccount) -> Result<String, SendError> {
+    if let Some(token) = cached(&account.client_email) {
+        return Ok(token);
+    }
+    let issued = now();
+    let claims = json!({
+        "iss": account.client_email,
+        "scope": "https://www.googleapis.com/auth/firebase.messaging",
+        "aud": GOOGLE_TOKEN_URL,
+        "iat": issued,
+        "exp": issued + 3600,
+    });
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(account.private_key.as_bytes())
+        .map_err(|error| format!("the Firebase service account's private_key isn't usable: {error}"))?;
+    let assertion = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256), &claims, &key)
+        .map_err(|error| format!("couldn't sign in to Firebase: {error}"))?;
+    let response = CLIENT
+        .post(GOOGLE_TOKEN_URL)
+        .form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", assertion.as_str())])
+        .ensure_successful()
+        .send()
+        .await?;
+    let answer: Value = response.json().map_err(|error| format!("Google's sign-in answer isn't JSON: {error}"))?;
+    let token = answer["access_token"].as_str().ok_or("Google's sign-in answer has no access token")?;
+    remember(account.client_email.clone(), token, answer["expires_in"].as_u64().unwrap_or(3600));
+    Ok(token.to_owned())
+}
+
+async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> Result<(), SendError> {
+    let missing = |name: &str| SendError::Setup(format!("iPhone push needs `{name}`"));
+    let key = settings.apns_key.as_deref().ok_or_else(|| missing("APNS_KEY"))?;
+    let key_id = settings.apns_key_id.as_deref().ok_or_else(|| missing("APNS_KEY_ID"))?;
+    let team_id =
+        settings.apns_team_id.as_deref().ok_or_else(|| missing("APNS_TEAM_ID or ios.team_id in mobile.toml"))?;
+    let topic = settings.apns_topic.as_deref().ok_or_else(|| missing("APNS_TOPIC or app.id in mobile.toml"))?;
+    let bearer = apple_token(&contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?, key_id, team_id)?;
+
+    let endpoint =
+        if settings.apns_production { "https://api.push.apple.com" } else { "https://api.sandbox.push.apple.com" };
+    let mut alert = json!({ "title": message.title });
+    if let Some(body) = &message.body {
+        alert["body"] = json!(body);
+    }
+    let mut payload = json!({ "aps": { "alert": alert, "sound": "default" } });
+    for (key, value) in message.values() {
+        payload[key] = json!(value);
+    }
+    CLIENT
+        .post(format!("{endpoint}/3/device/{token}"))
+        .header("authorization", format!("bearer {bearer}"))
+        .header("apns-topic", topic)
+        .header("apns-push-type", "alert")
+        .json(payload)
+        .timeout(std::time::Duration::from_secs(30))
+        .ensure_successful()
+        .send()
+        .await?;
+    Ok(())
+}
+
+/// Apple's provider token, which Apple asks to be reused for up to an hour.
+fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, SendError> {
+    let cache = format!("{team_id}.{key_id}");
+    if let Some(token) = cached(&cache) {
+        return Ok(token);
+    }
+    let encoding = jsonwebtoken::EncodingKey::from_ec_pem(key.as_bytes())
+        .map_err(|error| format!("`APNS_KEY` isn't a .p8 key from Apple: {error}"))?;
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
+    header.kid = Some(key_id.to_owned());
+    let token = jsonwebtoken::encode(&header, &json!({ "iss": team_id, "iat": now() }), &encoding)
+        .map_err(|error| format!("couldn't sign the Apple push token: {error}"))?;
+    remember(cache, &token, 50 * 60);
+    Ok(token)
+}
+
+#[derive(Debug)]
+enum SendError {
+    Setup(String),
+    Provider(client::Error),
+}
+
+impl From<String> for SendError {
+    fn from(message: String) -> Self {
+        Self::Setup(message)
+    }
+}
+
+impl From<&str> for SendError {
+    fn from(message: &str) -> Self {
+        Self::Setup(message.into())
+    }
+}
+
+impl From<client::Error> for SendError {
+    fn from(error: client::Error) -> Self {
+        Self::Provider(error)
+    }
+}
