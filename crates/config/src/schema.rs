@@ -63,6 +63,41 @@ pub struct App {
     #[serde(default = "default_build")]
     #[schemars(range(min = 1, max = 2_100_000_000))]
     pub build: u32,
+    /// One line about the app, at most 80 characters, such as `Keep every receipt with a photo.`
+    /// Linux shows it under the app's name in menus and package managers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Where the desktop app is filed: the Linux menu section and the macOS app category.
+    #[serde(default)]
+    pub category: Category,
+}
+
+/// The kind of app, for the Linux menu section and the macOS app category.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    Business,
+    DeveloperTool,
+    Education,
+    Entertainment,
+    Finance,
+    Game,
+    GraphicsAndDesign,
+    HealthcareAndFitness,
+    Lifestyle,
+    Medical,
+    Music,
+    News,
+    Photography,
+    #[default]
+    Productivity,
+    Reference,
+    SocialNetworking,
+    Sports,
+    Travel,
+    Utility,
+    Video,
+    Weather,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

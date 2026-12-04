@@ -1,5 +1,5 @@
 use indoc::indoc;
-use laravel_mobile_config::{AndroidTarget, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
+use laravel_mobile_config::{AndroidTarget, Category, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
 use serde_json::json;
 
 const FULL: &str = include_str!("full.toml");
@@ -39,6 +39,32 @@ fn a_minimal_config_fills_in_defaults() {
     assert_eq!(config.ios.minimum_version, "15.0");
     assert_eq!(config.android.min_sdk, 24);
     assert!(config.tabs.is_empty());
+    assert_eq!(config.app.category, Category::Productivity);
+    let bundle = &config.tauri_config()["bundle"];
+    assert_eq!(bundle["category"], "productivity");
+    assert_eq!(bundle.get("shortDescription"), None);
+
+    // A server on this machine is no homepage for a package.
+    let local = MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "mobile.toml");
+    assert_eq!(local.unwrap().tauri_config()["bundle"].get("homepage"), None);
+}
+
+#[test]
+fn the_description_is_one_short_line_and_a_misspelled_category_gets_a_suggestion() {
+    let long = "x".repeat(81);
+    for description in [long.as_str(), "First line\\nsecond line", " "] {
+        let error = errors(&MINIMAL.replace("id = ", &format!("description = \"{description}\"\nid = ")));
+        assert_eq!(error.issues()[0].path(), "app.description", "{description}");
+        assert_eq!(error.issues()[0].line(), Some(3));
+    }
+    let exactly_80 = MINIMAL.replace("id = ", &format!("description = \"{}\"\nid = ", "x".repeat(80)));
+    assert!(MobileConfig::parse(&exactly_80, "mobile.toml").is_ok());
+
+    let error = errors(&MINIMAL.replace("id = ", "category = \"finanse\"\nid = "));
+    assert_eq!(error.issues()[0].line(), Some(3));
+    assert_eq!(error.issues()[0].help_text(), Some("did you mean `finance`?"));
+    let tool = MobileConfig::parse(&MINIMAL.replace("id = ", "category = \"developer-tool\"\nid = "), "mobile.toml");
+    assert_eq!(tool.unwrap().app.category, Category::DeveloperTool);
 }
 
 #[test]
@@ -557,6 +583,13 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     let icons = tauri["bundle"]["icon"].as_array().unwrap();
     assert_eq!(icons[0], "icons/icon.png", "the source stays first, as the Linux window icon");
     assert!(icons.contains(&json!("icons/icon.ico")) && icons.contains(&json!("icons/icon.icns")));
+    // Linux packages file a PNG under its size, and a `@2x` one under twice its size.
+    assert!(icons.contains(&json!("icons/256x256.png")) && icons.contains(&json!("icons/512x512.png")));
+    assert!(!icons.iter().any(|icon| icon.as_str().unwrap().contains("@2x")), "{icons:?}");
+    // Linux menus and package managers, and macOS's Finder, describe and file the app.
+    assert_eq!(tauri["bundle"]["category"], "finance");
+    assert_eq!(tauri["bundle"]["shortDescription"], "Expenses for teams that travel.");
+    assert_eq!(tauri["bundle"]["homepage"], "https://acme.com");
 
     // Phone-only plugins build only for phones; the rest, link routing, and deep links run everywhere.
     let plugins = config.plugins_rs();

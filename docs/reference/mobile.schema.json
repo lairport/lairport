@@ -143,12 +143,51 @@
           "description": "The build number. Raise it for every store upload.",
           "maximum": 2100000000,
           "default": 1
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One line about the app, at most 80 characters, such as `Keep every receipt with a photo.`\nLinux shows it under the app's name in menus and package managers."
+        },
+        "category": {
+          "$ref": "#/$defs/Category",
+          "description": "Where the desktop app is filed: the Linux menu section and the macOS app category.",
+          "default": "productivity"
         }
       },
       "required": [
         "name",
         "id"
       ]
+    },
+    "Category": {
+      "type": "string",
+      "enum": [
+        "business",
+        "developer-tool",
+        "education",
+        "entertainment",
+        "finance",
+        "game",
+        "graphics-and-design",
+        "healthcare-and-fitness",
+        "lifestyle",
+        "medical",
+        "music",
+        "news",
+        "photography",
+        "productivity",
+        "reference",
+        "social-networking",
+        "sports",
+        "travel",
+        "utility",
+        "video",
+        "weather"
+      ],
+      "description": "The kind of app, for the Linux menu section and the macOS app category."
     },
     "Server": {
       "type": "object",

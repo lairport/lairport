@@ -87,7 +87,7 @@ pub enum Command {
     /// size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
     /// builds load server.url, so it must be your production URL. `build desktop` writes this
     /// computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm,
-    /// and .AppImage on Linux.
+    /// .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
     Build(BuildArgs),
 
     /// Upload the latest release build to TestFlight or Google Play.

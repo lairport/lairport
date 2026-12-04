@@ -198,7 +198,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 Build the app on this machine.
 
-Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, and .AppImage on Linux.
+Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
 
 **Usage:** `laravel-mobile build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 

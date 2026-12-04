@@ -521,12 +521,16 @@ fn android_tab_drawable(icon: &str) -> String {
 pub const MAIN_WINDOW: &str = "main";
 
 /// The icons the app's bundles use. `tauri icon`, which `laravel-mobile dev` and `build` run,
-/// writes every one but the first from it. The first PNG is also the window icon on Linux.
-const DESKTOP_ICONS: [&str; 6] = [
+/// writes every one but the first from it. The first PNG is also the window icon on Linux. Linux
+/// packages file each PNG under its size, so these are plain sizes up to the 512 px that menus and
+/// launchers use: Tauri would file a `@2x` image under twice its size.
+const DESKTOP_ICONS: [&str; 8] = [
     "icons/icon.png",
     "icons/32x32.png",
+    "icons/64x64.png",
     "icons/128x128.png",
-    "icons/128x128@2x.png",
+    "icons/256x256.png",
+    "icons/512x512.png",
     "icons/icon.icns",
     "icons/icon.ico",
 ];
@@ -606,6 +610,16 @@ impl MobileConfig {
                 "macOS": { "bundleVersion": self.app.build.to_string() },
             },
         });
+        // Linux menus, package managers, and macOS's Finder show these.
+        config["bundle"]["category"] = json!(self.app.category);
+        if let Some(description) = &self.app.description {
+            config["bundle"]["shortDescription"] = json!(description);
+        }
+        if let Ok(url) = Url::parse(&self.server.url)
+            && !crate::validate::is_local(&url)
+        {
+            config["bundle"]["homepage"] = json!(self.server.url);
+        }
         if let Some(team_id) = &self.ios.team_id {
             config["bundle"]["iOS"]["developmentTeam"] = json!(team_id);
         }

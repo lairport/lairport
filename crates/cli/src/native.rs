@@ -69,6 +69,13 @@ pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Ve
         // It also writes desktop and other-platform icons, one line each; show its output only on failure.
         step.quiet = true;
         steps.push(step);
+        // Linux menus use 256 and 512 px icons, which `tauri icon` writes only when asked.
+        if platform == Platform::Desktop {
+            let sizes = ["icon", &icon, "--output", "icons", "--png", "256", "--png", "512"];
+            let mut step = tauri::process(project, "icon", &sizes);
+            step.quiet = true;
+            steps.push(step);
+        }
     }
     steps
 }

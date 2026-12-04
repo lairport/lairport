@@ -24,6 +24,16 @@ static HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^(\*\.)?([A-Za-z0-9-]+\.)*[
 /// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
 pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
 
+/// Whether `url` is this machine: `localhost` or a loopback address.
+pub(crate) fn is_local(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(domain)) => domain == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
@@ -40,6 +50,17 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
             format!("`app.name` must be 1 to 30 characters, but it is {}", app.name.chars().count()),
             "invalid app name",
             Some("the App Store limits app names to 30 characters".into()),
+        );
+    }
+
+    if let Some(description) = &app.description
+        && (description.trim().is_empty() || description.contains(['\n', '\r']) || description.chars().count() > 80)
+    {
+        invalid(
+            path("app.description"),
+            "`app.description` must be one line of 1 to 80 characters".into(),
+            "invalid description",
+            Some("Linux shows it as a one-line summary under the app's name; put longer text on your website".into()),
         );
     }
 
@@ -383,10 +404,7 @@ fn validate_server(config: &MobileConfig, invalid: &mut Report<'_>) {
             Some("use the full URL of your production app, such as `https://acme.com`".into()),
         ),
         Ok(url) => {
-            let local = matches!(url.host(), Some(Host::Domain("localhost")))
-                || url.host().is_some_and(|host| matches!(host, Host::Ipv4(ip) if ip.is_loopback()))
-                || url.host().is_some_and(|host| matches!(host, Host::Ipv6(ip) if ip.is_loopback()));
-            if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+            if url.scheme() != "https" && !(url.scheme() == "http" && is_local(&url)) {
                 let help = if url.scheme() == "http" {
                     "iOS App Transport Security blocks plain HTTP; serve the app over https".to_owned()
                 } else {

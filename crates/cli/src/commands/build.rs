@@ -156,7 +156,16 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 
     let outputs = match native::gen_dir(args.platform) {
         Some(dir) => outputs(&project.mobile_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
-        None => outputs(&bundle_dir(&project, &args), started, &DESKTOP_BUNDLES),
+        None => {
+            let dir = bundle_dir(&project, &args);
+            let mut found = outputs(&dir, started, &DESKTOP_BUNDLES);
+            // On Linux, Tauri also writes a pacman PKGBUILD beside the archive it installs.
+            let pkgbuild = dir.join("pacman/PKGBUILD");
+            if std::fs::metadata(&pkgbuild).and_then(|meta| meta.modified()).is_ok_and(|modified| modified >= started) {
+                found.push(pkgbuild);
+            }
+            found
+        }
     };
     eprintln!();
     let number = args.build_number.unwrap_or(config.app.build);
@@ -175,11 +184,21 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             ui::dim("Drag the .app onto a running simulator, or run `laravel-mobile dev ios` for live reload.")
         );
     }
+    if let Some(pacman) = outputs.iter().find(|output| output.ends_with("PKGBUILD")).and_then(|path| path.parent()) {
+        eprintln!(
+            "  {}",
+            ui::dim(format!(
+                "On Arch Linux, run `makepkg -si` in {} to install it.",
+                ui::relative(pacman, &project.root)
+            ))
+        );
+    }
     Ok(0)
 }
 
 /// The installers and app bundles `tauri build` writes for each desktop: `.deb`, `.rpm`, and
-/// `.AppImage` on Linux, `.app` and `.dmg` on macOS, and `.msi` and the NSIS `-setup.exe` on Windows.
+/// `.AppImage` on Linux (and a pacman `PKGBUILD`, listed apart), `.app` and `.dmg` on macOS, and
+/// `.msi` and the NSIS `-setup.exe` on Windows.
 const DESKTOP_BUNDLES: [&str; 7] = ["deb", "rpm", "AppImage", "app", "dmg", "msi", "exe"];
 
 /// Where `tauri build` writes the desktop bundles: `target/release/bundle` in the project, or the

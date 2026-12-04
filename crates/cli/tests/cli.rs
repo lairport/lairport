@@ -827,6 +827,7 @@ fn the_desktop_app_runs_and_builds_with_the_same_commands() {
         .assert()
         .success()
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
+        .stderr(predicate::str::contains("--output icons --png 256 --png 512"))
         .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri build"))
         .stderr(predicate::str::contains("desktop build").not())
         .stderr(predicate::str::contains("init --ci").not());
