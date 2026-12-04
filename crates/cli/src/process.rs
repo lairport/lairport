@@ -1,6 +1,6 @@
 //! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use miette::{Result, miette};
 use owo_colors::AnsiColors;
@@ -60,19 +60,46 @@ impl Process {
     pub fn run(&self, project: &Project) -> Result<()> {
         crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
         let mut command = self.command(project);
-        let (status, output) = if self.quiet {
-            command.output().map(|output| (output.status, [output.stdout, output.stderr].concat()))
-        } else {
-            command.status().map(|status| (status, Vec::new()))
+        if self.quiet {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
-        .map_err(|error| {
-            miette!(
-                code = "process::spawn_failed",
-                help = "run `laravel-mobile doctor` to check your toolchain",
-                "cannot start `{}`: {error}",
-                self.display()
-            )
-        })?;
+        // In a terminal, Ctrl+C reaches the whole process group. A CI runner that cancels by
+        // signalling only this process would orphan the build (Tauri, then Gradle or Xcode),
+        // so outside a terminal the child leads its own group and the signal is passed on.
+        let forward = cfg!(unix) && !crate::ui::interactive();
+        #[cfg(unix)]
+        if forward {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let result = command.spawn().and_then(|child| {
+            if forward {
+                let group = child.id() as i32;
+                crate::signals::on_interrupt(move || {
+                    #[cfg(unix)]
+                    // SAFETY: kill with a negative PID signals the process group the child leads.
+                    unsafe {
+                        libc::kill(-group, libc::SIGTERM);
+                    }
+                    let _ = group;
+                    std::process::exit(130);
+                })
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            }
+            let output = child.wait_with_output();
+            if forward {
+                crate::signals::clear();
+            }
+            output
+        });
+        let (status, output) =
+            result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| {
+                miette!(
+                    code = "process::spawn_failed",
+                    help = "run `laravel-mobile doctor` to check your toolchain",
+                    "cannot start `{}`: {error}",
+                    self.display()
+                )
+            })?;
         if !status.success() {
             eprint!("{}", String::from_utf8_lossy(&output));
         }

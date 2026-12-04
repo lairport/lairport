@@ -8,7 +8,7 @@ use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
 use laravel_mobile_config::MobileConfig;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
@@ -278,10 +278,9 @@ fn supervise(project: &Project, processes: Vec<Process>, port: Option<u16>, read
     }
 
     let ctrlc_tx = tx.clone();
-    ctrlc::set_handler(move || {
+    crate::signals::on_interrupt(move || {
         let _ = ctrlc_tx.send(Event::Interrupted);
-    })
-    .into_diagnostic()?;
+    })?;
 
     let mut code = 0;
     loop {

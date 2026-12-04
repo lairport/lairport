@@ -6,6 +6,7 @@ pub mod commands;
 mod native;
 mod process;
 mod project;
+mod signals;
 mod tauri;
 mod ui;
 
