@@ -57,21 +57,59 @@ pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process 
     }
 }
 
-/// The first line of `tauri --version`, when it runs.
-pub fn version(project: &Project) -> Option<String> {
-    let output = process(project, "tauri", &["--version"]).command(project).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout).lines().next().map(|line| line.trim().to_owned())
+/// What `tauri --version` says about the Tauri CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    /// It ran; the first line of its output, such as `tauri-cli 2.13.0`.
+    Version(String),
+    /// It is not installed.
+    Missing,
+    /// It is installed but failed; the end of what it printed.
+    Failed(String),
 }
 
-/// Fails with the command that installs the Tauri CLI when it cannot run.
-pub fn ensure(project: &Project) -> Result<()> {
-    if version(project).is_some() {
-        return Ok(());
+/// Runs `tauri --version`, telling a missing CLI apart from one that failed, so a one-off
+/// failure (a locked Cargo cache, a broken `node_modules`) is not reported as "not installed".
+pub fn probe(project: &Project) -> Probe {
+    let tauri = process(project, "tauri", &["--version"]);
+    let output = match tauri.command(project).output() {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Probe::Missing,
+        Err(error) => return Probe::Failed(error.to_string()),
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Probe::Version(stdout.lines().next().unwrap_or_default().trim().to_owned());
     }
+    // `cargo tauri` without cargo-tauri installed.
+    if stderr.contains("no such command") {
+        return Probe::Missing;
+    }
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" ");
+    Probe::Failed(if tail.is_empty() { format!("exited with {}", output.status) } else { tail })
+}
+
+/// Fails with the command that installs the Tauri CLI when it is missing, or with what it
+/// printed when it is installed but fails.
+pub fn ensure(project: &Project) -> Result<()> {
+    let detail = match probe(project) {
+        Probe::Version(_) => return Ok(()),
+        Probe::Failed(detail) => detail,
+        Probe::Missing => String::new(),
+    };
     let manager = PackageManager::detect(&project.root);
+    if !detail.is_empty() {
+        return Err(miette!(
+            code = "tauri::failed",
+            help = format!(
+                "run `{}` yourself to see the full output, then try again",
+                process(project, "tauri", &["--version"]).display()
+            ),
+            "the Tauri CLI is installed but `tauri --version` failed: {detail}"
+        ));
+    }
     Err(match source(project) {
         Source::Package => miette!(
             code = "tauri::not_installed",

@@ -368,3 +368,44 @@ fn release_builds_target_the_stores() {
         .code(2)
         .stderr(predicate::str::contains("1..=2100000000"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_failing_tauri_cli_is_not_reported_as_missing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    // init added @tauri-apps/cli, but npm install has not run.
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("@tauri-apps/cli is in package.json but not installed"))
+        .stderr(predicate::str::contains("run `npm install`"));
+
+    // Installed, but broken: say what it printed instead of "not installed".
+    let bin = root.join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(
+        bin.join("tauri"),
+        "#!/bin/sh\necho 'Blocking waiting for file lock on package cache' >&2\nexit 101\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("tauri"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "the Tauri CLI is installed but `tauri --version` failed: Blocking waiting for file lock on package cache",
+        ))
+        .stderr(predicate::str::contains("not installed").not());
+    cli(root)
+        .args(["doctor", "--platform", "android"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("installed, but `tauri --version` failed: Blocking waiting"));
+}

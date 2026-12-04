@@ -8,7 +8,7 @@ use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
-use crate::tauri::{self, PackageManager, Source};
+use crate::tauri::{self, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -164,23 +164,31 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
 fn tauri_check(project: &Project, manager: PackageManager) -> Check {
     const G: &str = "Project";
     const NAME: &str = "Tauri CLI";
-    match (tauri::source(project), tauri::version(project)) {
-        (_, Some(v)) if !(v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2'))) => {
+    match (tauri::source(project), tauri::probe(project)) {
+        (_, Probe::Version(v))
+            if !(v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2'))) =>
+        {
             Check::fail(G, NAME, format!("{v}; Tauri v2 is required")).fix(manager.add_dev())
         }
-        (Source::Package, Some(v)) => Check::ok(G, NAME, format!("{v} ({})", tauri::PACKAGE)),
-        (Source::Package, None) => {
+        (_, Probe::Failed(detail)) => {
+            Check::fail(G, NAME, format!("installed, but `tauri --version` failed: {detail}"))
+                .hint("run it yourself to see the full output, then run doctor again")
+        }
+        (Source::Package, Probe::Version(v)) => Check::ok(G, NAME, format!("{v} ({})", tauri::PACKAGE)),
+        (Source::Package, Probe::Missing) => {
             Check::fail(G, NAME, format!("{} is in package.json but not installed", tauri::PACKAGE))
                 .fix(manager.install())
         }
-        (Source::Cargo, Some(v)) => Check::warn(G, NAME, format!("{v} from cargo install, not in package.json"))
-            .fix(manager.add_dev())
-            .hint(format!(
-                "with {} in package.json, teammates and CI get the same version from `{}`",
-                tauri::PACKAGE,
-                manager.install()
-            )),
-        (Source::Cargo, None) => Check::fail(G, NAME, "not installed").fix(manager.add_dev()),
+        (Source::Cargo, Probe::Version(v)) => {
+            Check::warn(G, NAME, format!("{v} from cargo install, not in package.json")).fix(manager.add_dev()).hint(
+                format!(
+                    "with {} in package.json, teammates and CI get the same version from `{}`",
+                    tauri::PACKAGE,
+                    manager.install()
+                ),
+            )
+        }
+        (Source::Cargo, Probe::Missing) => Check::fail(G, NAME, "not installed").fix(manager.add_dev()),
     }
 }
 
