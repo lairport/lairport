@@ -2,10 +2,10 @@
 
 ## Introduction
 
-The `@laravel-rust-mobile/core` package lets your Inertia pages call native features, such as haptics or Face ID. Inside your iOS or Android app, each call uses the device. In a browser, or during server-side rendering, it does nothing or uses the matching web API, so the very same page works everywhere:
+The `@lairport/core` package lets your Inertia pages call native features, such as haptics or Face ID. Inside your iOS or Android app, each call uses the device. In a browser, or during server-side rendering, it does nothing or uses the matching web API, so the very same page works everywhere:
 
 ```ts
-import { mobile } from '@laravel-rust-mobile/core';
+import { mobile } from '@lairport/core';
 
 await mobile.haptics.success();
 
@@ -17,7 +17,7 @@ if (await mobile.biometrics.authenticate('Unlock your wallet')) {
 
 ## Installation
 
-If you created your mobile app with `laravel-mobile init`, the package is already in your `package.json` file and installed. Otherwise, install it with npm:
+If you created your mobile app with `lairport init`, the package is already in your `package.json` file and installed. Otherwise, install it with npm:
 
 ```sh
 npm install @lairport/core
@@ -31,7 +31,7 @@ The package has no dependencies of its own. React and Vue are optional peer depe
 
 > **Note**
 >
-> If you're using `laravel-mobile-cli` 0.1.0, the agent skill that `init` installs still mentions the package's earlier name, `@laravel-rust/mobile`. The package you want is `@laravel-rust-mobile/core`.
+> If you're using `lairport-cli` 0.1.0, the agent skill that `init` installs still mentions the package's earlier name, `@laravel-rust/mobile`. The package you want is `@lairport/core`.
 
 Each feature also needs its plugin enabled in `mobile.toml`. For example, to use haptics and Face ID:
 
@@ -49,7 +49,7 @@ biometrics = "Unlock your wallet with Face ID."
 In React or Vue components, you may use the `useMobile` hook:
 
 ```tsx
-import { useMobile } from '@laravel-rust-mobile/core/react';
+import { useMobile } from '@lairport/core/react';
 
 export default function SaveButton() {
     const mobile = useMobile();
@@ -58,7 +58,7 @@ export default function SaveButton() {
 }
 ```
 
-For Vue, import `useMobile` from `@laravel-rust-mobile/core/vue` instead.
+For Vue, import `useMobile` from `@lairport/core/vue` instead.
 
 ## Available Methods
 
@@ -94,7 +94,7 @@ if (mobile.isNative()) {
 
 ## Calling a Plugin You Haven't Enabled
 
-If you call a feature whose plugin isn't enabled, the call throws an error that names the `[plugins]` line to add to `mobile.toml`. Add it, run `laravel-mobile sync`, and rebuild the app.
+If you call a feature whose plugin isn't enabled, the call throws an error that names the `[plugins]` line to add to `mobile.toml`. Add it, run `lairport sync`, and rebuild the app.
 
 The network calls use the browser's own events, so they need no plugin.
 

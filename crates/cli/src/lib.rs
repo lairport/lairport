@@ -1,4 +1,4 @@
-//! The `laravel-mobile` CLI. `main.rs` only parses arguments and renders errors; every command
+//! The `lairport` CLI. `main.rs` only parses arguments and renders errors; every command
 //! lives in [`commands`].
 
 mod android;
@@ -21,25 +21,25 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 const EXAMPLES: &str = "\
 Examples:
-  laravel-mobile init              Add a mobile app to this Laravel Rust project
-  laravel-mobile install tabs      Add a native tab bar
-  laravel-mobile doctor            Check the iOS, Android, and desktop toolchains
-  laravel-mobile dev               Serve the app to phones on your network
-  laravel-mobile dev ios           Run the app in the iOS simulator
-  laravel-mobile dev desktop       Run the desktop app on this computer
-  laravel-mobile build ios --simulator   Build the app for the iOS simulator
-  laravel-mobile build android     Build a release APK and AAB
-  laravel-mobile build desktop     Build this computer's desktop installers
-  laravel-mobile credentials android create   Create the key Google Play builds are signed with
-  laravel-mobile credentials ios check   Check the App Store Connect key and app record
-  laravel-mobile submit android    Upload the latest release build to Google Play
-  laravel-mobile sync              Regenerate native files after editing mobile.toml
+  lairport init              Add a mobile app to this Laravel Rust project
+  lairport install tabs      Add a native tab bar
+  lairport doctor            Check the iOS, Android, and desktop toolchains
+  lairport dev               Serve the app to phones on your network
+  lairport dev ios           Run the app in the iOS simulator
+  lairport dev desktop       Run the desktop app on this computer
+  lairport build ios --simulator   Build the app for the iOS simulator
+  lairport build android     Build a release APK and AAB
+  lairport build desktop     Build this computer's desktop installers
+  lairport credentials android create   Create the key Google Play builds are signed with
+  lairport credentials ios check   Check the App Store Connect key and app record
+  lairport submit android    Upload the latest release build to Google Play
+  lairport sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
 
 /// Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app.
 #[derive(Debug, Parser)]
-#[command(name = "laravel-mobile", version, after_help = EXAMPLES, max_term_width = 100)]
+#[command(name = "lairport", version, after_help = EXAMPLES, max_term_width = 100)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -94,7 +94,7 @@ pub enum Command {
     ///
     /// Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool
     /// with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the
-    /// Google Play Developer API with a service account key in ~/.laravel-mobile/google-play.json
+    /// Google Play Developer API with a service account key in ~/.lairport/google-play.json
     /// or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
     Submit(SubmitArgs),
 
@@ -144,7 +144,7 @@ pub enum IosCredentialsCommand {
 pub enum AndroidCredentialsCommand {
     /// Create the upload key that signs release builds for Google Play.
     ///
-    /// Writes a keystore and its password to ~/.laravel-mobile/keystores/<app.id>, outside the
+    /// Writes a keystore and its password to ~/.lairport/keystores/<app.id>, outside the
     /// project, where `build android --release` finds them. Back both files up: Google Play needs
     /// the same key for every update.
     Create {
@@ -184,7 +184,7 @@ pub struct InitArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Also add these features, as `laravel-mobile install` does. In a terminal, init asks.
+    /// Also add these features, as `lairport install` does. In a terminal, init asks.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "FEATURES")]
     pub with: Vec<commands::install::Feature>,
 }
@@ -460,7 +460,7 @@ mod tests {
     use super::*;
 
     fn warning(host: &str, args: &[&str]) -> Option<String> {
-        let cli = Cli::try_parse_from([&["laravel-mobile"], args].concat()).unwrap();
+        let cli = Cli::try_parse_from([&["lairport"], args].concat()).unwrap();
         alpha_warning(&alpha_parts(&cli.command, host))
     }
 

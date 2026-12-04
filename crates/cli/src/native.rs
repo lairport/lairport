@@ -3,7 +3,7 @@
 //! `mobile.toml`. They are generated and gitignored, so a fresh clone builds the same way. The
 //! desktop app has no generated project; it needs only the icon sizes.
 
-use laravel_mobile_config::MobileConfig;
+use lairport_config::MobileConfig;
 use miette::{Result, miette};
 
 use crate::commands::sync;
@@ -106,7 +106,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
     if platform == Platform::Ios && !cfg!(target_os = "macos") {
         return Err(miette!(
             code = "native::needs_macos",
-            help = "preview on any phone from this machine with `laravel-mobile dev`; native iOS builds need macOS with Xcode",
+            help = "preview on any phone from this machine with `lairport dev`; native iOS builds need macOS with Xcode",
             "iOS apps can only be built on a Mac"
         ));
     }
@@ -118,7 +118,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
             code = "native::desktop_prerequisites",
             help = match &missing.fix {
                 Some(fix) =>
-                    format!("install it with `{fix}`; `laravel-mobile doctor --platform desktop` checks again"),
+                    format!("install it with `{fix}`; `lairport doctor --platform desktop` checks again"),
                 None => missing.hint.clone(),
             },
             "the {} app needs {}, which is not installed",
@@ -129,7 +129,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
     if platform == Platform::Android && crate::android::sdk().is_none() {
         return Err(miette!(
             code = "native::no_android_sdk",
-            help = "install it with Android Studio, or set ANDROID_HOME to where it is; `laravel-mobile doctor --platform android` lists every step",
+            help = "install it with Android Studio, or set ANDROID_HOME to where it is; `lairport doctor --platform android` lists every step",
             "the Android SDK is not installed, or ANDROID_HOME does not point to it"
         ));
     }
@@ -144,5 +144,5 @@ pub fn print_steps(project: &Project, config: &MobileConfig, platform: Platform)
     for step in steps(project, config, platform) {
         eprintln!("  {}", step.display());
     }
-    eprintln!("  {}", ui::dim("laravel-mobile sync"));
+    eprintln!("  {}", ui::dim("lairport sync"));
 }

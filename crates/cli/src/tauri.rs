@@ -144,7 +144,7 @@ pub fn ensure(project: &Project) -> Result<()> {
         ),
         Source::Cargo => miette!(
             code = "tauri::not_installed",
-            help = format!("add it to the project with `{}`, or run `laravel-mobile doctor --fix`", manager.add_dev()),
+            help = format!("add it to the project with `{}`, or run `lairport doctor --fix`", manager.add_dev()),
             "the Tauri CLI is not installed"
         ),
     })
@@ -213,13 +213,13 @@ impl PackageManager {
 }
 
 /// The device API adapter for Inertia pages, which `init` adds to `dependencies`.
-pub const CORE_PACKAGE: &str = "@laravel-rust-mobile/core";
+pub const CORE_PACKAGE: &str = "@lairport/core";
 
 /// What `init` adds to `package.json`: the table, the package, and its version range.
 const ADDED: [(&str, &str, &str); 2] =
     [("dependencies", CORE_PACKAGE, "^0.1.0"), ("devDependencies", PACKAGE, VERSION)];
 
-/// `package.json` with `@laravel-rust-mobile/core` in `dependencies` and `@tauri-apps/cli` in
+/// `package.json` with `@lairport/core` in `dependencies` and `@tauri-apps/cli` in
 /// `devDependencies`, keeping its key order and indentation, and the packages it added; `None`
 /// when it already lists both.
 pub fn add_to_package_json(text: &str) -> Result<Option<(String, Vec<&'static str>)>> {
@@ -270,22 +270,22 @@ mod tests {
     fn adds_the_packages_in_order_keeping_the_indentation() {
         let text = "{\n    \"private\": true,\n    \"scripts\": { \"dev\": \"vite\" },\n    \"dependencies\": {\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"vite\": \"^7.0.0\",\n        \"@inertiajs/react\": \"^2.0.0\"\n    }\n}\n";
         let (updated, added) = add_to_package_json(text).unwrap().unwrap();
-        assert_eq!(added, ["@laravel-rust-mobile/core", "@tauri-apps/cli"]);
+        assert_eq!(added, ["@lairport/core", "@tauri-apps/cli"]);
         assert_eq!(
             updated,
-            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@laravel-rust-mobile/core\": \"^0.1.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
+            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@lairport/core\": \"^0.1.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
         );
         assert_eq!(add_to_package_json(&updated).unwrap(), None, "adding them again changes nothing");
     }
 
     #[test]
     fn adds_only_what_is_missing() {
-        let text = "{\n  \"devDependencies\": {\n    \"@laravel-rust-mobile/core\": \"^0.1.0\"\n  }\n}";
+        let text = "{\n  \"devDependencies\": {\n    \"@lairport/core\": \"^0.1.0\"\n  }\n}";
         let (updated, added) = add_to_package_json(text).unwrap().unwrap();
         assert_eq!(added, ["@tauri-apps/cli"], "a package listed in either table counts");
         assert_eq!(
             updated,
-            "{\n  \"devDependencies\": {\n    \"@laravel-rust-mobile/core\": \"^0.1.0\",\n    \"@tauri-apps/cli\": \"^2\"\n  }\n}\n"
+            "{\n  \"devDependencies\": {\n    \"@lairport/core\": \"^0.1.0\",\n    \"@tauri-apps/cli\": \"^2\"\n  }\n}\n"
         );
     }
 

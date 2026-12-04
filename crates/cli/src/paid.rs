@@ -1,11 +1,11 @@
-//! How paid plugins reach an app. Their crates come from the `laravel-mobile` Cargo registry in the
+//! How paid plugins reach an app. Their crates come from the `lairport` Cargo registry in the
 //! cloud, which lets accounts on a paid plan download them. `sync` names that registry in the app's
-//! `.cargo/config.toml`, and Cargo asks `laravel-mobile registry-token` for the token that
-//! `laravel-mobile login` saved, so one sign-in covers cloud builds and paid plugins.
+//! `.cargo/config.toml`, and Cargo asks `lairport registry-token` for the token that
+//! `lairport login` saved, so one sign-in covers cloud builds and paid plugins.
 
 use std::path::PathBuf;
 
-use laravel_mobile_config::{MobileConfig, PLUGINS};
+use lairport_config::{MobileConfig, PLUGINS};
 use miette::{Result, miette};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
@@ -60,7 +60,7 @@ fn cargo_config(text: &str, name: &str) -> Result<Option<String>> {
     if !registry.contains_key("credential-provider") {
         registry.insert(
             "credential-provider",
-            value(Array::from_iter(["cargo:token-from-stdout", "laravel-mobile", "registry-token"])),
+            value(Array::from_iter(["cargo:token-from-stdout", "lairport", "registry-token"])),
         );
         changed = true;
     }
@@ -78,7 +78,7 @@ pub fn registry_token() -> Result<u8> {
     let token = token().ok_or_else(|| {
         miette!(
             code = "paid::signed_out",
-            help = "run `laravel-mobile login`, or set LRM_CLOUD_TOKEN to an API token from your dashboard",
+            help = "run `lairport login`, or set LAIRPORT_CLOUD_TOKEN to an API token from your dashboard",
             "you are not signed in to the cloud account that paid plugins download from"
         )
     })?;
@@ -99,20 +99,20 @@ pub fn notice(key: &str) {
         ));
     } else {
         ui::warn(format!(
-            "`{key}` is a paid plugin, which comes with the Starter and Pro plans. Run `laravel-mobile login` before you build, so Cargo can download `{}`.",
+            "`{key}` is a paid plugin, which comes with the Starter and Pro plans. Run `lairport login` before you build, so Cargo can download `{}`.",
             plugin.crate_name
         ));
     }
 }
 
-/// The cloud API token: LRM_CLOUD_TOKEN, as in CI, or the one `laravel-mobile login` saved.
+/// The cloud API token: LAIRPORT_CLOUD_TOKEN, as in CI, or the one `lairport login` saved.
 fn token() -> Option<String> {
-    setting("LRM_CLOUD_TOKEN", "token")
+    setting("LAIRPORT_CLOUD_TOKEN", "token")
 }
 
 fn setting(variable: &str, key: &str) -> Option<String> {
     std::env::var(variable).ok().filter(|value| !value.is_empty()).or_else(|| {
-        let saved = std::fs::read_to_string(std::env::home_dir()?.join(".laravel-mobile/cloud.json")).ok()?;
+        let saved = std::fs::read_to_string(std::env::home_dir()?.join(".lairport/cloud.json")).ok()?;
         let saved: serde_json::Value = serde_json::from_str(&saved).ok()?;
         saved.get(key)?.as_str().filter(|value| !value.is_empty()).map(str::to_owned)
     })
@@ -125,21 +125,21 @@ mod tests {
     #[test]
     fn names_the_registry_and_keeps_the_developers_settings() {
         let before = "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n";
-        let after = cargo_config(before, "laravel-mobile").unwrap().unwrap();
+        let after = cargo_config(before, "lairport").unwrap().unwrap();
         assert_eq!(
             after,
             "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n\n\
-             [registries.laravel-mobile]\n\
+             [registries.lairport]\n\
              index = \"sparse+https://registry.lairport.app/cargo/index/\"\n\
-             credential-provider = [\"cargo:token-from-stdout\", \"laravel-mobile\", \"registry-token\"]\n"
+             credential-provider = [\"cargo:token-from-stdout\", \"lairport\", \"registry-token\"]\n"
         );
-        assert_eq!(cargo_config(&after, "laravel-mobile").unwrap(), None);
+        assert_eq!(cargo_config(&after, "lairport").unwrap(), None);
     }
 
     #[test]
     fn keeps_an_index_the_developer_set() {
-        let before = "[registries.laravel-mobile]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
-        let after = cargo_config(before, "laravel-mobile").unwrap().unwrap();
+        let before = "[registries.lairport]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
+        let after = cargo_config(before, "lairport").unwrap().unwrap();
         assert!(after.contains("index = \"sparse+https://mirror.example.com/index/\""));
         assert!(after.contains("credential-provider"));
     }

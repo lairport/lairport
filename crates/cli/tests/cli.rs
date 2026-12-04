@@ -1,4 +1,4 @@
-//! End-to-end tests of the `laravel-mobile` binary against a project shaped like `laravel new --rust`.
+//! End-to-end tests of the `lairport` binary against a project shaped like `laravel new --rust`.
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ fn laravel_app() -> TempDir {
 }
 
 fn cli(dir: &Path) -> Command {
-    let mut command = Command::cargo_bin("laravel-mobile").unwrap();
+    let mut command = Command::cargo_bin("lairport").unwrap();
     command.current_dir(dir).env("NO_COLOR", "1");
     command
 }
@@ -51,15 +51,15 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         .success()
         .stderr(predicate::str::contains("Created mobile.toml, apps/mobile, and crates/shared"))
         .stderr(predicate::str::contains(
-            "Added @laravel-rust-mobile/core and @tauri-apps/cli to package.json. Run `npm install` to install them.",
+            "Added @lairport/core and @tauri-apps/cli to package.json. Run `npm install` to install them.",
         ))
-        .stderr(predicate::str::contains("laravel-mobile dev"));
+        .stderr(predicate::str::contains("lairport dev"));
 
     // The Tauri CLI arrives with the project's npm install instead of `cargo install tauri-cli`.
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
-    assert_eq!(package["dependencies"]["@laravel-rust-mobile/core"], "^0.1.0", "device APIs work in pages right away");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.1.0", "device APIs work in pages right away");
     assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
@@ -79,7 +79,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "crates/shared/src/lib.rs",
         "resources/mobile/icon.png",
         ".agents/skills/building-mobile-apps/SKILL.md",
-        "apps/mobile/ios/LaravelMobilePlugin.swift",
+        "apps/mobile/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
     }
@@ -111,7 +111,7 @@ fn init_dry_run_writes_nothing() {
         .assert()
         .success()
         .stderr(predicate::str::contains("create apps/mobile/Cargo.toml"))
-        .stderr(predicate::str::contains("update package.json: add @laravel-rust-mobile/core and @tauri-apps/cli"))
+        .stderr(predicate::str::contains("update package.json: add @lairport/core and @tauri-apps/cli"))
         .stderr(predicate::str::contains("generate apps/mobile/tauri.conf.json"));
     assert!(!app.path().join("mobile.toml").exists());
 }
@@ -298,12 +298,12 @@ fn commands_outside_a_project_explain_how_to_start() {
 }
 
 /// The CLI reference and JSON Schema in docs/reference are generated. The docs site imports them,
-/// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p laravel-mobile-cli`.
+/// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p lairport-cli`.
 #[test]
 fn generated_docs_are_up_to_date() {
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference");
-    let cli = clap_markdown::help_markdown::<laravel_mobile_cli::Cli>();
-    let mut schema = serde_json::to_string_pretty(&laravel_mobile_config::json_schema()).unwrap();
+    let cli = clap_markdown::help_markdown::<lairport_cli::Cli>();
+    let mut schema = serde_json::to_string_pretty(&lairport_config::json_schema()).unwrap();
     schema.push('\n');
 
     let mut stale = Vec::new();
@@ -318,7 +318,7 @@ fn generated_docs_are_up_to_date() {
     }
     assert!(
         stale.is_empty(),
-        "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p laravel-mobile-cli`"
+        "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p lairport-cli`"
     );
 }
 
@@ -421,8 +421,8 @@ fn release_builds_target_the_stores() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("Android release builds must be signed with an upload key"))
-        .stderr(predicate::str::contains("~/.laravel-mobile/keystores/com.acme.app.properties"));
-    let keys = root.join(".laravel-mobile/keystores");
+        .stderr(predicate::str::contains("~/.lairport/keystores/com.acme.app.properties"));
+    let keys = root.join(".lairport/keystores");
     std::fs::create_dir_all(&keys).unwrap();
     std::fs::write(keys.join("com.acme.app.properties"), "storeFile=/nowhere/upload.jks\nkeyAlias=upload\n").unwrap();
     android(&[])
@@ -443,7 +443,7 @@ fn release_builds_target_the_stores() {
     android(&["--build-number", "42"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("chmod 600 ~/.laravel-mobile/keystores/com.acme.app.properties"))
+        .stderr(predicate::str::contains("chmod 600 ~/.lairport/keystores/com.acme.app.properties"))
         .stderr(predicate::str::contains(
             r#"../../node_modules/.bin/tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
         ));
@@ -751,7 +751,7 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
     );
     // And before build.rs linked the iOS plugin with tauri-utils, as with 0.1.2.
     let old = old.replace(
-        "# Builds and links ios/LaravelMobilePlugin.swift on iOS.\ntauri-utils = { version = \"2\", features = [\"build-2\"] }\n",
+        "# Builds and links ios/LairportPlugin.swift on iOS.\ntauri-utils = { version = \"2\", features = [\"build-2\"] }\n",
         "",
     );
     std::fs::write(&manifest, &old).unwrap();
@@ -934,8 +934,8 @@ fn credentials_android_create_makes_the_key_release_builds_use() {
     std::fs::write(
         bin.join("keytool"),
         r#"#!/bin/sh
-[ -n "$LARAVEL_MOBILE_KEYSTORE_PASSWORD" ] || exit 3
-case "$*" in *"$LARAVEL_MOBILE_KEYSTORE_PASSWORD"*) exit 4 ;; esac
+[ -n "$LAIRPORT_KEYSTORE_PASSWORD" ] || exit 3
+case "$*" in *"$LAIRPORT_KEYSTORE_PASSWORD"*) exit 4 ;; esac
 while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
 "#,
     )
@@ -945,7 +945,7 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
     let run = |args: &[&str]| {
         let mut command = cli(root);
         command.args(args).env("HOME", &home).env("PATH", &path).env_remove("JAVA_HOME");
-        for (env, _) in laravel_mobile_config::ANDROID_SIGNING_ENV {
+        for (env, _) in lairport_config::ANDROID_SIGNING_ENV {
             command.env_remove(env);
         }
         command
@@ -954,13 +954,13 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
     run(&["build", "android", "--release", "--dry-run"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("run `laravel-mobile credentials android create`"));
+        .stderr(predicate::str::contains("run `lairport credentials android create`"));
 
     run(&["credentials", "android", "create"])
         .assert()
         .success()
         .stderr(predicate::str::contains("Created the upload key for com.acme.app"));
-    let keys = home.join(".laravel-mobile/keystores");
+    let keys = home.join(".lairport/keystores");
     let properties = std::fs::read_to_string(keys.join("com.acme.app.properties")).unwrap();
     assert!(properties.contains(&format!("storeFile={}", keys.join("com.acme.app.jks").display())));
     assert!(properties.contains("keyAlias=upload\n"));
@@ -992,7 +992,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         command
             .args(["submit", "android"])
             .env("HOME", &home)
-            .env("LARAVEL_MOBILE_GOOGLE_API", server)
+            .env("LAIRPORT_GOOGLE_API", server)
             .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
         command
     };
@@ -1001,7 +1001,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("Google Play needs a service account"))
-        .stderr(predicate::str::contains("~/.laravel-mobile/google-play.json"));
+        .stderr(predicate::str::contains("~/.lairport/google-play.json"));
 
     // A service account key like the one Google Cloud Console downloads.
     let key = std::process::Command::new("openssl")
@@ -1014,8 +1014,8 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         "private_key": String::from_utf8(key.stdout).unwrap(),
         "token_uri": "https://oauth2.googleapis.com/token",
     });
-    std::fs::create_dir_all(home.join(".laravel-mobile")).unwrap();
-    std::fs::write(home.join(".laravel-mobile/google-play.json"), account.to_string()).unwrap();
+    std::fs::create_dir_all(home.join(".lairport")).unwrap();
+    std::fs::write(home.join(".lairport/google-play.json"), account.to_string()).unwrap();
 
     let mut server = mockito::Server::new();
     let api = "/androidpublisher/v3/applications/com.acme.app";
@@ -1115,7 +1115,7 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
         command
             .args(["credentials", "ios", "check"])
             .env("HOME", &home)
-            .env("LARAVEL_MOBILE_APPLE_API", server)
+            .env("LAIRPORT_APPLE_API", server)
             .env("APPLE_API_KEY", "KEY1234567")
             .env("APPLE_API_ISSUER", "issuer-uuid")
             .env_remove("APPLE_API_KEY_PATH")
@@ -1237,7 +1237,7 @@ fn doctor_release_checks_what_the_stores_need() {
         let mut command = cli(root);
         command.args(["doctor", "--json", "--release", "--platform", "android"]).env("HOME", &home);
         command.env_remove("GOOGLE_APPLICATION_CREDENTIALS");
-        for (env, _) in laravel_mobile_config::ANDROID_SIGNING_ENV {
+        for (env, _) in lairport_config::ANDROID_SIGNING_ENV {
             command.env_remove(env);
         }
         let output = command.output().unwrap();
@@ -1247,7 +1247,7 @@ fn doctor_release_checks_what_the_stores_need() {
 
     let key = release("Android upload key").unwrap();
     assert_eq!(key["status"], "fail");
-    assert_eq!(key["fix"], "laravel-mobile credentials android create");
+    assert_eq!(key["fix"], "lairport credentials android create");
     let account = release("Google Play service account").unwrap();
     assert_eq!(account["status"], "fail");
     assert!(account["hint"].as_str().unwrap().contains("google-play.json"));
@@ -1274,7 +1274,7 @@ fn doctor_release_checks_what_the_stores_need() {
     std::fs::write(&gradle, "android {\n    defaultConfig {\n        targetSdk = 36\n    }\n}\n").unwrap();
     assert_eq!(release("Android targetSdk").unwrap()["status"], "ok");
 
-    let keys = home.join(".laravel-mobile/keystores");
+    let keys = home.join(".lairport/keystores");
     std::fs::create_dir_all(&keys).unwrap();
     std::fs::write(keys.join("com.acme.app.jks"), "key").unwrap();
     std::fs::write(
@@ -1283,7 +1283,7 @@ fn doctor_release_checks_what_the_stores_need() {
     )
     .unwrap();
     std::fs::write(
-        home.join(".laravel-mobile/google-play.json"),
+        home.join(".lairport/google-play.json"),
         r#"{"client_email":"release@acme.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----","token_uri":"https://oauth2.googleapis.com/token"}"#,
     )
     .unwrap();
@@ -1302,7 +1302,7 @@ fn build_stops_at_once_while_dev_runs_the_app() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let marker = root.join("target/mobile-build/laravel-mobile-dev-android.pid");
+    let marker = root.join("target/mobile-build/lairport-dev-android.pid");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
 
     // Tauri's dev loop holds Cargo's build lock, so a build alongside it used to wait forever.
@@ -1313,7 +1313,7 @@ fn build_stops_at_once_while_dev_runs_the_app() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains(format!(
-            "laravel-mobile dev (process {}) is running the app",
+            "lairport dev (process {}) is running the app",
             std::process::id()
         )))
         .stderr(predicate::str::contains("stop it with Ctrl+C"));
@@ -1360,7 +1360,7 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
             .success()
     };
     assert!(group_alive());
-    let marker = root.join("target/mobile-build/laravel-mobile-dev-android.pid");
+    let marker = root.join("target/mobile-build/lairport-dev-android.pid");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     std::fs::write(&marker, format!("{} {group}", dead.id())).unwrap();
 
@@ -1368,7 +1368,7 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
         .args(["build", "android", "--debug"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("a laravel-mobile dev that was killed left its processes running"))
+        .stderr(predicate::str::contains("a lairport dev that was killed left its processes running"))
         .stderr(predicate::str::contains(format!("kill -- -{group}")));
     assert!(group_alive(), "build only says what to stop");
 
@@ -1385,7 +1385,7 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
         .timeout(std::time::Duration::from_secs(30))
         .assert()
         .stderr(predicate::str::contains(
-            "Stopped the server, Vite, and app processes an earlier laravel-mobile dev left running.",
+            "Stopped the server, Vite, and app processes an earlier lairport dev left running.",
         ));
     assert!(!group_alive(), "the orphaned group was stopped");
     assert!(!marker.exists());
@@ -1462,7 +1462,7 @@ fn the_first_android_project_gets_the_insets_block() {
 
     let patched = std::fs::read_to_string(&activity).unwrap();
     assert!(patched.contains("setOnApplyWindowInsetsListener"), "{patched}");
-    assert!(activity.with_file_name("LaravelMobilePlugin.kt").exists());
+    assert!(activity.with_file_name("LairportPlugin.kt").exists());
     cli(root).args(["sync", "--check"]).assert().success();
 }
 
@@ -1594,7 +1594,7 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         ])
         .assert()
         .success()
-        .stderr(predicate::str::contains("laravel-mobile install tabs").not());
+        .stderr(predicate::str::contains("lairport install tabs").not());
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]") && mobile.contains("sqlite = true"), "{mobile}");
 
@@ -1603,7 +1603,7 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("laravel-mobile install tabs"))
+        .stderr(predicate::str::contains("lairport install tabs"))
         .stderr(predicate::str::contains("Review this app for mobile with the building-mobile-apps skill"));
 }
 
@@ -1651,7 +1651,7 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
 }
 
 #[test]
-fn a_fresh_app_builds_before_laravel_rust_mobile_is_on_crates_io() {
+fn a_fresh_app_builds_before_lairport_is_on_crates_io() {
     let app = laravel_app();
     let root = app.path();
     std::fs::write(
@@ -1659,9 +1659,9 @@ fn a_fresh_app_builds_before_laravel_rust_mobile_is_on_crates_io() {
         "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel = { package = \"laravel-rust\", version = \"0.2\", default-features = false, features = [\"inertia\"] }\n",
     )
     .unwrap();
-    std::fs::write(root.join("src/lib.rs"), "pub use laravel_mobile::MobileServiceProvider;\n").unwrap();
+    std::fs::write(root.join("src/lib.rs"), "pub use lairport::MobileServiceProvider;\n").unwrap();
     init(root);
-    assert!(root.join("vendor/laravel-rust-mobile/docs").is_dir(), "the skill's docs-path.sh finds the docs");
+    assert!(root.join("vendor/lairport/docs").is_dir(), "the skill's docs-path.sh finds the docs");
 
     // Only the server: checking apps/mobile would compile Tauri, which nothing here changes.
     let check = std::process::Command::new(env!("CARGO"))

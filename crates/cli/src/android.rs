@@ -218,7 +218,7 @@ pub fn notification_icons(icon: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
             resized.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
             let path = format!(
                 "gen/android/app/src/main/res/drawable-{density}/{}.png",
-                laravel_mobile_config::ANDROID_NOTIFICATION_ICON
+                lairport_config::ANDROID_NOTIFICATION_ICON
             );
             Some((path, png))
         })

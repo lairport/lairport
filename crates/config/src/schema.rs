@@ -12,7 +12,7 @@ pub struct MobileConfig {
     pub app: App,
     /// The Laravel Rust server the app loads.
     pub server: Server,
-    /// How `laravel-mobile dev` serves the app to phones and simulators.
+    /// How `lairport dev` serves the app to phones and simulators.
     #[serde(default)]
     pub dev: Dev,
     /// iOS settings.
@@ -43,7 +43,7 @@ pub struct MobileConfig {
     /// Navigation rules, applied in order; later matches override earlier ones.
     #[serde(default)]
     pub rules: Vec<Rule>,
-    /// How `laravel-mobile build --release` builds for the stores. Secrets never go here.
+    /// How `lairport build --release` builds for the stores. Secrets never go here.
     #[serde(default)]
     pub release: Release,
 }
@@ -270,7 +270,7 @@ pub struct Permissions {
     pub notifications: bool,
 }
 
-/// Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel-mobile sync`
+/// Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync`
 /// adds its crate, registers it, and grants its default permissions.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -283,7 +283,7 @@ pub struct Plugins {
     pub biometric: bool,
     /// Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for
     /// `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the
-    /// `laravel-mobile` Cargo registry.
+    /// `lairport` Cargo registry.
     #[serde(default)]
     pub biometric_login: bool,
     /// Read and write the clipboard.
@@ -310,7 +310,7 @@ pub struct Plugins {
     #[serde(default)]
     pub push_notifications: bool,
     /// Requests made offline wait on the phone and are sent once it is back online, for
-    /// `mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry.
+    /// `mobile.offline`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub offline: bool,
     /// Open links and files in other apps.
@@ -320,11 +320,11 @@ pub struct Plugins {
     #[serde(default)]
     pub os: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
-    /// `mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry.
+    /// `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub secure_storage: bool,
     /// A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.
-    /// A paid plugin, from the `laravel-mobile` Cargo registry.
+    /// A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub sqlite: bool,
     /// A persistent key-value store.
@@ -431,10 +431,10 @@ pub struct Release {
     /// `aarch64` and `armv7` cover nearly every phone on Google Play.
     #[serde(default = "default_android_targets")]
     pub android_targets: Vec<AndroidTarget>,
-    /// The Google Play track `laravel-mobile submit android` uploads to.
+    /// The Google Play track `lairport submit android` uploads to.
     #[serde(default)]
     pub play_track: PlayTrack,
-    /// TestFlight groups that get each build `laravel-mobile submit ios` uploads.
+    /// TestFlight groups that get each build `lairport submit ios` uploads.
     #[serde(default)]
     pub testflight_groups: Vec<String>,
 }

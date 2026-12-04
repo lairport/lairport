@@ -1,5 +1,5 @@
 use indoc::indoc;
-use laravel_mobile_config::{AndroidTarget, Category, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
+use lairport_config::{AndroidTarget, Category, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
 use serde_json::json;
 
 const FULL: &str = include_str!("full.toml");
@@ -367,7 +367,7 @@ fn native_files_carry_the_config() {
             "haptics:allow-selection-feedback",
             "haptics:allow-vibrate",
             "opener:default",
-            "laravel-mobile:default",
+            "lairport:default",
             "allow-app-commands"
         ])
     );
@@ -381,11 +381,11 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains("builder.plugin(tauri_plugin_biometric::init())"));
     assert!(!plugins.contains("tauri_plugin_store"));
     // Pages from server.url and allowed_hosts stay in the app; other links open with the system.
-    assert!(plugins.contains("builder.plugin(laravel_mobile())"));
+    assert!(plugins.contains("builder.plugin(lairport())"));
     assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "auth.acme.com"];"#), "{plugins}");
     // The native side of the share sheet and device-credential check lives in the app's package.
-    assert!(plugins.contains(r#"register_android_plugin("com.acme.app", "LaravelMobilePlugin")"#), "{plugins}");
-    assert_eq!(config.android_plugin_path(), "gen/android/app/src/main/java/com/acme/app/LaravelMobilePlugin.kt");
+    assert!(plugins.contains(r#"register_android_plugin("com.acme.app", "LairportPlugin")"#), "{plugins}");
+    assert_eq!(config.android_plugin_path(), "gen/android/app/src/main/java/com/acme/app/LairportPlugin.kt");
     assert!(config.android_plugin().contains("package com.acme.app\n"));
     // [deep_links] opens each link on its page, which is how OAuth returns to the app.
     assert!(plugins.contains("builder.plugin(deep_links())"));
@@ -394,7 +394,7 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains(r#"const SCHEMES: &[&str] = &["acme"];"#), "{plugins}");
     assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
-    assert!(minimal.contains("builder.plugin(laravel_mobile())"));
+    assert!(minimal.contains("builder.plugin(lairport())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
     assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
 }
@@ -406,7 +406,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
     assert!(plugin.contains(r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true),"#), "{plugin}");
-    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") LaravelMobile/1.2.0 (ios)""#), "{plugin}");
+    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios)""#), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("MARKER"));
 }
 
@@ -414,8 +414,8 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
 fn the_android_tab_bar_comes_from_tabs_and_rules() {
     let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
     let plugin = config.android_plugin();
-    assert!(plugin.contains(r#"        Tab("Home", "/dashboard", R.drawable.laravel_mobile_tab_home),"#), "{plugin}");
-    assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.laravel_mobile_tab_settings),"#));
+    assert!(plugin.contains(r#"        Tab("Home", "/dashboard", R.drawable.lairport_tab_home),"#), "{plugin}");
+    assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true),"#), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
@@ -431,8 +431,8 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert_eq!(
         paths,
         [
-            "gen/android/app/src/main/res/drawable/laravel_mobile_tab_home.xml",
-            "gen/android/app/src/main/res/drawable/laravel_mobile_tab_settings.xml"
+            "gen/android/app/src/main/res/drawable/lairport_tab_home.xml",
+            "gen/android/app/src/main/res/drawable/lairport_tab_settings.xml"
         ]
     );
     assert!(icons[0].contents.contains("android:pathData=\"M240-200h120v-240"), "{}", icons[0].contents);
@@ -467,7 +467,7 @@ fn well_known_files_verify_app_links() {
 
 #[test]
 fn the_schema_documents_every_table() {
-    let schema = laravel_mobile_config::json_schema();
+    let schema = lairport_config::json_schema();
     let tables: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
 
     assert_eq!(
@@ -497,7 +497,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
 
     let patched = config.patch_android_manifest(template);
-    let block_start = patched.find("<!-- laravel-mobile: permissions").expect("block inserted");
+    let block_start = patched.find("<!-- lairport: permissions").expect("block inserted");
     assert!(block_start < patched.find("<application").unwrap(), "permissions go before <application");
     assert!(patched.contains("    <uses-permission android:name=\"android.permission.CAMERA\" />\n"));
     // `<input capture>` needs the camera app to be visible to the WebView (found on a Moto G Play).
@@ -514,7 +514,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
 
     // The WebView's cookies stay out of cloud backups and device transfers (catalog SEC-11).
     assert!(patched.contains(
-        "    <application\n        android:fullBackupContent=\"@xml/laravel_mobile_backup_rules\"\n        android:dataExtractionRules=\"@xml/laravel_mobile_data_extraction_rules\"\n        android:icon="
+        "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:icon="
     ));
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
@@ -529,7 +529,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
             .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
             .replace(
                 "    <application\n",
-                "    <application\n        android:fullBackupContent=\"@xml/laravel_mobile_backup_rules\"\n        android:dataExtractionRules=\"@xml/laravel_mobile_data_extraction_rules\"\n"
+                "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n"
             )
     );
 }
@@ -585,7 +585,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     assert_eq!(
         capability["permissions"],
-        json!(["core:default", "deep-link:default", "opener:default", "laravel-mobile:default", "allow-app-commands"])
+        json!(["core:default", "deep-link:default", "opener:default", "lairport:default", "allow-app-commands"])
     );
     assert_eq!(config.capability("mobile", &[])["platforms"], json!(["iOS", "android"]));
 
@@ -611,7 +611,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert!(plugins.contains("    #[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_biometric::init());"));
     assert!(plugins.contains("\n    let builder = builder.plugin(tauri_plugin_opener::init());"));
     assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_opener"), "{plugins}");
-    assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(laravel_mobile())"), "{plugins}");
+    assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport())"), "{plugins}");
     assert!(plugins.contains("#[cfg(desktop)]\n    let builder = builder.plugin(tauri_plugin_single_instance::init("));
     assert!(plugins.contains(".replace(\"PLATFORM\", std::env::consts::OS)"), "pages learn the desktop's name");
 
@@ -625,7 +625,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
 fn plugins_without_a_useful_default_permission_set_grant_each_command() {
     // Upstream, `haptics:default` and `geolocation:default` don't exist and
     // `clipboard-manager:default` is empty, so granting them allows nothing.
-    for plugin in laravel_mobile_config::PLUGINS {
+    for plugin in lairport_config::PLUGINS {
         assert!(!plugin.permissions.is_empty(), "{} grants nothing", plugin.key);
         for empty in ["haptics:default", "geolocation:default", "clipboard-manager:default"] {
             assert!(!plugin.permissions.contains(&empty), "{} grants {empty}, which allows nothing", plugin.key);
@@ -637,20 +637,20 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
 fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
     let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsecure-storage = true\n"), "mobile.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "secure-storage").unwrap();
-    assert_eq!(plugin.registry, Some("laravel-mobile"));
+    assert_eq!(plugin.registry, Some("lairport"));
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("secure-storage:default")));
     assert!(
         config
             .plugins_rs()
-            .contains("#[cfg(mobile)]\n    let builder = builder.plugin(laravel_mobile_secure_storage::init());")
+            .contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_secure_storage::init());")
     );
     // The secrets only decrypt on this phone, so a restored copy would be useless.
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
         assert!(
-            rules.contents.contains(r#"<exclude domain="sharedpref" path="laravel_mobile_secure_storage.xml" />"#),
+            rules.contents.contains(r#"<exclude domain="sharedpref" path="lairport_secure_storage.xml" />"#),
             "{}",
             rules.contents
         );
@@ -675,8 +675,8 @@ fn biometric_login_needs_the_biometrics_reason() {
     .unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("biometric-login:default")));
-    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_biometric_login::init())"));
-    assert!(config.android_backup_rules()[0].contents.contains(r#"path="laravel_mobile_biometric_login.xml""#));
+    assert!(config.plugins_rs().contains("builder.plugin(lairport_biometric_login::init())"));
+    assert!(config.android_backup_rules()[0].contents.contains(r#"path="lairport_biometric_login.xml""#));
 }
 
 #[test]
@@ -684,7 +684,7 @@ fn sqlite_is_granted_and_its_database_stays_in_backups() {
     let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "mobile.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("sqlite:default")));
-    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_sqlite::init())"));
+    assert!(config.plugins_rs().contains("builder.plugin(lairport_sqlite::init())"));
     assert!(!config.android_backup_rules()[0].contents.contains("databases"));
 }
 
@@ -693,10 +693,10 @@ fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
     let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "mobile.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("offline:default")));
-    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_offline::init())"));
+    assert!(config.plugins_rs().contains("builder.plugin(lairport_offline::init())"));
     for rules in config.android_backup_rules() {
         assert!(
-            rules.contents.contains(r#"<exclude domain="root" path="laravel-mobile-outbox" />"#),
+            rules.contents.contains(r#"<exclude domain="root" path="lairport-outbox" />"#),
             "{}",
             rules.contents
         );
@@ -712,7 +712,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     assert!(patched.starts_with(template), "Tauri's build file is kept as is");
     assert!(
         patched
-            .contains(r#"File(System.getProperty("user.home"), ".laravel-mobile/keystores/com.acme.app.properties")"#)
+            .contains(r#"File(System.getProperty("user.home"), ".lairport/keystores/com.acme.app.properties")"#)
     );
     // In build.gradle.kts `java` is the project's Java extension, so `java.util.Properties()`
     // does not compile (found on a real Gradle build).
@@ -744,19 +744,19 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
 
     let patched = config.patch_android_activity(template);
     let after_super = patched.split("super.onCreate(savedInstanceState)\n").nth(1).unwrap();
-    assert!(after_super.starts_with("    // laravel-mobile: keep pages clear"), "{patched}");
+    assert!(after_super.starts_with("    // lairport: keep pages clear"), "{patched}");
     assert!(patched.contains(
         "    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content))"
     ));
     assert!(patched.contains("WindowInsetsCompat.Type.ime()"), "the keyboard must not cover inputs");
-    assert!(patched.ends_with("    // end laravel-mobile\n  }\n}\n"), "{patched}");
+    assert!(patched.ends_with("    // end lairport\n  }\n}\n"), "{patched}");
     assert_eq!(config.patch_android_activity(&patched), patched, "patching again changes nothing");
     // The WebView marks every request, from the first page on, as coming from the app.
     assert!(
-        patched.contains("class MainActivity : TauriActivity() {\n  // laravel-mobile: mark requests from the app."),
+        patched.contains("class MainActivity : TauriActivity() {\n  // lairport: mark requests from the app."),
         "{patched}"
     );
-    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" LaravelMobile/1.0.0 (android)\"\n  }\n"), "{patched}");
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android)\"\n  }\n"), "{patched}");
     assert!(
         patched.contains("  override fun onPause() {\n    super.onPause()\n    android.webkit.CookieManager.getInstance().flush()\n  }\n"),
         "{patched}"
@@ -920,12 +920,12 @@ fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
             .unwrap();
     let template = "android {\n    compileSdk = 34\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n";
     let gradle = config.patch_android_gradle(template);
-    let block = &gradle[gradle.find("laravel-mobile").unwrap()..];
+    let block = &gradle[gradle.find("lairport").unwrap()..];
     assert!(block.contains("android {\n    compileSdk = 37\n    defaultConfig { targetSdk = 36 }\n}\n"), "{gradle}");
     assert_eq!(config.patch_android_gradle(&gradle), gradle, "patching again changes nothing");
     // Without them, Tauri's values stand.
     let tauri = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().patch_android_gradle(template);
-    assert!(!tauri[tauri.find("laravel-mobile").unwrap()..].contains("Sdk ="), "{tauri}");
+    assert!(!tauri[tauri.find("lairport").unwrap()..].contains("Sdk ="), "{tauri}");
 
     let error = errors(&format!("{MINIMAL}[android]\nmin_sdk = 28\ntarget_sdk = 26\ncompile_sdk = 25\n"));
     assert_eq!(
@@ -1062,7 +1062,7 @@ fn push_shows_background_notifications_with_the_small_icon_on_the_default_channe
 #[test]
 fn tauri_config_only_configures_plugins_that_take_settings() {
     // A plugin built without a config type refuses any settings, and the app stops at launch.
-    let plugins: String = laravel_mobile_config::PLUGINS
+    let plugins: String = lairport_config::PLUGINS
         .iter()
         .filter(|plugin| plugin.key != "opener")
         .map(|plugin| format!("{} = true\n", plugin.key))

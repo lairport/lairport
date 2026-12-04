@@ -1,8 +1,8 @@
-//! `laravel-mobile sync`: writes the native files in `apps/mobile` from `mobile.toml`.
+//! `lairport sync`: writes the native files in `apps/mobile` from `mobile.toml`.
 
 use std::path::{Path, PathBuf};
 
-use laravel_mobile_config::{
+use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS, MobileConfig,
     OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
@@ -44,7 +44,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     let text = std::fs::read_to_string(&manifest).map_err(|_| {
         miette!(
             code = "project::no_mobile_app",
-            help = "run `laravel-mobile init` to create it",
+            help = "run `lairport init` to create it",
             "{} has no {MOBILE_DIR}/Cargo.toml",
             project.root.display()
         )
@@ -148,7 +148,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     }
     for name in config.unknown_material_icons() {
         warnings.push(format!(
-            "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `laravel-mobile config schema` lists for `icon`."
+            "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `lairport config schema` lists for `icon`."
         ));
     }
     let icon = std::fs::read(project.path(&config.icon.source));
@@ -255,7 +255,7 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         regular.insert("serde_json", value("1"));
     }
 
-    // build.rs links ios/LaravelMobilePlugin.swift with tauri-utils. Apps made before it get it here.
+    // build.rs links ios/LairportPlugin.swift with tauri-utils. Apps made before it get it here.
     let build = doc.entry("build-dependencies").or_insert(Item::Table(Table::new()));
     if let Some(build) = build.as_table_mut()
         && !build.contains_key("tauri-utils")
@@ -424,7 +424,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
         for (path, _) in &plan.writes {
             eprintln!("    {}", ui::relative(path, &project.root));
         }
-        eprintln!("  Run {} to update them.", ui::cyan("laravel-mobile sync"));
+        eprintln!("  Run {} to update them.", ui::cyan("lairport sync"));
         return Ok(1);
     }
 
@@ -458,10 +458,10 @@ mod tests {
     #[test]
     fn paid_plugins_come_from_their_registry() {
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nsecure-storage = true\nhaptics = true\n";
-        let config = laravel_mobile_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let config = lairport_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
         let manifest = update_manifest("[dependencies]\ntauri = \"2\"\n", &config).unwrap();
         assert!(
-            manifest.contains("laravel-mobile-secure-storage = { version = \"0.1\", registry = \"laravel-mobile\" }"),
+            manifest.contains("lairport-secure-storage = { version = \"0.1\", registry = \"lairport\" }"),
             "{manifest}"
         );
         assert!(manifest.contains("tauri-plugin-haptics = \"2\""), "{manifest}");
@@ -472,7 +472,7 @@ mod tests {
     fn with_push_on_the_notification_plugin_is_left_to_the_desktop() {
         // Both plugins declare the Android namespace app.tauri.notification, so Gradle refuses both.
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nnotification = true\npush-notifications = true\n[permissions]\nnotifications = true\n";
-        let config = laravel_mobile_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let config = lairport_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
         let start = "[dependencies]\ntauri = \"2\"\ntauri-plugin-notification = \"2.1\"\n";
         let manifest = update_manifest(start, &config).unwrap();
         let mut doc: DocumentMut = manifest.parse().unwrap();

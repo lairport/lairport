@@ -1986,7 +1986,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-mobile-cli"
+name = "lairport"
+version = "0.1.1"
+dependencies = [
+ "jsonwebtoken",
+ "lairport-config",
+ "laravel-rust",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "lairport-cli"
 version = "0.1.1"
 dependencies = [
  "assert_cmd",
@@ -1998,7 +2011,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "jsonwebtoken",
- "laravel-mobile-config",
+ "lairport-config",
  "libc",
  "local-ip-address",
  "miette",
@@ -2014,7 +2027,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-mobile-config"
+name = "lairport-config"
 version = "0.1.1"
 dependencies = [
  "indoc",
@@ -2396,19 +2409,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "laravel-rust-mobile"
-version = "0.1.1"
-dependencies = [
- "jsonwebtoken",
- "laravel-mobile-config",
- "laravel-rust",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

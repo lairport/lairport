@@ -1,10 +1,10 @@
-//! `laravel-mobile doctor`: checks that this machine can build and run the app, and says how to
+//! `lairport doctor`: checks that this machine can build and run the app, and says how to
 //! fix each problem.
 
 use std::path::Path;
 use std::process::Command;
 
-use laravel_mobile_config::MobileConfig;
+use lairport_config::MobileConfig;
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
@@ -85,11 +85,11 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     match project.config() {
         Ok(_) => checks.push(Check::ok(G, "mobile.toml", "valid")),
         Err(error) if project.config_source().is_err() => {
-            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("laravel-mobile init"));
+            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("lairport init"));
             return checks;
         }
         Err(error) => {
-            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("laravel-mobile config check"));
+            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("lairport config check"));
         }
     }
 
@@ -100,7 +100,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     } else if missing.is_empty() {
         checks.push(
             Check::fail(G, "Cargo workspace", format!("{MOBILE_DIR}/Cargo.toml is missing"))
-                .fix("laravel-mobile init --force"),
+                .fix("lairport init --force"),
         );
     } else {
         checks.push(
@@ -123,7 +123,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
                     [one] => format!("{one} is out of date with mobile.toml"),
                     many => format!("{} are out of date with mobile.toml", many.join(", ")),
                 };
-                checks.push(Check::warn(G, "Native files", detail).fix("laravel-mobile sync"));
+                checks.push(Check::warn(G, "Native files", detail).fix("lairport sync"));
             }
             Err(error) => checks.push(Check::fail(G, "Native files", error.to_string())),
         }
@@ -137,7 +137,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     } else {
         checks.push(
             Check::warn(G, "package.json scripts", format!("missing {}", missing.join(", ")))
-                .hint("`laravel-mobile dev` runs these scripts; copy them from a fresh `laravel new --rust` app"),
+                .hint("`lairport dev` runs these scripts; copy them from a fresh `laravel new --rust` app"),
         );
     }
     if !project.path(".env").exists() {
@@ -336,7 +336,7 @@ fn ios_checks() -> Vec<Check> {
     const G: &str = "iOS";
     if !cfg!(target_os = "macos") {
         return vec![Check::warn(G, "Xcode", "iOS builds need a Mac").hint(
-            "use `laravel-mobile dev` to preview on a phone from this machine; native iOS builds need macOS with Xcode",
+            "use `lairport dev` to preview on a phone from this machine; native iOS builds need macOS with Xcode",
         )];
     }
     let mut checks = Vec::new();
@@ -524,14 +524,14 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
                 let missing =
                     !home().join(config.android_key_file()).exists() && std::env::var_os("ANDROID_KEYSTORE").is_none();
                 let check = from_error("Android upload key", error);
-                checks.push(if missing { check.fix("laravel-mobile credentials android create") } else { check });
+                checks.push(if missing { check.fix("lairport credentials android create") } else { check });
             }
         }
         match crate::commands::submit::play_key().and_then(|path| crate::play::ServiceAccount::read(&path)) {
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
             Err(error) => checks.push(from_error("Google Play service account", error)),
         }
-        let gradle = project.mobile_dir().join(laravel_mobile_config::ANDROID_GRADLE);
+        let gradle = project.mobile_dir().join(lairport_config::ANDROID_GRADLE);
         // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
         let target = std::fs::read_to_string(&gradle).ok().and_then(|text| {
             text.lines()
@@ -542,7 +542,7 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
         match target {
             Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
                 Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}"))
-                    .hint(format!("set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `laravel-mobile sync`")),
+                    .hint(format!("set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `lairport sync`")),
             ),
             Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", sdk.to_string())),
             None => {}
@@ -661,7 +661,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         // --fix runs the fix of every failure and warning that has one.
         let fixable = results.iter().filter(|c| c.status != Status::Ok && c.fix.is_some()).count();
         if fixable > 0 && !args.fix {
-            eprintln!("  Run {} to fix {}.", ui::cyan("laravel-mobile doctor --fix"), count(fixable, "problem"));
+            eprintln!("  Run {} to fix {}.", ui::cyan("lairport doctor --fix"), count(fixable, "problem"));
         }
     }
     Ok(u8::from(failed > 0))
@@ -672,11 +672,11 @@ fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The fix as a process: `laravel-mobile …` fixes rerun this binary, others run through the shell.
+/// The fix as a process: `lairport …` fixes rerun this binary, others run through the shell.
 fn fix_command(cwd: &Path, fix: &str) -> Command {
-    let mut command = match fix.strip_prefix("laravel-mobile ") {
+    let mut command = match fix.strip_prefix("lairport ") {
         Some(rest) => {
-            let mut c = Command::new(std::env::current_exe().unwrap_or_else(|_| "laravel-mobile".into()));
+            let mut c = Command::new(std::env::current_exe().unwrap_or_else(|_| "lairport".into()));
             c.args(rest.split_whitespace());
             c
         }

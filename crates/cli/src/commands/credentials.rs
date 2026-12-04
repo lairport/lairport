@@ -1,4 +1,4 @@
-//! `laravel-mobile credentials`: creates and checks the keys the stores need, on this machine.
+//! `lairport credentials`: creates and checks the keys the stores need, on this machine.
 
 use std::path::{Path, PathBuf};
 
@@ -75,8 +75,8 @@ fn check_ios(cwd: &Path) -> Result<u8> {
         return Ok(1);
     }
     ui::next_steps(&[
-        ("laravel-mobile build ios --release", "build a signed .ipa on a Mac"),
-        ("laravel-mobile submit ios", "upload it to TestFlight"),
+        ("lairport build ios --release", "build a signed .ipa on a Mac"),
+        ("lairport submit ios", "upload it to TestFlight"),
     ]);
     Ok(0)
 }
@@ -101,7 +101,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             return Err(miette!(
                 code = "credentials::exists",
                 help = format!(
-                    "keep using it: `laravel-mobile build android --release` signs with it. To replace a key Google \
+                    "keep using it: `lairport build android --release` signs with it. To replace a key Google \
                      Play has never seen, move {} and {} somewhere safe first",
                     shown(&properties),
                     shown(&keystore)
@@ -137,15 +137,15 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             &format!("CN={name}"),
             // From the environment, so the password never appears in the process list.
             "-storepass:env",
-            "LARAVEL_MOBILE_KEYSTORE_PASSWORD",
+            "LAIRPORT_KEYSTORE_PASSWORD",
             "-keypass:env",
-            "LARAVEL_MOBILE_KEYSTORE_PASSWORD",
+            "LAIRPORT_KEYSTORE_PASSWORD",
         ],
         "",
     );
 
     if dry_run {
-        ui::heading("laravel-mobile credentials android create would:");
+        ui::heading("lairport credentials android create would:");
         eprintln!("  {}", process.display());
         eprintln!("  write {} with a new random password", shown(&properties));
         return Ok(0);
@@ -158,7 +158,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     // Not through `Process::run`, which shows the command with its environment.
     ui::step(format!("Running {}...", ui::cyan(process.display())));
     let output =
-        process.command(&project).env("LARAVEL_MOBILE_KEYSTORE_PASSWORD", &password).output().map_err(|error| {
+        process.command(&project).env("LAIRPORT_KEYSTORE_PASSWORD", &password).output().map_err(|error| {
             match error.kind() {
                 std::io::ErrorKind::NotFound => miette!(
                     code = "credentials::no_keytool",
@@ -180,7 +180,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     restrict(&keystore, 0o600)?;
 
     let contents = format!(
-        "# The Android upload key for {id}, created by `laravel-mobile credentials android create`.\n\
+        "# The Android upload key for {id}, created by `lairport credentials android create`.\n\
          # Back up this file and {keystore}: Google Play needs the same key for every update.\n\
          storeFile={store}\nstorePassword={password}\nkeyAlias={ALIAS}\nkeyPassword={password}\n",
         id = config.app.id,
@@ -197,7 +197,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         "Back up both files somewhere safe. Google Play needs this key for every update of {}, and replacing a lost one takes a request to Play support.",
         config.app.name
     ));
-    ui::next_steps(&[("laravel-mobile build android --release", "build a signed AAB for Google Play")]);
+    ui::next_steps(&[("lairport build android --release", "build a signed AAB for Google Play")]);
     Ok(0)
 }
 

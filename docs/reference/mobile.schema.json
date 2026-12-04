@@ -11,7 +11,7 @@
     },
     "dev": {
       "$ref": "#/$defs/Dev",
-      "description": "How `laravel-mobile dev` serves the app to phones and simulators.",
+      "description": "How `lairport dev` serves the app to phones and simulators.",
       "default": {
         "host": "auto",
         "vite_port": 5173
@@ -101,7 +101,7 @@
     },
     "release": {
       "$ref": "#/$defs/Release",
-      "description": "How `laravel-mobile build --release` builds for the stores. Secrets never go here.",
+      "description": "How `lairport build --release` builds for the stores. Secrets never go here.",
       "default": {
         "android_targets": [
           "aarch64",
@@ -432,7 +432,7 @@
         },
         "biometric-login": {
           "type": "boolean",
-          "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`laravel-mobile` Cargo registry.",
+          "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
           "default": false
         },
         "clipboard-manager": {
@@ -472,7 +472,7 @@
         },
         "offline": {
           "type": "boolean",
-          "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry.",
+          "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`mobile.offline`. A paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "opener": {
@@ -487,12 +487,12 @@
         },
         "secure-storage": {
           "type": "boolean",
-          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry.",
+          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "sqlite": {
           "type": "boolean",
-          "description": "A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.\nA paid plugin, from the `laravel-mobile` Cargo registry.",
+          "description": "A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.\nA paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "store": {
@@ -501,7 +501,7 @@
           "default": false
         }
       },
-      "description": "Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel-mobile sync`\nadds its crate, registers it, and grants its default permissions."
+      "description": "Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync`\nadds its crate, registers it, and grants its default permissions."
     },
     "Tab": {
       "type": "object",
@@ -629,7 +629,7 @@
         },
         "play_track": {
           "$ref": "#/$defs/PlayTrack",
-          "description": "The Google Play track `laravel-mobile submit android` uploads to.",
+          "description": "The Google Play track `lairport submit android` uploads to.",
           "default": "internal"
         },
         "testflight_groups": {
@@ -637,7 +637,7 @@
           "items": {
             "type": "string"
           },
-          "description": "TestFlight groups that get each build `laravel-mobile submit ios` uploads.",
+          "description": "TestFlight groups that get each build `lairport submit ios` uploads.",
           "default": []
         }
       }

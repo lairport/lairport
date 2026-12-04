@@ -1,11 +1,11 @@
-//! `mobile:*` commands, which run the matching `laravel-mobile` command in the application's
-//! directory, so `mobile:dev android` does what `laravel-mobile dev android` does.
+//! `mobile:*` commands, which run the matching `lairport` command in the application's
+//! directory, so `mobile:dev android` does what `lairport dev android` does.
 
 use std::process::Command as Process;
 
 use laravel::console::{Commands, Console, clap};
 
-/// Declares a command that hands its arguments to `laravel-mobile <verb>`, which prints its own
+/// Declares a command that hands its arguments to `lairport <verb>`, which prints its own
 /// help for `--help`.
 macro_rules! forward {
     ($name:ident, $command:literal, $verb:literal, $about:literal) => {
@@ -13,7 +13,7 @@ macro_rules! forward {
         #[derive(clap::Parser)]
         #[command(name = $command, about = $about, disable_help_flag = true)]
         struct $name {
-            /// The arguments `laravel-mobile` takes; run with `--help` to list them.
+            /// The arguments `lairport` takes; run with `--help` to list them.
             #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
             arguments: Vec<String>,
         }
@@ -40,13 +40,13 @@ pub fn register(commands: &mut Commands) {
 
 fn run(verb: &str, arguments: &[String], console: &mut Console) -> laravel::Result<u8> {
     let base_path = laravel::config().app.base_path.clone();
-    match Process::new("laravel-mobile").arg(verb).args(arguments).current_dir(base_path).status() {
+    match Process::new("lairport").arg(verb).args(arguments).current_dir(base_path).status() {
         Ok(status) => Ok(status.code().map_or(1, |code| u8::try_from(code).unwrap_or(1))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            console.error("The laravel-mobile CLI is not installed.");
-            console.line("Install it with `cargo install laravel-mobile-cli`, then run this command again.");
+            console.error("The lairport CLI is not installed.");
+            console.line("Install it with `cargo install lairport-cli`, then run this command again.");
             Ok(1)
         }
-        Err(error) => Err(laravel::Error::msg(format!("cannot run laravel-mobile {verb}: {error}"))),
+        Err(error) => Err(laravel::Error::msg(format!("cannot run lairport {verb}: {error}"))),
     }
 }

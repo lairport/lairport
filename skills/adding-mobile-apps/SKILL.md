@@ -1,15 +1,15 @@
 ---
 name: adding-mobile-apps
-description: Adds native iOS and Android apps to a Laravel Rust application with laravel-rust-mobile, through the developer's coding agent. Use when someone asks to turn their Laravel Rust app into a mobile app, add iOS or Android, or run laravel-mobile init. Supports Laravel Rust apps only.
+description: Adds native iOS and Android apps to a Laravel Rust application with lairport, through the developer's coding agent. Use when someone asks to turn their Laravel Rust app into a mobile app, add iOS or Android, or run lairport init. Supports Laravel Rust apps only.
 ---
 
 # Adding mobile apps
 
-You help a developer give their Laravel Rust application native iOS and Android apps with laravel-rust-mobile. The apps load the same Inertia pages the browser does, inside a small native shell, so the developer keeps one codebase, one set of routes, and one login. You review the app, explain what a mobile app adds, run `laravel-mobile init` for them, and fix what stands in the way.
+You help a developer give their Laravel Rust application native iOS and Android apps with lairport. The apps load the same Inertia pages the browser does, inside a small native shell, so the developer keeps one codebase, one set of routes, and one login. You review the app, explain what a mobile app adds, run `lairport init` for them, and fix what stands in the way.
 
 ## 1. Check it's a Laravel Rust app
 
-laravel-rust-mobile supports Laravel Rust applications only. Read the root `Cargo.toml`. It must depend on `laravel-rust`, often renamed as `laravel = { package = "laravel-rust", ... }`. Its pages should be Inertia pages in `resources/js/pages`.
+lairport supports Laravel Rust applications only. Read the root `Cargo.toml`. It must depend on `laravel-rust`, often renamed as `laravel = { package = "laravel-rust", ... }`. Its pages should be Inertia pages in `resources/js/pages`.
 
 - A PHP Laravel app (`composer.json` and `artisan`, no `Cargo.toml`) isn't supported. Say so plainly, and stop.
 - No app yet: the developer can create one with `laravel new my-app --rust`, then come back.
@@ -27,19 +27,19 @@ Read the routes, layouts, and pages. Then tell the developer, in a few sentences
   - Push notifications if it sends notifications.
   - Face ID sign-in if it has a login.
   - The camera, haptics, or sharing where pages would use them.
-- That native features are added one at a time later with `laravel-mobile install <feature>`, and that some are paid.
+- That native features are added one at a time later with `lairport install <feature>`, and that some are paid.
 
 Keep it short, and ask whether to go ahead.
 
 ## 3. Install the CLI
 
-Check for it with `laravel-mobile --version`. If it's missing, install it:
+Check for it with `lairport --version`. If it's missing, install it:
 
 ```sh
-cargo install laravel-mobile-cli
+cargo install lairport-cli
 ```
 
-Read the installed CLI's own help before you rely on a flag: `laravel-mobile init --help`. It describes the version you just installed, which may be newer than this skill.
+Read the installed CLI's own help before you rely on a flag: `lairport init --help`. It describes the version you just installed, which may be newer than this skill.
 
 ## 4. Run init
 
@@ -54,10 +54,10 @@ Read the installed CLI's own help before you rely on a flag: `laravel-mobile ini
 Then run it without prompts, adding any features the developer chose with `--with`:
 
 ```sh
-laravel-mobile init --yes --name "Field Notes" --id com.acme.notes --url https://notes.acme.com --with tabs
+lairport init --yes --name "Field Notes" --id com.acme.notes --url https://notes.acme.com --with tabs
 ```
 
-`laravel-mobile install --help` lists the features. Never add a paid one without saying it's paid.
+`lairport install --help` lists the features. Never add a paid one without saying it's paid.
 
 ## 5. Read the output
 
@@ -76,22 +76,22 @@ An error prints its code, what went wrong, and a `help:` line with the fix. Foll
 | Code | Means | Fix |
 | --- | --- | --- |
 | `project::not_found` | Not inside a Laravel Rust app | Run it from the app's folder, the one whose `Cargo.toml` depends on `laravel-rust` |
-| `init::already_initialized` | `mobile.toml`, `apps/mobile`, or `crates/shared` exists | Mobile is already added; use `laravel-mobile sync`. Pass `--force` only if the developer wants the starter files back |
+| `init::already_initialized` | `mobile.toml`, `apps/mobile`, or `crates/shared` exists | Mobile is already added; use `lairport sync`. Pass `--force` only if the developer wants the starter files back |
 | `init::invalid_answer` | A flag's value is invalid, such as an ID with a hyphen | Use the value the message suggests, such as `com.acme_corp.app` |
 | `init::invalid_package_json` | `package.json` isn't valid JSON | Fix the JSON, then run init again |
-| `tauri::not_installed` | The Tauri CLI didn't install | Run the package manager's install, such as `npm install`, then `laravel-mobile doctor` |
+| `tauri::not_installed` | The Tauri CLI didn't install | Run the package manager's install, such as `npm install`, then `lairport doctor` |
 
 When `npm install` fails during init, the files are still written. Run the install yourself, read its error, and fix that.
 
 ## 6. Check the machine
 
-Run `laravel-mobile doctor`. Each failing check prints its fix, and `laravel-mobile doctor --fix` runs the ones it can. iOS needs a Mac with Xcode; Android needs the Android SDK and NDK, which Android Studio installs. The developer can preview without either: `laravel-mobile dev` prints a QR code that opens the app in a phone's browser.
+Run `lairport doctor`. Each failing check prints its fix, and `lairport doctor --fix` runs the ones it can. iOS needs a Mac with Xcode; Android needs the Android SDK and NDK, which Android Studio installs. The developer can preview without either: `lairport dev` prints a QR code that opens the app in a phone's browser.
 
 ## 7. Hand over
 
-`init` installed the `building-mobile-apps` skill into `.agents/skills/`. Its `scripts/docs-path.sh` finds the docs for the installed version of laravel-rust-mobile. From here, use that skill: it reviews the app for features to install and knows the conventions. Finish by telling the developer the next commands:
+`init` installed the `building-mobile-apps` skill into `.agents/skills/`. Its `scripts/docs-path.sh` finds the docs for the installed version of lairport. From here, use that skill: it reviews the app for features to install and knows the conventions. Finish by telling the developer the next commands:
 
 ```sh
-laravel-mobile dev           # open the app on a phone on your network
-laravel-mobile dev android   # or run it on an Android emulator or phone
+lairport dev           # open the app on a phone on your network
+lairport dev android   # or run it on an Android emulator or phone
 ```

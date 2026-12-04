@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 /// Overrides the Google API hosts, for tests.
-const API_ENV: &str = "LARAVEL_MOBILE_GOOGLE_API";
+const API_ENV: &str = "LAIRPORT_GOOGLE_API";
 const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
 
 /// The fields of a service account's JSON key that sign in.

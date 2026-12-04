@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 /// Overrides the App Store Connect host, for tests.
-const API_ENV: &str = "LARAVEL_MOBILE_APPLE_API";
+const API_ENV: &str = "LAIRPORT_APPLE_API";
 
 const KEY_HELP: &str = "create an API key in App Store Connect (Users and Access, Integrations, App Store Connect API) \
                         with the App Manager role. Set APPLE_API_KEY to its key ID and APPLE_API_ISSUER to the issuer \

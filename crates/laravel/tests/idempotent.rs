@@ -18,13 +18,13 @@ fn app() -> Application {
                         let number = SAVED.fetch_add(1, Ordering::SeqCst) + 1;
                         laravel::http::Response::new(Json(json!({ "number": number }))).with_status(201)
                     })
-                    .middleware(laravel_mobile::idempotent);
+                    .middleware(lairport::idempotent);
                 route
                     .post("/flaky", async || {
                         FAILED.fetch_add(1, Ordering::SeqCst);
                         laravel::http::Response::new(Json(json!({ "message": "Try later." }))).with_status(503)
                     })
-                    .middleware(laravel_mobile::idempotent);
+                    .middleware(lairport::idempotent);
             });
         })
         .create()

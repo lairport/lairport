@@ -1,13 +1,13 @@
-# @laravel-rust-mobile/core
+# @lairport/core
 
-Native device APIs for Inertia pages in a laravel-rust-mobile app. In the app, they use the device; in a browser or during server-side rendering, they do nothing or use the matching web API. One frontend keeps working on the web, iOS, Android, and the desktop app on macOS, Windows, and Linux.
+Native device APIs for Inertia pages in a lairport app. In the app, they use the device; in a browser or during server-side rendering, they do nothing or use the matching web API. One frontend keeps working on the web, iOS, Android, and the desktop app on macOS, Windows, and Linux.
 
 ```shell
-npm install @laravel-rust-mobile/core
+npm install @lairport/core
 ```
 
 ```tsx
-import { mobile } from '@laravel-rust-mobile/core';
+import { mobile } from '@lairport/core';
 
 await mobile.haptics.success();
 
@@ -16,7 +16,7 @@ if (await mobile.biometrics.authenticate('Unlock your wallet')) {
 }
 ```
 
-In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/react` or `@laravel-rust-mobile/core/vue`.
+In React or Vue components, use `useMobile()` from `@lairport/core/react` or `@lairport/core/vue`.
 
 ## API
 

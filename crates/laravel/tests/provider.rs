@@ -1,9 +1,9 @@
 use laravel::Application;
 use laravel::testing::prelude::*;
-use laravel_mobile::{Mobile, MobileServiceProvider, Platform};
+use lairport::{Mobile, MobileServiceProvider, Platform};
 use serde_json::json;
 
-const ANDROID: &str = "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 LaravelMobile/1.2.0 (android)";
+const ANDROID: &str = "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 Lairport/1.2.0 (android)";
 const BROWSER: &str =
     "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 
@@ -15,7 +15,7 @@ fn app(base_path: &str) -> Application {
         })
         .with_routing(|routing, _| {
             routing.routes(|route| {
-                route.get("/scan", async || "Scanner").middleware(laravel_mobile::mobile);
+                route.get("/scan", async || "Scanner").middleware(lairport::mobile);
             });
         })
         .create()
@@ -38,7 +38,7 @@ fn the_user_agent_marker_names_the_app() {
 #[tokio::test]
 async fn serves_the_path_configuration_and_well_known_files() {
     let app = acme();
-    app.get("/.well-known/laravel-mobile/path-configuration.json")
+    app.get("/.well-known/lairport/path-configuration.json")
         .await
         .assert_ok()
         .assert_json(json!({ "settings": { "start_path": "/", "allowed_hosts": ["acme.com"] } }));
@@ -61,5 +61,5 @@ async fn the_mobile_middleware_serves_only_the_app() {
 #[tokio::test]
 async fn an_application_without_an_app_serves_no_mobile_routes() {
     let app = app(env!("CARGO_MANIFEST_DIR"));
-    app.get("/.well-known/laravel-mobile/path-configuration.json").await.assert_status(404);
+    app.get("/.well-known/lairport/path-configuration.json").await.assert_status(404);
 }

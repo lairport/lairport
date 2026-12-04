@@ -1,9 +1,9 @@
-//! `laravel-mobile install`: adds an optional feature to the app. `init` offers the same list.
+//! `lairport install`: adds an optional feature to the app. `init` offers the same list.
 
 use std::path::Path;
 
 use clap::ValueEnum;
-use laravel_mobile_config::{FILE_NAME, MobileConfig, OFFLINE_PAGE_PATH};
+use lairport_config::{FILE_NAME, MobileConfig, OFFLINE_PAGE_PATH};
 use miette::{IntoDiagnostic, Result};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -129,7 +129,7 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
     }
     if feature == Feature::Offline {
         ui::info(
-            "So a resent form never runs twice, add `middleware.web(|web| { web.append(laravel_mobile::idempotent); })` to src/app.rs.",
+            "So a resent form never runs twice, add `middleware.web(|web| { web.append(lairport::idempotent); })` to src/app.rs.",
         );
     }
     for path in stubs {

@@ -1,4 +1,4 @@
-//! Until laravel-rust-mobile is on crates.io, `init` vendors it into the app. A CLI built in this
+//! Until lairport is on crates.io, `init` vendors it into the app. A CLI built in this
 //! repository embeds the crate and the config crate it depends on, with what they inherit from
 //! the workspace spelled out. A CLI built from crates.io has no sibling crates, so it embeds
 //! nothing and apps get the plain crates.io dependency.
@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 /// Each crate's folder here and its folder under the app's `vendor/`.
-const CRATES: &[(&str, &str)] = &[("laravel", "laravel-rust-mobile"), ("config", "laravel-mobile-config")];
+const CRATES: &[(&str, &str)] = &[("laravel", "lairport"), ("config", "lairport-config")];
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -58,7 +58,7 @@ fn standalone(cargo: &str, workspace: &str) -> String {
                 .find(|line| line.starts_with(&format!("{key} = ")))
                 .unwrap_or_else(|| panic!("[workspace.package] has no {key}"))
                 .to_owned(),
-            None => line.replace("path = \"../config\"", "path = \"../laravel-mobile-config\""),
+            None => line.replace("path = \"../config\"", "path = \"../lairport-config\""),
         };
         lines.push(line);
     }

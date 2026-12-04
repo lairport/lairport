@@ -1,6 +1,6 @@
 [package]
-name = "laravel-mobile-config"
-description = "The mobile.toml schema, validation, and native config generators for laravel-rust-mobile."
+name = "lairport-config"
+description = "The mobile.toml schema, validation, and native config generators for lairport."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

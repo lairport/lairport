@@ -6,9 +6,9 @@
 
 You configure your iOS and Android apps in one file, `mobile.toml`, at the root of your project. Only `[app]` and `[server]` are required; every other key has a default that suits most apps, listed next to it below.
 
-You never edit the native files by hand. `laravel-mobile sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/mobile` from this file, and `dev` and `build` sync for you.
+You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/mobile` from this file, and `dev` and `build` sync for you.
 
-To check your file, run `laravel-mobile config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `mobile.toml` at `apps/mobile/mobile.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
+To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `mobile.toml` at `apps/mobile/mobile.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
 
 ## Example Configuration
 
@@ -104,7 +104,7 @@ The Laravel Rust server the app loads. Required.
 
 ## `[dev]`
 
-How `laravel-mobile dev` serves the app to phones and simulators.
+How `lairport dev` serves the app to phones and simulators.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -180,13 +180,13 @@ Each text permission is the reason iOS shows in its permission prompt. Setting o
 
 Official Tauri mobile plugins to install, such as `haptics = true`.
 
-Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel-mobile sync` adds its crate, registers it, and grants its default permissions.
+Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync` adds its crate, registers it, and grants its default permissions.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `barcode-scanner` | boolean | `false` | QR and barcode scanning. Needs `permissions.camera`. |
 | `biometric` | boolean | `false` | Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`. |
-| `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `laravel-mobile` Cargo registry. |
+| `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
 | `dialog` | boolean | `false` | Native alert, confirm, and file dialogs. |
@@ -194,11 +194,11 @@ Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/mobile/google-services.json`. |
-| `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry. |
+| `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `mobile.offline`. A paid plugin, from the `lairport` Cargo registry. |
 | `opener` | boolean | `false` | Open links and files in other apps. |
 | `os` | boolean | `false` | Information about the device's operating system. |
-| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry. |
-| `sqlite` | boolean | `false` | A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups. A paid plugin, from the `laravel-mobile` Cargo registry. |
+| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
+| `sqlite` | boolean | `false` | A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
 
 ## `[[tabs]]`
@@ -236,10 +236,10 @@ Navigation rules, applied in order; later matches override earlier ones.
 
 ## `[release]`
 
-How `laravel-mobile build --release` builds for the stores. Secrets never go here.
+How `lairport build --release` builds for the stores. Secrets never go here.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `android_targets` | array of `aarch64`, `armv7`, `i686`, `x86_64` | `["aarch64","armv7"]` | The Android CPU architectures in a release bundle. Fewer architectures build faster; `aarch64` and `armv7` cover nearly every phone on Google Play. |
-| `play_track` | `internal`, `alpha`, `beta`, `production` | `"internal"` | The Google Play track `laravel-mobile submit android` uploads to. |
-| `testflight_groups` | array of strings | `[]` | TestFlight groups that get each build `laravel-mobile submit ios` uploads. |
+| `play_track` | `internal`, `alpha`, `beta`, `production` | `"internal"` | The Google Play track `lairport submit android` uploads to. |
+| `testflight_groups` | array of strings | `[]` | TestFlight groups that get each build `lairport submit ios` uploads. |

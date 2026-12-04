@@ -25,7 +25,7 @@ enum Saved {
 /// ```ignore
 /// .with_middleware(|middleware, _| {
 ///     middleware.web(|web| {
-///         web.append(laravel_mobile::idempotent);
+///         web.append(lairport::idempotent);
 ///     });
 /// })
 /// ```
@@ -50,7 +50,7 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
         ));
     }
 
-    let name = format!("laravel-mobile:idempotency:{}:{}:{key}", request.method(), request.path());
+    let name = format!("lairport:idempotency:{}:{}:{key}", request.method(), request.path());
     match cache::get::<Saved>(&name).await? {
         Some(Saved::Done { status, headers, body }) => return Ok(replay(status, headers, body)),
         Some(Saved::Running) => return Ok(still_running()),

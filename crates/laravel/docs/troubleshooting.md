@@ -5,10 +5,10 @@
 Mobile toolchains have a lot of moving parts, so things occasionally go wrong. Before anything else, run `doctor`, which checks your project and toolchains and prints the fix for each problem it finds:
 
 ```sh
-laravel-mobile doctor
+lairport doctor
 ```
 
-Every error `laravel-mobile` prints also includes a code, such as `tauri::not_installed`, and a suggested fix. This page covers the problems `doctor` can't see for you.
+Every error `lairport` prints also includes a code, such as `tauri::not_installed`, and a suggested fix. This page covers the problems `doctor` can't see for you.
 
 
 ## Your Phone Can't Reach the Dev Server
@@ -22,7 +22,7 @@ The `dev` command serves your app on your computer's network address, so a phone
 If `dev` picked the wrong network address, such as a VPN's, you may provide the address your phone should use:
 
 ```sh
-laravel-mobile dev --host 192.168.1.20
+lairport dev --host 192.168.1.20
 ```
 
 If your Wi-Fi uses client isolation, which is common on ISP routers, connect your Android phone with a USB cable instead. `dev android` forwards the ports over USB with `adb reverse`, so the phone doesn't need the network at all.
@@ -30,7 +30,7 @@ If your Wi-Fi uses client isolation, which is common on ISP routers, connect you
 For an iPhone, or an Android phone you can't connect by cable, turn on USB tethering on your phone, find the address your computer received on the tethered connection, and pass it to `dev`:
 
 ```sh
-laravel-mobile dev --host 192.168.229.170
+lairport dev --host 192.168.229.170
 ```
 
 You'll still need to allow the ports that the `dev` banner lists through your firewall.
@@ -44,7 +44,7 @@ When you change your Laravel Rust server's code, `dev` restarts the server, but 
 If `dev` reports that port 8000 is already in use, another server is probably running, such as `laravel dev`. Stop it, or choose another port:
 
 ```sh
-laravel-mobile dev --port 8080
+lairport dev --port 8080
 ```
 
 ## Every Page Returns a 500 Error
@@ -63,7 +63,7 @@ The `tauri::not_installed` error means the Tauri CLI that `init` added to your `
 npm install
 ```
 
-If your project doesn't list `@tauri-apps/cli` at all, for example because you ran `init` with `laravel-mobile-cli` 0.1.0, add it yourself:
+If your project doesn't list `@tauri-apps/cli` at all, for example because you ran `init` with `lairport-cli` 0.1.0, add it yourself:
 
 ```sh
 npm install --save-dev @tauri-apps/cli@^2
@@ -73,7 +73,7 @@ npm install --save-dev @tauri-apps/cli@^2
 
 The Laravel Rust skeleton can share one Cargo build directory between every app on your machine. When two apps share it, Cargo may skip a step Tauri relies on, and the second app's Android build fails with `Unresolved reference 'TauriActivity'`.
 
-`laravel-mobile` avoids this by giving each app its own build directory, `target/mobile-build`, whenever it runs Tauri. However, if you set `CARGO_BUILD_BUILD_DIR` yourself, your value wins. If you see this error, make sure the variable isn't set in your shell, or point it at a directory inside your project:
+`lairport` avoids this by giving each app its own build directory, `target/mobile-build`, whenever it runs Tauri. However, if you set `CARGO_BUILD_BUILD_DIR` yourself, your value wins. If you see this error, make sure the variable isn't set in your shell, or point it at a directory inside your project:
 
 ```sh
 export CARGO_BUILD_BUILD_DIR="$PWD/target/mobile-build"
@@ -83,15 +83,15 @@ export CARGO_BUILD_BUILD_DIR="$PWD/target/mobile-build"
 
 If `navigator.mediaDevices.getUserMedia` fails with a `NotAllowedError` or reports that it's undefined in `dev`, your page isn't running in a secure context. `dev` loads your pages over plain `http://` on your network address, which browsers don't treat as secure, so live camera and microphone streams are unavailable.
 
-On an Android phone connected over USB, `dev android` loads the app from `127.0.0.1`, which is a secure context, so the stream works there. On an iPhone, build a release with `laravel-mobile build`, which loads your app from its `https://` server URL. A file input with `capture` works in `dev` too.
+On an Android phone connected over USB, `dev android` loads the app from `127.0.0.1`, which is a secure context, so the stream works there. On an iPhone, build a release with `lairport build`, which loads your app from its `https://` server URL. A file input with `capture` works in `dev` too.
 
 ## The Camera Opens the Photo Picker
 
-On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `mobile.toml` has a `camera` entry in its `permissions` section, then run `laravel-mobile sync`, which `laravel-mobile-cli` 0.1.1 uses to declare them.
+On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `mobile.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `lairport-cli` 0.1.1 uses to declare them.
 
 ## Pages Can't Call Your Commands
 
-If `mobile.invoke` fails because Tauri refuses the command, the command isn't in your app's permissions. Check that it's in a `tauri::generate_handler![...]` call under `apps/mobile/src`, then run `laravel-mobile sync`. The command then appears in `permissions/app-commands.toml`, and you can rebuild the app.
+If `mobile.invoke` fails because Tauri refuses the command, the command isn't in your app's permissions. Check that it's in a `tauri::generate_handler![...]` call under `apps/mobile/src`, then run `lairport sync`. The command then appears in `permissions/app-commands.toml`, and you can rebuild the app.
 
 ## Reverb Doesn't Start in Dev
 
@@ -113,12 +113,12 @@ With `--no-server`, you run Reverb yourself, so `dev` doesn't start it. It still
 
 ## Dev Android Loops on a Device Prompt
 
-In `laravel-mobile-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
+In `lairport-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
 
 Until 0.1.2 ships, avoid the loop by naming the device, which you can find with `adb devices`:
 
 ```sh
-laravel-mobile dev android --device ZY22J64W7V
+lairport dev android --device ZY22J64W7V
 ```
 
 Or disconnect the extra device. The fix is planned for 0.1.2, where `dev` stops at once and lists the connected devices with a `--device` hint.
@@ -127,7 +127,7 @@ Or disconnect the extra device. The fix is planned for 0.1.2, where `dev` stops 
 
 `build ios` and `build android` won't start while `dev` runs the app on that platform, since Tauri holds the build until `dev` stops. The error says `dev` is running, and the fix is to stop it with Ctrl+C in its terminal, then build again.
 
-If you closed the terminal, or killed `dev` with `kill -9`, `dev` couldn't clean up its server, Vite and app processes. `build` then reports `build::dev_orphaned` and names the command that stops them, `kill -- <group>`. You may run that command, or run `laravel-mobile dev` for the same platform again. The new `dev` stops those leftover processes first, prints a line saying it did, then starts normally.
+If you closed the terminal, or killed `dev` with `kill -9`, `dev` couldn't clean up its server, Vite and app processes. `build` then reports `build::dev_orphaned` and names the command that stops them, `kill -- <group>`. You may run that command, or run `lairport dev` for the same platform again. The new `dev` stops those leftover processes first, prints a line saying it did, then starts normally.
 
 ## The Mobile Build Folder Is Too Large
 
@@ -168,7 +168,7 @@ rustup component add llvm-tools
 
 ## iOS Builds Fail on Linux or Windows
 
-The `native::needs_macos` error means you tried to run or build the iOS app on a machine without macOS. Apple only ships Xcode for macOS, so native iOS work needs a Mac. You can still preview your pages on an iPhone's browser with `laravel-mobile dev`. The [running your app](/running/#developing-without-a-mac) documentation explains what works without a Mac.
+The `native::needs_macos` error means you tried to run or build the iOS app on a machine without macOS. Apple only ships Xcode for macOS, so native iOS work needs a Mac. You can still preview your pages on an iPhone's browser with `lairport dev`. The [running your app](/running/#developing-without-a-mac) documentation explains what works without a Mac.
 
 ## Android Release Builds Need an Upload Key
 

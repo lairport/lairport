@@ -18,10 +18,10 @@ pub struct Plugin {
     /// The `[permissions]` key the plugin needs, if any.
     pub requires: Option<&'static str>,
     /// Whether the plugin also runs in the desktop app. Phone-only plugins, such as haptics, are
-    /// left out of desktop builds, and `@laravel-rust-mobile/core` does nothing there instead.
+    /// left out of desktop builds, and `@lairport/core` does nothing there instead.
     pub desktop: bool,
     /// The Cargo registry the crate comes from, which the app's `.cargo/config.toml` defines.
-    /// `None` is crates.io. Paid plugins come from the `laravel-mobile` registry.
+    /// `None` is crates.io. Paid plugins come from the `lairport` registry.
     pub registry: Option<&'static str>,
     /// Paths in the app's private storage, as `domain:path`, that Android backups leave out
     /// because they only decrypt on this device, such as `sharedpref:secrets.xml`.
@@ -57,9 +57,9 @@ const fn plugin(
 }
 
 /// The Cargo registry paid plugins come from.
-pub const PAID_REGISTRY: &str = "laravel-mobile";
+pub const PAID_REGISTRY: &str = "lairport";
 
-/// A paid, phone-only plugin, whose JavaScript API is in `@laravel-rust-mobile/core`.
+/// A paid, phone-only plugin, whose JavaScript API is in `@lairport/core`.
 const fn paid(
     key: &'static str,
     crate_name: &'static str,
@@ -70,7 +70,7 @@ const fn paid(
     Plugin {
         registry: Some(PAID_REGISTRY),
         backup_excludes,
-        ..plugin(key, crate_name, init, permissions, "@laravel-rust-mobile/core", None, false)
+        ..plugin(key, crate_name, init, permissions, "@lairport/core", None, false)
     }
 }
 
@@ -98,10 +98,10 @@ pub const PLUGINS: &[Plugin] = &[
         requires: Some("biometrics"),
         ..paid(
             "biometric-login",
-            "laravel-mobile-biometric-login",
-            "laravel_mobile_biometric_login::init()",
+            "lairport-biometric-login",
+            "lairport_biometric_login::init()",
             &["biometric-login:default"],
-            &["sharedpref:laravel_mobile_biometric_login.xml"],
+            &["sharedpref:lairport_biometric_login.xml"],
         )
     },
     plugin(
@@ -179,17 +179,17 @@ pub const PLUGINS: &[Plugin] = &[
             "tauri-plugin-notifications",
             "tauri_plugin_notifications::init()",
             &["notifications:default"],
-            "@laravel-rust-mobile/core",
+            "@lairport/core",
             Some("notifications"),
             false,
         )
     },
     paid(
         "offline",
-        "laravel-mobile-offline",
-        "laravel_mobile_offline::init()",
+        "lairport-offline",
+        "lairport_offline::init()",
         &["offline:default"],
-        &["root:laravel-mobile-outbox"],
+        &["root:lairport-outbox"],
     ),
     plugin(
         "opener",
@@ -203,12 +203,12 @@ pub const PLUGINS: &[Plugin] = &[
     plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
     paid(
         "secure-storage",
-        "laravel-mobile-secure-storage",
-        "laravel_mobile_secure_storage::init()",
+        "lairport-secure-storage",
+        "lairport_secure_storage::init()",
         &["secure-storage:default"],
-        &["sharedpref:laravel_mobile_secure_storage.xml"],
+        &["sharedpref:lairport_secure_storage.xml"],
     ),
-    paid("sqlite", "laravel-mobile-sqlite", "laravel_mobile_sqlite::init()", &["sqlite:default"], &[]),
+    paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[]),
     plugin(
         "store",
         "tauri-plugin-store",

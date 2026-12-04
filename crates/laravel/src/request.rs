@@ -9,12 +9,12 @@ pub enum Platform {
     Android,
 }
 
-/// What a request says about the app that sent it, read from the `LaravelMobile/<version>
+/// What a request says about the app that sent it, read from the `Lairport/<version>
 /// (<platform>)` marker the app adds to its user agent. Share it with every page as a prop:
 ///
 /// ```ignore
 /// props! {
-///     mobile => laravel_mobile::Mobile::from(request),
+///     mobile => lairport::Mobile::from(request),
 /// }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -29,9 +29,9 @@ pub struct Mobile {
 
 impl Mobile {
     /// Reads the app's marker from a user agent, such as
-    /// `Mozilla/5.0 (Linux; Android 15) … LaravelMobile/1.2.0 (android)`.
+    /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android)`.
     pub fn from_user_agent(user_agent: &str) -> Self {
-        let Some((_, marker)) = user_agent.rsplit_once("LaravelMobile/") else {
+        let Some((_, marker)) = user_agent.rsplit_once("Lairport/") else {
             return Self::default();
         };
         let (version, rest) = marker.split_once(' ').unwrap_or((marker, ""));
@@ -53,7 +53,7 @@ impl From<&Request> for Mobile {
 /// Tells the app's requests from a browser's.
 ///
 /// ```ignore
-/// use laravel_mobile::MobileRequest as _;
+/// use lairport::MobileRequest as _;
 ///
 /// if request.is_mobile_app() {
 ///     return Ok(inertia::render("Receipts/Camera", ()));

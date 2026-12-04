@@ -1,5 +1,5 @@
 /**
- * Native device APIs for Inertia pages running in a laravel-rust-mobile app.
+ * Native device APIs for Inertia pages running in a lairport app.
  *
  * Every method is safe to call anywhere: in the native app it uses the device, in a browser or
  * during server-side rendering it does nothing (or uses the matching web API), so one Inertia
@@ -7,7 +7,7 @@
  * desktop, phone-only features such as haptics and the barcode scanner do nothing, as in a browser.
  *
  * ```ts
- * import { mobile } from '@laravel-rust-mobile/core';
+ * import { mobile } from '@lairport/core';
  *
  * await mobile.haptics.success();
  *
@@ -61,7 +61,7 @@ function phone(): TauriInternals | undefined {
 
 /** The platform the app names, or one read from the WebView's user agent in apps synced before it did. */
 function nativePlatform(): Platform {
-    const named = (window as unknown as { __LARAVEL_MOBILE__?: { platform?: string } }).__LARAVEL_MOBILE__?.platform;
+    const named = (window as unknown as { __LAIRPORT__?: { platform?: string } }).__LAIRPORT__?.platform;
 
     if (named && (['ios', 'android', ...DESKTOPS] as string[]).includes(named)) {
         return named as Platform;
@@ -107,7 +107,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
             const plugin = command.slice('plugin:'.length).split('|')[0];
 
             throw new Error(
-                `${message}. Enable it with \`${plugin} = true\` under [plugins] in mobile.toml, then run \`laravel-mobile sync\` and rebuild the app.`,
+                `${message}. Enable it with \`${plugin} = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -220,7 +220,7 @@ async function hasPasscode(status: BiometricStatus | undefined): Promise<boolean
     }
 
     try {
-        return (await call<{ secure: boolean }>('plugin:laravel-mobile|device_secure'))?.secure ?? false;
+        return (await call<{ secure: boolean }>('plugin:lairport|device_secure'))?.secure ?? false;
     } catch {
         // Apps synced before the plugin existed don't have it.
         return false;
@@ -245,7 +245,7 @@ export interface ScanOptions {
 }
 
 /** The file the app's key-value storage lives in. */
-const STORE = 'laravel-mobile.json';
+const STORE = 'lairport.json';
 let store: Promise<number> | undefined;
 
 /** The native store's resource ID, loaded once per page. */
@@ -528,7 +528,7 @@ const notifications = {
         }
 
         if (throughPush()) {
-            // `laravel-mobile sync` draws Android's small icon from the app icon under this name.
+            // `lairport sync` draws Android's small icon from the app icon under this name.
             void call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } });
         } else {
             new Notification(title, options);
@@ -633,7 +633,7 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
             const plugin = command.slice('plugin:'.length).split('|')[0];
 
             throw new Error(
-                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in mobile.toml and the \`laravel-mobile\` registry to .cargo/config.toml, then run \`laravel-mobile sync\` and rebuild the app.`,
+                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in mobile.toml and the \`lairport\` registry to .cargo/config.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -1013,7 +1013,7 @@ async function flush(): Promise<SyncSummary> {
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
  * phone is offline they queue it on the phone instead, where it survives the app closing, and
  * send it once the connection is back, in order. Each request carries an `Idempotency-Key`
- * header, the same on every attempt; add `laravel_mobile::idempotent` to your `web` middleware,
+ * header, the same on every attempt; add `lairport::idempotent` to your `web` middleware,
  * and a request resent after a lost response runs once.
  *
  * ```ts
@@ -1121,7 +1121,7 @@ export const mobile = {
         // Android's WebView has no Web Share API, so the app's own plugin opens the system sheet.
         if (mobile.platform() === 'android') {
             try {
-                await call('plugin:laravel-mobile|share', { ...data });
+                await call('plugin:lairport|share', { ...data });
 
                 return true;
             } catch {

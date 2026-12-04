@@ -4,32 +4,32 @@
 
 ## Introduction
 
-You drive your mobile app with one command, `laravel-mobile`. This page lists every command and option, straight from the CLI's own help, so it always matches the CLI on `main`. Add `--help` to any command to read the same text in your terminal.
+You drive your mobile app with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the CLI on `main`. Add `--help` to any command to read the same text in your terminal.
 
 If you are just getting started, begin with the [installation guide](/installation/). Commands that aren't built yet, such as `submit`, are tracked on the [status and roadmap](/status/) page. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
 
-## `laravel-mobile`
+## `lairport`
 
 Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app
 
-**Usage:** `laravel-mobile [OPTIONS] <COMMAND>`
+**Usage:** `lairport [OPTIONS] <COMMAND>`
 
 Examples:
 
 ```sh
-laravel-mobile init                        # Add a mobile app to this Laravel Rust project
-laravel-mobile install tabs                # Add a native tab bar
-laravel-mobile doctor                      # Check the iOS, Android, and desktop toolchains
-laravel-mobile dev                         # Serve the app to phones on your network
-laravel-mobile dev ios                     # Run the app in the iOS simulator
-laravel-mobile dev desktop                 # Run the desktop app on this computer
-laravel-mobile build ios --simulator       # Build the app for the iOS simulator
-laravel-mobile build android               # Build a release APK and AAB
-laravel-mobile build desktop               # Build this computer's desktop installers
-laravel-mobile credentials android create  # Create the key Google Play builds are signed with
-laravel-mobile credentials ios check       # Check the App Store Connect key and app record
-laravel-mobile submit android              # Upload the latest release build to Google Play
-laravel-mobile sync                        # Regenerate native files after editing mobile.toml
+lairport init                        # Add a mobile app to this Laravel Rust project
+lairport install tabs                # Add a native tab bar
+lairport doctor                      # Check the iOS, Android, and desktop toolchains
+lairport dev                         # Serve the app to phones on your network
+lairport dev ios                     # Run the app in the iOS simulator
+lairport dev desktop                 # Run the desktop app on this computer
+lairport build ios --simulator       # Build the app for the iOS simulator
+lairport build android               # Build a release APK and AAB
+lairport build desktop               # Build this computer's desktop installers
+lairport credentials android create  # Create the key Google Play builds are signed with
+lairport credentials ios check       # Check the App Store Connect key and app record
+lairport submit android              # Upload the latest release build to Google Play
+lairport sync                        # Regenerate native files after editing mobile.toml
 ```
 
 ### Subcommands
@@ -48,13 +48,13 @@ laravel-mobile sync                        # Regenerate native files after editi
 
 * `--cwd <DIR>` — Run as if started in this directory
 
-## `laravel-mobile init`
+## `lairport init`
 
 Add a mobile app to a Laravel Rust project.
 
 Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
 
-**Usage:** `laravel-mobile init [OPTIONS]`
+**Usage:** `lairport init [OPTIONS]`
 
 ### Options
 
@@ -65,7 +65,7 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 * `--force` — Overwrite mobile.toml, apps/mobile, and crates/shared if they exist
 * `--no-install` — Add the Tauri CLI to package.json without running `npm install`
 * `--dry-run` — Show the changes without writing anything
-* `--with <FEATURES>` — Also add these features, as `laravel-mobile install` does. In a terminal, init asks
+* `--with <FEATURES>` — Also add these features, as `lairport install` does. In a terminal, init asks
 
   Possible values:
   - `tabs`:
@@ -83,13 +83,13 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
   - `sqlite`:
     Paid: a SQLite database on the phone
 
-## `laravel-mobile install`
+## `lairport install`
 
 Add an optional feature to the app.
 
 Updates mobile.toml, adds the feature's files without replacing any you have, and regenerates the native files. Paid features are named after their [plugins] key.
 
-**Usage:** `laravel-mobile install <FEATURE>`
+**Usage:** `lairport install <FEATURE>`
 
 ### Arguments
 
@@ -111,13 +111,13 @@ Updates mobile.toml, adds the feature's files without replacing any you have, an
   - `sqlite`:
     Paid: a SQLite database on the phone
 
-## `laravel-mobile doctor`
+## `lairport doctor`
 
 Check that this machine can build and run the app.
 
 Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
 
-**Usage:** `laravel-mobile doctor [OPTIONS]`
+**Usage:** `lairport doctor [OPTIONS]`
 
 ### Options
 
@@ -134,13 +134,13 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Andro
 * `-y`, `--yes` — With --fix, run fixes without asking
 * `--json` — Print the results as JSON
 
-## `laravel-mobile dev`
+## `lairport dev`
 
 Run the app on a phone, simulator, or emulator with live reload.
 
 Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
 
-**Usage:** `laravel-mobile dev [OPTIONS] [PLATFORM]`
+**Usage:** `lairport dev [OPTIONS] [PLATFORM]`
 
 ### Arguments
 
@@ -168,13 +168,13 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 * `--dry-run` — Print the commands dev would run, then exit
 
-## `laravel-mobile build`
+## `lairport build`
 
 Build the app on this machine.
 
 Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
 
-**Usage:** `laravel-mobile build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
+**Usage:** `lairport build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 
 ### Arguments
 
@@ -198,13 +198,13 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
 * `--dry-run` — Print the commands build would run, then exit
 
-## `laravel-mobile submit`
+## `lairport submit`
 
 Upload the latest release build to TestFlight or Google Play.
 
-Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the Google Play Developer API with a service account key in ~/.laravel-mobile/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
+Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the Google Play Developer API with a service account key in ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
 
-**Usage:** `laravel-mobile submit [OPTIONS] <PLATFORM>`
+**Usage:** `lairport submit [OPTIONS] <PLATFORM>`
 
 ### Arguments
 
@@ -225,23 +225,23 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 * `--dry-run` — Print what would be uploaded, then exit
 
-## `laravel-mobile sync`
+## `lairport sync`
 
 Regenerate the native files in apps/mobile from mobile.toml.
 
 Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. It also lets your server's pages call the commands you register with `tauri::generate_handler!`. Run it after editing mobile.toml or adding a command; dev runs it for you.
 
-**Usage:** `laravel-mobile sync [OPTIONS]`
+**Usage:** `lairport sync [OPTIONS]`
 
 ### Options
 
 * `--check` — Fail if any generated file is out of date, without writing. For CI
 
-## `laravel-mobile config`
+## `lairport config`
 
 Validate mobile.toml and print its schema or generated config
 
-**Usage:** `laravel-mobile config <COMMAND>`
+**Usage:** `lairport config <COMMAND>`
 
 ### Subcommands
 
@@ -249,71 +249,71 @@ Validate mobile.toml and print its schema or generated config
 * `schema` — Print the JSON Schema of mobile.toml, for editor completion
 * `path-config` — Print the path-configuration.json generated from mobile.toml
 
-## `laravel-mobile config check`
+## `lairport config check`
 
 Check mobile.toml and report every problem
 
-**Usage:** `laravel-mobile config check`
+**Usage:** `lairport config check`
 
-## `laravel-mobile config schema`
+## `lairport config schema`
 
 Print the JSON Schema of mobile.toml, for editor completion
 
-**Usage:** `laravel-mobile config schema`
+**Usage:** `lairport config schema`
 
-## `laravel-mobile config path-config`
+## `lairport config path-config`
 
 Print the path-configuration.json generated from mobile.toml
 
-**Usage:** `laravel-mobile config path-config`
+**Usage:** `lairport config path-config`
 
-## `laravel-mobile credentials`
+## `lairport credentials`
 
 Create and check the keys the app stores need, on this machine
 
-**Usage:** `laravel-mobile credentials <COMMAND>`
+**Usage:** `lairport credentials <COMMAND>`
 
 ### Subcommands
 
 * `android` — Android upload keys
 * `ios` — App Store Connect keys
 
-## `laravel-mobile credentials android`
+## `lairport credentials android`
 
 Android upload keys
 
-**Usage:** `laravel-mobile credentials android <COMMAND>`
+**Usage:** `lairport credentials android <COMMAND>`
 
 ### Subcommands
 
 * `create` — Create the upload key that signs release builds for Google Play
 
-## `laravel-mobile credentials android create`
+## `lairport credentials android create`
 
 Create the upload key that signs release builds for Google Play.
 
-Writes a keystore and its password to ~/.laravel-mobile/keystores/&lt;app.id>, outside the project, where `build android --release` finds them. Back both files up: Google Play needs the same key for every update.
+Writes a keystore and its password to ~/.lairport/keystores/&lt;app.id>, outside the project, where `build android --release` finds them. Back both files up: Google Play needs the same key for every update.
 
-**Usage:** `laravel-mobile credentials android create [OPTIONS]`
+**Usage:** `lairport credentials android create [OPTIONS]`
 
 ### Options
 
 * `--dry-run` — Print what would be created, then exit
 
-## `laravel-mobile credentials ios`
+## `lairport credentials ios`
 
 App Store Connect keys
 
-**Usage:** `laravel-mobile credentials ios <COMMAND>`
+**Usage:** `lairport credentials ios <COMMAND>`
 
 ### Subcommands
 
 * `check` — Check that the App Store Connect key works and the app is set up for TestFlight
 
-## `laravel-mobile credentials ios check`
+## `lairport credentials ios check`
 
 Check that the App Store Connect key works and the app is set up for TestFlight.
 
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
-**Usage:** `laravel-mobile credentials ios check`
+**Usage:** `lairport credentials ios check`

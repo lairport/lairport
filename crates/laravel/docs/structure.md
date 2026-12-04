@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The `laravel-mobile init` command never moves your Laravel Rust files. Instead, it adds your mobile app beside them, in the places a Laravel developer would expect to find it:
+The `lairport init` command never moves your Laravel Rust files. Instead, it adds your mobile app beside them, in the places a Laravel developer would expect to find it:
 
 ```text
 my-app/
@@ -20,7 +20,7 @@ my-app/
 │   ├── icons/          # generated from resources/mobile/icon.png
 │   └── gen/            # Xcode and Gradle projects, generated and gitignored
 ├── crates/shared/      # Rust your server and app share
-├── vendor/             # laravel-rust-mobile and its config crate, until they are on crates.io
+├── vendor/             # lairport and its config crate, until they are on crates.io
 └── .agents/skills/building-mobile-apps/SKILL.md
 ```
 
@@ -38,7 +38,7 @@ The `apps/mobile` directory contains the Tauri v2 shell. It loads your Inertia p
 Most of the files in this directory are generated from your `mobile.toml` file, so you should change `mobile.toml` rather than editing them. After you do, run the `sync` command to regenerate them:
 
 ```sh
-laravel-mobile sync
+lairport sync
 ```
 
 `sync` also makes one edit outside the generated folder. Your app's Vite config, `vite.config.ts` or its `.mts`, `.js` or `.mjs` variant, gets `'**/apps/mobile/**'` added to its `server.watch.ignored` list, and to Vite+'s `fmt` and `lint` `ignorePatterns`, so the formatter and linter leave the generated files alone. This keeps Vite's watcher out of the native build tree, so it doesn't watch the files that Tauri and Gradle write there. `sync` leaves a config alone when it has no `ignored` list or already mentions `apps/mobile`.
@@ -48,7 +48,7 @@ laravel-mobile sync
 Of course, the `dev` and `build` commands sync for you, so you'll rarely need to run it yourself. In CI, the `--check` option fails when a generated file is out of date, and it lists the Vite config until that entry is added:
 
 ```sh
-laravel-mobile sync --check
+lairport sync --check
 ```
 
 The files that are yours to edit are `src/lib.rs`, `src/main.rs`, `build.rs`, and `Cargo.toml`. The Xcode and Gradle projects in `gen/` are regenerated whenever they're needed and aren't committed to source control. When you need custom Swift or Kotlin, you should place it in a Tauri plugin.

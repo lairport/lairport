@@ -4,7 +4,7 @@
 
 Receipts is a small app for keeping a photo of each receipt. It's the reference app for Lairport, and the best place to see the guides in this documentation working together. It runs on iOS and Android from the same code as its web version. A copy runs on Laravel Cloud at [laravel-mobile-receipts-production-xgpvxg.laravel.cloud](https://laravel-mobile-receipts-production-xgpvxg.laravel.cloud).
 
-The app lives in `examples/receipts` in the repository. It starts as a Laravel Rust project, created with `laravel new receipts --rust`, and `laravel-mobile init` adds the native app. It uses SQLite on your machine, so you don't need a database server. On Laravel Cloud, attach a Postgres database, and `DATABASE_URL` switches the app to it.
+The app lives in `examples/receipts` in the repository. It starts as a Laravel Rust project, created with `laravel new receipts --rust`, and `lairport init` adds the native app. It uses SQLite on your machine, so you don't need a database server. On Laravel Cloud, attach a Postgres database, and `DATABASE_URL` switches the app to it.
 
 ## What It Shows
 
@@ -35,7 +35,7 @@ laravel dev
 Open `http://localhost:8000` in a browser to try the web version. To run the native app on an Android phone or emulator, start it in another terminal:
 
 ```sh
-laravel-mobile dev android
+lairport dev android
 ```
 
 ## Build It
@@ -43,8 +43,8 @@ laravel-mobile dev android
 Before you build for a store, set `server.url` in `mobile.toml` to the address of your deployed app. Then build a release and upload it to Google Play:
 
 ```sh
-laravel-mobile build android --release
-laravel-mobile submit android
+lairport build android --release
+lairport submit android
 ```
 
 `submit` is new in 0.1.2. See [Building Your App](/building/) for the upload key and the other release steps.

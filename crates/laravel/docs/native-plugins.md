@@ -14,9 +14,9 @@ biometrics = "Unlock Acme with Face ID & Touch ID."
 ```
 
 
-The next time you run `laravel-mobile sync`, or `dev` or `build`, the plugin's crate is added to `apps/mobile/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
+The next time you run `lairport sync`, or `dev` or `build`, the plugin's crate is added to `apps/mobile/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
 
-For the paid features, you may skip the edit. `laravel-mobile install <feature>` adds the `[plugins]` line for you and runs `sync`, so you only add the permission text yourself.
+For the paid features, you may skip the edit. `lairport install <feature>` adds the `[plugins]` line for you and runs `sync`, so you only add the permission text yourself.
 
 ## Available Plugins
 
@@ -50,7 +50,7 @@ camera = "Scan receipts to attach them to expenses."
 If you forget a permission, don't worry. The `config check` command will tell you exactly which one is missing:
 
 ```sh
-laravel-mobile config check
+lairport config check
 ```
 
 ## Using the Camera
@@ -63,17 +63,17 @@ You don't need a plugin to take a photo. In a release build, your pages load fro
 
 For a live preview, such as a custom scanner view, you may use `navigator.mediaDevices.getUserMedia` instead. It works in release builds, but not in `dev`, because `dev` loads your pages over plain `http://`. See [running your app](/running/) for details.
 
-Either way, add a `camera` entry to the `permissions` section. On iOS, its text is the prompt your users see. On Android, `laravel-mobile sync` also declares the camera intents the app needs; without them, Android 11 and later open the photo picker instead of the camera.
+Either way, add a `camera` entry to the `permissions` section. On iOS, its text is the prompt your users see. On Android, `lairport sync` also declares the camera intents the app needs; without them, Android 11 and later open the photo picker instead of the camera.
 
 > **Note**
 >
-> On Android, the camera intents are declared by `laravel-mobile-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
+> On Android, the camera intents are declared by `lairport-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
 
 ## The Native Tab Bar
 
 Every app has a native tab bar on iOS and Android, which you define with `[[tabs]]` in your `mobile.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
 
-To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab at `/dashboard` and a Settings tab at `/settings`, and you point each tab's `path` at a page your app has.
+To start with a tab bar, run `lairport install tabs`. It adds a Home tab at `/dashboard` and a Settings tab at `/settings`, and you point each tab's `path` at a page your app has.
 
 ## Premium Plugins
 
@@ -93,11 +93,11 @@ Four paid plugins add features that the free plugins don't cover. The paid plans
 To use one, sign in with your cloud account, then enable the plugin:
 
 ```sh
-laravel-mobile login
-laravel-mobile install offline
+lairport login
+lairport install offline
 ```
 
-The `install` command turns the plugin on in `mobile.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LRM_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
+The `install` command turns the plugin on in `mobile.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
 
 Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `mobile.biometricLogin` returns `true`.
 
@@ -108,12 +108,12 @@ The `offline` plugin holds the requests your pages make while the phone is offli
 ```rust
 .with_middleware(|middleware, _| {
     middleware.web(|web| {
-        web.append(laravel_mobile::idempotent);
+        web.append(lairport::idempotent);
     });
 })
 ```
 
-The first successful response to a `POST`, `PUT`, `PATCH`, or `DELETE` request that carries an `Idempotency-Key` header is kept for 24 hours. A retry with the same key gets that response back, with an `Idempotent-Replayed: true` header, instead of running your handler again. A retry that arrives while the first attempt is still running gets a `409`, which the offline plugin retries later. Error responses are not kept, so a retry runs again. `laravel-mobile install offline` prints this line as a next step.
+The first successful response to a `POST`, `PUT`, `PATCH`, or `DELETE` request that carries an `Idempotency-Key` header is kept for 24 hours. A retry with the same key gets that response back, with an `Idempotent-Replayed: true` header, instead of running your handler again. A retry that arrives while the first attempt is still running gets a `409`, which the offline plugin retries later. Error responses are not kept, so a retry runs again. `lairport install offline` prints this line as a next step.
 
 Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, and background geolocation, are planned for the paid plans after v0.1.
 

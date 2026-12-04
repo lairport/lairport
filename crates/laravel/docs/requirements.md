@@ -5,7 +5,7 @@
 Lairport is built on Tauri v2, so your machine needs the same toolchains Tauri does. Thankfully, you don't need to check them by hand. The `doctor` command checks every one of them for you:
 
 ```sh
-laravel-mobile doctor
+lairport doctor
 ```
 
 When a check fails, `doctor` shows you the command that fixes it, and the `--fix` option runs those commands for you. If Rust is installed but `doctor` can't find it, the usual cause is that `~/.cargo/bin` isn't on your `PATH`. The fix is to load Rust's environment in your shell, which `doctor` shows as `. "$HOME/.cargo/env"`.
@@ -13,7 +13,7 @@ When a check fails, `doctor` shows you the command that fixes it, and the `--fix
 If you only care about one platform, you may limit the checks using the `--platform` option:
 
 ```sh
-laravel-mobile doctor --platform ios
+lairport doctor --platform ios
 ```
 
 If you would like to use the results in a script or in CI, the `--json` option prints them as JSON.
@@ -29,7 +29,7 @@ No matter which platform you build for, you'll need:
 
 ### The Tauri CLI
 
-You don't need to install the Tauri CLI or the JavaScript adapter yourself. `laravel-mobile` compiles your app with Tauri, and the `init` command adds `@tauri-apps/cli` to your `package.json` file's dev dependencies and `@laravel-rust-mobile/core` to its dependencies, then installs both with your project's package manager. It ships prebuilt binaries, so there's nothing to compile, and everyone on your team and in CI gets the same version from your lockfile.
+You don't need to install the Tauri CLI or the JavaScript adapter yourself. `lairport` compiles your app with Tauri, and the `init` command adds `@tauri-apps/cli` to your `package.json` file's dev dependencies and `@lairport/core` to its dependencies, then installs both with your project's package manager. It ships prebuilt binaries, so there's nothing to compile, and everyone on your team and in CI gets the same version from your lockfile.
 
 If you'd rather install dependencies yourself, you may provide the `--no-install` option to `init`, then run your usual install command afterwards.
 
@@ -47,7 +47,7 @@ To build and run your iOS app, you'll need:
 
 By default, your app supports iOS 15.0 and newer, which is the oldest version current Xcode builds for. You may raise this using the `ios.minimum_version` option.
 
-Don't have a Mac? You can still preview your pages on an iPhone's browser using `laravel-mobile dev`, but running the native app and building it for the App Store need a Mac for now. The [running your app](/running/#developing-without-a-mac) documentation explains exactly what works without one.
+Don't have a Mac? You can still preview your pages on an iPhone's browser using `lairport dev`, but running the native app and building it for the App Store need a Mac for now. The [running your app](/running/#developing-without-a-mac) documentation explains exactly what works without one.
 
 ## Android
 

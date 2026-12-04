@@ -20,12 +20,12 @@ While you build your app, there are three ways to see it on a phone. Each one tr
 The quickest way to see your app on a phone is the `dev` command with no platform:
 
 ```sh
-laravel-mobile dev
+lairport dev
 ```
 
 The `dev` command starts your server, queue worker, and Vite on your network address, then prints a QR code. If your `.env` file broadcasts through a local Reverb server, `dev` starts that server too. See [troubleshooting](/troubleshooting/#reverb-doesnt-start-in-dev) for the conditions. Scan it with your phone's camera, and your app opens in the phone's browser. Your phone must be on the same network as your computer; if the page doesn't load, see [troubleshooting](/troubleshooting/#your-phone-cant-reach-the-dev-server).
 
-This preview needs nothing but a phone on the same network, so it's a great way to check layouts and flows on a real screen, even from Linux or Windows. However, it is a browser, not your native app. Native plugins aren't available, so `mobile.isNative()` returns `false` and each `@laravel-rust-mobile/core` call uses its web fallback or does nothing.
+This preview needs nothing but a phone on the same network, so it's a great way to check layouts and flows on a real screen, even from Linux or Windows. However, it is a browser, not your native app. Native plugins aren't available, so `mobile.isNative()` returns `false` and each `@lairport/core` call uses its web fallback or does nothing.
 
 > **Note**
 >
@@ -36,13 +36,13 @@ This preview needs nothing but a phone on the same network, so it's a great way 
 The QR code works only when the phone is on the same network as your computer. If your phone is somewhere else, such as on mobile data, pass the `--tunnel` option to `dev`. It reaches your app at a public HTTPS address that works from anywhere:
 
 ```sh
-laravel-mobile dev --tunnel
+lairport dev --tunnel
 ```
 
 If you would like to choose the tunnel program yourself, name it after the option. You may use `cloudflared` for its quick tunnels, which need no account, or `expose` for Expose, the tunnel behind Herd's and Valet's `share`:
 
 ```sh
-laravel-mobile dev --tunnel cloudflared
+lairport dev --tunnel cloudflared
 ```
 
 Install `cloudflared` or Expose first. Without either one, `dev` stops and names the program to install, with the error code `dev::tunnel_missing`. A tunnel can also fail to start, with `dev::tunnel_failed`, in which case the message says what to check.
@@ -62,9 +62,9 @@ Anyone with the tunnel's address can open your development server while the comm
 To run your real native app, pass the platform to the `dev` command:
 
 ```sh
-laravel-mobile dev ios
+lairport dev ios
 
-laravel-mobile dev android
+lairport dev android
 ```
 
 The first run creates the Xcode or Gradle project and compiles the app, which can take several minutes. After that, the app opens in the iOS simulator or Android emulator, pointed at the server on your machine.
@@ -86,7 +86,7 @@ The iOS simulator only runs on a Mac with Xcode. The Android emulator runs on ma
 To run on a phone connected to your machine, provide the `--device` option with the device's name, such as "iPhone 17 Pro" or "Pixel 9". For Android, you may also use the serial number that `adb devices` lists:
 
 ```sh
-laravel-mobile dev android --device "Pixel 9"
+lairport dev android --device "Pixel 9"
 ```
 
 For Android, plug the phone in over USB and allow USB debugging when it asks.
@@ -97,7 +97,7 @@ When a phone or emulator is connected this way, `dev` forwards the server and Vi
 
 > **Caution**
 >
-> In `laravel-mobile-cli` 0.1.1, if two or more Android phones or emulators are connected and you run `dev android` without `--device`, Tauri's device prompt repeats forever, filling your disk with log output and ignoring Ctrl+C. In 0.1.2, `dev` stops at once and lists the devices instead, so pass `--device` with the one you want, such as `laravel-mobile dev android --device ZY22J64W7V`. Until you upgrade, disconnect the extra device. See [troubleshooting](/troubleshooting/#dev-android-loops-on-a-device-prompt).
+> In `lairport-cli` 0.1.1, if two or more Android phones or emulators are connected and you run `dev android` without `--device`, Tauri's device prompt repeats forever, filling your disk with log output and ignoring Ctrl+C. In 0.1.2, `dev` stops at once and lists the devices instead, so pass `--device` with the one you want, such as `lairport dev android --device ZY22J64W7V`. Until you upgrade, disconnect the extra device. See [troubleshooting](/troubleshooting/#dev-android-loops-on-a-device-prompt).
 
 For an iPhone, you'll need a Mac and an Apple Developer team, since every app on an iPhone must be signed. Add your team ID to `mobile.toml`, then enable developer mode on the iPhone:
 
@@ -107,7 +107,7 @@ team_id = "ABCDE12345"
 ```
 
 ```sh
-laravel-mobile dev ios --device "Taylor's iPhone"
+lairport dev ios --device "Taylor's iPhone"
 ```
 
 ## Running on Your Computer
@@ -119,7 +119,7 @@ laravel-mobile dev ios --device "Taylor's iPhone"
 To run your app as a desktop app on macOS, Windows, or Linux, run `dev desktop`. It opens the app in a resizable window on this computer, and the window reloads when you change your pages:
 
 ```sh
-laravel-mobile dev desktop
+lairport dev desktop
 ```
 
 The app is served on `127.0.0.1`, so only this computer can reach it. The desktop uses the same `mobile.toml` and pages as your phone app. Plugins that also run on the desktop, such as the clipboard, dialog, and notification plugins, work as they do on a phone. Haptics, biometrics, and the scanner do nothing on the desktop, as in a browser. Check `mobile.isDesktop()` before you call them, or read `mobile.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
@@ -129,6 +129,6 @@ The app is served on `127.0.0.1`, so only this computer can reach it. The deskto
 Apple only ships Xcode and the iOS simulator for macOS, so on Linux and Windows you have fewer options for iOS:
 
 - **Android:** everything works, including the emulator, devices, and release builds.
-- **iPhone:** you may preview your pages in the phone's browser with `laravel-mobile dev`, but you can't run the native app, test native plugins, or build for the App Store.
+- **iPhone:** you may preview your pages in the phone's browser with `lairport dev`, but you can't run the native app, test native plugins, or build for the App Store.
 
 Two planned features close this gap. The prebuilt dev client (v0.2) will let you run your native plugins on an iPhone from any machine, and [cloud builds](/cloud-services/) will compile and sign your iOS app without a Mac. Until then, iOS work needs a Mac, whether your own, a borrowed one, or a hosted Mac in CI.

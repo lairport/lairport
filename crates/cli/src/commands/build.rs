@@ -1,11 +1,11 @@
-//! `laravel-mobile build`: builds the app for a simulator, a device, the stores, or this
+//! `lairport build`: builds the app for a simulator, a device, the stores, or this
 //! computer's desktop on this machine, wrapping `tauri <platform> build`, or `tauri build` for
 //! the desktop installers.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use laravel_mobile_config::{ANDROID_SIGNING_ENV, FILE_NAME, MobileConfig};
+use lairport_config::{ANDROID_SIGNING_ENV, FILE_NAME, MobileConfig};
 use miette::{Result, miette};
 
 use crate::commands::sync;
@@ -118,7 +118,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let build = tauri_build(&project, &config, &args)?;
 
     if args.dry_run {
-        ui::heading("laravel-mobile build would run:");
+        ui::heading("lairport build would run:");
         native::print_steps(&project, &config, args.platform);
         eprintln!("  {}", build.display());
         return Ok(0);
@@ -130,7 +130,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             return Err(miette!(
                 code = "build::dev_running",
                 help = "stop it with Ctrl+C in its terminal, then build again",
-                "laravel-mobile dev (process {pid}) is running the app, and Tauri holds the build until it stops"
+                "lairport dev (process {pid}) is running the app, and Tauri holds the build until it stops"
             ));
         }
         DevState::Orphaned(groups) => {
@@ -138,11 +138,11 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             return Err(miette!(
                 code = "build::dev_orphaned",
                 help = format!(
-                    "stop them with `kill -- {}`, or run `laravel-mobile dev {}` again, which stops them first",
+                    "stop them with `kill -- {}`, or run `lairport dev {}` again, which stops them first",
                     kill.join(" "),
                     args.platform.tauri()
                 ),
-                "a laravel-mobile dev that was killed left its processes running, and Tauri holds the build until they stop"
+                "a lairport dev that was killed left its processes running, and Tauri holds the build until they stop"
             ));
         }
     }
@@ -181,7 +181,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     if args.platform == Platform::Ios && args.simulator {
         eprintln!(
             "  {}",
-            ui::dim("Drag the .app onto a running simulator, or run `laravel-mobile dev ios` for live reload.")
+            ui::dim("Drag the .app onto a running simulator, or run `lairport dev ios` for live reload.")
         );
     }
     if let Some(pacman) = outputs.iter().find(|output| output.ends_with("PKGBUILD")).and_then(|path| path.parent()) {
@@ -232,7 +232,7 @@ pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
     }
     // Read as Gradle's java.util.Properties does, escapes and all (catalog BLD-08).
     let mut properties =
-        laravel_mobile_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
+        lairport_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
     for (env, key) in ANDROID_SIGNING_ENV {
         if let Ok(value) = std::env::var(env) {
             properties.push((key.to_owned(), value));
@@ -246,7 +246,7 @@ pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
         return Err(miette!(
             code = "build::no_upload_key",
             help = format!(
-                "run `laravel-mobile credentials android create`, which writes {keystore} and {key_file}. \
+                "run `lairport credentials android create`, which writes {keystore} and {key_file}. \
                  In CI, set ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS instead"
             ),
             "Android release builds must be signed with an upload key"

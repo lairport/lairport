@@ -1,4 +1,4 @@
-//! `laravel-mobile dev`: runs the app's server, queue worker, and Vite on the LAN, plus the Tauri
+//! `lairport dev`: runs the app's server, queue worker, and Vite on the LAN, plus the Tauri
 //! dev loop or a QR code, and stops them all together. The desktop app runs on this computer, so
 //! `dev desktop` serves on 127.0.0.1 instead.
 
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
-use laravel_mobile_config::MobileConfig;
+use lairport_config::MobileConfig;
 use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
@@ -167,7 +167,7 @@ pub fn plan(
             if !scripts.iter().any(|s| s == script) {
                 return Err(miette!(
                     code = "dev::missing_script",
-                    help = "laravel-mobile dev runs the dev:server, dev:queue, and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST=0.0.0.0",
+                    help = "lairport dev runs the dev:server, dev:queue, and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST=0.0.0.0",
                     "package.json has no `{script}` script"
                 ));
             }
@@ -468,7 +468,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
 
     if args.dry_run {
-        ui::heading("laravel-mobile dev would run:");
+        ui::heading("lairport dev would run:");
         if let Some(platform) = args.platform {
             crate::native::print_steps(&project, &config, platform);
         }
@@ -599,7 +599,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         eprintln!(
             "  {}",
             ui::dim(
-                "Your phone must be on the same network. Run `laravel-mobile dev ios` or `dev android` for the native app."
+                "Your phone must be on the same network. Run `lairport dev ios` or `dev android` for the native app."
             )
         );
     }
@@ -637,7 +637,7 @@ fn supervise(
                 stop(&mut children);
                 return Err(miette!(
                     code = "dev::spawn_failed",
-                    help = "run `laravel-mobile doctor` to check your toolchain",
+                    help = "run `lairport doctor` to check your toolchain",
                     "cannot start `{}`: {error}",
                     process.display()
                 ));
@@ -751,7 +751,7 @@ fn stop_orphans(project: &Project) {
             }
         }
         project.clear_dev_marker(platform);
-        ui::info("Stopped the server, Vite, and app processes an earlier laravel-mobile dev left running.");
+        ui::info("Stopped the server, Vite, and app processes an earlier lairport dev left running.");
     }
 }
 

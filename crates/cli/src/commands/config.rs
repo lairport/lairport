@@ -1,8 +1,8 @@
-//! `laravel-mobile config`: check `mobile.toml` and print what it generates.
+//! `lairport config`: check `mobile.toml` and print what it generates.
 
 use std::path::Path;
 
-use laravel_mobile_config::FILE_NAME;
+use lairport_config::FILE_NAME;
 use miette::Result;
 
 use crate::ConfigCommand;
@@ -11,7 +11,7 @@ use crate::ui;
 
 pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
     match command {
-        ConfigCommand::Schema => println!("{}", pretty(&laravel_mobile_config::json_schema())),
+        ConfigCommand::Schema => println!("{}", pretty(&lairport_config::json_schema())),
         ConfigCommand::PathConfig => {
             let config = Project::find(cwd)?.config()?;
             println!("{}", pretty(&config.path_configuration()));

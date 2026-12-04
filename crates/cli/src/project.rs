@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use laravel_mobile_config::{FILE_NAME, MobileConfig};
+use lairport_config::{FILE_NAME, MobileConfig};
 use miette::{Result, miette};
 use toml_edit::DocumentMut;
 
@@ -110,7 +110,7 @@ impl Project {
             if error.kind() == std::io::ErrorKind::NotFound {
                 miette!(
                     code = "project::no_mobile_toml",
-                    help = "run `laravel-mobile init` to add a mobile app to this project",
+                    help = "run `lairport init` to add a mobile app to this project",
                     "{} has no {FILE_NAME}",
                     self.root.display()
                 )
@@ -184,7 +184,7 @@ impl Project {
     }
 
     fn dev_marker(&self, platform: &str) -> PathBuf {
-        self.path(&format!("{DEV_PID_DIR}/laravel-mobile-dev-{platform}.pid"))
+        self.path(&format!("{DEV_PID_DIR}/lairport-dev-{platform}.pid"))
     }
 
     /// The features the root `Cargo.toml` turns on for `laravel-rust`.

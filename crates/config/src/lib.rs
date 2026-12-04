@@ -1,8 +1,8 @@
-//! The `mobile.toml` schema for laravel-rust-mobile: its types, validation with errors that point
+//! The `mobile.toml` schema for lairport: its types, validation with errors that point
 //! at the offending line, the JSON Schema, and the native files generated from it.
 //!
 //! ```
-//! let config = laravel_mobile_config::MobileConfig::parse(
+//! let config = lairport_config::MobileConfig::parse(
 //!     r#"
 //!     [app]
 //!     name = "Acme"

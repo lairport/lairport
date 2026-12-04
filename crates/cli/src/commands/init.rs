@@ -1,10 +1,10 @@
-//! `laravel-mobile init`: adds `mobile.toml`, `apps/mobile`, and `crates/shared` to a Laravel
+//! `lairport init`: adds `mobile.toml`, `apps/mobile`, and `crates/shared` to a Laravel
 //! Rust app and joins them into its Cargo workspace.
 
 use std::path::Path;
 
 use clap::ValueEnum as _;
-use laravel_mobile_config::{FILE_NAME, MobileConfig};
+use lairport_config::{FILE_NAME, MobileConfig};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
@@ -32,24 +32,24 @@ const TEMPLATES: &[(&str, &[u8])] = &[
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
-const PACKAGE: &str = "laravel-rust-mobile";
+const PACKAGE: &str = "lairport";
 const PACKAGE_VERSION: &str = "0.1";
-/// Where an app keeps its copy of laravel-rust-mobile until the crate is on crates.io.
+/// Where an app keeps its copy of lairport until the crate is on crates.io.
 const VENDOR_DIR: &str = "vendor";
-/// laravel-rust-mobile and its config crate, by path under `vendor/`, when this CLI was built in
-/// the laravel-rust-mobile repository. Empty in a CLI built from crates.io. See build.rs.
+/// lairport and its config crate, by path under `vendor/`, when this CLI was built in
+/// the lairport repository. Empty in a CLI built from crates.io. See build.rs.
 const VENDORED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/vendored.rs"));
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
-const PROVIDER: &str = "providers.add(laravel_mobile::MobileServiceProvider);";
-const MOBILE_PROP: &str = "mobile => laravel_mobile::Mobile::from(request),";
+const PROVIDER: &str = "providers.add(lairport::MobileServiceProvider);";
+const MOBILE_PROP: &str = "mobile => lairport::Mobile::from(request),";
 
 /// The agent skill that teaches coding agents this app's mobile conventions, next to the
 /// skills a Laravel Rust app ships with.
 const SKILL_PATH: &str = ".agents/skills/building-mobile-apps/SKILL.md";
-/// Finds the docs for the app's version of laravel-rust-mobile, as Laravel Rust's own skill does.
+/// Finds the docs for the app's version of lairport, as Laravel Rust's own skill does.
 const DOCS_PATH_SCRIPT: &str = ".agents/skills/building-mobile-apps/scripts/docs-path.sh";
-const SKILL_LINE: &str = "- `building-mobile-apps` — The iOS and Android apps: `mobile.toml`, native plugins and permissions, `apps/mobile`, `crates/shared`, and `laravel-mobile` commands.";
+const SKILL_LINE: &str = "- `building-mobile-apps` — The iOS and Android apps: `mobile.toml`, native plugins and permissions, `apps/mobile`, `crates/shared`, and `lairport` commands.";
 
 #[derive(Debug, Clone)]
 struct Answers {
@@ -86,7 +86,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !existing.is_empty() && !args.force {
         return Err(miette!(
             code = "init::already_initialized",
-            help = "run `laravel-mobile sync` to regenerate the native files, or pass --force to overwrite the starter files",
+            help = "run `lairport sync` to regenerate the native files, or pass --force to overwrite the starter files",
             "this project already has {}",
             existing.join(", ")
         ));
@@ -120,7 +120,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
     if args.dry_run {
-        ui::heading("laravel-mobile init would:");
+        ui::heading("lairport init would:");
         for (path, _) in &writes {
             eprintln!("  create {path}");
         }
@@ -209,7 +209,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     match new_inertia_rs {
         Some(_) => ui::success(format!("Shared the mobile prop from {INERTIA_PATH}.")),
-        None if !inertia_rs.contains("laravel_mobile::Mobile") => ui::warn(format!(
+        None if !inertia_rs.contains("lairport::Mobile") => ui::warn(format!(
             "Add `{MOBILE_PROP}` to the props your HandleInertiaRequests shares, so pages know when they run in the app."
         )),
         None => {}
@@ -246,7 +246,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
         ui::warn(format!(
             "server.url is {}. Set it to your production URL in {FILE_NAME} before you build for the stores; \
-             `laravel-mobile dev` uses this machine either way.",
+             `lairport dev` uses this machine either way.",
             config.server.url
         ));
     }
@@ -256,12 +256,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
 
     let mut steps = vec![
-        ("laravel-mobile doctor".to_owned(), "check the iOS and Android toolchains"),
-        ("laravel-mobile dev".to_owned(), "open the app on a phone on your network"),
-        ("laravel-mobile dev ios".to_owned(), "or run it in the iOS simulator (dev android for Android)"),
+        ("lairport doctor".to_owned(), "check the iOS and Android toolchains"),
+        ("lairport dev".to_owned(), "open the app on a phone on your network"),
+        ("lairport dev ios".to_owned(), "or run it in the iOS simulator (dev android for Android)"),
     ];
     if !features.contains(&Feature::Tabs) {
-        steps.push(("laravel-mobile install tabs".to_owned(), "add a native tab bar when you're ready"));
+        steps.push(("lairport install tabs".to_owned(), "add a native tab bar when you're ready"));
     }
     // A coding agent with the skill can read the app and suggest features to install, such as tabs
     // from its own navigation and an offline page in its own style.
@@ -309,7 +309,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
     let mut features = args.with.clone();
 
     if ui::interactive() && !args.yes {
-        cliclack::intro("laravel-mobile init").into_diagnostic()?;
+        cliclack::intro("lairport init").into_diagnostic()?;
         let prompts: [(&str, &str, bool); 3] = [
             ("app.name", "App name, shown under its icon", args.name.is_none()),
             ("app.id", "Bundle ID, used by the App Store and Google Play", args.id.is_none()),
@@ -447,7 +447,7 @@ fn add_to_workspace(text: &str, vendored: bool) -> Result<String> {
         implicit.set_implicit(true);
         let mut commented = Table::new();
         commented.decor_mut().set_prefix(format!(
-            "\n# Until {PACKAGE} is on crates.io, build it from the copy `laravel-mobile init` made.\n"
+            "\n# Until {PACKAGE} is on crates.io, build it from the copy `lairport init` made.\n"
         ));
         let crates_io = doc
             .entry("patch")
@@ -487,7 +487,7 @@ fn register_provider(app: &str) -> Option<String> {
 /// Shares the `mobile` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
 fn share_mobile_prop(middleware: &str) -> Option<String> {
-    if middleware.contains("laravel_mobile::Mobile") || !middleware.contains(", request: &Request") {
+    if middleware.contains("lairport::Mobile") || !middleware.contains(", request: &Request") {
         return None;
     }
     let at = middleware.find("props! {")?;
@@ -537,21 +537,21 @@ mod tests {
         assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
-        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlaravel-rust-mobile = \"0.1\"\n"), "{once}");
+        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlairport = \"0.1\"\n"), "{once}");
         assert_eq!(add_to_workspace(&once, false).unwrap(), once);
 
-        // Before laravel-rust-mobile is on crates.io, Cargo builds the copy in vendor/.
+        // Before lairport is on crates.io, Cargo builds the copy in vendor/.
         let vendored = add_to_workspace(original, true).unwrap();
         assert!(
             vendored.ends_with(
-                "\n\n# Until laravel-rust-mobile is on crates.io, build it from the copy `laravel-mobile init` made.\n[patch.crates-io]\nlaravel-rust-mobile = { path = \"vendor/laravel-rust-mobile\" }\n"
+                "\n\n# Until lairport is on crates.io, build it from the copy `lairport init` made.\n[patch.crates-io]\nlairport = { path = \"vendor/lairport\" }\n"
             ),
             "{vendored}"
         );
         assert_eq!(add_to_workspace(&vendored, true).unwrap(), vendored);
         let own_patch = "[dependencies]\n\n[patch.crates-io]\nfoo = { path = \"../foo\" }\n";
         assert!(add_to_workspace(own_patch, true).unwrap().contains(
-            "[patch.crates-io]\nfoo = { path = \"../foo\" }\nlaravel-rust-mobile = { path = \"vendor/laravel-rust-mobile\" }\n"
+            "[patch.crates-io]\nfoo = { path = \"../foo\" }\nlairport = { path = \"vendor/lairport\" }\n"
         ));
     }
 
@@ -561,14 +561,14 @@ mod tests {
         let registered = register_provider(app).unwrap();
         assert_eq!(
             registered,
-            "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_providers(|providers| {\n            providers.add(laravel_mobile::MobileServiceProvider);\n        })\n        .with_migrations(migrations())\n}\n"
+            "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_providers(|providers| {\n            providers.add(lairport::MobileServiceProvider);\n        })\n        .with_migrations(migrations())\n}\n"
         );
         assert_eq!(register_provider(&registered), None);
 
         // An app that already adds providers gets one more line in its closure.
         let with_providers = "    Application::configure()\n        .with_providers(|providers| {\n            providers.add(Stripe);\n        })\n";
         assert!(register_provider(with_providers).unwrap().contains(
-            ".with_providers(|providers| {\n            providers.add(laravel_mobile::MobileServiceProvider);\n            providers.add(Stripe);"
+            ".with_providers(|providers| {\n            providers.add(lairport::MobileServiceProvider);\n            providers.add(Stripe);"
         ));
         assert_eq!(register_provider("fn main() {}\n"), None);
 
@@ -576,7 +576,7 @@ mod tests {
         let shared = share_mobile_prop(middleware).unwrap();
         assert!(
             shared.contains(
-                "Ok(props! {\n            mobile => laravel_mobile::Mobile::from(request),\n            name =>"
+                "Ok(props! {\n            mobile => lairport::Mobile::from(request),\n            name =>"
             ),
             "{shared}"
         );

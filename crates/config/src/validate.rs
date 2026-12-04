@@ -140,7 +140,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
             path("dev.vite_port"),
             "`dev.port` and `dev.vite_port` must differ".into(),
             "same port as the server",
-            Some("Vite and the Laravel Rust server both listen during `laravel-mobile dev`".into()),
+            Some("Vite and the Laravel Rust server both listen during `lairport dev`".into()),
         );
     }
 

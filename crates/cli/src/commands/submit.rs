@@ -1,4 +1,4 @@
-//! `laravel-mobile submit`: uploads the latest release build to TestFlight or a Google Play track,
+//! `lairport submit`: uploads the latest release build to TestFlight or a Google Play track,
 //! from this machine.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use crate::{Platform, SubmitArgs, ui};
 
 /// Where `submit android` finds the Play service account's JSON key, unless
 /// `GOOGLE_APPLICATION_CREDENTIALS` names another file.
-pub const PLAY_KEY_FILE: &str = ".laravel-mobile/google-play.json";
+pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
 
 pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -25,7 +25,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         Platform::Desktop => {
             return Err(miette!(
                 code = "submit::desktop",
-                help = "share the installers `laravel-mobile build desktop` writes, such as from your website or GitHub Releases",
+                help = "share the installers `lairport build desktop` writes, such as from your website or GitHub Releases",
                 "submit uploads to the App Store and Google Play; desktop apps are not uploaded to a store"
             ));
         }
@@ -36,7 +36,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             miette!(
                 code = "submit::no_build",
                 help = format!(
-                    "run `laravel-mobile build {} --release` first, or pass --path with the .{extension} to upload",
+                    "run `lairport build {} --release` first, or pass --path with the .{extension} to upload",
                     args.platform.tauri()
                 ),
                 "there is no release .{extension} in {}/{outputs}",
@@ -60,7 +60,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             let key = play_key()?;
             let account = ServiceAccount::read(&key)?;
             if args.dry_run {
-                ui::heading("laravel-mobile submit android would:");
+                ui::heading("lairport submit android would:");
                 eprintln!("  upload {shown} to the {track} track of {} on Google Play", config.app.id);
                 eprintln!("  signed in as {} from {}", account.client_email, key.display());
                 return Ok(0);
@@ -111,7 +111,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 altool.env.push(("API_PRIVATE_KEYS_DIR".into(), dir.display().to_string()));
             }
             if args.dry_run {
-                ui::heading("laravel-mobile submit ios would:");
+                ui::heading("lairport submit ios would:");
                 eprintln!("  {}", altool.display());
                 return Ok(0);
             }

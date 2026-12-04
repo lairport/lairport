@@ -1,8 +1,8 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use laravel_mobile_cli::Cli;
-use laravel_mobile_config::ConfigError;
+use lairport_cli::Cli;
+use lairport_config::ConfigError;
 use owo_colors::{OwoColorize, Stream::Stderr};
 
 fn main() -> ExitCode {
@@ -11,7 +11,7 @@ fn main() -> ExitCode {
     }))
     .ok();
 
-    match laravel_mobile_cli::run(Cli::parse()) {
+    match lairport_cli::run(Cli::parse()) {
         Ok(code) => ExitCode::from(code),
         Err(report) => {
             // Show each mobile.toml problem as its own report instead of nesting them.

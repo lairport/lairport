@@ -11,7 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-# Builds and links ios/LaravelMobilePlugin.swift on iOS.
+# Builds and links ios/LairportPlugin.swift on iOS.
 tauri-utils = { version = "2", features = ["build-2"] }
 
 [dependencies]
@@ -20,6 +20,6 @@ tauri = { version = "2", features = [] }
 # the deep links sync writes.
 serde_json = "1"
 
-# `laravel-mobile sync` adds and removes the tauri-plugin-* crates from mobile.toml's [plugins]:
+# `lairport sync` adds and removes the tauri-plugin-* crates from mobile.toml's [plugins]:
 # those that also run on the desktop under [dependencies], and phone-only ones below.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

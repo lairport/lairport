@@ -5,7 +5,7 @@
 //!
 //! ```ignore
 //! use laravel::notification::{self, Receives};
-//! use laravel_mobile::push::{Device, Push, PushMessage};
+//! use lairport::push::{Device, Push, PushMessage};
 //!
 //! impl Receives<Push> for User {
 //!     fn route(&self) -> Option<Vec<Device>> {
@@ -160,7 +160,7 @@ pub struct PushSettings {
 }
 
 /// Reads the settings from `.env`, with the APNs team and topic from `mobile.toml`.
-pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&laravel_mobile_config::MobileConfig>) {
+pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairport_config::MobileConfig>) {
     config.discover(env!("CARGO_CRATE_NAME"), env);
     let Some(manifest) = manifest else { return };
     let settings = config.section_mut::<PushSettings>();

@@ -1,6 +1,6 @@
 #:schema ./apps/mobile/mobile.schema.json
-# Your mobile app's configuration. After editing it, run `laravel-mobile sync`;
-# `laravel-mobile dev` syncs for you. Check it with `laravel-mobile config check`.
+# Your mobile app's configuration. After editing it, run `lairport sync`;
+# `lairport dev` syncs for you. Check it with `lairport config check`.
 
 [app]
 name = {{name}}
@@ -12,7 +12,7 @@ build = 1
 # description = "Keep every receipt, on the web and on your phone."
 
 [server]
-# The production URL the app loads. While you develop, `laravel-mobile dev`
+# The production URL the app loads. While you develop, `lairport dev`
 # points the app at this machine instead, so this stays your production URL.
 url = {{url}}
 start_path = "/"

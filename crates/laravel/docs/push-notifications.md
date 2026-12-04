@@ -10,7 +10,7 @@ Push notifications reach your users when the app isn't open. Your app registers 
 If you would like to add push notifications to an existing app, run the `install` command with the feature's name:
 
 ```sh
-laravel-mobile install push-notifications
+lairport install push-notifications
 ```
 
 The command sets `push-notifications = true` under `[plugins]` and `notifications = true` under `[permissions]` in your `mobile.toml`, then runs `sync`. If you are setting up a new app, you may pass the same feature to `init` with `--with push-notifications` instead.
@@ -23,7 +23,7 @@ iOS doesn't use Firebase, so the APNs settings below are all it needs.
 
 ### The Notification Icon
 
-Android shows only the shape of a notification's small icon, in one colour. `laravel-mobile sync` draws it for you from your app icon: whatever differs from the icon's background colour becomes the white shape. If your icon is a photo or a gradient, save your own white-on-transparent PNG as `resources/mobile/notification-icon.png` and run `laravel-mobile sync` again.
+Android shows only the shape of a notification's small icon, in one colour. `lairport sync` draws it for you from your app icon: whatever differs from the icon's background colour becomes the white shape. If your icon is a photo or a gradient, save your own white-on-transparent PNG as `resources/mobile/notification-icon.png` and run `lairport sync` again.
 
 ## Registering a Phone
 
@@ -79,7 +79,7 @@ When Firebase or Apple says a device is gone, Laravel dispatches a `DeviceGone` 
 
 ```rust
 use laravel::event::{Event, listener};
-use laravel_mobile::push::DeviceGone;
+use lairport::push::DeviceGone;
 
 #[listener]
 pub async fn forget_gone_device(event: Event<DeviceGone>) -> laravel::Result<()> {

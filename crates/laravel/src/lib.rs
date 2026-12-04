@@ -1,11 +1,11 @@
-//! Laravel Rust's side of laravel-rust-mobile.
+//! Laravel Rust's side of lairport.
 //!
-//! Add the provider in `src/app.rs`, which `laravel-mobile init` does for you:
+//! Add the provider in `src/app.rs`, which `lairport init` does for you:
 //!
 //! ```ignore
 //! Application::configure()
 //!     .with_providers(|providers| {
-//!         providers.add(laravel_mobile::MobileServiceProvider);
+//!         providers.add(lairport::MobileServiceProvider);
 //!     })
 //! ```
 //!
@@ -24,7 +24,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Json, Next, Request, Response, middleware};
-use laravel_mobile_config::MobileConfig;
+use lairport_config::MobileConfig;
 use serde_json::Value;
 
 pub use idempotency::idempotent;
@@ -33,7 +33,7 @@ pub use request::{Mobile, MobileRequest, Platform};
 /// Registers the `mobile:*` commands and the routes below, which come from `mobile.toml` at the
 /// application's base path:
 ///
-/// - `/.well-known/laravel-mobile/path-configuration.json`: the app's tabs and navigation rules,
+/// - `/.well-known/lairport/path-configuration.json`: the app's tabs and navigation rules,
 ///   so they can change without an app release.
 /// - `/.well-known/assetlinks.json`: lets `deep_links.hosts` links open the Android app, once
 ///   `deep_links.android_fingerprints` is set.
@@ -56,17 +56,17 @@ impl ServiceProvider for MobileServiceProvider {
         commands::register(app.commands());
 
         let path = app.config().app.base_path.join("mobile.toml");
-        // Without mobile.toml there is no app yet; `laravel-mobile init` makes one.
+        // Without mobile.toml there is no app yet; `lairport init` makes one.
         let Ok(source) = std::fs::read_to_string(&path) else { return };
         let config = MobileConfig::parse(&source, "mobile.toml").map(Arc::new).map_err(|error| {
-            format!("mobile.toml is invalid; run `laravel-mobile config validate` to see why: {error}")
+            format!("mobile.toml is invalid; run `lairport config validate` to see why: {error}")
         });
         let routes = config.clone().ok();
         app.instance(Manifest(config));
 
         let Some(config) = routes else { return };
         app.routing().routes(move |route| {
-            route.get("/.well-known/laravel-mobile/path-configuration.json", path_configuration);
+            route.get("/.well-known/lairport/path-configuration.json", path_configuration);
             if config.asset_links().is_some() {
                 route.get("/.well-known/assetlinks.json", asset_links);
             }
@@ -104,7 +104,7 @@ fn config(manifest: &Manifest) -> laravel::Result<&MobileConfig> {
 /// did not exist.
 ///
 /// ```ignore
-/// route.get("/scan", receipts::scan).middleware(laravel_mobile::mobile);
+/// route.get("/scan", receipts::scan).middleware(lairport::mobile);
 /// ```
 #[middleware]
 pub async fn mobile(request: Request, next: Next) -> laravel::Result<Response> {

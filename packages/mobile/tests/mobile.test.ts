@@ -121,7 +121,7 @@ describe('inside the app', () => {
             if (command === 'plugin:biometric|status') {
                 return { isAvailable: false, biometryType: 0, errorCode: 'biometryNotEnrolled' };
             }
-            if (command === 'plugin:laravel-mobile|device_secure') {
+            if (command === 'plugin:lairport|device_secure') {
                 return { secure };
             }
         });
@@ -151,12 +151,12 @@ describe('inside the app', () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
 
         expect(await mobile.share({ title: 'Receipt', url: 'https://acme.com/receipts/42' })).toBe(true);
-        expect(invoke).toHaveBeenLastCalledWith('plugin:laravel-mobile|share', {
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|share', {
             title: 'Receipt',
             url: 'https://acme.com/receipts/42',
         });
 
-        invoke.mockRejectedValueOnce('laravel-mobile.share not allowed');
+        invoke.mockRejectedValueOnce('lairport.share not allowed');
         expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
     });
 
@@ -165,7 +165,7 @@ describe('inside the app', () => {
         invoke.mockRejectedValueOnce('haptics.notification_feedback not allowed');
 
         await expect(mobile.haptics.success()).rejects.toThrow(
-            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in mobile.toml, then run `laravel-mobile sync` and rebuild the app.',
+            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in mobile.toml, then run `lairport sync` and rebuild the app.',
         );
     });
 
@@ -203,7 +203,7 @@ describe('inside the app', () => {
         expect(await mobile.storage.has('tab')).toBe(false);
 
         expect(invoke.mock.calls.filter(([command]) => command === 'plugin:store|load')).toEqual([
-            ['plugin:store|load', { path: 'laravel-mobile.json', options: {} }],
+            ['plugin:store|load', { path: 'lairport.json', options: {} }],
         ]);
         expect(invoke).toHaveBeenCalledWith('plugin:store|set', {
             rid: 7,
@@ -317,7 +317,7 @@ describe('secure storage, a paid plugin', () => {
         invoke.mockRejectedValueOnce('plugin secure-storage not found');
 
         await expect(mobile.secureStorage.get('token')).rejects.toThrow(
-            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in mobile.toml and the `laravel-mobile` registry to .cargo/config.toml, then run `laravel-mobile sync` and rebuild the app.',
+            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in mobile.toml and the `lairport` registry to .cargo/config.toml, then run `lairport sync` and rebuild the app.',
         );
     });
 
@@ -574,7 +574,7 @@ describe('offline support, a paid plugin', () => {
         await mobile.offline.forget(outbox[0].id);
         expect((await mobile.offline.queued()).map((request) => request.url)).toEqual(['/expired', '/after']);
 
-        // The server still running the first attempt (409, from laravel_mobile::idempotent) waits too.
+        // The server still running the first attempt (409, from lairport::idempotent) waits too.
         expired = 409;
         expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
@@ -622,7 +622,7 @@ describe('inside the desktop app', () => {
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {
         const invoke = inApp('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15', reply);
-        (globals.window as Record<string, unknown>).__LARAVEL_MOBILE__ = { platform };
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform };
 
         return invoke;
     }

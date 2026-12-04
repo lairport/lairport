@@ -96,7 +96,7 @@ impl Process {
             result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| {
                 miette!(
                     code = "process::spawn_failed",
-                    help = "run `laravel-mobile doctor` to check your toolchain",
+                    help = "run `lairport doctor` to check your toolchain",
                     "cannot start `{}`: {error}",
                     self.display()
                 )
@@ -109,7 +109,7 @@ impl Process {
         } else {
             Err(miette!(
                 code = "process::failed",
-                help = "the output above shows why; run `laravel-mobile doctor` if a tool is missing",
+                help = "the output above shows why; run `lairport doctor` if a tool is missing",
                 "`{}` failed ({status})",
                 self.display()
             ))
