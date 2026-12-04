@@ -898,3 +898,34 @@ fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
     let error = errors(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 35\n"));
     assert_eq!(summary(&error)[0].2, "`android.compile_sdk` is 35, below `android.target_sdk` (36)");
 }
+
+#[test]
+fn sync_keeps_what_plugin_build_scripts_add_to_the_manifest() {
+    // A plugin's build.rs calls `tauri_plugin::mobile::update_android_manifest`, which writes a
+    // marked block before `</application>` (format from tauri-utils 2), such as a receiver with
+    // its own meta-data (catalog GEN-09, PLG-06).
+    let plugin_block = concat!(
+        "        <!-- acme-push. AUTO-GENERATED. DO NOT REMOVE. -->\n",
+        "        <receiver android:name=\"com.acme.push.Receiver\" android:exported=\"false\">\n",
+        "            <meta-data android:name=\"com.acme.push.channel\" android:value=\"orders\" />\n",
+        "        </receiver>\n",
+        "        <!-- acme-push. AUTO-GENERATED. DO NOT REMOVE. -->\n",
+    );
+    let template = include_str!("AndroidManifest.xml").replacen(
+        "    </application>",
+        &format!("{plugin_block}    </application>"),
+        1,
+    );
+    assert!(template.contains(plugin_block), "the test manifest has an </application> line");
+
+    for source in [
+        MINIMAL.to_owned(),
+        FULL.to_owned(),
+        format!("{MINIMAL}[android.meta_data]\n\"com.example.key\" = \"value\"\n"),
+    ] {
+        let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+        let patched = config.patch_android_manifest(&template);
+        assert!(patched.contains(plugin_block), "{patched}");
+        assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    }
+}
