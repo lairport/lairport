@@ -24,6 +24,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 | Running on phones, simulators, and emulators | `running.md`, `requirements.md` |
 | Plugins and permissions | `native-plugins.md` |
 | Device APIs from pages | `js-adapter.md` |
+| Push notifications, from the phone and from Laravel | `push-notifications.md` |
 | Sessions, CSRF, links, and deep links | `auth-and-security.md` |
 | Building and releasing | `building.md`, `app-store-readiness.md` |
 | Shared Rust | `shared-rust.md` |
@@ -42,7 +43,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 
 ## Commands
 
-- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios`, `dev android`, or `dev desktop` runs the native app with live reload. `dev --tunnel` serves it at a public HTTPS address through cloudflared or Expose, whichever is installed, for a phone on another network; assets rebuild on save instead of hot-reloading.
+- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios`, `dev android`, or `dev desktop` runs the native app with live reload. `dev --tunnel` reaches a phone on another network (see `running.md`).
 - `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine. `build desktop` builds this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, and `.deb`, `.rpm`, and `.AppImage` on Linux. Share those yourself; `submit` uploads to the phone stores only.
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
@@ -51,7 +52,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 ## Conventions
 
 - Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
-- Push notifications: `laravel-mobile install push-notifications`, then save the Firebase project's `google-services.json` as `resources/mobile/google-services.json` (Android; iOS uses APNs and needs nothing in the project). After login, call `const device = await mobile.push.register()` and post `device.token` and `device.platform` to your server with Inertia's `router.post`. Tapping a notification whose data has a `url`, such as `/orders/42`, opens that page. Send from Laravel with the `laravel_mobile::push::Push` notification channel: store the posted devices as `laravel_mobile::push::Device { token, platform }`, implement `Receives<Push>` on the user to return them, and give the notification a `#[via(Push)]` method returning `PushMessage::new("Order shipped").body("...").url("/orders/42")`. Set `FIREBASE_CREDENTIALS` (the Firebase service account's JSON key, a path or the JSON) for Android, and `APNS_KEY` (the `.p8`, a path or the key) and `APNS_KEY_ID` for iPhones; the team and topic come from `ios.team_id` and `app.id`, and `APNS_PRODUCTION=true` targets App Store and TestFlight builds. Devices whose app was uninstalled are skipped. In tests, fake Firebase and Apple with `laravel::http::client::fake()`.
+- Push notifications: `laravel-mobile install push-notifications`, then `mobile.push.register()` on the phone and the `laravel_mobile::push::Push` notification channel (`#[via(Push)]`) on the server. Read `push-notifications.md` in the docs for the Firebase and APNs setup and the `.env` keys.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
 
