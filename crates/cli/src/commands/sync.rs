@@ -252,25 +252,34 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         build.insert("tauri-utils", value(utils));
     }
 
-    // Plugins that also run on the desktop go in [dependencies], and phone-only ones in the phone
-    // table. Apps made before the desktop app had every plugin in the phone table; a plugin moves
-    // with the version a developer pinned.
+    // Plugins that also run on the desktop go in [dependencies], phone-only ones in the phone
+    // table, and desktop-only ones in the desktop table. A plugin moves between them with the
+    // version a developer pinned, as apps made before the desktop app had every plugin in the
+    // phone table.
+    let table = |plugin: &Plugin| match (config.on_phones(plugin), plugin.desktop) {
+        (true, true) => None,
+        (true, false) => Some(MOBILE_TARGET),
+        (false, _) => Some(DESKTOP_TARGET),
+    };
     let mut moving: Vec<(&str, Item)> = Vec::new();
     for plugin in PLUGINS {
-        let elsewhere = if plugin.desktop {
-            target_dependencies(&mut doc, MOBILE_TARGET)?
-        } else {
-            regular_dependencies(&mut doc)?
-        };
-        if let Some(item) = elsewhere.remove(plugin.crate_name) {
-            moving.push((plugin.crate_name, item));
+        for elsewhere in [None, Some(MOBILE_TARGET), Some(DESKTOP_TARGET)] {
+            if elsewhere == table(plugin) {
+                continue;
+            }
+            let deps = match elsewhere {
+                None => regular_dependencies(&mut doc)?,
+                Some(target) => target_dependencies(&mut doc, target)?,
+            };
+            if let Some(item) = deps.remove(plugin.crate_name) {
+                moving.push((plugin.crate_name, item));
+            }
         }
     }
     for plugin in PLUGINS {
-        let deps = if plugin.desktop {
-            regular_dependencies(&mut doc)?
-        } else {
-            target_dependencies(&mut doc, MOBILE_TARGET)?
+        let deps = match table(plugin) {
+            None => regular_dependencies(&mut doc)?,
+            Some(target) => target_dependencies(&mut doc, target)?,
         };
         if !enabled.contains(&plugin.crate_name) {
             deps.remove(plugin.crate_name);
@@ -417,7 +426,12 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{handler_commands, ignore_mobile_in_vite, update_manifest};
+    use toml_edit::{DocumentMut, Item};
+
+    use super::{
+        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_mobile_in_vite, regular_dependencies,
+        target_dependencies, update_manifest,
+    };
 
     #[test]
     fn app_commands_are_named_as_pages_invoke_them() {
@@ -438,6 +452,30 @@ mod tests {
         );
         assert!(manifest.contains("tauri-plugin-haptics = \"2\""), "{manifest}");
         assert_eq!(update_manifest(&manifest, &config).unwrap(), manifest);
+    }
+
+    #[test]
+    fn with_push_on_the_notification_plugin_is_left_to_the_desktop() {
+        // Both plugins declare the Android namespace app.tauri.notification, so Gradle refuses both.
+        let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nnotification = true\npush-notifications = true\n[permissions]\nnotifications = true\n";
+        let config = laravel_mobile_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let start = "[dependencies]\ntauri = \"2\"\ntauri-plugin-notification = \"2.1\"\n";
+        let manifest = update_manifest(start, &config).unwrap();
+        let mut doc: DocumentMut = manifest.parse().unwrap();
+        assert!(regular_dependencies(&mut doc).unwrap().get("tauri-plugin-notification").is_none(), "{manifest}");
+        assert!(target_dependencies(&mut doc, MOBILE_TARGET).unwrap().contains_key("tauri-plugin-notifications"));
+        let desktop = target_dependencies(&mut doc, DESKTOP_TARGET).unwrap();
+        assert_eq!(desktop.get("tauri-plugin-notification").and_then(Item::as_str), Some("2.1"), "keeps the pin");
+        assert_eq!(update_manifest(&manifest, &config).unwrap(), manifest);
+
+        let plugins = config.plugins_rs();
+        assert!(
+            plugins
+                .contains("    #[cfg(desktop)]\n    let builder = builder.plugin(tauri_plugin_notification::init());")
+        );
+        let phones = config.capability("mobile", &[]).to_string();
+        assert!(!phones.contains("\"notification:default\""), "{phones}");
+        assert!(phones.contains("\"notifications:default\""), "{phones}");
     }
 
     #[test]

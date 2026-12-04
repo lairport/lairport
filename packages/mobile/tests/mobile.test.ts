@@ -755,6 +755,25 @@ it('gives React and Vue components the same API', () => {
 });
 
 describe('push notifications', () => {
+    it('shows local notifications through the push plugin, which has no web Notification', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            ({
+                'plugin:notifications|is_permission_granted': null,
+                'plugin:notifications|request_permission': 'granted',
+            })[command],
+        );
+
+        mobile.notifications.send('Too early');
+        expect(invoke).not.toHaveBeenCalledWith('plugin:notifications|notify', expect.anything());
+
+        expect(await mobile.notifications.requestPermission()).toBe(true);
+        expect(mobile.notifications.granted()).toBe(true);
+        mobile.notifications.send('Order shipped', { body: 'Arrives Friday.' });
+        expect(invoke).toHaveBeenCalledWith('plugin:notifications|notify', {
+            options: { title: 'Order shipped', body: 'Arrives Friday.' },
+        });
+    });
+
     it('returns the token once the user allows them, and a tapped notification opens its page', async () => {
         expect(await mobile.push.register()).toBeNull();
 

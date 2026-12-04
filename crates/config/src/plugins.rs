@@ -258,6 +258,13 @@ impl MobileConfig {
             .collect()
     }
 
+    /// Whether `plugin` goes in the iOS and Android apps. The push plugin also shows local
+    /// notifications there, and shares the `notification` plugin's Android namespace, so with
+    /// push on, `notification` is left to the desktop app.
+    pub fn on_phones(&self, plugin: &Plugin) -> bool {
+        !(plugin.key == "notification" && self.plugins.is_enabled("push-notifications"))
+    }
+
     /// Whether the `[permissions]` key is set.
     pub(crate) fn has_permission(&self, key: &str) -> bool {
         let p = &self.permissions;

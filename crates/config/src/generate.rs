@@ -641,7 +641,7 @@ impl MobileConfig {
     /// A Tauri capability that lets `urls` call the core API, every enabled plugin, and the app's
     /// own commands on phones. Other origins, including `server.allowed_hosts`, cannot call native code.
     pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
-        self.capability_for(identifier, &["iOS", "android"], urls, |_| true)
+        self.capability_for(identifier, &["iOS", "android"], urls, |plugin| self.on_phones(plugin))
     }
 
     /// The same as [`Self::capability`] for the desktop app, without the phone-only plugins it
@@ -1353,8 +1353,12 @@ dependencies {{
         source.push_str(SINGLE_INSTANCE_RS);
         for plugin in self.enabled_plugins() {
             // Phone-only plugins, such as haptics, are left out of the desktop app.
-            let only_phones = if plugin.desktop { "" } else { "    #[cfg(mobile)]\n" };
-            source.push_str(&format!("{only_phones}    let builder = builder.plugin({});\n", plugin.init));
+            let only = match (self.on_phones(plugin), plugin.desktop) {
+                (true, true) => "",
+                (true, false) => "    #[cfg(mobile)]\n",
+                (false, _) => "    #[cfg(desktop)]\n",
+            };
+            source.push_str(&format!("{only}    let builder = builder.plugin({});\n", plugin.init));
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(laravel_mobile());\n");

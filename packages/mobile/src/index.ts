@@ -484,14 +484,36 @@ const network = {
     },
 };
 
+/**
+ * Whether notifications go through the push plugin: on a phone with push notifications, which
+ * has no web `Notification` for the `notification` plugin to stand in for.
+ */
+function throughPush(): boolean {
+    return typeof Notification === 'undefined' && phone() !== undefined;
+}
+
+let pushAllowed = false;
+
 const notifications = {
     /** Whether the user allows notifications. */
     granted(): boolean {
+        if (throughPush()) {
+            return pushAllowed;
+        }
+
         return typeof Notification !== 'undefined' && Notification.permission === 'granted';
     },
 
     /** Asks the user to allow notifications, resolving whether they did. */
     async requestPermission(): Promise<boolean> {
+        if (throughPush()) {
+            pushAllowed =
+                (await call<boolean | null>('plugin:notifications|is_permission_granted')) === true ||
+                (await call<string>('plugin:notifications|request_permission')) === 'granted';
+
+            return pushAllowed;
+        }
+
         if (typeof Notification === 'undefined') {
             return false;
         }
@@ -501,7 +523,13 @@ const notifications = {
 
     /** Shows a notification now, if the user allows notifications. */
     send(title: string, options: NotificationOptions = {}): void {
-        if (notifications.granted()) {
+        if (!notifications.granted()) {
+            return;
+        }
+
+        if (throughPush()) {
+            void call('plugin:notifications|notify', { options: { title, body: options.body } });
+        } else {
             new Notification(title, options);
         }
     },
