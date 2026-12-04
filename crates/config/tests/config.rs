@@ -396,3 +396,25 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
         }
     }
 }
+
+#[test]
+fn android_release_signing_is_appended_to_the_gradle_build_once() {
+    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let template =
+        "plugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";
+
+    let patched = config.patch_android_gradle(template);
+    assert!(patched.starts_with(template), "Tauri's build file is kept as is");
+    assert!(patched.contains(
+        r#"java.io.File(System.getProperty("user.home"), ".laravel-mobile/keystores/com.acme.app.properties")"#
+    ));
+    assert!(patched.contains(r#"System.getenv("ANDROID_KEYSTORE")?.let { setProperty("storeFile", it) }"#));
+    assert!(patched.contains(r#"getByName("release") { signingConfig = signingConfigs.getByName("release") }"#));
+    assert_eq!(config.patch_android_gradle(&patched), patched, "patching again changes nothing");
+
+    // A changed app ID replaces the block rather than adding a second one.
+    let renamed = MobileConfig::parse(&MINIMAL.replace("com.acme.app", "com.acme.mobile"), "mobile.toml").unwrap();
+    let repatched = renamed.patch_android_gradle(&patched);
+    assert_eq!(repatched.matches("laravelMobileSigning = ").count(), 1);
+    assert!(repatched.contains("com.acme.mobile.properties") && !repatched.contains("com.acme.app.properties"));
+}

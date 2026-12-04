@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use laravel_mobile_config::{FILE_NAME, MobileConfig};
+use laravel_mobile_config::{ANDROID_SIGNING_ENV, FILE_NAME, MobileConfig};
 use miette::{Result, miette};
 
 use crate::commands::sync;
@@ -52,6 +52,10 @@ pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
             ),
             "iOS device builds must be signed by an Apple developer team"
         ));
+    }
+
+    if args.release && args.platform == Platform::Android {
+        check_upload_key(config)?;
     }
 
     let mut tauri: Vec<String> = ["tauri", args.platform.tauri(), "build"].map(str::to_owned).to_vec();
@@ -133,6 +137,62 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+/// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
+/// the upload key the same way the Gradle block `sync` writes does: the key file in the home
+/// directory, overridden by `ANDROID_KEYSTORE` and friends.
+fn check_upload_key(config: &MobileConfig) -> Result<()> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let key_file = home.join(config.android_key_file());
+    let mut properties: Vec<(String, String)> = std::fs::read_to_string(&key_file)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(['#', '!']))
+        .filter_map(|line| line.split_once(['=', ':']))
+        .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    for (env, key) in ANDROID_SIGNING_ENV {
+        if let Ok(value) = std::env::var(env) {
+            properties.push((key.to_owned(), value));
+        }
+    }
+    let get = |key: &str| properties.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+
+    let key_file = format!("~/{}", config.android_key_file());
+    let Some(store) = get("storeFile") else {
+        let keystore = key_file.replace(".properties", ".jks");
+        return Err(miette!(
+            code = "build::no_upload_key",
+            help = format!(
+                "create an upload key with `keytool -genkeypair -keystore {keystore} -alias upload -keyalg RSA \
+                 -keysize 2048 -validity 10000`, then write storeFile, storePassword, and keyAlias to {key_file}. \
+                 In CI, set ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS instead"
+            ),
+            "Android release builds must be signed with an upload key"
+        ));
+    };
+    let store_path = Path::new(store);
+    if store_path.is_absolute() && !store_path.exists() {
+        return Err(miette!(
+            code = "build::no_upload_key",
+            help = format!("fix storeFile in {key_file}, or ANDROID_KEYSTORE"),
+            "the upload keystore {store} does not exist"
+        ));
+    }
+    let missing: Vec<&str> = ["storePassword", "keyAlias"].into_iter().filter(|key| get(key).is_none()).collect();
+    if !missing.is_empty() {
+        return Err(miette!(
+            code = "build::no_upload_key",
+            help = format!(
+                "add {} to {key_file}, or set ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS",
+                missing.join(" and ")
+            ),
+            "the upload key is missing its {}",
+            missing.join(" and ")
+        ));
+    }
+    Ok(())
 }
 
 /// The .app, .ipa, .apk, and .aab files under `dir` written since `since`, newest first.

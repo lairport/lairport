@@ -278,9 +278,40 @@ fn release_builds_target_the_stores() {
     let app = laravel_app();
     let root = app.path();
     init(root);
+    let android = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "android", "--release", "--dry-run"]).args(args).env("HOME", root);
+        for env in ["ANDROID_KEYSTORE", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"] {
+            command.env_remove(env);
+        }
+        command
+    };
 
-    cli(root)
-        .args(["build", "android", "--release", "--build-number", "42", "--dry-run"])
+    // Google Play rejects unsigned bundles, so a missing upload key fails before the build.
+    android(&[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Android release builds must be signed with an upload key"))
+        .stderr(predicate::str::contains("~/.laravel-mobile/keystores/com.acme.app.properties"));
+    let keys = root.join(".laravel-mobile/keystores");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("com.acme.app.properties"), "storeFile=/nowhere/upload.jks\nkeyAlias=upload\n").unwrap();
+    android(&[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("the upload keystore /nowhere/upload.jks does not exist"));
+    android(&[])
+        .env("ANDROID_KEYSTORE", root.join("Cargo.toml"))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("the upload key is missing its storePassword"));
+    std::fs::write(
+        keys.join("com.acme.app.properties"),
+        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", root.join("Cargo.toml").display()),
+    )
+    .unwrap();
+
+    android(&["--build-number", "42"])
         .assert()
         .success()
         .stderr(predicate::str::contains(
@@ -290,8 +321,7 @@ fn release_builds_target_the_stores() {
     let path = root.join("mobile.toml");
     let config = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{config}\n[release]\nandroid_targets = [\"aarch64\"]\n")).unwrap();
-    cli(root)
-        .args(["build", "android", "--release", "--dry-run"])
+    android(&[])
         .assert()
         .success()
         .stderr(predicate::str::contains("cargo tauri android build --aab --target aarch64 --ci"));

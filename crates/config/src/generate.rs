@@ -20,6 +20,20 @@ const ANDROID_BLOCK_END: &str = "<!-- end laravel-mobile -->";
 /// The path of the Android manifest inside `apps/mobile`, once `cargo tauri android init` ran.
 pub const ANDROID_MANIFEST: &str = "gen/android/app/src/main/AndroidManifest.xml";
 
+/// The Gradle build file of the Android app inside `apps/mobile`, once `cargo tauri android init` ran.
+pub const ANDROID_GRADLE: &str = "gen/android/app/build.gradle.kts";
+
+const GRADLE_BLOCK_START: &str = "// laravel-mobile: release signing. Written by `laravel-mobile sync`; do not edit.";
+const GRADLE_BLOCK_END: &str = "// end laravel-mobile";
+
+/// Environment variables that sign Android release builds, overriding the upload key file.
+pub const ANDROID_SIGNING_ENV: [(&str, &str); 4] = [
+    ("ANDROID_KEYSTORE", "storeFile"),
+    ("ANDROID_KEYSTORE_PASSWORD", "storePassword"),
+    ("ANDROID_KEY_ALIAS", "keyAlias"),
+    ("ANDROID_KEY_PASSWORD", "keyPassword"),
+];
+
 /// The `window` label of the app's single WebView.
 pub const MAIN_WINDOW: &str = "main";
 
@@ -222,6 +236,60 @@ impl MobileConfig {
             return out.join("\n") + "\n";
         }
         lines.join("\n") + "\n"
+    }
+
+    /// Where the Android upload key's properties live, outside the repository, relative to the
+    /// home directory: `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
+    pub fn android_key_file(&self) -> String {
+        format!(".laravel-mobile/keystores/{}.properties", self.app.id)
+    }
+
+    /// `gradle`, the `app/build.gradle.kts` that `cargo tauri android init` generated, with a
+    /// marked block at the end that signs release builds with the upload key from the
+    /// environment or [`Self::android_key_file`]. The native project is regenerated (D3), so
+    /// signing lives here rather than in a hand edit. Patching again changes nothing.
+    pub fn patch_android_gradle(&self, gradle: &str) -> String {
+        let kept = match gradle.find(GRADLE_BLOCK_START) {
+            Some(start) => {
+                let end = gradle[start..]
+                    .find(GRADLE_BLOCK_END)
+                    .map_or(gradle.len(), |end| start + end + GRADLE_BLOCK_END.len());
+                format!("{}{}", &gradle[..start], gradle[end..].trim_start_matches('\n'))
+            }
+            None => gradle.to_owned(),
+        };
+        let overrides: String = ANDROID_SIGNING_ENV
+            .iter()
+            .map(|(env, key)| format!("    System.getenv(\"{env}\")?.let {{ setProperty(\"{key}\", it) }}\n"))
+            .collect();
+        format!(
+            r#"{kept}
+
+{GRADLE_BLOCK_START}
+val laravelMobileSigning = java.util.Properties().apply {{
+    val keyFile = java.io.File(System.getProperty("user.home"), "{key_file}")
+    if (keyFile.exists()) keyFile.inputStream().use {{ load(it) }}
+{overrides}}}
+if (laravelMobileSigning.getProperty("storeFile") != null) {{
+    android {{
+        signingConfigs {{
+            create("release") {{
+                storeFile = file(laravelMobileSigning.getProperty("storeFile"))
+                storePassword = laravelMobileSigning.getProperty("storePassword")
+                keyAlias = laravelMobileSigning.getProperty("keyAlias")
+                keyPassword = laravelMobileSigning.getProperty("keyPassword") ?: storePassword
+            }}
+        }}
+        buildTypes {{
+            getByName("release") {{ signingConfig = signingConfigs.getByName("release") }}
+        }}
+    }}
+}}
+{GRADLE_BLOCK_END}
+"#,
+            kept = kept.trim_end_matches('\n'),
+            key_file = self.android_key_file(),
+        )
     }
 
     /// `src/plugins.rs`, which registers every enabled plugin with the Tauri builder.
