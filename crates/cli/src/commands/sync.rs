@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use laravel_mobile_config::{
-    ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, OFFLINE_PAGE_PATH, PLUGINS,
+    ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -217,7 +217,7 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
             deps.remove(plugin.crate_name);
         } else if !deps.contains_key(plugin.crate_name) {
             let moved = moving.iter().position(|(name, _)| *name == plugin.crate_name).map(|at| moving.remove(at).1);
-            deps.insert(plugin.crate_name, moved.unwrap_or_else(|| value("2")));
+            deps.insert(plugin.crate_name, moved.unwrap_or_else(|| dependency(plugin)));
         }
     }
 
@@ -245,6 +245,16 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         desktop.insert(SINGLE_INSTANCE, item);
     }
     Ok(doc.to_string())
+}
+
+/// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry,
+/// which the app's `.cargo/config.toml` defines.
+fn dependency(plugin: &Plugin) -> Item {
+    let Some(registry) = plugin.registry else { return value("2") };
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("version", "0.1".into());
+    table.insert("registry", registry.into());
+    value(table)
 }
 
 /// `[dependencies]`.
@@ -344,7 +354,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{handler_commands, ignore_mobile_in_vite};
+    use super::{handler_commands, ignore_mobile_in_vite, update_manifest};
 
     #[test]
     fn app_commands_are_named_as_pages_invoke_them() {
@@ -352,6 +362,19 @@ mod tests {
         assert_eq!(handler_commands(lib), ["check_amount", "export_csv"]);
         assert_eq!(handler_commands("tauri::generate_handler!(greet)"), ["greet"]);
         assert!(handler_commands("plugins::register(tauri::Builder::default())").is_empty());
+    }
+
+    #[test]
+    fn paid_plugins_come_from_their_registry() {
+        let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nsecure-storage = true\nhaptics = true\n";
+        let config = laravel_mobile_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let manifest = update_manifest("[dependencies]\ntauri = \"2\"\n", &config).unwrap();
+        assert!(
+            manifest.contains("laravel-mobile-secure-storage = { version = \"0.1\", registry = \"laravel-mobile\" }"),
+            "{manifest}"
+        );
+        assert!(manifest.contains("tauri-plugin-haptics = \"2\""), "{manifest}");
+        assert_eq!(update_manifest(&manifest, &config).unwrap(), manifest);
     }
 
     #[test]

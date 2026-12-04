@@ -854,18 +854,25 @@ impl MobileConfig {
     /// out of Android's cloud backups and device transfers (catalog SEC-11): one file for Android
     /// 11 and older, one for 12 and newer. [`Self::patch_android_manifest`] points at both.
     pub fn android_backup_rules(&self) -> Vec<GeneratedFile> {
-        const EXCLUDE: &str = r#"<exclude domain="root" path="app_webview" />"#;
+        // Plugins add files that only decrypt on this device, such as secure storage's.
+        let entries: Vec<String> = std::iter::once("root:app_webview")
+            .chain(self.enabled_plugins().iter().flat_map(|plugin| plugin.backup_excludes.iter().copied()))
+            .filter_map(|entry| entry.split_once(':'))
+            .map(|(domain, path)| format!(r#"<exclude domain="{domain}" path="{path}" />"#))
+            .collect();
+        let exclude = |indent: &str| entries.join(&format!("\n{indent}"));
+        let (shallow, deep) = (exclude("    "), exclude("        "));
         vec![
             GeneratedFile {
                 path: "gen/android/app/src/main/res/xml/laravel_mobile_backup_rules.xml".into(),
                 contents: format!(
-                    "{BACKUP_RULES_HEADER}<full-backup-content>\n    {EXCLUDE}\n</full-backup-content>\n"
+                    "{BACKUP_RULES_HEADER}<full-backup-content>\n    {shallow}\n</full-backup-content>\n"
                 ),
             },
             GeneratedFile {
                 path: "gen/android/app/src/main/res/xml/laravel_mobile_data_extraction_rules.xml".into(),
                 contents: format!(
-                    "{BACKUP_RULES_HEADER}<data-extraction-rules>\n    <cloud-backup>\n        {EXCLUDE}\n    </cloud-backup>\n    <device-transfer>\n        {EXCLUDE}\n    </device-transfer>\n</data-extraction-rules>\n"
+                    "{BACKUP_RULES_HEADER}<data-extraction-rules>\n    <cloud-backup>\n        {deep}\n    </cloud-backup>\n    <device-transfer>\n        {deep}\n    </device-transfer>\n</data-extraction-rules>\n"
                 ),
             },
         ]

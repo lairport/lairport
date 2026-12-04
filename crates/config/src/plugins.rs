@@ -20,6 +20,12 @@ pub struct Plugin {
     /// Whether the plugin also runs in the desktop app. Phone-only plugins, such as haptics, are
     /// left out of desktop builds, and `@laravel-rust-mobile/core` does nothing there instead.
     pub desktop: bool,
+    /// The Cargo registry the crate comes from, which the app's `.cargo/config.toml` defines.
+    /// `None` is crates.io. Paid plugins come from the `laravel-mobile` registry.
+    pub registry: Option<&'static str>,
+    /// Paths in the app's private storage, as `domain:path`, that Android backups leave out
+    /// because they only decrypt on this device, such as `sharedpref:secrets.xml`.
+    pub backup_excludes: &'static [&'static str],
 }
 
 const fn plugin(
@@ -31,7 +37,25 @@ const fn plugin(
     requires: Option<&'static str>,
     desktop: bool,
 ) -> Plugin {
-    Plugin { key, crate_name, init, permissions, npm, requires, desktop }
+    Plugin { key, crate_name, init, permissions, npm, requires, desktop, registry: None, backup_excludes: &[] }
+}
+
+/// The Cargo registry paid plugins come from.
+pub const PAID_REGISTRY: &str = "laravel-mobile";
+
+/// A paid, phone-only plugin, whose JavaScript API is in `@laravel-rust-mobile/core`.
+const fn paid(
+    key: &'static str,
+    crate_name: &'static str,
+    init: &'static str,
+    permissions: &'static [&'static str],
+    backup_excludes: &'static [&'static str],
+) -> Plugin {
+    Plugin {
+        registry: Some(PAID_REGISTRY),
+        backup_excludes,
+        ..plugin(key, crate_name, init, permissions, "@laravel-rust-mobile/core", None, false)
+    }
 }
 
 /// Every plugin, in `[plugins]` key order.
@@ -129,6 +153,13 @@ pub const PLUGINS: &[Plugin] = &[
         true,
     ),
     plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
+    paid(
+        "secure-storage",
+        "laravel-mobile-secure-storage",
+        "laravel_mobile_secure_storage::init()",
+        &["secure-storage:default"],
+        &["sharedpref:laravel_mobile_secure_storage.xml"],
+    ),
     plugin(
         "store",
         "tauri-plugin-store",
@@ -154,6 +185,7 @@ impl Plugins {
             "opener" => self.opener,
             "os" => self.os,
             "store" => self.store,
+            "secure-storage" => self.secure_storage,
             _ => false,
         }
     }

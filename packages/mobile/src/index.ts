@@ -507,6 +507,62 @@ const notifications = {
     },
 };
 
+/** Calls a paid plugin's command, saying how to install the plugin when the app lacks it. */
+async function callPaid<T>(name: string, command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await callPhone<T>(command, args);
+    } catch (error) {
+        if (error instanceof Error && error.message.includes('mobile.toml')) {
+            const plugin = command.slice('plugin:'.length).split('|')[0];
+
+            throw new Error(
+                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in mobile.toml and the \`laravel-mobile\` registry to .cargo/config.toml, then run \`laravel-mobile sync\` and rebuild the app.`,
+            );
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * Secrets the app keeps on this phone, such as an API token: in the iOS Keychain, and on Android
+ * encrypted with a key in the Keystore. They never leave the device, not even in backups, and
+ * are gone when the app is deleted. Values are JSON, like `mobile.storage`.
+ *
+ * A paid plugin: enable it with `secure-storage = true` under [plugins]. A browser and the
+ * desktop app have nowhere safe to keep them, so there `get` returns the fallback and `put`
+ * stores nothing.
+ */
+const secureStorage = {
+    /** The secret stored under `key`, or `fallback` when there is none. */
+    async get<T>(key: string, fallback?: T): Promise<T | undefined> {
+        const stored = await callPaid<{ value?: string }>('Secure storage', 'plugin:secure-storage|get', { key });
+
+        return stored?.value === undefined ? fallback : (JSON.parse(stored.value) as T);
+    },
+
+    /** Stores `value`, which must be JSON, under `key`. Resolves `false` where nothing is stored, as in a browser. */
+    async put(key: string, value: unknown): Promise<boolean> {
+        if (!phone()) {
+            return false;
+        }
+
+        await callPaid('Secure storage', 'plugin:secure-storage|put', { key, value: JSON.stringify(value) });
+
+        return true;
+    },
+
+    /** Whether a secret is stored under `key`. */
+    async has(key: string): Promise<boolean> {
+        return (await secureStorage.get(key)) !== undefined;
+    },
+
+    /** Removes the secret stored under `key`. */
+    async forget(key: string): Promise<void> {
+        await callPaid('Secure storage', 'plugin:secure-storage|forget', { key });
+    },
+};
+
 export const mobile = {
     /** Whether this page is running inside the native app. */
     isNative(): boolean {
@@ -531,6 +587,7 @@ export const mobile = {
     location: geolocation,
     scanner,
     network,
+    secureStorage,
 
     /**
      * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the

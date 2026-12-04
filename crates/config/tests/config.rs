@@ -583,6 +583,33 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
 }
 
 #[test]
+fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsecure-storage = true\n"), "mobile.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "secure-storage").unwrap();
+    assert_eq!(plugin.registry, Some("laravel-mobile"));
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("secure-storage:default")));
+    assert!(
+        config
+            .plugins_rs()
+            .contains("#[cfg(mobile)]\n    let builder = builder.plugin(laravel_mobile_secure_storage::init());")
+    );
+    // The secrets only decrypt on this phone, so a restored copy would be useless.
+    for rules in config.android_backup_rules() {
+        assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
+        assert!(
+            rules.contents.contains(r#"<exclude domain="sharedpref" path="laravel_mobile_secure_storage.xml" />"#),
+            "{}",
+            rules.contents
+        );
+    }
+
+    let without = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert!(!without.android_backup_rules()[0].contents.contains("sharedpref"));
+}
+
+#[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";

@@ -257,6 +257,10 @@ pub struct Plugins {
     /// Information about the device's operating system.
     #[serde(default)]
     pub os: bool,
+    /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
+    /// `mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry.
+    #[serde(default)]
+    pub secure_storage: bool,
     /// A persistent key-value store.
     #[serde(default)]
     pub store: bool,

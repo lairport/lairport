@@ -286,6 +286,54 @@ describe('inside the app', () => {
     });
 });
 
+describe('secure storage, a paid plugin', () => {
+    it('keeps JSON secrets in the native plugin', async () => {
+        const secrets = new Map<string, string>();
+        const invoke = inApp(undefined, (command, args) => {
+            const key = args?.key as string;
+
+            if (command === 'plugin:secure-storage|put') {
+                secrets.set(key, args?.value as string);
+            } else if (command === 'plugin:secure-storage|forget') {
+                secrets.delete(key);
+            } else if (command === 'plugin:secure-storage|get') {
+                return secrets.has(key) ? { value: secrets.get(key) } : {};
+            }
+        });
+
+        expect(await mobile.secureStorage.get('token', 'none')).toBe('none');
+        expect(await mobile.secureStorage.put('token', { value: 'abc', expires: 3 })).toBe(true);
+        expect(await mobile.secureStorage.get('token')).toEqual({ value: 'abc', expires: 3 });
+        expect(await mobile.secureStorage.has('token')).toBe(true);
+        await mobile.secureStorage.put('empty', '');
+        expect(await mobile.secureStorage.get('empty', 'fallback')).toBe('');
+        await mobile.secureStorage.forget('token');
+        expect(await mobile.secureStorage.has('token')).toBe(false);
+        expect(invoke).toHaveBeenCalledWith('plugin:secure-storage|put', { key: 'token', value: '{"value":"abc","expires":3}' });
+    });
+
+    it('says how to install it when the app does not have it', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin secure-storage not found');
+
+        await expect(mobile.secureStorage.get('token')).rejects.toThrow(
+            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in mobile.toml and the `laravel-mobile` registry to .cargo/config.toml, then run `laravel-mobile sync` and rebuild the app.',
+        );
+    });
+
+    it('stores nothing outside the phone app, never falling back to localStorage', async () => {
+        const setItem = vi.fn();
+        globals.localStorage = { setItem, getItem: () => '"leaked"' };
+
+        expect(await mobile.secureStorage.put('token', 'abc')).toBe(false);
+        expect(await mobile.secureStorage.get('token', 'none')).toBe('none');
+        expect(await mobile.secureStorage.has('token')).toBe(false);
+        await mobile.secureStorage.forget('token');
+        expect(setItem).not.toHaveBeenCalled();
+        delete globals.localStorage;
+    });
+});
+
 describe('inside the desktop app', () => {
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {

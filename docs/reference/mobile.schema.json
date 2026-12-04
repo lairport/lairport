@@ -75,6 +75,7 @@
         "notification": false,
         "opener": false,
         "os": false,
+        "secure-storage": false,
         "store": false
       }
     },
@@ -399,6 +400,11 @@
         "os": {
           "type": "boolean",
           "description": "Information about the device's operating system.",
+          "default": false
+        },
+        "secure-storage": {
+          "type": "boolean",
+          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry.",
           "default": false
         },
         "store": {
