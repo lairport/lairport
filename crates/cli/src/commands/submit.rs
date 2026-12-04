@@ -22,6 +22,13 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let (extension, outputs) = match args.platform {
         Platform::Android => ("aab", "gen/android/app/build/outputs/bundle"),
         Platform::Ios => ("ipa", "gen/apple/build"),
+        Platform::Desktop => {
+            return Err(miette!(
+                code = "submit::desktop",
+                help = "share the installers `laravel-mobile build desktop` writes, such as from your website or GitHub Releases",
+                "submit uploads to the App Store and Google Play; desktop apps are not uploaded to a store"
+            ));
+        }
     };
     let build = match &args.path {
         Some(path) => std::path::absolute(path).unwrap_or_else(|_| path.clone()),
@@ -137,6 +144,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
             Ok(0)
         }
+        Platform::Desktop => unreachable!("desktop is refused above"),
     }
 }
 

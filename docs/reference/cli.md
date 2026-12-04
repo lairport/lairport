@@ -23,17 +23,19 @@ This document contains the help content for the `laravel-mobile` command-line pr
 
 ## `laravel-mobile`
 
-Build native iOS and Android apps from your Laravel Rust + Inertia app
+Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app
 
 **Usage:** `laravel-mobile [OPTIONS] <COMMAND>`
 
 Examples:
   laravel-mobile init              Add a mobile app to this Laravel Rust project
-  laravel-mobile doctor            Check the iOS and Android toolchains
+  laravel-mobile doctor            Check the iOS, Android, and desktop toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
+  laravel-mobile dev desktop       Run the desktop app on this computer
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
+  laravel-mobile build desktop     Build this computer's desktop installers
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
   laravel-mobile credentials ios check   Check the App Store Connect key and app record
   laravel-mobile submit android    Upload the latest release build to Google Play
@@ -82,7 +84,7 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 
 Check that this machine can build and run the app.
 
-Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and Android toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
 
 **Usage:** `laravel-mobile doctor [OPTIONS]`
 
@@ -90,7 +92,11 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and An
 
 * `--platform <PLATFORM>` — Check only this platform's toolchain
 
-  Possible values: `ios`, `android`
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
 
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
 * `--fix` — Run the fix for every failed check that has one, then check again
@@ -103,7 +109,7 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and An
 
 Run the app on a phone, simulator, or emulator with live reload.
 
-Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
+Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
 
 **Usage:** `laravel-mobile dev [OPTIONS] [PLATFORM]`
 
@@ -111,7 +117,11 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 * `<PLATFORM>` — Also build and launch the native app on this platform
 
-  Possible values: `ios`, `android`
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
 
 
 ###### **Options:**
@@ -128,7 +138,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 Build the app on this machine.
 
-Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL.
+Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, and .AppImage on Linux.
 
 **Usage:** `laravel-mobile build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 
@@ -136,7 +146,11 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 
 * `<PLATFORM>` — The platform to build for
 
-  Possible values: `ios`, `android`
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
 
 * `<TAURI_ARGS>` — Extra arguments passed to `tauri <platform> build`, after `--`
 
@@ -164,7 +178,11 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 * `<PLATFORM>` — The store to upload to: ios for App Store Connect, android for Google Play
 
-  Possible values: `ios`, `android`
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
 
 
 ###### **Options:**

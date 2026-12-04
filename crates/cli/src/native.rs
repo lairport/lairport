@@ -1,6 +1,7 @@
 //! Preparing the Xcode and Gradle projects in `apps/mobile/gen` before `dev` or `build` hands
 //! off to Tauri: create them if missing, generate every icon size, and patch them from
-//! `mobile.toml`. They are generated and gitignored, so a fresh clone builds the same way.
+//! `mobile.toml`. They are generated and gitignored, so a fresh clone builds the same way. The
+//! desktop app has no generated project; it needs only the icon sizes.
 
 use laravel_mobile_config::MobileConfig;
 use miette::{Result, miette};
@@ -10,11 +11,12 @@ use crate::process::Process;
 use crate::project::{MOBILE_DIR, Project};
 use crate::{Platform, tauri, ui};
 
-/// The generated native project, relative to `apps/mobile`.
-pub fn gen_dir(platform: Platform) -> &'static str {
+/// The generated native project, relative to `apps/mobile`. The desktop app has none.
+pub fn gen_dir(platform: Platform) -> Option<&'static str> {
     match platform {
-        Platform::Ios => "gen/apple",
-        Platform::Android => "gen/android",
+        Platform::Ios => Some("gen/apple"),
+        Platform::Android => Some("gen/android"),
+        Platform::Desktop => None,
     }
 }
 
@@ -25,7 +27,7 @@ pub fn calls_other_tauri(project: &Project, platform: Platform) -> bool {
     if platform != Platform::Android {
         return false;
     }
-    let task = project.mobile_dir().join(gen_dir(platform)).join("buildSrc/src/main/kotlin/BuildTask.kt");
+    let task = project.mobile_dir().join("gen/android/buildSrc/src/main/kotlin/BuildTask.kt");
     let Ok(source) = std::fs::read_to_string(task) else { return false };
     let Some(executable) = source.split("val executable = \"\"\"").nth(1).and_then(|rest| rest.split("\"\"\"").next())
     else {
@@ -41,9 +43,8 @@ fn outdated(project: &Project, config: &MobileConfig, platform: Platform) -> Opt
     }
     // `app.id` changed since it was made: its MainActivity.kt sits under the old ID, so the patch
     // that keeps pages clear of the system bars would be skipped (catalog SET-08).
-    let dir = project.mobile_dir().join(gen_dir(platform));
     if platform == Platform::Android
-        && dir.exists()
+        && project.mobile_dir().join("gen/android").exists()
         && !project.mobile_dir().join(config.android_activity_path()).exists()
     {
         return Some("was made for another app.id");
@@ -54,13 +55,16 @@ fn outdated(project: &Project, config: &MobileConfig, platform: Platform) -> Opt
 /// The commands `prepare` runs, in order.
 pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Vec<Process> {
     let mut steps = Vec::new();
-    if !project.mobile_dir().join(gen_dir(platform)).exists() || outdated(project, config, platform).is_some() {
+    if let Some(dir) = gen_dir(platform)
+        && (!project.mobile_dir().join(dir).exists() || outdated(project, config, platform).is_some())
+    {
         steps.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
     }
     let icon = project.path(&config.icon.source);
     if icon.exists() {
         let icon = icon.display().to_string();
-        // With `gen/` present, `tauri icon` also fills the Xcode and Gradle icon sets.
+        // With `gen/` present, `tauri icon` also fills the Xcode and Gradle icon sets. It always
+        // writes the desktop sizes, which tauri.conf.json lists for the desktop app.
         let mut step = tauri::process(project, "icon", &["icon", &icon, "--output", "icons"]);
         // It also writes desktop and other-platform icons, one line each; show its output only on failure.
         step.quiet = true;
@@ -73,8 +77,10 @@ pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Ve
 /// project gets `mobile.toml`'s permissions and `icons/icon.png` stays the 1024px source.
 pub fn prepare(project: &Project, config: &MobileConfig, platform: Platform) -> Result<()> {
     check_toolchain(project, platform)?;
-    if let Some(reason) = outdated(project, config, platform) {
-        let dir = project.mobile_dir().join(gen_dir(platform));
+    if let Some(reason) = outdated(project, config, platform)
+        && let Some(dir) = gen_dir(platform)
+    {
+        let dir = project.mobile_dir().join(dir);
         ui::step(format!(
             "{} {reason}. Recreating it; it is generated from mobile.toml.",
             ui::relative(&dir, &project.root)
@@ -98,6 +104,21 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
         ));
     }
     tauri::ensure(project)?;
+    if platform == Platform::Desktop
+        && let Some(missing) = crate::desktop::missing()
+    {
+        return Err(miette!(
+            code = "native::desktop_prerequisites",
+            help = match &missing.fix {
+                Some(fix) =>
+                    format!("install it with `{fix}`; `laravel-mobile doctor --platform desktop` checks again"),
+                None => missing.hint.clone(),
+            },
+            "the {} app needs {}, which is not installed",
+            platform.name(),
+            missing.what
+        ));
+    }
     if platform == Platform::Android && crate::android::sdk().is_none() {
         return Err(miette!(
             code = "native::no_android_sdk",
@@ -110,8 +131,8 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
 
 /// Prints the prepare steps for `--dry-run`.
 pub fn print_steps(project: &Project, config: &MobileConfig, platform: Platform) {
-    if let Some(reason) = outdated(project, config, platform) {
-        eprintln!("  remove {MOBILE_DIR}/{}, which {reason}", gen_dir(platform));
+    if let (Some(reason), Some(dir)) = (outdated(project, config, platform), gen_dir(platform)) {
+        eprintln!("  remove {MOBILE_DIR}/{dir}, which {reason}");
     }
     for step in steps(project, config, platform) {
         eprintln!("  {}", step.display());

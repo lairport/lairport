@@ -3,7 +3,8 @@
  *
  * Every method is safe to call anywhere: in the native app it uses the device, in a browser or
  * during server-side rendering it does nothing (or uses the matching web API), so one Inertia
- * frontend serves the web, iOS, and Android.
+ * frontend serves the web, iOS, Android, and the desktop app on macOS, Windows, and Linux. On the
+ * desktop, phone-only features such as haptics and the barcode scanner do nothing, as in a browser.
  *
  * ```ts
  * import { mobile } from '@laravel-rust-mobile/core';
@@ -16,7 +17,9 @@
  * ```
  */
 
-export type Platform = 'ios' | 'android' | 'web';
+export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'web';
+
+const DESKTOPS: readonly Platform[] = ['macos', 'windows', 'linux'];
 
 export type ImpactStyle = 'light' | 'medium' | 'heavy' | 'soft' | 'rigid';
 
@@ -51,6 +54,46 @@ function internals(): TauriInternals | undefined {
     return (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
 }
 
+/** The phone's native APIs, or `undefined` in a browser and in the desktop app. */
+function phone(): TauriInternals | undefined {
+    return mobile.isDesktop() ? undefined : internals();
+}
+
+/** The platform the app names, or one read from the WebView's user agent in apps synced before it did. */
+function nativePlatform(): Platform {
+    const named = (window as unknown as { __LARAVEL_MOBILE__?: { platform?: string } }).__LARAVEL_MOBILE__?.platform;
+
+    if (named && (['ios', 'android', ...DESKTOPS] as string[]).includes(named)) {
+        return named as Platform;
+    }
+
+    const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+
+    if (/android/i.test(agent)) {
+        return 'android';
+    }
+
+    if (/windows/i.test(agent)) {
+        return 'windows';
+    }
+
+    if (/linux|x11/i.test(agent)) {
+        return 'linux';
+    }
+
+    // iPads say Macintosh too, but have a touch screen.
+    if (/macintosh/i.test(agent) && !(navigator.maxTouchPoints > 1)) {
+        return 'macos';
+    }
+
+    return 'ios';
+}
+
+/** Calls a phone-only plugin command, or does nothing in a browser or the desktop app. */
+async function callPhone<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    return phone() ? call<T>(command, args) : undefined;
+}
+
 /** Calls a native plugin command, or does nothing outside the app. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
     try {
@@ -75,32 +118,32 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 const haptics = {
     /** A tap, as when a view lands or snaps into place. */
     async impact(style: ImpactStyle = 'medium'): Promise<void> {
-        await call('plugin:haptics|impact_feedback', { style });
+        await callPhone('plugin:haptics|impact_feedback', { style });
     },
 
     /** The haptic for a task that succeeded. */
     async success(): Promise<void> {
-        await call('plugin:haptics|notification_feedback', { type: 'success' });
+        await callPhone('plugin:haptics|notification_feedback', { type: 'success' });
     },
 
     /** The haptic for a task that needs attention. */
     async warning(): Promise<void> {
-        await call('plugin:haptics|notification_feedback', { type: 'warning' });
+        await callPhone('plugin:haptics|notification_feedback', { type: 'warning' });
     },
 
     /** The haptic for a task that failed. */
     async error(): Promise<void> {
-        await call('plugin:haptics|notification_feedback', { type: 'error' });
+        await callPhone('plugin:haptics|notification_feedback', { type: 'error' });
     },
 
     /** The light tick of a changing selection, such as a picker value. */
     async selection(): Promise<void> {
-        await call('plugin:haptics|selection_feedback');
+        await callPhone('plugin:haptics|selection_feedback');
     },
 
     /** Vibrates for the given number of milliseconds. */
     async vibrate(milliseconds: number): Promise<void> {
-        await call('plugin:haptics|vibrate', { duration: milliseconds });
+        await callPhone('plugin:haptics|vibrate', { duration: milliseconds });
     },
 };
 
@@ -117,10 +160,10 @@ const biometrics = {
     /**
      * How `authenticate` will check it's the user: `'face'`, `'fingerprint'`, or `'iris'` when one
      * is set up, `'passcode'` when the phone only has a passcode, PIN, or pattern, and `null`
-     * when it has none or this is not the app.
+     * when it has none or this is not the phone app. The desktop app has no biometrics yet.
      */
     async method(): Promise<VerificationMethod | null> {
-        if (!internals()) {
+        if (!phone()) {
             return null;
         }
 
@@ -147,7 +190,7 @@ const biometrics = {
      * including in a browser. Pass `allowDeviceCredential: false` to accept biometrics only.
      */
     async authenticate(reason: string, options: AuthenticateOptions = {}): Promise<boolean> {
-        if (!internals()) {
+        if (!phone()) {
             return false;
         }
 
@@ -324,7 +367,7 @@ const geolocation = {
      * location is off, or there is no location, including during server-side rendering.
      */
     async current(): Promise<Coordinates | null> {
-        if (internals()) {
+        if (phone()) {
             try {
                 const status = await call<{ location: string }>('plugin:geolocation|check_permissions');
 
@@ -380,7 +423,7 @@ const scanner = {
      * user cancels or there is no camera scanner, as in a browser.
      */
     async scan(options: ScanOptions = {}): Promise<string | null> {
-        if (!internals()) {
+        if (!phone()) {
             return null;
         }
 
@@ -413,7 +456,7 @@ const scanner = {
 
     /** Closes the camera, resolving a pending `scan()` with `null`. */
     async cancel(): Promise<void> {
-        await call('plugin:barcode-scanner|cancel');
+        await callPhone('plugin:barcode-scanner|cancel');
     },
 };
 
@@ -470,13 +513,14 @@ export const mobile = {
         return internals() !== undefined;
     },
 
-    /** The platform this page is running on. */
+    /** The platform this page is running on: a phone's, the desktop app's, or `'web'` in a browser. */
     platform(): Platform {
-        if (!mobile.isNative()) {
-            return 'web';
-        }
+        return mobile.isNative() ? nativePlatform() : 'web';
+    },
 
-        return /android/i.test(navigator.userAgent) ? 'android' : 'ios';
+    /** Whether this page is running in the desktop app on macOS, Windows, or Linux. */
+    isDesktop(): boolean {
+        return DESKTOPS.includes(mobile.platform());
     },
 
     haptics,
@@ -491,7 +535,7 @@ export const mobile = {
     /**
      * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the
      * sheet opens), and `false` when they cancel or there is no share sheet, as in most desktop
-     * browsers, so you can fall back to copying a link.
+     * browsers and the desktop app on Linux, so you can fall back to copying a link.
      */
     async share(data: ShareData): Promise<boolean> {
         // Android's WebView has no Web Share API, so the app's own plugin opens the system sheet.

@@ -461,6 +461,17 @@ fn android_tab_drawable(icon: &str) -> String {
 /// The `window` label of the app's single WebView.
 pub const MAIN_WINDOW: &str = "main";
 
+/// The icons the app's bundles use. `tauri icon`, which `laravel-mobile dev` and `build` run,
+/// writes every one but the first from it. The first PNG is also the window icon on Linux.
+const DESKTOP_ICONS: [&str; 6] = [
+    "icons/icon.png",
+    "icons/32x32.png",
+    "icons/128x128.png",
+    "icons/128x128@2x.png",
+    "icons/icon.icns",
+    "icons/icon.ico",
+];
+
 impl MobileConfig {
     /// Every file `laravel-mobile sync` writes into `apps/mobile`. `commands` are the app's own
     /// Tauri commands, from its `generate_handler!` calls.
@@ -471,7 +482,12 @@ impl MobileConfig {
                 path: "capabilities/mobile.json".into(),
                 contents: pretty(&self.capability("mobile", &[self.origin_pattern()])),
             },
+            GeneratedFile {
+                path: "capabilities/desktop.json".into(),
+                contents: pretty(&self.desktop_capability("desktop", &[self.origin_pattern()])),
+            },
             GeneratedFile { path: "Info.ios.plist".into(), contents: self.info_plist() },
+            GeneratedFile { path: "Info.plist".into(), contents: self.macos_info_plist() },
             GeneratedFile { path: "path-configuration.json".into(), contents: pretty(&self.path_configuration()) },
             GeneratedFile { path: "src/plugins.rs".into(), contents: self.plugins_rs() },
             GeneratedFile { path: "mobile.schema.json".into(), contents: pretty(&crate::json_schema()) },
@@ -493,6 +509,7 @@ impl MobileConfig {
 
     /// `tauri.conf.json`. The app loads the live server, so `frontendDist` is `server.url`;
     /// `laravel-mobile dev` points the window at this machine on the command line instead.
+    /// Phones ignore the window's size, and the desktop app ignores the `iOS` and `android` tables.
     pub fn tauri_config(&self) -> Value {
         let mut config = json!({
             "$schema": "https://schema.tauri.app/config/2",
@@ -501,18 +518,31 @@ impl MobileConfig {
             "identifier": self.app.id,
             "build": { "frontendDist": self.server.url },
             "app": {
-                "windows": [{ "label": MAIN_WINDOW, "title": self.app.name, "url": self.server.start_path }],
-                "security": { "capabilities": ["mobile"] },
+                "windows": [{
+                    "label": MAIN_WINDOW,
+                    "title": self.app.name,
+                    "url": self.server.start_path,
+                    "width": 1200,
+                    "height": 800,
+                    "minWidth": 360,
+                    "minHeight": 480,
+                    "center": true,
+                    // Files dropped on the window reach the page, as in a browser, rather than Tauri.
+                    "dragDropEnabled": false,
+                }],
+                "security": { "capabilities": ["mobile", "desktop"] },
             },
             "bundle": {
                 "active": true,
                 "targets": "all",
-                "icon": ["icons/icon.png"],
+                // `icons/icon.png` is the source; `laravel-mobile dev` and `build` generate the rest.
+                "icon": DESKTOP_ICONS,
                 "iOS": {
                     "minimumSystemVersion": self.ios.minimum_version,
                     "bundleVersion": self.app.build.to_string(),
                 },
                 "android": { "minSdkVersion": self.android.min_sdk, "versionCode": self.app.build },
+                "macOS": { "bundleVersion": self.app.build.to_string() },
             },
         });
         if let Some(team_id) = &self.ios.team_id {
@@ -525,22 +555,47 @@ impl MobileConfig {
                 self.deep_links.hosts.iter().map(|host| json!({ "scheme": ["https"], "host": host, "appLink": true }));
             let mobile: Vec<Value> = schemes.into_iter().chain(hosts).collect();
             config["plugins"] = json!({ "deep-link": { "mobile": mobile } });
+            // The desktop app opens custom schemes; `https` links open in the browser there.
+            if !self.deep_links.schemes.is_empty() {
+                config["plugins"]["deep-link"]["desktop"] = json!({ "schemes": self.deep_links.schemes });
+            }
         }
         config
     }
 
     /// A Tauri capability that lets `urls` call the core API, every enabled plugin, and the app's
-    /// own commands. Other origins, including `server.allowed_hosts`, cannot call native code.
+    /// own commands on phones. Other origins, including `server.allowed_hosts`, cannot call native code.
     pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
+        self.capability_for(identifier, &["iOS", "android"], urls, |_| true)
+    }
+
+    /// The same as [`Self::capability`] for the desktop app, without the phone-only plugins it
+    /// leaves out.
+    pub fn desktop_capability(&self, identifier: &str, urls: &[String]) -> Value {
+        self.capability_for(identifier, &["linux", "macOS", "windows"], urls, |plugin| plugin.desktop)
+    }
+
+    fn capability_for(
+        &self,
+        identifier: &str,
+        platforms: &[&str],
+        urls: &[String],
+        installed: impl Fn(&crate::Plugin) -> bool,
+    ) -> Value {
         let permissions: Vec<&str> = std::iter::once("core:default")
-            .chain(self.enabled_plugins().iter().flat_map(|plugin| plugin.permissions.iter().copied()))
+            .chain(
+                self.enabled_plugins()
+                    .into_iter()
+                    .filter(|plugin| installed(plugin))
+                    .flat_map(|plugin| plugin.permissions.iter().copied()),
+            )
             .chain([LARAVEL_MOBILE_PERMISSION, APP_COMMANDS_PERMISSION])
             .collect();
         json!({
             "identifier": identifier,
             "description": "Generated by laravel-mobile from mobile.toml. Do not edit.",
             "windows": [MAIN_WINDOW],
-            "platforms": ["iOS", "android"],
+            "platforms": platforms,
             "remote": { "urls": urls },
             "permissions": permissions,
         })
@@ -581,6 +636,32 @@ impl MobileConfig {
         plist.push_str(&format!(
             "    <key>CFBundleDisplayName</key>\n    <string>{}</string>\n",
             xml_escape(&self.app.name)
+        ));
+        for (key, reason) in entries {
+            if let Some(reason) = reason {
+                plist.push_str(&format!("    <key>{key}</key>\n    <string>{}</string>\n", xml_escape(reason)));
+            }
+        }
+        plist.push_str("</dict>\n</plist>\n");
+        plist
+    }
+
+    /// `Info.plist`, which Tauri merges into the macOS app's: the reasons macOS shows when a
+    /// page asks for the camera, microphone, location, or contacts.
+    pub fn macos_info_plist(&self) -> String {
+        let p = &self.permissions;
+        let entries = [
+            ("NSCameraUsageDescription", &p.camera),
+            ("NSMicrophoneUsageDescription", &p.microphone),
+            ("NSLocationUsageDescription", &p.location),
+            ("NSLocationWhenInUseUsageDescription", &p.location),
+            ("NSContactsUsageDescription", &p.contacts),
+        ];
+        let mut plist = String::from(concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!-- Generated by `laravel-mobile sync` from mobile.toml for the macOS app. Do not edit. -->\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\">\n<dict>\n",
         ));
         for (key, reason) in entries {
             if let Some(reason) = reason {
@@ -1050,13 +1131,16 @@ dependencies {{
             "// Enable plugins in the [plugins] table of mobile.toml, then run `laravel-mobile sync`.\n\n",
             "pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {\n",
         ));
+        source.push_str(SINGLE_INSTANCE_RS);
         for plugin in self.enabled_plugins() {
-            source.push_str(&format!("    #[cfg(mobile)]\n    let builder = builder.plugin({});\n", plugin.init));
+            // Phone-only plugins, such as haptics, are left out of the desktop app.
+            let only_phones = if plugin.desktop { "" } else { "    #[cfg(mobile)]\n" };
+            source.push_str(&format!("{only_phones}    let builder = builder.plugin({});\n", plugin.init));
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
-        source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(laravel_mobile());\n");
+        source.push_str("    let builder = builder.plugin(laravel_mobile());\n");
         if deep_links {
-            source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(deep_links());\n");
+            source.push_str("    let builder = builder.plugin(deep_links());\n");
         }
         source.push_str("    builder\n}\n");
         let hosts: Vec<String> = std::iter::once(self.server_host())
@@ -1078,9 +1162,20 @@ dependencies {{
     }
 }
 
+/// The first plugin `src/plugins.rs` registers: on the desktop, opening the app again, or a deep
+/// link to it, shows the window that is already open instead of starting a second app.
+const SINGLE_INSTANCE_RS: &str = r#"    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        use tauri::Manager as _;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+"#;
+
 /// The stand-in for [`DEEP_LINKS_RS`] in an app without `[deep_links]`.
 const NO_DEEP_LINKS_RS: &str = r#"
-#[cfg(mobile)]
 fn page_for(_config: &tauri::Config, _link: &tauri::Url) -> Option<tauri::Url> {
     None
 }
@@ -1089,14 +1184,11 @@ fn page_for(_config: &tauri::Config, _link: &tauri::Url) -> Option<tauri::Url> {
 /// The deep link routing in `src/plugins.rs`, when the `deep-link` plugin is installed.
 const DEEP_LINKS_RS: &str = r#"
 /// `deep_links.schemes` and `deep_links.hosts`: the only links that open a page of the app.
-#[cfg(mobile)]
 const SCHEMES: &[&str] = &[SCHEMES_PLACEHOLDER];
-#[cfg(mobile)]
 const LINK_HOSTS: &[&str] = &[LINK_HOSTS_PLACEHOLDER];
 
 /// Opens deep links, such as `acme://receipts/42` or an app link to `https://acme.com/receipts/42`,
 /// on that page of the app, so an OAuth provider that sends people back with one signs them in.
-#[cfg(mobile)]
 fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     use tauri::Manager as _;
     use tauri_plugin_deep_link::DeepLinkExt as _;
@@ -1104,6 +1196,12 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     let first_load = std::sync::atomic::AtomicBool::new(true);
     tauri::plugin::Builder::new("laravel-mobile-deep-links")
         .setup(|app, _api| {
+            // Desktop installers register `deep_links.schemes` with the system, except an AppImage,
+            // which is not installed. While you develop, the app registers them itself.
+            #[cfg(any(target_os = "linux", windows))]
+            if cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() {
+                let _ = app.deep_link().register_all();
+            }
             let handle = app.clone();
             app.deep_link().on_open_url(move |event| {
                 let page = event.urls().first().and_then(|link| page_for(handle.config(), link));
@@ -1138,7 +1236,6 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 /// The app's page for a deep link: the link's path, query, and fragment on the app's server,
 /// which is this machine's address under `laravel-mobile dev`.
-#[cfg(mobile)]
 fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     let window = config.app.windows.iter().find_map(|window| match &window.url {
         tauri::WebviewUrl::External(url) => Some(url.clone()),
@@ -1173,14 +1270,12 @@ const LINKS_RS: &str = r#"
 tauri::ios_plugin_binding!(init_plugin_laravel_mobile);
 
 /// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
-#[cfg(mobile)]
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
 /// The app's own plugin. It keeps the app's pages in the app and opens every other link with the
 /// system: other websites in the browser, `mailto:` in the mail app, and `tel:` in the phone app.
 /// It also loads the native side of the app and `@laravel-rust-mobile/core`: `LaravelMobilePlugin.kt`
 /// on Android and `ios/LaravelMobilePlugin.swift` on iOS.
-#[cfg(mobile)]
 fn laravel_mobile<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     use tauri::Manager as _;
     use tauri_plugin_opener::OpenerExt as _;
@@ -1195,6 +1290,8 @@ fn laravel_mobile<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     let builder = builder.js_init_script(
         NEW_TAB_LINKS
             .replace("HOSTS", &serde_json::Value::from(HOSTS.to_vec()).to_string())
+            .replace("PLATFORM", std::env::consts::OS)
+            .replace("DESKTOP", if cfg!(desktop) { "true" } else { "false" })
             .replace("DEBUG", if cfg!(debug_assertions) { "true" } else { "false" }),
     );
     builder
@@ -1232,18 +1329,36 @@ fn laravel_mobile<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 /// `target="_blank"` links, which Android hands to the browser without a navigation the plugin
 /// sees. An app has no tabs, so links to its own pages open in place; while you develop, links to
-/// other websites print the same notice as other links. `window.open` reaches the plugin already.
-#[cfg(mobile)]
+/// other websites print the same notice as other links. `window.open` reaches the plugin already
+/// on phones. The desktop app opens no new windows, so there both kinds of link navigate, and the
+/// plugin opens links that leave the app with the system. It also tells `@laravel-rust-mobile/core`
+/// which platform the app runs on.
 const NEW_TAB_LINKS: &str = r"(() => {
+    window.__LARAVEL_MOBILE__ = Object.freeze({ platform: 'PLATFORM' });
     const hosts = HOSTS;
     const inApp = (host) =>
         host === location.hostname || host === 'localhost' || host.endsWith('.localhost') ||
         hosts.some((allowed) => allowed.startsWith('*.') ? host.endsWith(allowed.slice(1)) : allowed.toLowerCase() === host);
+    if (DESKTOP) {
+        const open = window.open;
+        window.open = function (url, ...rest) {
+            if (url === undefined || url === null || url === '' || String(url).startsWith('about:')) {
+                return open.call(window, url, ...rest);
+            }
+            location.assign(new URL(url, location.href).href);
+            return null;
+        };
+    }
     addEventListener('click', (event) => {
         const link = event.target instanceof Element ? event.target.closest('a[href][target]') : null;
         if (!link || ['', '_self', '_top', '_parent'].includes(link.target) || event.defaultPrevented) return;
         let url;
         try { url = new URL(link.href, location.href); } catch { return; }
+        if (DESKTOP && url.protocol !== 'javascript:') {
+            event.preventDefault();
+            location.assign(url.href);
+            return;
+        }
         if (!/^https?:$/.test(url.protocol)) return;
         if (inApp(url.hostname)) {
             event.preventDefault();
@@ -1254,7 +1369,6 @@ const NEW_TAB_LINKS: &str = r"(() => {
     }, true);
 })();";
 
-#[cfg(mobile)]
 fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) -> bool {
     use tauri::Manager as _;
 

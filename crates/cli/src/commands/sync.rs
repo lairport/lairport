@@ -10,8 +10,14 @@ use crate::SyncArgs;
 use crate::project::{MOBILE_DIR, Project};
 use crate::ui;
 
-/// The Cargo target table that holds the plugin crates, which only build for phones.
+/// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
+
+/// The Cargo target table that holds the crates only the desktop app uses.
+pub const DESKTOP_TARGET: &str = r#"cfg(not(any(target_os = "android", target_os = "ios")))"#;
+
+/// The plugin that keeps the desktop app to one window, which `src/plugins.rs` registers first.
+const SINGLE_INSTANCE: &str = "tauri-plugin-single-instance";
 
 /// The files that differ from what `mobile.toml` generates.
 pub struct Plan {
@@ -151,7 +157,6 @@ pub fn write(plan: &Plan) -> Result<()> {
 /// Adds the enabled plugin crates to `apps/mobile/Cargo.toml` and removes disabled ones,
 /// keeping the rest of the file and any version a developer pinned.
 pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
-    let invalid = |what: &str| miette!("`{what}` in {MOBILE_DIR}/Cargo.toml must be a table");
     let mut doc: DocumentMut =
         text.parse().map_err(|error| miette!("{MOBILE_DIR}/Cargo.toml is not valid TOML: {error}"))?;
     let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
@@ -178,23 +183,78 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         build.insert("tauri-utils", value(utils));
     }
 
-    let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
-    let cfg =
-        target.entry(MOBILE_TARGET).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(MOBILE_TARGET))?;
-    let deps = cfg
-        .entry("dependencies")
-        .or_insert(Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or_else(|| invalid("dependencies"))?;
-
+    // Plugins that also run on the desktop go in [dependencies], and phone-only ones in the phone
+    // table. Apps made before the desktop app had every plugin in the phone table; a plugin moves
+    // with the version a developer pinned.
+    let mut moving: Vec<(&str, Item)> = Vec::new();
     for plugin in PLUGINS {
+        let elsewhere = if plugin.desktop {
+            target_dependencies(&mut doc, MOBILE_TARGET)?
+        } else {
+            regular_dependencies(&mut doc)?
+        };
+        if let Some(item) = elsewhere.remove(plugin.crate_name) {
+            moving.push((plugin.crate_name, item));
+        }
+    }
+    for plugin in PLUGINS {
+        let deps = if plugin.desktop {
+            regular_dependencies(&mut doc)?
+        } else {
+            target_dependencies(&mut doc, MOBILE_TARGET)?
+        };
         if !enabled.contains(&plugin.crate_name) {
             deps.remove(plugin.crate_name);
         } else if !deps.contains_key(plugin.crate_name) {
-            deps.insert(plugin.crate_name, value("2"));
+            let moved = moving.iter().position(|(name, _)| *name == plugin.crate_name).map(|at| moving.remove(at).1);
+            deps.insert(plugin.crate_name, moved.unwrap_or_else(|| value("2")));
         }
     }
+
+    // With deep links, the second launch a link starts hands the link to the open window.
+    let deep_links = enabled.contains(&"tauri-plugin-deep-link");
+    let desktop = target_dependencies(&mut doc, DESKTOP_TARGET)?;
+    let current = desktop.get(SINGLE_INSTANCE);
+    let has_deep_links = current
+        .and_then(|item| item.get("features"))
+        .and_then(Item::as_array)
+        .is_some_and(|features| features.iter().any(|feature| feature.as_str() == Some("deep-link")));
+    if current.is_none() || has_deep_links != deep_links {
+        let version = current
+            .and_then(|item| item.as_str().or_else(|| item.get("version").and_then(Item::as_str)))
+            .unwrap_or("2")
+            .to_owned();
+        let item = if deep_links {
+            let mut table = toml_edit::InlineTable::new();
+            table.insert("version", version.as_str().into());
+            table.insert("features", toml_edit::Array::from_iter(["deep-link"]).into());
+            value(table)
+        } else {
+            value(version)
+        };
+        desktop.insert(SINGLE_INSTANCE, item);
+    }
     Ok(doc.to_string())
+}
+
+/// `[dependencies]`.
+fn regular_dependencies(doc: &mut DocumentMut) -> Result<&mut Table> {
+    doc.entry("dependencies")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| miette!("`dependencies` in {MOBILE_DIR}/Cargo.toml must be a table"))
+}
+
+/// `[target.'<cfg>'.dependencies]`.
+fn target_dependencies<'a>(doc: &'a mut DocumentMut, cfg: &str) -> Result<&'a mut Table> {
+    let invalid = |what: &str| miette!("`{what}` in {MOBILE_DIR}/Cargo.toml must be a table");
+    let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
+    let table = target.entry(cfg).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(cfg))?;
+    table
+        .entry("dependencies")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| invalid("dependencies"))
 }
 
 /// The glob Vite skips, so native builds in `apps/mobile` never reload the page, and Vite+'s

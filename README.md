@@ -1,6 +1,6 @@
 # laravel-rust-mobile
 
-Ship native iOS and Android apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
+Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
 > Status: v0.1 in progress. `init`, `doctor`, `dev`, `build`, `sync`, and `config` work today.
 
@@ -13,6 +13,7 @@ laravel-mobile init                  # writes mobile.toml, apps/mobile, crates/s
 laravel-mobile doctor                # checks Rust targets, Tauri CLI, Xcode, Android SDK
 laravel-mobile dev                   # serves the app on your LAN and prints a QR code
 laravel-mobile dev ios               # or runs it in the iOS simulator
+laravel-mobile dev desktop           # or opens the desktop app on this computer
 ```
 
 ## Commands
@@ -20,9 +21,9 @@ laravel-mobile dev ios               # or runs it in the iOS simulator
 | Command | Does |
 | --- | --- |
 | `laravel-mobile init` | Adds `mobile.toml`, the Tauri shell in `apps/mobile`, and `crates/shared`, joins them to the Cargo workspace, and adds `@laravel-rust-mobile/core` (device APIs for your pages) and the Tauri CLI (`@tauri-apps/cli`) to `package.json` and installs them, so there is no `cargo install tauri-cli` step. `--yes`, `--name`, `--id`, `--url`, `--no-install`, `--dry-run`, `--force`. |
-| `laravel-mobile doctor` | Checks the project and the iOS and Android toolchains. Each failure prints its fix; `--fix` runs them, `--json` prints results. `--release` also checks what a store release needs: a production `server.url`, the upload key, `targetSdk` 36, the Apple team, and the store credentials `submit` uses. |
-| `laravel-mobile dev [ios\|android]` | Runs the server, queue worker, Vite, and a local Reverb on your LAN address, then the Tauri dev loop or a QR code. `--host`, `--port`, `--device`, `--no-server`, `--dry-run`. |
-| `laravel-mobile build ios\|android` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `tauri <platform> build` with the project's `@tauri-apps/cli`. `--simulator`, `--debug`, `--apk`, `--aab`, `--release`, `--build-number`, `--dry-run`. |
+| `laravel-mobile doctor` | Checks the project and the iOS, Android, and desktop toolchains. Each failure prints its fix; `--fix` runs them, `--json` prints results. `--release` also checks what a store release needs: a production `server.url`, the upload key, `targetSdk` 36, the Apple team, and the store credentials `submit` uses. |
+| `laravel-mobile dev [ios\|android\|desktop]` | Runs the server, queue worker, Vite, and a local Reverb on your LAN address, then the Tauri dev loop or a QR code. `dev desktop` serves on 127.0.0.1 and opens the desktop app on this computer. `--host`, `--port`, `--device`, `--no-server`, `--dry-run`. |
+| `laravel-mobile build ios\|android\|desktop` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `tauri <platform> build` with the project's `@tauri-apps/cli`. `build desktop` writes this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, `.deb`, `.rpm`, and `.AppImage` on Linux. `--simulator`, `--debug`, `--apk`, `--aab`, `--release`, `--build-number`, `--dry-run`. |
 | `laravel-mobile submit ios\|android` | Uploads the newest release build from this machine: the `.ipa` to App Store Connect with `xcrun altool` and an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`), or the `.aab` to a Google Play track through the Play Developer API with a service account key in `~/.laravel-mobile/google-play.json` (or `GOOGLE_APPLICATION_CREDENTIALS`). `--path`, `--track`, `--dry-run`. |
 | `laravel-mobile sync` | Regenerates `apps/mobile` native files from `mobile.toml`. `--check` fails when they are stale, for CI. |
 | `laravel-mobile credentials android create` | Creates the Android upload key in `~/.laravel-mobile/keystores`, outside the project, with a random password readable only by you. `build android --release` signs with it. `--dry-run`. |

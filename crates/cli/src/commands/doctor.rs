@@ -461,6 +461,9 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
     if platform.is_none_or(|p| p == Platform::Android) {
         checks.extend(android_checks());
     }
+    if platform.is_none_or(|p| p == Platform::Desktop) {
+        checks.extend(desktop_checks(platform == Some(Platform::Desktop)));
+    }
     if release
         && let Ok(project) = Project::find(cwd)
         && let Ok(config) = project.config()
@@ -468,6 +471,25 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
         checks.extend(release_checks(&project, &config, platform));
     }
     checks
+}
+
+/// What the desktop app needs on this computer. Phones are what most apps ship, so a missing
+/// desktop toolchain fails doctor only when asked about it with `--platform desktop`.
+fn desktop_checks(required: bool) -> Vec<Check> {
+    const G: &str = "Desktop";
+    let name = format!("{} WebView", crate::desktop_name());
+    match crate::desktop::missing() {
+        None => vec![Check::ok(G, name, crate::desktop::webview().unwrap_or_else(|| "installed".into()))],
+        Some(missing) => {
+            let detail = format!("{} is not installed", missing.what);
+            let check = if required { Check::fail(G, name, detail) } else { Check::warn(G, name, detail) };
+            let check = check.hint(missing.hint);
+            vec![match missing.fix {
+                Some(fix) => check.fix(fix),
+                None => check,
+            }]
+        }
+    }
 }
 
 /// Google Play rejects new apps and updates that target an older Android API level.

@@ -1,5 +1,6 @@
-//! `laravel-mobile build`: builds the app for a simulator, a device, or the stores on this
-//! machine, wrapping `tauri <platform> build`.
+//! `laravel-mobile build`: builds the app for a simulator, a device, the stores, or this
+//! computer's desktop on this machine, wrapping `tauri <platform> build`, or `tauri build` for
+//! the desktop installers.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -29,15 +30,22 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
                 "iOS builds produce an .ipa, or an .app with --simulator",
             ));
         }
+        Platform::Desktop if args.simulator || args.apk || args.aab => {
+            return Err(usage(
+                "--simulator, --apk, and --aab are for phones".into(),
+                "desktop builds produce this computer's installers; drop the flag",
+            ));
+        }
         _ => {}
     }
 
     let host = config.server_host();
     if !args.debug && (host == "localhost" || host == "127.0.0.1") {
+        let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
         return Err(miette!(
             code = "build::local_server_url",
             help = format!("set server.url in {FILE_NAME} to your production URL, or pass --debug for a test build"),
-            "server.url is {}, which a phone cannot reach",
+            "server.url is {}, which {who} cannot reach",
             config.server.url
         ));
     }
@@ -80,12 +88,17 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
                     tauri.extend(["--target".into(), target.as_str().into()]);
                 }
             }
+            // Desktop installers are release builds already; Tauri signs them when its signing
+            // variables, such as APPLE_SIGNING_IDENTITY, are set.
+            Platform::Desktop => {}
         }
     }
     if let Some(number) = args.build_number {
         let bundle = match args.platform {
             Platform::Ios => serde_json::json!({ "bundle": { "iOS": { "bundleVersion": number.to_string() } } }),
             Platform::Android => serde_json::json!({ "bundle": { "android": { "versionCode": number } } }),
+            // Only macOS apps have a build number apart from their version.
+            Platform::Desktop => serde_json::json!({ "bundle": { "macOS": { "bundleVersion": number.to_string() } } }),
         };
         tauri.extend(["--config".into(), bundle.to_string()]);
     }
@@ -94,7 +107,7 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
     }
     tauri.extend(args.tauri_args.iter().cloned());
 
-    let mut process = tauri::process(project, "build", &[args.platform.tauri(), "build"]);
+    let mut process = tauri::process(project, "build", &args.platform.tauri_args("build"));
     process.args.extend(tauri);
     Ok(process)
 }
@@ -141,7 +154,10 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let started = SystemTime::now();
     build.run(&project)?;
 
-    let outputs = outputs(&project.mobile_dir().join(native::gen_dir(args.platform)), started);
+    let outputs = match native::gen_dir(args.platform) {
+        Some(dir) => outputs(&project.mobile_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
+        None => outputs(&bundle_dir(&project, args.debug), started, &DESKTOP_BUNDLES),
+    };
     eprintln!();
     let number = args.build_number.unwrap_or(config.app.build);
     ui::success(format!(
@@ -160,6 +176,17 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+/// The installers and app bundles `tauri build` writes for each desktop: `.deb`, `.rpm`, and
+/// `.AppImage` on Linux, `.app` and `.dmg` on macOS, and `.msi` and the NSIS `-setup.exe` on Windows.
+const DESKTOP_BUNDLES: [&str; 7] = ["deb", "rpm", "AppImage", "app", "dmg", "msi", "exe"];
+
+/// Where `tauri build` writes the desktop bundles: `target/release/bundle` in the project, or the
+/// Cargo target directory set by `CARGO_TARGET_DIR`.
+fn bundle_dir(project: &Project, debug: bool) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| project.path("target"));
+    target.join(if debug { "debug" } else { "release" }).join("bundle")
 }
 
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
@@ -224,29 +251,26 @@ pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
     Ok(())
 }
 
-/// The .app, .ipa, .apk, and .aab files under `dir` written since `since`, newest first, without
+/// The files under `dir` with one of `extensions` written since `since`, newest first, without
 /// Gradle's intermediate bundles.
-fn outputs(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
-    fn walk(dir: &Path, since: SystemTime, found: &mut Vec<(SystemTime, PathBuf)>) {
+fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
+    fn walk(dir: &Path, since: SystemTime, extensions: &[&str], found: &mut Vec<(SystemTime, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
-            let is_output = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ["app", "ipa", "apk", "aab"].contains(&ext));
+            let is_output = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| extensions.contains(&ext));
             let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
             if is_output {
                 if modified >= since {
                     found.push((modified, path));
                 }
             } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name() != "intermediates" {
-                walk(&path, since, found);
+                walk(&path, since, extensions, found);
             }
         }
     }
     let mut found = Vec::new();
-    walk(dir, since, &mut found);
+    walk(dir, since, extensions, &mut found);
     found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     found.into_iter().map(|(_, path)| path).collect()
 }

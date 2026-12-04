@@ -1,5 +1,6 @@
 //! `laravel-mobile dev`: runs the app's server, queue worker, and Vite on the LAN, plus the Tauri
-//! dev loop or a QR code, and stops them all together.
+//! dev loop or a QR code, and stops them all together. The desktop app runs on this computer, so
+//! `dev desktop` serves on 127.0.0.1 instead.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -8,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
-use laravel_mobile_config::{MAIN_WINDOW, MobileConfig};
+use laravel_mobile_config::MobileConfig;
 use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
@@ -67,6 +68,13 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         _ => Vec::new(),
     };
     let device = android::pick(&devices, args.device.as_deref());
+    if args.platform == Some(Platform::Desktop) && args.device.is_some() {
+        return Err(miette!(
+            code = "dev::device_for_phones",
+            help = "the desktop app opens on this computer; drop --device",
+            "--device picks a phone, simulator, or emulator"
+        ));
+    }
     // Tauri asks which device to use when it cannot tell, and `dev` cannot answer: its output
     // is piped, so the prompt repeats forever. Choose here, or say how to.
     if args.platform == Some(Platform::Android) && device.is_none() && devices.len() > 1 {
@@ -114,8 +122,10 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         ));
     }
     let usb = device.clone().filter(|_| args.host.is_none());
+    let desktop = args.platform == Some(Platform::Desktop) && args.host.is_none();
     let (host, interface) = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
         (Some(_), _) => (LOOPBACK.to_owned(), None),
+        (None, _) if desktop => (LOOPBACK.to_owned(), None),
         (None, "auto") => {
             let (interface, address) = lan_address()?;
             (address.to_string(), Some(interface))
@@ -214,16 +224,22 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         // `devUrl`: Tauri serves a localhost or IP `devUrl` through its own protocol on phones,
         // and Android's WebView and WKWebView drop Set-Cookie on those responses, so sessions
         // and CSRF tokens never stuck and every form POST failed with 419.
-        let mut capabilities = vec![json!("mobile")];
-        capabilities.push(config.capability("dev", &[format!("{url}/*")]));
-        let start = format!("{url}{}", config.server.start_path);
+        let origin = [format!("{url}/*")];
+        let dev = match platform {
+            Platform::Desktop => config.desktop_capability("dev", &origin),
+            _ => config.capability("dev", &origin),
+        };
+        let capabilities = vec![json!("mobile"), json!("desktop"), dev];
+        // The whole window, since `--config` replaces the list: the desktop app keeps its size.
+        let mut window = config.tauri_config()["app"]["windows"][0].clone();
+        window["url"] = json!(format!("{url}{}", config.server.start_path));
         let overrides = json!({
             "app": {
-                "windows": [{ "label": MAIN_WINDOW, "title": config.app.name, "url": start }],
+                "windows": [window],
                 "security": { "capabilities": capabilities },
             },
         });
-        let mut tauri = crate::tauri::process(project, platform.tauri(), &[platform.tauri(), "dev"]);
+        let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
         match (&device, &args.device) {
             (Some(device), _) => tauri.args.push(device.name.clone()),
             (None, Some(name)) => tauri.args.push(name.clone()),
@@ -448,7 +464,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
     let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
-    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform.is_none());
+    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform);
     let code = if args.no_server {
         banner();
         supervise(&project, &marker, processes, None, || {})
@@ -463,10 +479,12 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     code
 }
 
-fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
+fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>) {
     eprintln!();
+    let local = endpoints.host == LOOPBACK;
     match &endpoints.usb {
         Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
+        None if local => ui::success(format!("{name} is running on this computer.")),
         None => match &endpoints.interface {
             Some(interface) => ui::success(format!(
                 "{name} is running on your network at {} ({interface}). Pass --host if your phone cannot reach it.",
@@ -480,7 +498,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
     if let Some(reverb) = &endpoints.reverb {
         eprintln!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port);
     }
-    if endpoints.usb.is_none() {
+    if endpoints.usb.is_none() && !local {
         let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
         ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
         let last = ports.pop().expect("at least two ports");
@@ -499,7 +517,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, show_qr: bool) {
             )
         );
     }
-    if show_qr {
+    if platform.is_none() {
         eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
         print_qr(open);
         eprintln!(
@@ -635,7 +653,7 @@ fn supervise(
 /// Stops what a `dev` killed without cleaning up (such as with `kill -9`) left running: its
 /// server, Vite, and Tauri still hold the ports and the build lock this run needs.
 fn stop_orphans(project: &Project) {
-    for platform in ["ios", "android", "web"] {
+    for platform in ["ios", "android", "desktop", "web"] {
         let DevState::Orphaned(groups) = project.dev_state(platform) else { continue };
         #[cfg(unix)]
         {
@@ -673,6 +691,13 @@ fn stop(children: &mut [(&'static str, Child)]) {
     for (_, child) in children.iter_mut() {
         while child.try_wait().ok().flatten().is_none() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // The whole group, not only the child: nodemon can start the server again while it stops,
+        // such as when a desktop build has just rewritten Cargo.lock, and that server must not outlive dev.
+        #[cfg(unix)]
+        // SAFETY: as above; the group had 5 seconds to stop on SIGTERM.
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
         }
         let _ = child.kill();
         let _ = child.wait();

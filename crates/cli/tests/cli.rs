@@ -716,12 +716,83 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
     std::fs::write(&mobile, format!("{config}\n[deep_links]\nschemes = [\"acme\"]\n")).unwrap();
     cli(root).args(["sync"]).assert().success();
     let synced = std::fs::read_to_string(&manifest).unwrap();
+    let dependencies = synced.split("\n[dependencies]\n").nth(1).unwrap().split("\n[").next().unwrap();
+    assert!(dependencies.contains("serde_json = \"1\"\n"), "{synced}");
+    assert!(synced.contains("tauri-utils = { version = \"2\", features = [\"build-2\"] }"), "{synced}");
+    // On the desktop, a link that starts the app again reaches the window already open.
     assert!(
-        synced.contains("[dependencies]\ntauri = { version = \"2\", features = [] }\nserde_json = \"1\"\n"),
+        synced.contains("tauri-plugin-single-instance = { version = \"2\", features = [\"deep-link\"] }"),
         "{synced}"
     );
-    assert!(synced.contains("tauri-utils = { version = \"2\", features = [\"build-2\"] }"), "{synced}");
     cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // An app made before the desktop app had every plugin in the phone table, with a pinned version.
+    let manifest = root.join("apps/mobile/Cargo.toml");
+    let old = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("tauri-plugin-opener = \"2\"\n", "")
+        .replace("tauri-plugin-haptics = \"2\"\n", "tauri-plugin-haptics = \"2\"\ntauri-plugin-opener = \"=2.4.0\"\n");
+    std::fs::write(&manifest, &old).unwrap();
+
+    cli(root).args(["sync"]).assert().success();
+    let synced = std::fs::read_to_string(&manifest).unwrap();
+    let section = |header: &str| synced.split(header).nth(1).unwrap().split("\n[").next().unwrap().to_owned();
+    let everywhere = section("\n[dependencies]\n");
+    let phones = section("[target.'cfg(any(target_os = \"android\", target_os = \"ios\"))'.dependencies]");
+    let desktop = section("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]");
+    assert!(everywhere.contains("tauri-plugin-opener = \"=2.4.0\""), "keeps the pinned version: {synced}");
+    assert!(phones.contains("tauri-plugin-haptics = \"2\"") && !phones.contains("opener"), "{synced}");
+    assert!(desktop.contains("tauri-plugin-single-instance = \"2\""), "{synced}");
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn the_desktop_app_runs_and_builds_with_the_same_commands() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    // The desktop app runs on this computer, so dev serves on the loopback address, which is a
+    // secure context for the camera and microphone, rather than on the LAN.
+    cli(root)
+        .args(["dev", "desktop", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
+        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri dev --config"))
+        .stderr(predicate::str::contains(r#""url":"http://127.0.0.1:8080/","width":1200"#))
+        .stderr(predicate::str::contains(r#""platforms":["linux","macOS","windows"]"#))
+        .stderr(predicate::str::contains("init").not());
+    cli(root)
+        .args(["dev", "desktop", "--device", "Pixel 9", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--device picks a phone"));
+
+    cli(root)
+        .args(["build", "desktop", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
+        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri build"))
+        .stderr(predicate::str::contains("desktop build").not())
+        .stderr(predicate::str::contains("init --ci").not());
+    cli(root)
+        .args(["build", "desktop", "--apk", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("are for phones"));
+    cli(root)
+        .args(["submit", "desktop", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("desktop apps are not uploaded to a store"));
 }
 
 #[cfg(unix)]

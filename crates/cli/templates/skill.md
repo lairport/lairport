@@ -1,11 +1,11 @@
 ---
 name: building-mobile-apps
-description: Builds and configures this app's native iOS and Android apps with laravel-rust-mobile, the Laravel way. Use when changing mobile.toml, adding native plugins, permissions, tab bars, or deep links, writing code in apps/mobile or crates/shared, or running laravel-mobile commands.
+description: Builds and configures this app's native iOS, Android, and desktop apps with laravel-rust-mobile, the Laravel way. Use when changing mobile.toml, adding native plugins, permissions, tab bars, or deep links, writing code in apps/mobile or crates/shared, or running laravel-mobile commands.
 ---
 
 # Building mobile apps
 
-This app ships to iOS and Android with laravel-rust-mobile. The phone app is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most mobile work is ordinary Laravel Rust work. Keep it that way: reach for native code only for what a web page cannot do.
+This app ships to iOS and Android, and as a desktop app for macOS, Windows, and Linux, with laravel-rust-mobile. The app is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most mobile work is ordinary Laravel Rust work. Keep it that way: reach for native code only for what a web page cannot do.
 
 ## Where things go
 
@@ -13,12 +13,12 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 - `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
 - `crates/shared`: Rust that the server and the app both need, so they cannot disagree. It starts empty; add to it only when a second place needs something (see "Sharing Rust" below). To use it, add `shared = { path = "crates/shared" }` under `[dependencies]` in the root `Cargo.toml` for the server, or `shared = { path = "../../crates/shared" }` in `apps/mobile/Cargo.toml` for the app. Add it only where you call it; Cargo warns about a dependency nothing uses. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
 - `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
-- Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
+- Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `Info.plist` (macOS), `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
 
 ## Commands
 
-- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios` or `dev android` runs the native app with live reload.
-- `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine.
+- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios`, `dev android`, or `dev desktop` runs the native app with live reload.
+- `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine. `build desktop` builds this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, and `.deb`, `.rpm`, and `.AppImage` on Linux. Share those yourself; `submit` uploads to the phone stores only.
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
 - To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build.
@@ -39,7 +39,8 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
 - On Android the page shrinks when the keyboard opens, so it stays above it, and `100vh` and `100dvh` shrink with it. Use `100lvh` for a section that should keep the full screen height.
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
 - Keep one Inertia frontend. Call device APIs through `@laravel-rust-mobile/core`: `mobile.haptics`, `mobile.biometrics`, `mobile.storage`, `mobile.clipboard`, `mobile.location`, `mobile.scanner`, `mobile.network`, `mobile.notifications`, and `mobile.share` (`useMobile()` in React or Vue). In a browser they use the matching web API or do nothing, and during server-side rendering they do nothing, so the same page works everywhere. Use `mobile.invoke` only for your own commands in `apps/mobile/src/lib.rs`; `sync` allows every command you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest. Branch on `mobile.isNative()` only when the experience must differ.
-- Requests from the app end their user agent with `LaravelMobile/<app.version> (android)` on Android, so the server can tell the app from a browser.
+- Requests from the phone app end their user agent with `LaravelMobile/<app.version> (ios)` or `(android)`, so the server can tell the app from a browser. The desktop app sends no marker, so the server gives it what a browser gets, such as a sidebar instead of the native tab bar.
+- The desktop app runs the same pages in a resizable window. Phone-only features do nothing there, as in a browser: `mobile.haptics`, `mobile.biometrics` (`available()` is `false`, so fall back to `confirm()`), and `mobile.scanner`. `mobile.isDesktop()` and `mobile.platform()` (`'macos'`, `'windows'`, or `'linux'`) tell it apart. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
 - When a link opens in the browser during `laravel-mobile dev`, the output says so; add the host to `server.allowed_hosts` if it should stay in the app.
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.

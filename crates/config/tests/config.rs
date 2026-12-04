@@ -535,6 +535,42 @@ fn the_android_app_name_follows_mobile_toml_after_a_rename() {
 }
 
 #[test]
+fn the_desktop_app_leaves_out_phone_only_plugins() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+
+    let capability = config.desktop_capability("desktop", &[config.origin_pattern()]);
+    assert_eq!(capability["platforms"], json!(["linux", "macOS", "windows"]));
+    assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
+    assert_eq!(
+        capability["permissions"],
+        json!(["core:default", "deep-link:default", "opener:default", "laravel-mobile:default", "allow-app-commands"])
+    );
+    assert_eq!(config.capability("mobile", &[])["platforms"], json!(["iOS", "android"]));
+
+    let tauri = config.tauri_config();
+    assert_eq!(tauri["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
+    assert_eq!(tauri["plugins"]["deep-link"]["desktop"], json!({ "schemes": ["acme"] }));
+    assert_eq!(tauri["bundle"]["macOS"]["bundleVersion"], "7");
+    let icons = tauri["bundle"]["icon"].as_array().unwrap();
+    assert_eq!(icons[0], "icons/icon.png", "the source stays first, as the Linux window icon");
+    assert!(icons.contains(&json!("icons/icon.ico")) && icons.contains(&json!("icons/icon.icns")));
+
+    // Phone-only plugins build only for phones; the rest, link routing, and deep links run everywhere.
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("    #[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_biometric::init());"));
+    assert!(plugins.contains("\n    let builder = builder.plugin(tauri_plugin_opener::init());"));
+    assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_opener"), "{plugins}");
+    assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(laravel_mobile())"), "{plugins}");
+    assert!(plugins.contains("#[cfg(desktop)]\n    let builder = builder.plugin(tauri_plugin_single_instance::init("));
+    assert!(plugins.contains(".replace(\"PLATFORM\", std::env::consts::OS)"), "pages learn the desktop's name");
+
+    // macOS asks with the same reasons as iOS.
+    let plist = config.macos_info_plist();
+    assert!(plist.contains("<key>NSCameraUsageDescription</key>\n    <string>Scan receipts"), "{plist}");
+    assert!(!plist.contains("NSFaceIDUsageDescription"));
+}
+
+#[test]
 fn plugins_without_a_useful_default_permission_set_grant_each_command() {
     // Upstream, `haptics:default` and `geolocation:default` don't exist and
     // `clipboard-manager:default` is empty, so granting them allows nothing.

@@ -4,6 +4,7 @@
 mod android;
 mod app_store;
 pub mod commands;
+mod desktop;
 mod native;
 mod play;
 mod process;
@@ -19,11 +20,13 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 const EXAMPLES: &str = "\
 Examples:
   laravel-mobile init              Add a mobile app to this Laravel Rust project
-  laravel-mobile doctor            Check the iOS and Android toolchains
+  laravel-mobile doctor            Check the iOS, Android, and desktop toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
+  laravel-mobile dev desktop       Run the desktop app on this computer
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
+  laravel-mobile build desktop     Build this computer's desktop installers
   laravel-mobile credentials android create   Create the key Google Play builds are signed with
   laravel-mobile credentials ios check   Check the App Store Connect key and app record
   laravel-mobile submit android    Upload the latest release build to Google Play
@@ -31,7 +34,7 @@ Examples:
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
 
-/// Build native iOS and Android apps from your Laravel Rust + Inertia app.
+/// Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app.
 #[derive(Debug, Parser)]
 #[command(name = "laravel-mobile", version, after_help = EXAMPLES, max_term_width = 100)]
 pub struct Cli {
@@ -54,15 +57,16 @@ pub enum Command {
 
     /// Check that this machine can build and run the app.
     ///
-    /// Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and Android
-    /// toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+    /// Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and
+    /// desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
     Doctor(DoctorArgs),
 
     /// Run the app on a phone, simulator, or emulator with live reload.
     ///
     /// Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach
     /// them. With no platform, prints a URL and QR code to open on any phone on the same network.
-    /// With ios or android, also builds and launches the native app, pointed at this machine.
+    /// With ios or android, also builds and launches the native app, pointed at this machine. With
+    /// desktop, serves on 127.0.0.1 and opens the desktop app on this computer.
     /// Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets
     /// BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at
     /// the same address.
@@ -72,7 +76,9 @@ pub enum Command {
     ///
     /// Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon
     /// size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
-    /// builds load server.url, so it must be your production URL.
+    /// builds load server.url, so it must be your production URL. `build desktop` writes this
+    /// computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm,
+    /// and .AppImage on Linux.
     Build(BuildArgs),
 
     /// Upload the latest release build to TestFlight or Google Play.
@@ -299,6 +305,8 @@ pub enum ConfigCommand {
 pub enum Platform {
     Ios,
     Android,
+    /// The desktop app for this computer: macOS, Windows, or Linux.
+    Desktop,
 }
 
 impl Platform {
@@ -306,15 +314,41 @@ impl Platform {
         match self {
             Self::Ios => "iOS",
             Self::Android => "Android",
+            Self::Desktop => desktop_name(),
         }
     }
 
-    /// The `tauri` subcommand, such as `ios`.
+    /// The platform as typed on the command line, such as `ios`.
     pub fn tauri(self) -> &'static str {
         match self {
             Self::Ios => "ios",
             Self::Android => "android",
+            Self::Desktop => "desktop",
         }
+    }
+
+    /// The `tauri` arguments for `command`, such as `ios build`. The desktop app is Tauri's
+    /// default, so it has no platform argument: `build`.
+    pub fn tauri_args(self, command: &'static str) -> Vec<&'static str> {
+        match self {
+            Self::Desktop => vec![command],
+            phone => vec![phone.tauri(), command],
+        }
+    }
+
+    pub fn is_phone(self) -> bool {
+        self != Self::Desktop
+    }
+}
+
+/// This computer's operating system, which the desktop app is built for.
+pub fn desktop_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "Linux"
     }
 }
 

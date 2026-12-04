@@ -1,6 +1,6 @@
 # @laravel-rust-mobile/core
 
-Native device APIs for Inertia pages in a laravel-rust-mobile app. In the app, they use the device; in a browser or during server-side rendering, they do nothing or use the matching web API. One frontend keeps working on the web, iOS, and Android.
+Native device APIs for Inertia pages in a laravel-rust-mobile app. In the app, they use the device; in a browser or during server-side rendering, they do nothing or use the matching web API. One frontend keeps working on the web, iOS, Android, and the desktop app on macOS, Windows, and Linux.
 
 ```shell
 npm install @laravel-rust-mobile/core
@@ -23,7 +23,8 @@ In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/re
 | Call | In the app | In a browser |
 | --- | --- | --- |
 | `mobile.isNative()` | `true` | `false` |
-| `mobile.platform()` | `'ios'` or `'android'` | `'web'` |
+| `mobile.platform()` | `'ios'` or `'android'`, or `'macos'`, `'windows'`, or `'linux'` in the desktop app | `'web'` |
+| `mobile.isDesktop()` | `true` in the desktop app | `false` |
 | `mobile.haptics.impact(style?)`, `.success()`, `.warning()`, `.error()`, `.selection()`, `.vibrate(ms)` | Haptic feedback. Needs `haptics = true` in `[plugins]`. | Nothing. |
 | `mobile.biometrics.method()` | How `authenticate` checks it's the user: `'face'`, `'fingerprint'`, or `'iris'`, `'passcode'` on a phone with only a passcode, PIN, or pattern, or `null` when it has none. | `null` |
 | `mobile.biometrics.available()` | Whether `authenticate` can check it's the user, with biometrics or the passcode. | `false` |
@@ -38,3 +39,5 @@ In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/re
 | `mobile.invoke(command, args?)` | Calls your own Tauri command in `apps/mobile/src/lib.rs`. | Throws; check `mobile.isNative()` first. |
 
 Calling a feature whose plugin is not enabled throws an error that names the `[plugins]` line to add to `mobile.toml`.
+
+In the desktop app, the phone-only features act as they do in a browser: haptics do nothing, `biometrics.available()` is `false`, and `scanner.scan()` resolves `null`. Location uses the WebView's, and storage, clipboard, notifications, and your own commands work as on phones.

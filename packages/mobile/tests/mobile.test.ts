@@ -286,6 +286,67 @@ describe('inside the app', () => {
     });
 });
 
+describe('inside the desktop app', () => {
+    /** Runs the page in the desktop app, which names its platform, recording every native call. */
+    function onDesktop(platform: string, reply?: (command: string) => unknown) {
+        const invoke = inApp('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15', reply);
+        (globals.window as Record<string, unknown>).__LARAVEL_MOBILE__ = { platform };
+
+        return invoke;
+    }
+
+    it('takes the platform the app names over its user agent', () => {
+        onDesktop('macos');
+        expect(mobile.platform()).toBe('macos');
+        expect(mobile.isDesktop()).toBe(true);
+
+        onDesktop('ios');
+        expect(mobile.isDesktop()).toBe(false);
+    });
+
+    it('tells the desktops apart by user agent in apps synced before they named it', () => {
+        inApp('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Edg/131.0');
+        expect(mobile.platform()).toBe('windows');
+
+        inApp('Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)');
+        expect(mobile.platform()).toBe('linux');
+
+        inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
+        expect(mobile.platform()).toBe('macos');
+
+        // iPadOS says Macintosh as well, but has a touch screen.
+        inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
+        (globals.navigator as Record<string, unknown>).maxTouchPoints = 5;
+        expect(mobile.platform()).toBe('ios');
+    });
+
+    it('skips the phone-only plugins, which the desktop app leaves out', async () => {
+        const invoke = onDesktop('windows');
+
+        await mobile.haptics.success();
+        await mobile.haptics.vibrate(200);
+        expect(await mobile.biometrics.method()).toBeNull();
+        expect(await mobile.biometrics.available()).toBe(false);
+        expect(await mobile.biometrics.authenticate('Delete the receipt')).toBe(false);
+        expect(await mobile.scanner.scan()).toBeNull();
+        await mobile.scanner.cancel();
+
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('finds the location with the WebView, and keeps storage in the native store', async () => {
+        const invoke = onDesktop('linux', (command) => (command === 'plugin:store|load' ? 3 : ['dark', true]));
+        (globals.navigator as Record<string, unknown>).geolocation = {
+            getCurrentPosition: (found: (position: unknown) => void) =>
+                found({ coords: { latitude: 51.5, longitude: -0.12, accuracy: 20, altitude: null } }),
+        };
+
+        expect(await mobile.location.current()).toEqual({ latitude: 51.5, longitude: -0.12, accuracy: 20 });
+        expect(await mobile.storage.get('theme')).toBe('dark');
+        expect(invoke).toHaveBeenCalledWith('plugin:store|get', expect.objectContaining({ key: 'theme' }));
+    });
+});
+
 describe('web APIs the app and browsers share', () => {
     it('keeps storage in localStorage in a browser', async () => {
         const items = new Map<string, string>();

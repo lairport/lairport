@@ -1,4 +1,4 @@
-# The Tauri v2 shell that runs your Inertia app on iOS and Android.
+# The Tauri v2 shell that runs your Inertia app on iOS, Android, and the desktop.
 [package]
 name = "mobile"
 version = "0.1.0"
@@ -20,6 +20,6 @@ tauri = { version = "2", features = [] }
 # the deep links sync writes.
 serde_json = "1"
 
-# `laravel-mobile sync` adds and removes the tauri-plugin-* crates below from mobile.toml's [plugins].
-# Plugins only build for phones.
+# `laravel-mobile sync` adds and removes the tauri-plugin-* crates from mobile.toml's [plugins]:
+# those that also run on the desktop under [dependencies], and phone-only ones below.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

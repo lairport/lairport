@@ -17,6 +17,9 @@ pub struct Plugin {
     pub npm: &'static str,
     /// The `[permissions]` key the plugin needs, if any.
     pub requires: Option<&'static str>,
+    /// Whether the plugin also runs in the desktop app. Phone-only plugins, such as haptics, are
+    /// left out of desktop builds, and `@laravel-rust-mobile/core` does nothing there instead.
+    pub desktop: bool,
 }
 
 const fn plugin(
@@ -26,8 +29,9 @@ const fn plugin(
     permissions: &'static [&'static str],
     npm: &'static str,
     requires: Option<&'static str>,
+    desktop: bool,
 ) -> Plugin {
-    Plugin { key, crate_name, init, permissions, npm, requires }
+    Plugin { key, crate_name, init, permissions, npm, requires, desktop }
 }
 
 /// Every plugin, in `[plugins]` key order.
@@ -39,6 +43,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["barcode-scanner:default"],
         "@tauri-apps/plugin-barcode-scanner",
         Some("camera"),
+        false,
     ),
     plugin(
         "biometric",
@@ -47,6 +52,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["biometric:default"],
         "@tauri-apps/plugin-biometric",
         Some("biometrics"),
+        false,
     ),
     plugin(
         "clipboard-manager",
@@ -55,6 +61,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["clipboard-manager:allow-read-text", "clipboard-manager:allow-write-text"],
         "@tauri-apps/plugin-clipboard-manager",
         None,
+        true,
     ),
     plugin(
         "deep-link",
@@ -63,6 +70,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["deep-link:default"],
         "@tauri-apps/plugin-deep-link",
         None,
+        true,
     ),
     plugin(
         "dialog",
@@ -71,6 +79,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["dialog:default"],
         "@tauri-apps/plugin-dialog",
         None,
+        true,
     ),
     plugin(
         "geolocation",
@@ -85,6 +94,7 @@ pub const PLUGINS: &[Plugin] = &[
         ],
         "@tauri-apps/plugin-geolocation",
         Some("location"),
+        false,
     ),
     plugin(
         "haptics",
@@ -98,6 +108,7 @@ pub const PLUGINS: &[Plugin] = &[
         ],
         "@tauri-apps/plugin-haptics",
         None,
+        false,
     ),
     plugin(
         "notification",
@@ -106,6 +117,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["notification:default"],
         "@tauri-apps/plugin-notification",
         Some("notifications"),
+        true,
     ),
     plugin(
         "opener",
@@ -114,8 +126,9 @@ pub const PLUGINS: &[Plugin] = &[
         &["opener:default"],
         "@tauri-apps/plugin-opener",
         None,
+        true,
     ),
-    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None),
+    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
     plugin(
         "store",
         "tauri-plugin-store",
@@ -123,6 +136,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["store:default"],
         "@tauri-apps/plugin-store",
         None,
+        true,
     ),
 ];
 
