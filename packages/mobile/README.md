@@ -1,13 +1,13 @@
-# @laravel-rust/mobile
+# @laravel-rust-mobile/core
 
 Native device APIs for Inertia pages in a laravel-rust-mobile app. In the app, they use the device; in a browser or during server-side rendering, they do nothing or use the matching web API. One frontend keeps working on the web, iOS, and Android.
 
 ```shell
-npm install @laravel-rust/mobile
+npm install @laravel-rust-mobile/core
 ```
 
 ```tsx
-import { mobile } from '@laravel-rust/mobile';
+import { mobile } from '@laravel-rust-mobile/core';
 
 await mobile.haptics.success();
 
@@ -16,7 +16,7 @@ if (await mobile.biometrics.authenticate('Unlock your wallet')) {
 }
 ```
 
-In React or Vue components, use `useMobile()` from `@laravel-rust/mobile/react` or `@laravel-rust/mobile/vue`.
+In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/react` or `@laravel-rust-mobile/core/vue`.
 
 ## API
 

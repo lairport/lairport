@@ -6,7 +6,7 @@
  * frontend serves the web, iOS, and Android.
  *
  * ```ts
- * import { mobile } from '@laravel-rust/mobile';
+ * import { mobile } from '@laravel-rust-mobile/core';
  *
  * await mobile.haptics.success();
  *

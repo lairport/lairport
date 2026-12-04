@@ -1,5 +1,5 @@
 {
-    "name": "@laravel-rust/mobile",
+    "name": "@laravel-rust-mobile/core",
     "version": "0.1.0",
     "description": "Native device APIs for Laravel Rust + Inertia apps running in laravel-rust-mobile. Safe no-ops in a browser.",
     "license": "MIT",
