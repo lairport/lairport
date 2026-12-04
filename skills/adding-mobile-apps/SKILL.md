@@ -96,3 +96,21 @@ Run `lairport doctor`. Each failing check prints its fix, and `lairport doctor -
 lairport dev           # open the app on a phone on your network
 lairport dev android   # or run it on an Android emulator or phone
 ```
+
+## Commands
+
+Run `lairport <command> --help` for the flags of the version installed. The [CLI reference](https://docs.lairport.app/cli-reference/) lists them all.
+
+| Command | What it does | Docs |
+| --- | --- | --- |
+| `cargo install lairport-cli` | Installs the `lairport` command | [Installation](https://docs.lairport.app/installation/) |
+| `lairport init` | Adds `mobile.toml`, the native shell in `apps/mobile`, and `crates/shared` to the app | [Installation](https://docs.lairport.app/installation/) |
+| `lairport doctor` | Checks this machine for iOS, Android, and desktop builds; `--fix` runs the fixes | [Requirements](https://docs.lairport.app/requirements/) |
+| `lairport dev` | Previews the app on a phone on the network with a QR code; `dev android`, `dev ios`, or `dev desktop` runs the native app | [Running your app](https://docs.lairport.app/running/) |
+| `lairport build android`, `build ios`, `build desktop` | Builds the app on this machine; `--release` for the stores | [Building](https://docs.lairport.app/building/) |
+| `lairport install <feature>` | Adds a feature such as `tabs`, `push-notifications`, or a paid plugin | [Native plugins](https://docs.lairport.app/native-plugins/) |
+| `lairport login` | Signs in to the Lairport account that paid plugins download with | [Native plugins](https://docs.lairport.app/native-plugins/) |
+| `lairport sync` | Regenerates the native files after `mobile.toml` changes; `dev` and `build` run it for you | [Configuration](https://docs.lairport.app/configuration/) |
+| `lairport submit android`, `submit ios` | Uploads a release build to Google Play or TestFlight (alpha) | [App store readiness](https://docs.lairport.app/app-store-readiness/) |
+
+Every `mobile.toml` key is in [Configuration](https://docs.lairport.app/configuration/). When something fails, read [Troubleshooting](https://docs.lairport.app/troubleshooting/), and check [Status](https://docs.lairport.app/status/) for what is in beta and what is in alpha.
