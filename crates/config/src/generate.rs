@@ -66,7 +66,7 @@ impl MobileConfig {
     }
 
     /// `tauri.conf.json`. The app loads the live server, so `frontendDist` is `server.url`;
-    /// `laravel-mobile dev` points `devUrl` at this machine on the command line instead.
+    /// `laravel-mobile dev` points the window at this machine on the command line instead.
     pub fn tauri_config(&self) -> Value {
         let mut config = json!({
             "$schema": "https://schema.tauri.app/config/2",

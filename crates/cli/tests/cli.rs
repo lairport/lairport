@@ -183,7 +183,10 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
         .success()
         .stderr(predicate::str::contains("npm run").not())
         .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android dev --config"))
-        .stderr(predicate::str::contains(r#""devUrl":"http://192.168.1.20:9000""#));
+        // The window opens the LAN URL itself. A `devUrl` would make Tauri proxy every page through
+        // its own protocol, where Android and iOS drop Set-Cookie, so sessions and CSRF broke.
+        .stderr(predicate::str::contains(r#""url":"http://192.168.1.20:9000/""#))
+        .stderr(predicate::str::contains("devUrl").not());
 }
 
 #[test]

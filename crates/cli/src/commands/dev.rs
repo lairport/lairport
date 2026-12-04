@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
-use laravel_mobile_config::MobileConfig;
+use laravel_mobile_config::{MAIN_WINDOW, MobileConfig};
 use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
@@ -100,12 +100,18 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
 
     if let Some(platform) = args.platform {
         // Point the app at this machine and let the LAN origin call native code, without writing
-        // either into tauri.conf.json.
+        // either into tauri.conf.json. The window opens the LAN URL itself rather than through
+        // `devUrl`: Tauri serves a localhost or IP `devUrl` through its own protocol on phones,
+        // and Android's WebView and WKWebView drop Set-Cookie on those responses, so sessions
+        // and CSRF tokens never stuck and every form POST failed with 419.
         let mut capabilities = vec![json!("mobile")];
         capabilities.push(config.capability("dev", &[format!("{url}/*")]));
+        let start = format!("{url}{}", config.server.start_path);
         let overrides = json!({
-            "build": { "devUrl": url },
-            "app": { "security": { "capabilities": capabilities } },
+            "app": {
+                "windows": [{ "label": MAIN_WINDOW, "title": config.app.name, "url": start }],
+                "security": { "capabilities": capabilities },
+            },
         });
         let mut tauri = crate::tauri::process(project, platform.tauri(), &[platform.tauri(), "dev"]);
         if let Some(device) = &args.device {
