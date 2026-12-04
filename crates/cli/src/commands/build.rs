@@ -179,13 +179,9 @@ pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
             ));
         }
     }
-    let mut properties: Vec<(String, String)> = std::fs::read_to_string(&key_file)
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.trim_start().starts_with(['#', '!']))
-        .filter_map(|line| line.split_once(['=', ':']))
-        .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
-        .collect();
+    // Read as Gradle's java.util.Properties does, escapes and all (catalog BLD-08).
+    let mut properties =
+        laravel_mobile_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
     for (env, key) in ANDROID_SIGNING_ENV {
         if let Ok(value) = std::env::var(env) {
             properties.push((key.to_owned(), value));

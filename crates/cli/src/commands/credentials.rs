@@ -117,7 +117,8 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
          storeFile={store}\nstorePassword={password}\nkeyAlias={ALIAS}\nkeyPassword={password}\n",
         id = config.app.id,
         keystore = keystore.file_name().expect("named").to_string_lossy(),
-        store = keystore.display(),
+        // Properties files treat `\` as an escape, as in a Windows path.
+        store = keystore.display().to_string().replace('\\', "\\\\"),
     );
     std::fs::write(&properties, contents).into_diagnostic()?;
     restrict(&properties, 0o600)?;

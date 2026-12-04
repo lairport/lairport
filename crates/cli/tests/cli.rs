@@ -292,6 +292,9 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
     let task = root.join("apps/mobile/gen/android/buildSrc/src/main/kotlin");
     std::fs::create_dir_all(&task).unwrap();
     std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"cargo\"\"\";\n").unwrap();
+    let activity = root.join("apps/mobile/gen/android/app/src/main/java/com/acme/app");
+    std::fs::create_dir_all(&activity).unwrap();
+    std::fs::write(activity.join("MainActivity.kt"), "class MainActivity : TauriActivity()\n").unwrap();
     cli(root)
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
@@ -1062,8 +1065,14 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
     let mut leader = leader.spawn().unwrap();
     let group = leader.id();
     leader.wait().unwrap();
-    let group_alive =
-        || std::process::Command::new("kill").args(["-0", "--", &format!("-{group}")]).status().unwrap().success();
+    let group_alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", "--", &format!("-{group}")])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
     assert!(group_alive());
     let marker = root.join("target/mobile-build/laravel-mobile-dev-android.pid");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();

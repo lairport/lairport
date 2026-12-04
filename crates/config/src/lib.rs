@@ -21,12 +21,14 @@ mod diagnostic;
 mod generate;
 mod parse;
 mod plugins;
+mod properties;
 mod schema;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};
 pub use generate::{ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_SIGNING_ENV, GeneratedFile, MAIN_WINDOW};
 pub use plugins::{PLUGINS, Plugin};
+pub use properties::parse_properties;
 pub use schema::*;
 
 /// The name of the config file at the project root.
