@@ -42,6 +42,9 @@ pub struct MobileConfig {
     /// Navigation rules, applied in order; later matches override earlier ones.
     #[serde(default)]
     pub rules: Vec<Rule>,
+    /// How `laravel-mobile build --release` builds for the stores. Secrets never go here.
+    #[serde(default)]
+    pub release: Release,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -325,6 +328,69 @@ pub enum Presentation {
     External,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Release {
+    /// The Android CPU architectures in a release bundle. Fewer architectures build faster;
+    /// `aarch64` and `armv7` cover nearly every phone on Google Play.
+    #[serde(default = "default_android_targets")]
+    pub android_targets: Vec<AndroidTarget>,
+    /// The Google Play track `laravel-mobile submit android` uploads to.
+    #[serde(default)]
+    pub play_track: PlayTrack,
+    /// TestFlight groups that get each build `laravel-mobile submit ios` uploads.
+    #[serde(default)]
+    pub testflight_groups: Vec<String>,
+}
+
+impl Default for Release {
+    fn default() -> Self {
+        Self { android_targets: default_android_targets(), play_track: PlayTrack::default(), testflight_groups: vec![] }
+    }
+}
+
+/// An Android CPU architecture, named as `cargo tauri android build --target` expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AndroidTarget {
+    /// 64-bit ARM, nearly every phone sold since 2017.
+    Aarch64,
+    /// 32-bit ARM, older and low-end phones.
+    Armv7,
+    /// 32-bit Intel, old emulators.
+    I686,
+    /// 64-bit Intel, emulators on Intel machines.
+    X86_64,
+}
+
+impl AndroidTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::Armv7 => "armv7",
+            Self::I686 => "i686",
+            Self::X86_64 => "x86_64",
+        }
+    }
+}
+
+/// A Google Play release track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayTrack {
+    /// Up to 100 testers, available within minutes, no review.
+    #[default]
+    Internal,
+    /// Closed testing.
+    Alpha,
+    /// Open testing.
+    Beta,
+    /// Everyone on Google Play.
+    Production,
+}
+
+fn default_android_targets() -> Vec<AndroidTarget> {
+    vec![AndroidTarget::Aarch64, AndroidTarget::Armv7]
+}
 fn default_version() -> String {
     "1.0.0".into()
 }

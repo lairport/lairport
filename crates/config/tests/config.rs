@@ -1,5 +1,5 @@
 use indoc::indoc;
-use laravel_mobile_config::{ConfigError, MobileConfig, Presentation, TabIcon};
+use laravel_mobile_config::{AndroidTarget, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
 use serde_json::json;
 
 const FULL: &str = include_str!("full.toml");
@@ -92,6 +92,28 @@ fn every_unknown_key_is_reported_with_its_line_and_a_suggestion() {
         ]
     );
     assert_eq!(error.to_string(), "mobile.toml has 3 problems");
+}
+
+#[test]
+fn release_settings_default_to_phones_and_the_internal_track() {
+    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert_eq!(config.release.android_targets, [AndroidTarget::Aarch64, AndroidTarget::Armv7]);
+    assert_eq!(config.release.play_track, PlayTrack::Internal);
+
+    let error = errors(&format!(
+        "{MINIMAL}\n[release]\nandroid_targets = [\"aarch64\", \"aarch64\"]\ntestflight_groups = [\" \"]\n"
+    ));
+    assert_eq!(
+        summary(&error).into_iter().map(|(path, line, message, _)| (path, line, message)).collect::<Vec<_>>(),
+        [
+            ("release.android_targets[1]".into(), Some(9), "`aarch64` is listed twice".into()),
+            ("release.testflight_groups[0]".into(), Some(10), "a TestFlight group name cannot be empty".into()),
+        ]
+    );
+
+    let error = errors(&format!("{MINIMAL}\n[release]\nplay_track = \"prod\"\n"));
+    assert_eq!(error.issues()[0].line(), Some(9));
+    assert_eq!(error.issues()[0].help_text(), Some("did you mean `production`?"));
 }
 
 #[test]
@@ -336,7 +358,8 @@ fn the_schema_documents_every_table() {
             "permissions",
             "plugins",
             "tabs",
-            "rules"
+            "rules",
+            "release"
         ]
     );
     assert_eq!(schema["required"], json!(["app", "server"]));

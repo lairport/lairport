@@ -133,6 +133,8 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 * `--simulator` — iOS only: build an .app for the simulator, which needs no signing
 * `--apk` — Android only: build an APK
 * `--aab` — Android only: build an AAB for Google Play
+* `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
+* `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
 * `--dry-run` — Print the commands build would run, then exit
 
 

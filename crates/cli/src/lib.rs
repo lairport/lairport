@@ -172,6 +172,15 @@ pub struct BuildArgs {
     #[arg(long)]
     pub aab: bool,
 
+    /// Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in
+    /// release.android_targets.
+    #[arg(long, conflicts_with_all = ["debug", "simulator", "apk"])]
+    pub release: bool,
+
+    /// Use this build number instead of app.build. Stores reject a number they have already seen.
+    #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(u32).range(1..=2_100_000_000))]
+    pub build_number: Option<u32>,
+
     /// Print the commands build would run, then exit.
     #[arg(long)]
     pub dry_run: bool,

@@ -65,8 +65,25 @@ pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
     if args.apk {
         tauri.push("--apk".into());
     }
-    if args.aab {
+    if args.aab || (args.release && args.platform == Platform::Android) {
         tauri.push("--aab".into());
+    }
+    if args.release {
+        match args.platform {
+            Platform::Ios => tauri.extend(["--export-method".into(), "app-store-connect".into()]),
+            Platform::Android => {
+                for target in &config.release.android_targets {
+                    tauri.extend(["--target".into(), target.as_str().into()]);
+                }
+            }
+        }
+    }
+    if let Some(number) = args.build_number {
+        let bundle = match args.platform {
+            Platform::Ios => serde_json::json!({ "bundle": { "iOS": { "bundleVersion": number.to_string() } } }),
+            Platform::Android => serde_json::json!({ "bundle": { "android": { "versionCode": number } } }),
+        };
+        tauri.extend(["--config".into(), bundle.to_string()]);
     }
     if !ui::interactive() {
         tauri.push("--ci".into());
@@ -99,7 +116,13 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 
     let outputs = outputs(&project.mobile_dir().join(native::gen_dir(args.platform)), started);
     eprintln!();
-    ui::success(format!("Built {} {} for {}.", config.app.name, config.app.version, args.platform.name()));
+    let number = args.build_number.unwrap_or(config.app.build);
+    ui::success(format!(
+        "Built {} {} (build {number}) for {}.",
+        config.app.name,
+        config.app.version,
+        args.platform.name()
+    ));
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
     }

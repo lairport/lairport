@@ -238,6 +238,36 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
         }
     }
 
+    let release = &config.release;
+    if release.android_targets.is_empty() {
+        invalid(
+            path("release.android_targets"),
+            "`release.android_targets` cannot be empty".into(),
+            "no architectures",
+            Some("use `[\"aarch64\", \"armv7\"]`, which covers nearly every phone on Google Play".into()),
+        );
+    }
+    for (index, target) in release.android_targets.iter().enumerate() {
+        if release.android_targets[..index].contains(target) {
+            invalid(
+                path("release.android_targets").index(index),
+                format!("`{}` is listed twice", target.as_str()),
+                "duplicate architecture",
+                None,
+            );
+        }
+    }
+    for (index, group) in release.testflight_groups.iter().enumerate() {
+        if group.trim().is_empty() {
+            invalid(
+                path("release.testflight_groups").index(index),
+                "a TestFlight group name cannot be empty".into(),
+                "empty group name",
+                Some("use the group's name as it appears in App Store Connect".into()),
+            );
+        }
+    }
+
     issues
 }
 

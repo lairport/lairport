@@ -272,3 +272,45 @@ fn build_explains_flags_and_settings_that_cannot_work() {
         .stderr(predicate::str::contains("which a phone cannot reach"));
     cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
 }
+
+#[test]
+fn release_builds_target_the_stores() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    cli(root)
+        .args(["build", "android", "--release", "--build-number", "42", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            r#"cargo tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
+        ));
+
+    let path = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{config}\n[release]\nandroid_targets = [\"aarch64\"]\n")).unwrap();
+    cli(root)
+        .args(["build", "android", "--release", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("cargo tauri android build --aab --target aarch64 --ci"));
+
+    cli(root)
+        .args(["build", "ios", "--release", "--dry-run"])
+        .env("APPLE_DEVELOPMENT_TEAM", "ABCDE12345")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("cargo tauri ios build --export-method app-store-connect"));
+
+    cli(root)
+        .args(["build", "ios", "--release", "--simulator", "--dry-run"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+    cli(root)
+        .args(["build", "android", "--build-number", "0", "--dry-run"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("1..=2100000000"));
+}

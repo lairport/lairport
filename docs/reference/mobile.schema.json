@@ -92,6 +92,18 @@
       },
       "description": "Navigation rules, applied in order; later matches override earlier ones.",
       "default": []
+    },
+    "release": {
+      "$ref": "#/$defs/Release",
+      "description": "How `laravel-mobile build --release` builds for the stores. Secrets never go here.",
+      "default": {
+        "android_targets": [
+          "aarch64",
+          "armv7"
+        ],
+        "play_track": "internal",
+        "testflight_groups": []
+      }
     }
   },
   "required": [
@@ -485,6 +497,85 @@
         }
       ],
       "description": "How a page opens."
+    },
+    "Release": {
+      "type": "object",
+      "properties": {
+        "android_targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AndroidTarget"
+          },
+          "description": "The Android CPU architectures in a release bundle. Fewer architectures build faster;\n`aarch64` and `armv7` cover nearly every phone on Google Play.",
+          "default": [
+            "aarch64",
+            "armv7"
+          ]
+        },
+        "play_track": {
+          "$ref": "#/$defs/PlayTrack",
+          "description": "The Google Play track `laravel-mobile submit android` uploads to.",
+          "default": "internal"
+        },
+        "testflight_groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "TestFlight groups that get each build `laravel-mobile submit ios` uploads.",
+          "default": []
+        }
+      }
+    },
+    "AndroidTarget": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "aarch64",
+          "description": "64-bit ARM, nearly every phone sold since 2017."
+        },
+        {
+          "type": "string",
+          "const": "armv7",
+          "description": "32-bit ARM, older and low-end phones."
+        },
+        {
+          "type": "string",
+          "const": "i686",
+          "description": "32-bit Intel, old emulators."
+        },
+        {
+          "type": "string",
+          "const": "x86_64",
+          "description": "64-bit Intel, emulators on Intel machines."
+        }
+      ],
+      "description": "An Android CPU architecture, named as `cargo tauri android build --target` expects."
+    },
+    "PlayTrack": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "internal",
+          "description": "Up to 100 testers, available within minutes, no review."
+        },
+        {
+          "type": "string",
+          "const": "alpha",
+          "description": "Closed testing."
+        },
+        {
+          "type": "string",
+          "const": "beta",
+          "description": "Open testing."
+        },
+        {
+          "type": "string",
+          "const": "production",
+          "description": "Everyone on Google Play."
+        }
+      ],
+      "description": "A Google Play release track."
     }
   }
 }
