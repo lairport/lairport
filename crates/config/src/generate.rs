@@ -447,13 +447,17 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
 
     // Back closes an open dialog first, as it does in Chrome. On the offline page it also skips the
     // visit that failed, which would only show the offline page again, so each Back goes one page
-    // back and the first page leaves the app.
+    // back and the first page leaves the app. A failed Inertia visit leaves no entry to skip.
     private fun goBack() {
         val webView = webView ?: return leave()
         webView.evaluateJavascript(CLOSE_DIALOG) { closed ->
             if (closed == "true") return@evaluateJavascript
-            val offline = Uri.parse(webView.url ?: "").host == "laravel-mobile.localhost"
-            val steps = if (offline) -2 else -1
+            val page = Uri.parse(webView.url ?: "")
+            val history = webView.copyBackForwardList()
+            val previous = history.getItemAtIndex(history.currentIndex - 1)?.url
+            val failedVisitBehind = page.host == "laravel-mobile.localhost" &&
+                previous != null && previous == page.getQueryParameter("to")
+            val steps = if (failedVisitBehind) -2 else -1
             if (webView.canGoBackOrForward(steps)) webView.goBackOrForward(steps) else leave()
         }
     }
