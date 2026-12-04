@@ -116,9 +116,15 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
             .push(format!("icon.source `{}` does not exist. Add a square 1024×1024 PNG there.", config.icon.source)),
     }
 
-    let writes =
-        files.into_iter().filter(|(path, contents)| std::fs::read(path).ok().as_deref() != Some(contents)).collect();
+    let writes = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
     Ok(Plan { writes, warnings })
+}
+
+/// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
+/// endings, so a file that differs only in those is up to date too.
+fn up_to_date(path: &Path, contents: &[u8]) -> bool {
+    let Ok(current) = std::fs::read(path) else { return false };
+    current == contents || String::from_utf8_lossy(&current).replace("\r\n", "\n").as_bytes() == contents
 }
 
 /// The commands the app registers with `tauri::generate_handler![...]` in the `.rs` files under

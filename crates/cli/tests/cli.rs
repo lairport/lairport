@@ -150,6 +150,23 @@ fn editing_mobile_toml_makes_sync_check_fail_until_sync_runs() {
 }
 
 #[test]
+fn generated_files_checked_out_with_crlf_line_endings_are_up_to_date() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    // As Git for Windows checks them out.
+    for file in ["apps/mobile/tauri.conf.json", "apps/mobile/src/plugins.rs", "apps/mobile/Cargo.toml"] {
+        let path = root.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains('\r'));
+        std::fs::write(&path, text.replace('\n', "\r\n")).unwrap();
+    }
+
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
 fn config_errors_show_the_line_and_suggestion() {
     let app = laravel_app();
     let root = app.path();

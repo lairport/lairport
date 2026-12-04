@@ -242,7 +242,7 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
     match version("rustc", &["--version"]) {
         Some(v) => checks.push(Check::ok(G, "rustc", v)),
         // rustup installs into ~/.cargo/bin and only shells that source ~/.cargo/env find it.
-        None if cargo_bin().join("rustc").exists() => {
+        None if cargo_bin().join(format!("rustc{}", std::env::consts::EXE_SUFFIX)).exists() => {
             let dir = cargo_bin().display().to_string();
             checks.push(Check::fail(G, "rustc", format!("installed in {dir}, which is not on PATH")).hint(format!(
                 "run `. \"$HOME/.cargo/env\"`, and add that line to your shell profile so new terminals find {dir}"
@@ -258,10 +258,9 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
     // PATH, such as a distribution's rust package, has no standard library for phones, and
     // builds fail with "can't find crate for `std`".
     if let (Some(sysroot), Some(_)) = (version("rustc", &["--print", "sysroot"]), version("rustup", &["--version"])) {
-        let rustup_home = std::env::var_os("RUSTUP_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".rustup")));
-        let from_rustup = rustup_home.is_some_and(|home| Path::new(&sysroot).starts_with(home.join("toolchains")));
+        let rustup_home =
+            std::env::var_os("RUSTUP_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".rustup"));
+        let from_rustup = Path::new(&sysroot).starts_with(rustup_home.join("toolchains"));
         if !from_rustup {
             let cargo_bin = cargo_bin().display().to_string();
             checks.push(
@@ -584,8 +583,9 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
     checks
 }
 
+/// The home directory: HOME, or USERPROFILE on Windows, which does not set HOME.
 fn home() -> std::path::PathBuf {
-    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
+    std::env::home_dir().unwrap_or_default()
 }
 
 fn print(checks: &[Check]) {
