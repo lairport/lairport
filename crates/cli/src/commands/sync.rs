@@ -127,26 +127,39 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
     Ok(doc.to_string())
 }
 
-/// The glob Vite's watcher skips, so native builds in `apps/mobile` never reload the page.
+/// The glob Vite skips, so native builds in `apps/mobile` never reload the page, and Vite+'s
+/// formatter and linter never rewrite the files `sync` generates there.
 const VITE_IGNORE: &str = "'**/apps/mobile/**'";
 
-/// Adds `apps/mobile` to the `server.watch.ignored` list a `laravel new --rust` app's Vite config
-/// has. A config without that list, or one that already names `apps/mobile`, is left alone.
+/// Adds `apps/mobile` to each ignore list a `laravel new --rust` app's Vite config has: the
+/// watcher's `ignored` and Vite+'s `ignorePatterns` for `fmt` and `lint`. Lists that already name
+/// `apps/mobile` are left alone; `None` when nothing changes.
 fn ignore_mobile_in_vite(text: &str) -> Option<String> {
-    if text.contains("apps/mobile") {
-        return None;
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut rest = text;
+    while let Some(at) =
+        ["ignored: [", "ignorePatterns: ["].iter().filter_map(|key| rest.find(key).map(|at| at + key.len())).min()
+    {
+        let Some(close) = rest[at..].find(']').map(|close| at + close) else { break };
+        let list = &rest[at..close];
+        out.push_str(&rest[..at]);
+        if list.contains("apps/mobile") {
+            out.push_str(list);
+        } else {
+            // Keep the list's style: one line or several, with or without a trailing comma.
+            let items = list.trim_end();
+            let space = &list[items.len()..];
+            let entry = match items.chars().last() {
+                None => VITE_IGNORE.to_owned(),
+                Some(',') => format!(" {VITE_IGNORE},"),
+                _ => format!(", {VITE_IGNORE}"),
+            };
+            out.push_str(&format!("{items}{entry}{space}"));
+        }
+        rest = &rest[close..];
     }
-    let start = text.find("ignored: [")? + "ignored: [".len();
-    let end = start + text[start..].find(']')?;
-    // Keep the list's style: one line or several, with or without a trailing comma.
-    let before = text[..end].trim_end();
-    let space = &text[before.len()..end];
-    let entry = match before.chars().last() {
-        Some('[') => VITE_IGNORE.to_owned(),
-        Some(',') => format!(" {VITE_IGNORE},"),
-        _ => format!(", {VITE_IGNORE}"),
-    };
-    Some(format!("{before}{entry}{space}{}", &text[end..]))
+    out.push_str(rest);
+    (out != text).then_some(out)
 }
 
 fn implicit_table() -> Item {
@@ -209,5 +222,15 @@ mod tests {
         let once = ignore_mobile_in_vite("ignored: ['**/target/**']").unwrap();
         assert_eq!(ignore_mobile_in_vite(&once), None);
         assert_eq!(ignore_mobile_in_vite("server: { host: 'localhost' }"), None);
+    }
+
+    #[test]
+    fn vite_plus_formatting_and_linting_skip_the_generated_files() {
+        // A formatter rewriting tauri.conf.json makes `sync --check` fail in CI.
+        let config = "lint: { ignorePatterns: ['public/**'] },\nfmt: { ignorePatterns: ['**/*.md'] },\nserver: { watch: { ignored: ['**/target/**', '**/apps/mobile/**'] } },";
+        let updated = ignore_mobile_in_vite(config).unwrap();
+        assert_eq!(updated.matches("'**/apps/mobile/**'").count(), 3, "{updated}");
+        assert!(updated.contains("fmt: { ignorePatterns: ['**/*.md', '**/apps/mobile/**'] }"), "{updated}");
+        assert_eq!(ignore_mobile_in_vite(&updated), None);
     }
 }
