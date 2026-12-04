@@ -85,13 +85,15 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
     }
-    // The Tauri CLI arrives with the project's own `npm install`, like the rest of its tooling.
+    // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
+    // like the rest of its tooling.
     let package = std::fs::read_to_string(project.path("package.json")).ok();
     let new_package = match &package {
         Some(text) => tauri::add_to_package_json(text)?,
         None => None,
     };
     let manager = PackageManager::detect(&project.root);
+    let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
     if args.dry_run {
         ui::heading("laravel-mobile init would:");
@@ -104,7 +106,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             );
         }
         if new_package.is_some() {
-            eprintln!("  update package.json: add {} to devDependencies", tauri::PACKAGE);
+            eprintln!("  update package.json: add {added}");
             if !args.no_install {
                 eprintln!("  run {}", manager.install());
             }
@@ -136,7 +138,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         std::fs::write(&agents_path, updated).into_diagnostic()?;
     }
 
-    if let Some(new_package) = &new_package {
+    if let Some((new_package, _)) = &new_package {
         std::fs::write(project.path("package.json"), new_package).into_diagnostic()?;
     }
 
@@ -151,28 +153,29 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
     match (&new_package, package.is_some()) {
         (Some(_), _) if args.no_install => {
-            ui::success(format!("Added {} to package.json. Run `{}` to install it.", tauri::PACKAGE, manager.install()))
+            ui::success(format!("Added {added} to package.json. Run `{}` to install them.", manager.install()))
         }
         (Some(_), _) => {
             ui::step(format!("Running {}...", ui::cyan(manager.install())));
             match manager.install_command(&project.root).output() {
                 Ok(output) if output.status.success() => {
-                    ui::success(format!("Added {} to package.json and installed it.", tauri::PACKAGE))
+                    ui::success(format!("Added {added} to package.json and installed them."))
                 }
                 result => {
                     if let Ok(output) = result {
                         eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
                     }
                     ui::warn(format!(
-                        "Added {} to package.json, but `{}` failed. Run it yourself to install the Tauri CLI.",
-                        tauri::PACKAGE,
+                        "Added {added} to package.json, but `{}` failed. Run it yourself to install them.",
                         manager.install()
                     ));
                 }
             }
         }
         (None, false) => ui::warn(format!(
-            "This project has no package.json, so the Tauri CLI was not added. Run `{}` once it has one.",
+            "This project has no package.json, so {} and the Tauri CLI were not added. Run `{}` and `{}` once it has one.",
+            tauri::CORE_PACKAGE,
+            manager.add(tauri::CORE_PACKAGE),
             manager.add_dev()
         )),
         (None, true) => {}

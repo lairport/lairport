@@ -50,13 +50,16 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Created mobile.toml, apps/mobile, and crates/shared"))
-        .stderr(predicate::str::contains("Added @tauri-apps/cli to package.json. Run `npm install` to install it."))
+        .stderr(predicate::str::contains(
+            "Added @laravel-rust-mobile/core and @tauri-apps/cli to package.json. Run `npm install` to install them.",
+        ))
         .stderr(predicate::str::contains("laravel-mobile dev"));
 
     // The Tauri CLI arrives with the project's npm install instead of `cargo install tauri-cli`.
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
+    assert_eq!(package["dependencies"]["@laravel-rust-mobile/core"], "^0.1.0", "device APIs work in pages right away");
     assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
@@ -100,7 +103,7 @@ fn init_dry_run_writes_nothing() {
         .assert()
         .success()
         .stderr(predicate::str::contains("create apps/mobile/Cargo.toml"))
-        .stderr(predicate::str::contains("update package.json: add @tauri-apps/cli to devDependencies"))
+        .stderr(predicate::str::contains("update package.json: add @laravel-rust-mobile/core and @tauri-apps/cli"))
         .stderr(predicate::str::contains("generate apps/mobile/tauri.conf.json"));
     assert!(!app.path().join("mobile.toml").exists());
 }

@@ -183,6 +183,14 @@ impl PackageManager {
         }
     }
 
+    /// The command that adds `package` to `dependencies` and installs it.
+    pub fn add(self, package: &str) -> String {
+        match self {
+            Self::Npm => format!("npm install {package}"),
+            other => format!("{} add {package}", other.name()),
+        }
+    }
+
     /// `install` as a command run in `root`.
     pub fn install_command(self, root: &Path) -> Command {
         let mut command = Command::new(self.name());
@@ -191,25 +199,40 @@ impl PackageManager {
     }
 }
 
-/// `package.json` with `@tauri-apps/cli` in `devDependencies`, keeping its key order and
-/// indentation, or `None` when it already lists the package.
-pub fn add_to_package_json(text: &str) -> Result<Option<String>> {
+/// The device API adapter for Inertia pages, which `init` adds to `dependencies`.
+pub const CORE_PACKAGE: &str = "@laravel-rust-mobile/core";
+
+/// What `init` adds to `package.json`: the table, the package, and its version range.
+const ADDED: [(&str, &str, &str); 2] =
+    [("dependencies", CORE_PACKAGE, "^0.1.0"), ("devDependencies", PACKAGE, VERSION)];
+
+/// `package.json` with `@laravel-rust-mobile/core` in `dependencies` and `@tauri-apps/cli` in
+/// `devDependencies`, keeping its key order and indentation, and the packages it added; `None`
+/// when it already lists both.
+pub fn add_to_package_json(text: &str) -> Result<Option<(String, Vec<&'static str>)>> {
     let mut json: Value = serde_json::from_str(text)
         .map_err(|error| miette!(code = "init::invalid_package_json", "package.json is not valid JSON: {error}"))?;
     let object = json.as_object_mut().ok_or_else(|| miette!("package.json must be a JSON object"))?;
-    let listed = ["devDependencies", "dependencies"]
-        .iter()
-        .any(|table| object.get(*table).and_then(|deps| deps.get(PACKAGE)).is_some());
-    if listed {
+    let mut added = Vec::new();
+    for (table, package, version) in ADDED {
+        let listed = ["devDependencies", "dependencies"]
+            .iter()
+            .any(|table| object.get(*table).and_then(|deps| deps.get(package)).is_some());
+        if listed {
+            continue;
+        }
+        let deps = object.entry(table).or_insert_with(|| Value::Object(Default::default()));
+        let deps = deps.as_object_mut().ok_or_else(|| miette!("`{table}` in package.json must be an object"))?;
+        deps.insert(package.into(), Value::String(version.into()));
+        // Keep the dependencies sorted, as npm writes them.
+        let mut sorted: Vec<(String, Value)> = std::mem::take(deps).into_iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        deps.extend(sorted);
+        added.push(package);
+    }
+    if added.is_empty() {
         return Ok(None);
     }
-    let dev = object.entry("devDependencies").or_insert_with(|| Value::Object(Default::default()));
-    let dev = dev.as_object_mut().ok_or_else(|| miette!("`devDependencies` in package.json must be an object"))?;
-    dev.insert(PACKAGE.into(), Value::String(VERSION.into()));
-    // Keep the dependencies sorted, as npm writes them.
-    let mut sorted: Vec<(String, Value)> = std::mem::take(dev).into_iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    dev.extend(sorted);
 
     let indent: String = text
         .lines()
@@ -223,7 +246,7 @@ pub fn add_to_package_json(text: &str) -> Result<Option<String>> {
     serde::Serialize::serialize(&json, &mut serializer).expect("JSON values always serialize");
     let mut out = String::from_utf8(out).expect("serde_json writes UTF-8");
     out.push('\n');
-    Ok(Some(out))
+    Ok(Some((out, added)))
 }
 
 #[cfg(test)]
@@ -231,22 +254,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn adds_the_cli_to_dev_dependencies_in_order_keeping_the_indentation() {
-        let text = "{\n    \"private\": true,\n    \"scripts\": { \"dev\": \"vite\" },\n    \"devDependencies\": {\n        \"vite\": \"^7.0.0\",\n        \"@inertiajs/react\": \"^2.0.0\"\n    }\n}\n";
-        let updated = add_to_package_json(text).unwrap().unwrap();
+    fn adds_the_packages_in_order_keeping_the_indentation() {
+        let text = "{\n    \"private\": true,\n    \"scripts\": { \"dev\": \"vite\" },\n    \"dependencies\": {\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"vite\": \"^7.0.0\",\n        \"@inertiajs/react\": \"^2.0.0\"\n    }\n}\n";
+        let (updated, added) = add_to_package_json(text).unwrap().unwrap();
+        assert_eq!(added, ["@laravel-rust-mobile/core", "@tauri-apps/cli"]);
         assert_eq!(
             updated,
-            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
+            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@laravel-rust-mobile/core\": \"^0.1.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
         );
-        assert_eq!(add_to_package_json(&updated).unwrap(), None, "adding it again changes nothing");
+        assert_eq!(add_to_package_json(&updated).unwrap(), None, "adding them again changes nothing");
     }
 
     #[test]
-    fn creates_dev_dependencies_when_there_are_none() {
-        let updated = add_to_package_json("{\n  \"private\": true\n}").unwrap().unwrap();
+    fn adds_only_what_is_missing() {
+        let text = "{\n  \"devDependencies\": {\n    \"@laravel-rust-mobile/core\": \"^0.1.0\"\n  }\n}";
+        let (updated, added) = add_to_package_json(text).unwrap().unwrap();
+        assert_eq!(added, ["@tauri-apps/cli"], "a package listed in either table counts");
         assert_eq!(
             updated,
-            "{\n  \"private\": true,\n  \"devDependencies\": {\n    \"@tauri-apps/cli\": \"^2\"\n  }\n}\n"
+            "{\n  \"devDependencies\": {\n    \"@laravel-rust-mobile/core\": \"^0.1.0\",\n    \"@tauri-apps/cli\": \"^2\"\n  }\n}\n"
         );
     }
 
