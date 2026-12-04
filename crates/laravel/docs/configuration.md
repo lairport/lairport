@@ -207,6 +207,10 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 | `sf_symbol` | string | unset | An SF Symbol name that overrides `icon` on iOS. |
 | `material_icon` | string | unset | A Material Symbols name that overrides `icon` on Android. |
 
+> **Tip**
+>
+> Use one short word for each label, such as `Home` or `Alerts`. With a large system font, Android cuts a longer label short, so `Notifications` can show as `Notificatio…`.
+
 Built-in icons: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, `user`.
 
 ## `[[rules]]`
