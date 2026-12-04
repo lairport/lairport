@@ -897,6 +897,9 @@ fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
     );
     let error = errors(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 35\n"));
     assert_eq!(summary(&error)[0].2, "`android.compile_sdk` is 35, below `android.target_sdk` (36)");
+    // The runner's build failed in Gradle at 35: androidx.core 1.17 and Tauri need 36.
+    let error = errors(&format!("{MINIMAL}[android]\ntarget_sdk = 35\ncompile_sdk = 35\n"));
+    assert_eq!(summary(&error)[0].2, "`android.compile_sdk` is 35, but Tauri and AndroidX need 36 or higher");
 }
 
 #[test]

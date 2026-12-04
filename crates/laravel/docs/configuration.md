@@ -124,7 +124,7 @@ Android settings.
 | --- | --- | --- | --- |
 | `min_sdk` | integer | `24` | The oldest Android API level the app runs on, at least 24. |
 | `target_sdk` | integer | unset | The Android API level the app targets. Google Play requires a recent one for new uploads (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks. |
-| `compile_sdk` | integer | unset | The Android API level the app compiles against, at least `target_sdk`. Without it, the app uses Tauri's. |
+| `compile_sdk` | integer | unset | The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's Android libraries need. Without it, the app uses Tauri's. |
 | `meta_data` | object | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
 
 ## `[icon]`

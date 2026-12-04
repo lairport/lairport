@@ -251,7 +251,7 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "description": "The Android API level the app compiles against, at least `target_sdk`. Without it, the app\nuses Tauri's."
+          "description": "The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's\nAndroid libraries need. Without it, the app uses Tauri's."
         },
         "meta_data": {
           "type": "object",

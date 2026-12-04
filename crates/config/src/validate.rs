@@ -140,6 +140,8 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     }
 
     let android = &config.android;
+    // androidx.core 1.17 and Tauri's Android libraries refuse to build against less (hardening run).
+    const MIN_COMPILE_SDK: u32 = 36;
     if let Some(target) = android.target_sdk.filter(|&target| target < android.min_sdk) {
         invalid(
             path("android.target_sdk"),
@@ -160,6 +162,13 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
             format!("`android.compile_sdk` is {compile}, below `{below}` ({floor})"),
             "too low",
             Some(format!("set it to at least {floor}, or remove it to use Tauri's")),
+        );
+    } else if let Some(compile) = android.compile_sdk.filter(|&compile| compile < MIN_COMPILE_SDK) {
+        invalid(
+            path("android.compile_sdk"),
+            format!("`android.compile_sdk` is {compile}, but Tauri and AndroidX need {MIN_COMPILE_SDK} or higher"),
+            "too low",
+            Some(format!("set it to {MIN_COMPILE_SDK}, or remove it to use Tauri's")),
         );
     }
 

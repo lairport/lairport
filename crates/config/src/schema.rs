@@ -132,8 +132,8 @@ pub struct Android {
     /// (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_sdk: Option<u32>,
-    /// The Android API level the app compiles against, at least `target_sdk`. Without it, the app
-    /// uses Tauri's.
+    /// The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's
+    /// Android libraries need. Without it, the app uses Tauri's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_sdk: Option<u32>,
     /// `<meta-data>` entries for the app's manifest, such as
