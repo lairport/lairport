@@ -170,6 +170,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["secure-storage:default"],
         &["sharedpref:laravel_mobile_secure_storage.xml"],
     ),
+    paid("sqlite", "laravel-mobile-sqlite", "laravel_mobile_sqlite::init()", &["sqlite:default"], &[]),
     plugin(
         "store",
         "tauri-plugin-store",
@@ -197,6 +198,7 @@ impl Plugins {
             "os" => self.os,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
+            "sqlite" => self.sqlite,
             _ => false,
         }
     }

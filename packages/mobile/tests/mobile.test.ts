@@ -387,6 +387,72 @@ describe('biometric login, a paid plugin', () => {
     });
 });
 
+describe('the local database, a paid plugin', () => {
+    it('sends queries with their bindings and reads back what the plugin returns', async () => {
+        const invoke = inApp(undefined, (command) => {
+            if (command === 'plugin:sqlite|select') {
+                return [{ id: 7, title: 'Lunch' }];
+            }
+            if (command === 'plugin:sqlite|execute') {
+                return { changes: 3, lastInsertId: 7 };
+            }
+            if (command === 'plugin:sqlite|migrate') {
+                return ['2026_12_04_000000_create_drafts'];
+            }
+        });
+
+        expect(await mobile.db.migrate({ '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (title TEXT)' })).toEqual([
+            '2026_12_04_000000_create_drafts',
+        ]);
+        expect(await mobile.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch'])).toBe(7);
+        expect(await mobile.db.update('UPDATE drafts SET title = :title', { title: 'Taxi' })).toBe(3);
+        expect(await mobile.db.selectOne('SELECT * FROM drafts')).toEqual({ id: 7, title: 'Lunch' });
+        await mobile.db.transaction([['DELETE FROM drafts'], ['INSERT INTO drafts (title) VALUES (?)', ['Bus']]]);
+
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:sqlite|migrate', { migrations: [{ name: '2026_12_04_000000_create_drafts', sql: 'CREATE TABLE drafts (title TEXT)' }] }],
+            ['plugin:sqlite|execute', { sql: 'INSERT INTO drafts (title) VALUES (?)', bindings: ['Lunch'] }],
+            ['plugin:sqlite|execute', { sql: 'UPDATE drafts SET title = :title', bindings: { title: 'Taxi' } }],
+            ['plugin:sqlite|select', { sql: 'SELECT * FROM drafts', bindings: undefined }],
+            [
+                'plugin:sqlite|transaction',
+                {
+                    queries: [
+                        { sql: 'DELETE FROM drafts', bindings: undefined },
+                        { sql: 'INSERT INTO drafts (title) VALUES (?)', bindings: ['Bus'] },
+                    ],
+                },
+            ],
+        ]);
+    });
+
+    it('resolves null from selectOne when there are no rows', async () => {
+        inApp(undefined, () => []);
+
+        expect(await mobile.db.selectOne('SELECT * FROM drafts')).toBeNull();
+    });
+
+    it('passes query errors through with their SQL', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce(new Error('no such table: drafts (SQL: SELECT * FROM drafts)'));
+
+        await expect(mobile.db.select('SELECT * FROM drafts')).rejects.toThrow('no such table: drafts (SQL: SELECT * FROM drafts)');
+    });
+
+    it('says how to install it when the app does not have it', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin sqlite not found');
+
+        await expect(mobile.db.select('SELECT 1')).rejects.toThrow('SQLite is a paid plugin. Add `sqlite = true` under [plugins]');
+    });
+
+    it('throws outside the phone app, where there is no database', async () => {
+        await expect(mobile.db.select('SELECT 1')).rejects.toThrow(
+            'mobile.db needs the phone app, where the database lives. Check mobile.isNative() first.',
+        );
+    });
+});
+
 describe('inside the desktop app', () => {
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {

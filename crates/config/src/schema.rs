@@ -267,6 +267,10 @@ pub struct Plugins {
     /// `mobile.secureStorage`. A paid plugin, from the `laravel-mobile` Cargo registry.
     #[serde(default)]
     pub secure_storage: bool,
+    /// A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.
+    /// A paid plugin, from the `laravel-mobile` Cargo registry.
+    #[serde(default)]
+    pub sqlite: bool,
     /// A persistent key-value store.
     #[serde(default)]
     pub store: bool,

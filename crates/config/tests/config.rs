@@ -632,6 +632,15 @@ fn biometric_login_needs_the_biometrics_reason() {
 }
 
 #[test]
+fn sqlite_is_granted_and_its_database_stays_in_backups() {
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "mobile.toml").unwrap();
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("sqlite:default")));
+    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_sqlite::init())"));
+    assert!(!config.android_backup_rules()[0].contents.contains("databases"));
+}
+
+#[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";

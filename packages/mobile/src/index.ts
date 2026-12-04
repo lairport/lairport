@@ -626,6 +626,88 @@ const biometricLogin = {
     },
 };
 
+/** Values for a query's placeholders: an array for `?`, or an object for named ones such as `:email`. */
+export type Bindings = unknown[] | Record<string, unknown>;
+
+interface Outcome {
+    changes: number;
+    lastInsertId: number;
+}
+
+/** Calls the database plugin, which only the phone app has. */
+async function database<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    if (!phone()) {
+        throw new Error('mobile.db needs the phone app, where the database lives. Check mobile.isNative() first.');
+    }
+
+    return (await callPaid<T>('SQLite', `plugin:sqlite|${command}`, args)) as T;
+}
+
+/**
+ * A SQLite database on the phone, like Laravel's `DB` facade: rows the app keeps between
+ * launches and while offline, such as drafts. It lives in the app's data folder and goes with
+ * the app's backups, so keep secrets in `mobile.secureStorage`.
+ *
+ * ```ts
+ * await mobile.db.migrate({
+ *     '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT NOT NULL)',
+ * });
+ *
+ * const id = await mobile.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch']);
+ * const drafts = await mobile.db.select<Draft>('SELECT * FROM drafts WHERE id = :id', { id });
+ * ```
+ *
+ * A paid plugin: enable it with `sqlite = true` under [plugins]. In a browser and the desktop
+ * app every method throws, because there is no database there.
+ */
+const db = {
+    /** The rows a query returns, each an object keyed by column name. */
+    async select<T = Record<string, unknown>>(sql: string, bindings?: Bindings): Promise<T[]> {
+        return database<T[]>('select', { sql, bindings });
+    },
+
+    /** The first row a query returns, or `null`. */
+    async selectOne<T = Record<string, unknown>>(sql: string, bindings?: Bindings): Promise<T | null> {
+        return (await db.select<T>(sql, bindings))[0] ?? null;
+    },
+
+    /** Runs an insert, resolving the new row's ID. */
+    async insert(sql: string, bindings?: Bindings): Promise<number> {
+        return (await database<Outcome>('execute', { sql, bindings })).lastInsertId;
+    },
+
+    /** Runs an update, resolving how many rows it changed. */
+    async update(sql: string, bindings?: Bindings): Promise<number> {
+        return (await database<Outcome>('execute', { sql, bindings })).changes;
+    },
+
+    /** Runs a delete, resolving how many rows it removed. */
+    async delete(sql: string, bindings?: Bindings): Promise<number> {
+        return (await database<Outcome>('execute', { sql, bindings })).changes;
+    },
+
+    /** Runs any other statement, such as `CREATE INDEX`. */
+    async statement(sql: string, bindings?: Bindings): Promise<void> {
+        await database<Outcome>('execute', { sql, bindings });
+    },
+
+    /** Runs every query or none of them: if one fails, the ones before it are rolled back. */
+    async transaction(queries: Array<[sql: string, bindings?: Bindings]>): Promise<void> {
+        await database('transaction', { queries: queries.map(([sql, bindings]) => ({ sql, bindings })) });
+    },
+
+    /**
+     * Runs the migrations that have not run yet on this phone, in the order given, and records
+     * them in the `migrations` table, as `migrate` does in Laravel. Name them like Laravel's
+     * migration files, so new ones sort last. Resolves the names it ran.
+     */
+    async migrate(migrations: Record<string, string>): Promise<string[]> {
+        return database<string[]>('migrate', {
+            migrations: Object.entries(migrations).map(([name, sql]) => ({ name, sql })),
+        });
+    },
+};
+
 export const mobile = {
     /** Whether this page is running inside the native app. */
     isNative(): boolean {
@@ -652,6 +734,7 @@ export const mobile = {
     network,
     secureStorage,
     biometricLogin,
+    db,
 
     /**
      * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the
