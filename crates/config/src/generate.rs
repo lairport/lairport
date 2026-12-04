@@ -234,6 +234,12 @@ impl MobileConfig {
             }
         }
 
+        // Changing the system font or display size would otherwise recreate the activity and lose
+        // the page and anything typed into it (catalog EDGE-06).
+        let handled: Vec<String> =
+            lines.iter().map(|line| with_config_changes(line, &["fontScale", "density"])).collect();
+        let lines: Vec<&str> = handled.iter().map(String::as_str).collect();
+
         let permissions = self.android_permissions();
         let application = lines.iter().position(|line| line.trim_start().starts_with("<application"));
         if let (false, Some(index)) = (permissions.is_empty(), application) {
@@ -539,6 +545,20 @@ fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url
         })
 }
 "#;
+
+/// `line` with `changes` added to the `android:configChanges` it sets, if it sets one.
+fn with_config_changes(line: &str, changes: &[&str]) -> String {
+    const ATTRIBUTE: &str = "android:configChanges=\"";
+    let Some(start) = line.find(ATTRIBUTE).map(|at| at + ATTRIBUTE.len()) else { return line.to_owned() };
+    let Some(end) = line[start..].find('"').map(|at| start + at) else { return line.to_owned() };
+    let mut values: Vec<&str> = line[start..end].split('|').filter(|value| !value.is_empty()).collect();
+    for change in changes {
+        if !values.contains(change) {
+            values.push(change);
+        }
+    }
+    format!("{}{}{}", &line[..start], values.join("|"), &line[end..])
+}
 
 fn pretty(value: &Value) -> String {
     let mut text = serde_json::to_string_pretty(value).expect("JSON values always serialize");

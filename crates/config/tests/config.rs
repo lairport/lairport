@@ -396,10 +396,15 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     assert!(!patched.contains("RECORD_AUDIO"));
     assert_eq!(patched.matches("android.permission.INTERNET").count(), 1, "Tauri's own permissions stay");
     assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
+    assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
 
-    // Removing every permission from mobile.toml removes the block and restores the template.
+    // Removing every permission from mobile.toml removes the block; the activity keeps its changes.
     let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
-    assert_eq!(none.patch_android_manifest(&patched), template);
+    assert_eq!(
+        none.patch_android_manifest(&patched),
+        template.replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
+    );
 }
 
 #[test]
