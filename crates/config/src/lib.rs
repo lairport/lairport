@@ -19,6 +19,7 @@
 
 mod diagnostic;
 mod generate;
+mod icons;
 mod parse;
 mod plugins;
 mod properties;

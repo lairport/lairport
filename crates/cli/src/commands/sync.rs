@@ -55,6 +55,9 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     if let Ok(current) = std::fs::read_to_string(&activity) {
         files.push((activity, config.patch_android_activity(&current).into_bytes()));
         files.push((dir.join(config.android_plugin_path()), config.android_plugin().into_bytes()));
+        files.extend(
+            config.android_tab_icons().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())),
+        );
     }
     let gradle = dir.join(ANDROID_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&gradle) {
@@ -73,6 +76,11 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     }
 
     let mut warnings = Vec::new();
+    for name in config.unknown_material_icons() {
+        warnings.push(format!(
+            "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `laravel-mobile config schema` lists for `icon`."
+        ));
+    }
     match std::fs::read(project.path(&config.icon.source)) {
         Ok(icon) => files.push((dir.join("icons/icon.png"), icon)),
         Err(_) => warnings
