@@ -150,6 +150,12 @@ license = "MIT"
 
 Desktop apps aren't uploaded to a store, so `submit desktop` explains that. If `doctor --platform desktop` reports a missing system WebView, it says how to install it.
 
+### Opening Unsigned Installers
+
+The installers aren't signed with a Developer ID or a Windows code signing certificate, so macOS and Windows ask once before they open a downloaded copy. On macOS, `build desktop` signs the app ad-hoc, which is what lets macOS open it at all. The first time someone opens it, macOS says it can't verify the app; they choose **Done**, then click **Open Anyway** next to your app's name in **System Settings** → **Privacy & Security**. On Windows, SmartScreen says "Windows protected your PC"; they click **More info**, then **Run anyway**. Linux packages open without asking.
+
+If you would like to sign the macOS app with your own Developer ID instead, set the `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, and `APPLE_SIGNING_IDENTITY` environment variables before you run `build desktop`, as described in [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/). With a Developer ID, the App Store Connect key you use for `submit ios` also notarizes the app.
+
 ## Build Numbers
 
 The App Store and Google Play reject a build number they have already seen, so every upload needs a new one. Usually, you raise `app.build` in your `mobile.toml` file before each upload:
