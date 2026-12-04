@@ -8,6 +8,7 @@ use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
+use crate::tauri::{self, PackageManager, Source};
 use crate::{DoctorArgs, Platform, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -150,10 +151,37 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     } else {
         checks.push(Check::ok(G, "APP_KEY", "set"));
     }
+    let manager = PackageManager::detect(&project.root);
     if !project.path("node_modules").exists() {
-        checks.push(Check::warn(G, "node_modules", "not installed").fix("npm install"));
+        checks.push(Check::warn(G, "node_modules", "not installed").fix(manager.install()));
     }
+    checks.push(tauri_check(&project, manager));
     checks
+}
+
+/// The Tauri CLI belongs in `package.json`, so `npm install` brings the same version to every
+/// machine and CI. A global `cargo tauri` still works, with a warning to pin it in the project.
+fn tauri_check(project: &Project, manager: PackageManager) -> Check {
+    const G: &str = "Project";
+    const NAME: &str = "Tauri CLI";
+    match (tauri::source(project), tauri::version(project)) {
+        (_, Some(v)) if !(v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2'))) => {
+            Check::fail(G, NAME, format!("{v}; Tauri v2 is required")).fix(manager.add_dev())
+        }
+        (Source::Package, Some(v)) => Check::ok(G, NAME, format!("{v} ({})", tauri::PACKAGE)),
+        (Source::Package, None) => {
+            Check::fail(G, NAME, format!("{} is in package.json but not installed", tauri::PACKAGE))
+                .fix(manager.install())
+        }
+        (Source::Cargo, Some(v)) => Check::warn(G, NAME, format!("{v} from cargo install, not in package.json"))
+            .fix(manager.add_dev())
+            .hint(format!(
+                "with {} in package.json, teammates and CI get the same version from `{}`",
+                tauri::PACKAGE,
+                manager.install()
+            )),
+        (Source::Cargo, None) => Check::fail(G, NAME, "not installed").fix(manager.add_dev()),
+    }
 }
 
 fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
@@ -165,17 +193,6 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
             checks.push(Check::fail(G, "rustc", "not found").hint("install Rust from https://rustup.rs"));
             return checks;
         }
-    }
-    match version("cargo", &["tauri", "--version"]) {
-        Some(v) if v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2')) => {
-            checks.push(Check::ok(G, "Tauri CLI", v))
-        }
-        Some(v) => checks.push(
-            Check::fail(G, "Tauri CLI", format!("{v}; Tauri v2 is required"))
-                .fix("cargo install tauri-cli --version '^2' --locked"),
-        ),
-        None => checks
-            .push(Check::fail(G, "Tauri CLI", "not installed").fix("cargo install tauri-cli --version '^2' --locked")),
     }
 
     let installed = version("rustup", &["target", "list", "--installed"]).map(|_| {
@@ -359,8 +376,14 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
     let mut results = checks(cwd, args.platform);
 
     if args.fix && !args.json {
-        let fixes: Vec<String> =
-            results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()).collect();
+        let mut fixes: Vec<String> = Vec::new();
+        for fix in results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()) {
+            if !fixes.contains(&fix) {
+                fixes.push(fix);
+            }
+        }
+        // npm and Cargo fixes run at the project root, wherever doctor was started.
+        let root = Project::find(cwd).map(|project| project.root).unwrap_or_else(|_| cwd.to_path_buf());
         for fix in fixes {
             if !args.yes && ui::interactive() {
                 let go = cliclack::confirm(format!("Run `{fix}`?")).initial_value(true).interact().into_diagnostic()?;
@@ -369,7 +392,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                 }
             }
             ui::step(format!("Running {}...", ui::cyan(&fix)));
-            let status = fix_command(cwd, &fix).status();
+            let status = fix_command(&root, &fix).status();
             match status {
                 Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`.")),
                 _ => ui::warn(format!("`{fix}` failed. Run it yourself to see why.")),

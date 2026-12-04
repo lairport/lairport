@@ -62,6 +62,7 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 * `--url <URL>` — The production URL the app loads, such as https://acme.com
 * `-y`, `--yes` — Accept the defaults instead of prompting
 * `--force` — Overwrite mobile.toml, apps/mobile, and crates/shared if they exist
+* `--no-install` — Add the Tauri CLI to package.json without running `npm install`
 * `--dry-run` — Show the changes without writing anything
 
 
@@ -115,7 +116,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 Build the app on this machine.
 
-Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `cargo tauri <platform> build`. Release builds load server.url, so it must be your production URL.
+Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL.
 
 **Usage:** `laravel-mobile build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 
@@ -125,7 +126,7 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 
   Possible values: `ios`, `android`
 
-* `<TAURI_ARGS>` — Extra arguments passed to `cargo tauri <platform> build`, after `--`
+* `<TAURI_ARGS>` — Extra arguments passed to `tauri <platform> build`, after `--`
 
 ###### **Options:**
 

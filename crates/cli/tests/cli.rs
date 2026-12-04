@@ -34,7 +34,10 @@ fn cli(dir: &Path) -> Command {
 }
 
 fn init(dir: &Path) {
-    cli(dir).args(["init", "--yes", "--id", "com.acme.app", "--url", "https://acme.com"]).assert().success();
+    cli(dir)
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .assert()
+        .success();
 }
 
 #[test]
@@ -43,11 +46,18 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     let root = app.path();
 
     cli(root)
-        .args(["init", "--yes", "--id", "com.acme.app", "--url", "https://acme.com/"])
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com/"])
         .assert()
         .success()
         .stderr(predicate::str::contains("Created mobile.toml, apps/mobile, and crates/shared"))
+        .stderr(predicate::str::contains("Added @tauri-apps/cli to package.json. Run `npm install` to install it."))
         .stderr(predicate::str::contains("laravel-mobile dev"));
+
+    // The Tauri CLI arrives with the project's npm install instead of `cargo install tauri-cli`.
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
+    assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("name = \"Acme\""), "APP_NAME from .env: {mobile}");
@@ -75,17 +85,22 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     assert!(agents.contains("- `inertia-frontend` — Pages.\n- `building-mobile-apps` —"), "{agents}");
 
     cli(root).args(["sync", "--check"]).assert().success();
-    cli(root).args(["init", "--yes"]).assert().code(1).stderr(predicate::str::contains("already has mobile.toml"));
+    cli(root)
+        .args(["init", "--yes", "--no-install"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("already has mobile.toml"));
 }
 
 #[test]
 fn init_dry_run_writes_nothing() {
     let app = laravel_app();
     cli(app.path())
-        .args(["init", "--yes", "--dry-run", "--url", "https://acme.com"])
+        .args(["init", "--yes", "--no-install", "--dry-run", "--url", "https://acme.com"])
         .assert()
         .success()
         .stderr(predicate::str::contains("create apps/mobile/Cargo.toml"))
+        .stderr(predicate::str::contains("update package.json: add @tauri-apps/cli to devDependencies"))
         .stderr(predicate::str::contains("generate apps/mobile/tauri.conf.json"));
     assert!(!app.path().join("mobile.toml").exists());
 }
@@ -94,7 +109,7 @@ fn init_dry_run_writes_nothing() {
 fn init_rejects_an_invalid_flag_value_with_the_fix() {
     let app = laravel_app();
     cli(app.path())
-        .args(["init", "--yes", "--id", "com.acme-corp.app"])
+        .args(["init", "--yes", "--no-install", "--id", "com.acme-corp.app"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("--id: `com.acme-corp.app` is not a valid app ID"))
@@ -157,14 +172,14 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
             "SERVER_HOST=0.0.0.0 SERVER_PORT=8080 APP_URL=http://192.168.1.20:8080 npm run dev:server",
         ))
         .stderr(predicate::str::contains("npm run dev:vite -- --host 192.168.1.20 --port 5173 --strictPort"))
-        .stderr(predicate::str::contains("cargo tauri").not());
+        .stderr(predicate::str::contains("tauri").not());
 
     cli(root)
         .args(["dev", "android", "--dry-run", "--host", "192.168.1.20", "--port", "9000", "--no-server"])
         .assert()
         .success()
         .stderr(predicate::str::contains("npm run").not())
-        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android dev --config"))
+        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android dev --config"))
         .stderr(predicate::str::contains(r#""devUrl":"http://192.168.1.20:9000""#));
 }
 
@@ -238,8 +253,16 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android init --ci"))
-        .stderr(predicate::str::contains("cargo tauri icon"))
+        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android init --ci"))
+        .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
+        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android build --aab"));
+
+    // A project that has not added @tauri-apps/cli keeps using a global `cargo tauri`.
+    std::fs::write(root.join("package.json"), r#"{ "scripts": { "dev:server": "cargo run" } }"#).unwrap();
+    cli(root)
+        .args(["build", "android", "--dry-run", "--aab"])
+        .assert()
+        .success()
         .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android build --aab"));
 }
 
@@ -316,7 +339,7 @@ fn release_builds_target_the_stores() {
         .success()
         .stderr(predicate::str::contains("chmod 600 ~/.laravel-mobile/keystores/com.acme.app.properties"))
         .stderr(predicate::str::contains(
-            r#"cargo tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
+            r#"../../node_modules/.bin/tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
         ));
 
     let path = root.join("mobile.toml");
@@ -325,14 +348,14 @@ fn release_builds_target_the_stores() {
     android(&[])
         .assert()
         .success()
-        .stderr(predicate::str::contains("cargo tauri android build --aab --target aarch64 --ci"));
+        .stderr(predicate::str::contains("../../node_modules/.bin/tauri android build --aab --target aarch64 --ci"));
 
     cli(root)
         .args(["build", "ios", "--release", "--dry-run"])
         .env("APPLE_DEVELOPMENT_TEAM", "ABCDE12345")
         .assert()
         .success()
-        .stderr(predicate::str::contains("cargo tauri ios build --export-method app-store-connect"));
+        .stderr(predicate::str::contains("../../node_modules/.bin/tauri ios build --export-method app-store-connect"));
 
     cli(root)
         .args(["build", "ios", "--release", "--simulator", "--dry-run"])

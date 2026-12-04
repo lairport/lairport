@@ -10,6 +10,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 use crate::InitArgs;
 use crate::commands::sync;
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
+use crate::tauri::{self, PackageManager};
 use crate::ui;
 
 const MOBILE_TOML: &str = include_str!("../../templates/mobile.toml");
@@ -84,6 +85,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
     }
+    // The Tauri CLI arrives with the project's own `npm install`, like the rest of its tooling.
+    let package = std::fs::read_to_string(project.path("package.json")).ok();
+    let new_package = match &package {
+        Some(text) => tauri::add_to_package_json(text)?,
+        None => None,
+    };
+    let manager = PackageManager::detect(&project.root);
 
     if args.dry_run {
         ui::heading("laravel-mobile init would:");
@@ -94,6 +102,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!(
                 "  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace] and declare `shared` in [workspace.dependencies]"
             );
+        }
+        if new_package.is_some() {
+            eprintln!("  update package.json: add {} to devDependencies", tauri::PACKAGE);
+            if !args.no_install {
+                eprintln!("  run {}", manager.install());
+            }
         }
         if std::fs::read_to_string(project.path("AGENTS.md")).ok().and_then(|agents| list_skill(&agents)).is_some() {
             eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
@@ -122,6 +136,10 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         std::fs::write(&agents_path, updated).into_diagnostic()?;
     }
 
+    if let Some(new_package) = &new_package {
+        std::fs::write(project.path("package.json"), new_package).into_diagnostic()?;
+    }
+
     let config = project.config()?;
     let plan = sync::plan(&project, &config)?;
     sync::write(&plan)?;
@@ -131,6 +149,34 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ui::success(format!("Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace."));
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
+    match (&new_package, package.is_some()) {
+        (Some(_), _) if args.no_install => {
+            ui::success(format!("Added {} to package.json. Run `{}` to install it.", tauri::PACKAGE, manager.install()))
+        }
+        (Some(_), _) => {
+            ui::step(format!("Running {}...", ui::cyan(manager.install())));
+            match manager.install_command(&project.root).output() {
+                Ok(output) if output.status.success() => {
+                    ui::success(format!("Added {} to package.json and installed it.", tauri::PACKAGE))
+                }
+                result => {
+                    if let Ok(output) = result {
+                        eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
+                    }
+                    ui::warn(format!(
+                        "Added {} to package.json, but `{}` failed. Run it yourself to install the Tauri CLI.",
+                        tauri::PACKAGE,
+                        manager.install()
+                    ));
+                }
+            }
+        }
+        (None, false) => ui::warn(format!(
+            "This project has no package.json, so the Tauri CLI was not added. Run `{}` once it has one.",
+            manager.add_dev()
+        )),
+        (None, true) => {}
+    }
     if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
         ui::warn(format!(
             "server.url is {}. Set it to your production URL in {FILE_NAME} before you build for the stores; \

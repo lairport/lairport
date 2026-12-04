@@ -47,8 +47,12 @@ impl Process {
     }
 
     pub fn command(&self, project: &Project) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args).envs(self.env.iter().cloned()).current_dir(project.path(&self.dir));
+        let dir = project.path(&self.dir);
+        // A relative program path, such as the project's `node_modules/.bin/tauri`, is relative
+        // to `dir`, as in the displayed `cd dir && program` line.
+        let program = if self.program.contains('/') { dir.join(&self.program) } else { self.program.clone().into() };
+        let mut command = Command::new(program);
+        command.args(&self.args).envs(self.env.iter().cloned()).current_dir(dir);
         command
     }
 

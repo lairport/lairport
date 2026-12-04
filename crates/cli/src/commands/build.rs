@@ -1,5 +1,5 @@
 //! `laravel-mobile build`: builds the app for a simulator, a device, or the stores on this
-//! machine, wrapping `cargo tauri <platform> build`.
+//! machine, wrapping `tauri <platform> build`.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -9,11 +9,11 @@ use miette::{Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{MOBILE_DIR, Project};
-use crate::{BuildArgs, Platform, native, ui};
+use crate::project::Project;
+use crate::{BuildArgs, Platform, native, tauri, ui};
 
-/// The `cargo tauri` command for these arguments, after checking they make sense together.
-pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
+/// The `tauri <platform> build` command for these arguments, after checking they make sense together.
+pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
     let usage =
         |message: String, help: &str| miette!(code = "build::invalid_flags", help = help.to_owned(), "{message}");
     match args.platform {
@@ -58,7 +58,7 @@ pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
         check_upload_key(config)?;
     }
 
-    let mut tauri: Vec<String> = ["tauri", args.platform.tauri(), "build"].map(str::to_owned).to_vec();
+    let mut tauri: Vec<String> = Vec::new();
     if args.debug {
         tauri.push("--debug".into());
     }
@@ -94,15 +94,15 @@ pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
     }
     tauri.extend(args.tauri_args.iter().cloned());
 
-    let mut process = Process::new("build", "cargo", &[], MOBILE_DIR);
-    process.args = tauri;
+    let mut process = tauri::process(project, "build", &[args.platform.tauri(), "build"]);
+    process.args.extend(tauri);
     Ok(process)
 }
 
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let build = tauri_build(&config, &args)?;
+    let build = tauri_build(&project, &config, &args)?;
 
     if args.dry_run {
         ui::heading("laravel-mobile build would run:");

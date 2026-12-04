@@ -7,9 +7,9 @@ Ship native iOS and Android apps from your Laravel Rust + Inertia app: one Cargo
 ## Quick start
 
 ```shell
-cargo install --path crates/cli      # installs `laravel-mobile`
+cargo install laravel-mobile-cli     # installs `laravel-mobile`
 cd my-laravel-rust-app               # an app from `laravel new my-app --rust`
-laravel-mobile init                  # writes mobile.toml, apps/mobile, crates/shared
+laravel-mobile init                  # writes mobile.toml, apps/mobile, crates/shared; adds @tauri-apps/cli
 laravel-mobile doctor                # checks Rust targets, Tauri CLI, Xcode, Android SDK
 laravel-mobile dev                   # serves the app on your LAN and prints a QR code
 laravel-mobile dev ios               # or runs it in the iOS simulator
@@ -19,10 +19,10 @@ laravel-mobile dev ios               # or runs it in the iOS simulator
 
 | Command | Does |
 | --- | --- |
-| `laravel-mobile init` | Adds `mobile.toml`, the Tauri shell in `apps/mobile`, and `crates/shared`, and joins them to the Cargo workspace. `--yes`, `--name`, `--id`, `--url`, `--dry-run`, `--force`. |
+| `laravel-mobile init` | Adds `mobile.toml`, the Tauri shell in `apps/mobile`, and `crates/shared`, joins them to the Cargo workspace, and adds the Tauri CLI (`@tauri-apps/cli`) to `package.json` and installs it, so there is no `cargo install tauri-cli` step. `--yes`, `--name`, `--id`, `--url`, `--no-install`, `--dry-run`, `--force`. |
 | `laravel-mobile doctor` | Checks the project and the iOS and Android toolchains. Each failure prints its fix; `--fix` runs them, `--json` prints results. |
 | `laravel-mobile dev [ios\|android]` | Runs the server, queue worker, and Vite on your LAN address, then the Tauri dev loop or a QR code. `--host`, `--port`, `--device`, `--no-server`, `--dry-run`. |
-| `laravel-mobile build ios\|android` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `cargo tauri <platform> build`. `--simulator`, `--debug`, `--apk`, `--aab`, `--dry-run`. |
+| `laravel-mobile build ios\|android` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `tauri <platform> build` with the project's `@tauri-apps/cli`. `--simulator`, `--debug`, `--apk`, `--aab`, `--release`, `--build-number`, `--dry-run`. |
 | `laravel-mobile sync` | Regenerates `apps/mobile` native files from `mobile.toml`. `--check` fails when they are stale, for CI. |
 | `laravel-mobile config check\|schema\|path-config` | Validates `mobile.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
 

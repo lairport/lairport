@@ -107,20 +107,13 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             "build": { "devUrl": url },
             "app": { "security": { "capabilities": capabilities } },
         });
-        let mut tauri_args = vec!["tauri".to_owned(), platform.tauri().to_owned(), "dev".to_owned()];
+        let mut tauri = crate::tauri::process(project, platform.tauri(), &[platform.tauri(), "dev"]);
         if let Some(device) = &args.device {
-            tauri_args.push(device.clone());
+            tauri.args.push(device.clone());
         }
-        tauri_args.extend(["--config".to_owned(), overrides.to_string()]);
-        processes.push(Process {
-            name: platform.tauri(),
-            program: "cargo".into(),
-            args: tauri_args,
-            env: vec![],
-            dir: crate::project::MOBILE_DIR.into(),
-            color: AnsiColors::Yellow,
-            quiet: false,
-        });
+        tauri.args.extend(["--config".to_owned(), overrides.to_string()]);
+        tauri.color = AnsiColors::Yellow;
+        processes.push(tauri);
     }
     Ok((endpoints, processes))
 }

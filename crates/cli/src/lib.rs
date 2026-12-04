@@ -6,6 +6,7 @@ pub mod commands;
 mod native;
 mod process;
 mod project;
+mod tauri;
 mod ui;
 
 use std::path::PathBuf;
@@ -61,7 +62,7 @@ pub enum Command {
     /// Build the app on this machine.
     ///
     /// Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon
-    /// size from icon.source, applies mobile.toml, then runs `cargo tauri <platform> build`. Release
+    /// size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
     /// builds load server.url, so it must be your production URL.
     Build(BuildArgs),
 
@@ -98,6 +99,10 @@ pub struct InitArgs {
     /// Overwrite mobile.toml, apps/mobile, and crates/shared if they exist.
     #[arg(long)]
     pub force: bool,
+
+    /// Add the Tauri CLI to package.json without running `npm install`.
+    #[arg(long)]
+    pub no_install: bool,
 
     /// Show the changes without writing anything.
     #[arg(long)]
@@ -185,7 +190,7 @@ pub struct BuildArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Extra arguments passed to `cargo tauri <platform> build`, after `--`.
+    /// Extra arguments passed to `tauri <platform> build`, after `--`.
     #[arg(last = true, value_name = "TAURI_ARGS")]
     pub tauri_args: Vec<String>,
 }
@@ -221,7 +226,7 @@ impl Platform {
         }
     }
 
-    /// The `cargo tauri` subcommand, such as `ios`.
+    /// The `tauri` subcommand, such as `ios`.
     pub fn tauri(self) -> &'static str {
         match self {
             Self::Ios => "ios",
