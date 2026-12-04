@@ -17,6 +17,7 @@ cliclack = "0.5.7"
 ctrlc = { version = "3.5.3", features = ["termination"] }
 dotenvy = "0.15.7"
 getrandom = "0.4.3"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
 laravel-mobile-config = { version = "0.1.1", path = "../config" }
 libc = "0.2.191"

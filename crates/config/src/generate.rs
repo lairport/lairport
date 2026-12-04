@@ -20,6 +20,9 @@ const ANDROID_BLOCK_END: &str = "<!-- end laravel-mobile -->";
 /// The path of the Android manifest inside `apps/mobile`, once `cargo tauri android init` ran.
 pub const ANDROID_MANIFEST: &str = "gen/android/app/src/main/AndroidManifest.xml";
 
+/// The drawable Android shows notifications with, which `laravel-mobile sync` draws from the app icon.
+pub const ANDROID_NOTIFICATION_ICON: &str = "ic_notification";
+
 /// The Gradle build file of the Android app inside `apps/mobile`, once `cargo tauri android init` ran.
 pub const ANDROID_GRADLE: &str = "gen/android/app/build.gradle.kts";
 
@@ -638,6 +641,10 @@ impl MobileConfig {
                 config["plugins"]["deep-link"]["desktop"] = json!({ "schemes": self.deep_links.schemes });
             }
         }
+        // Notifications on Android use the white small icon, not the full-colour app icon.
+        if let Some(plugin) = self.android_notification_plugin() {
+            config["plugins"][plugin] = json!({ "icon": ANDROID_NOTIFICATION_ICON });
+        }
         config
     }
 
@@ -922,7 +929,8 @@ impl MobileConfig {
         }
 
         // `android.meta_data` goes inside `<application>`, after its opening tag, in its own block.
-        if !self.android.meta_data.is_empty()
+        let meta_data = self.android_meta_data();
+        if !meta_data.is_empty()
             && let Some(start) = handled.iter().position(|line| line.trim_start().starts_with("<application"))
             && let Some(close) = (start..handled.len()).find(|&at| {
                 let line = handled[at].trim_end();
@@ -932,7 +940,7 @@ impl MobileConfig {
             let indent: String = handled[start].chars().take_while(|c| c.is_whitespace()).collect();
             let inner = format!("{indent}    ");
             let mut block = vec![format!("{inner}{ANDROID_BLOCK_START}")];
-            block.extend(self.android.meta_data.iter().map(|(name, value)| {
+            block.extend(meta_data.iter().map(|(name, value)| {
                 let attribute = if value.starts_with('@') { "resource" } else { "value" };
                 format!(
                     "{inner}<meta-data android:name=\"{}\" android:{attribute}=\"{}\" />",
@@ -1085,6 +1093,34 @@ dependencies {{
     /// Whether `[plugins] push-notifications` is on.
     pub fn push_notifications(&self) -> bool {
         self.plugins.push_notifications
+    }
+
+    /// The plugin that shows notifications on Android, by its `tauri.conf.json` name: the push
+    /// plugin when push is on, which replaces `notification` on phones.
+    pub fn android_notification_plugin(&self) -> Option<&'static str> {
+        if self.push_notifications() {
+            Some("notifications")
+        } else if self.plugins.notification {
+            Some("notification")
+        } else {
+            None
+        }
+    }
+
+    /// `android.meta_data`, plus the icon and channel Firebase shows a push with while the app is
+    /// in the background, unless the app sets them itself.
+    fn android_meta_data(&self) -> std::collections::BTreeMap<String, String> {
+        let mut meta_data = self.android.meta_data.clone();
+        if self.push_notifications() {
+            meta_data
+                .entry("com.google.firebase.messaging.default_notification_icon".into())
+                .or_insert(format!("@drawable/{ANDROID_NOTIFICATION_ICON}"));
+            // The push plugin creates this channel when the app starts.
+            meta_data
+                .entry("com.google.firebase.messaging.default_notification_channel_id".into())
+                .or_insert("default".into());
+        }
+        meta_data
     }
 
     /// `gradle`, the Android project's top-level `build.gradle.kts`, with the Google Services

@@ -26,6 +26,9 @@ const SINGLE_INSTANCE: &str = "tauri-plugin-single-instance";
 /// Where an app keeps its Firebase config for push notifications on Android, next to its icon.
 pub const GOOGLE_SERVICES: &str = "resources/mobile/google-services.json";
 
+/// Where an app keeps its own Android notification icon, white on transparent, next to its icon.
+pub const OWN_NOTIFICATION_ICON: &str = "resources/mobile/notification-icon.png";
+
 /// Where an app keeps its own offline page, next to its icon.
 pub const OWN_OFFLINE_PAGE: &str = "resources/mobile/offline.html";
 
@@ -148,10 +151,21 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
             "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `laravel-mobile config schema` lists for `icon`."
         ));
     }
-    match std::fs::read(project.path(&config.icon.source)) {
-        Ok(icon) => files.push((dir.join("icons/icon.png"), icon)),
+    let icon = std::fs::read(project.path(&config.icon.source));
+    match &icon {
+        Ok(icon) => files.push((dir.join("icons/icon.png"), icon.clone())),
         Err(_) => warnings
             .push(format!("icon.source `{}` does not exist. Add a square 1024×1024 PNG there.", config.icon.source)),
+    }
+    if config.android_notification_plugin().is_some() && dir.join("gen/android/app").is_dir() {
+        // An app's own white-on-transparent notification icon replaces the one drawn from its icon.
+        let source = std::fs::read(project.path(OWN_NOTIFICATION_ICON)).or(icon);
+        match source.ok().and_then(|source| crate::android::notification_icons(&source)) {
+            Some(icons) => files.extend(icons.into_iter().map(|(path, png)| (dir.join(path), png))),
+            None => warnings.push(format!(
+                "Android notifications show a plain circle, because the app icon has no mark to draw them with. Add a white-on-transparent PNG at {OWN_NOTIFICATION_ICON}."
+            )),
+        }
     }
 
     files.extend(paid::configure(project, config)?);

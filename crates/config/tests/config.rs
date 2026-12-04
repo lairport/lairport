@@ -1025,3 +1025,35 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
         groups.replace("<array/>\n", "<array/>\n\t<key>aps-environment</key>\n\t<string>production</string>\n");
     assert_eq!(on.patch_ios_entitlements(&production), production, "a value the developer set stays");
 }
+
+#[test]
+fn push_shows_background_notifications_with_the_small_icon_on_the_default_channel() {
+    let source = format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [plugins]
+            push-notifications = true
+
+            [permissions]
+            notifications = true
+
+            [android.meta_data]
+            "com.google.firebase.messaging.default_notification_channel_id" = "receipts"
+        "#}
+    );
+    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+
+    let patched = config.patch_android_manifest(include_str!("AndroidManifest.xml"));
+    assert!(patched.contains(
+        r#"<meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification" />"#
+    ));
+    // The app's own channel wins over the push plugin's.
+    assert!(patched.contains(
+        r#"<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="receipts" />"#
+    ));
+    assert_eq!(config.patch_android_manifest(&patched), patched);
+    assert_eq!(config.tauri_config()["plugins"]["notifications"]["icon"], "ic_notification");
+
+    let without_push = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert!(!without_push.patch_android_manifest(include_str!("AndroidManifest.xml")).contains("firebase"));
+}

@@ -167,9 +167,67 @@ pub fn avds() -> Option<Avds> {
     Some(Avds { count: count(&dir), dir, hidden })
 }
 
+/// The sizes of a 24dp notification icon at each screen density.
+const NOTIFICATION_ICON_SIZES: [(&str, u32); 5] =
+    [("mdpi", 24), ("hdpi", 36), ("xhdpi", 48), ("xxhdpi", 72), ("xxxhdpi", 96)];
+
+/// Android's notification small icon, at each density under `res/`: the icon's mark in white on
+/// transparent, since Android draws only the small icon's shape. The mark is what differs from the
+/// icon's corner colour, or what is opaque when that corner is transparent. `None` when the icon is
+/// one flat colour and has no mark to draw.
+pub fn notification_icons(icon: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let icon = image::load_from_memory_with_format(icon, image::ImageFormat::Png).ok()?.into_rgba8();
+    let background = *icon.get_pixel(0, 0);
+    let mark = image::GrayImage::from_fn(icon.width(), icon.height(), |x, y| {
+        let pixel = icon.get_pixel(x, y);
+        if background[3] < 128 {
+            return image::Luma([pixel[3]]);
+        }
+        let difference = (0..3).map(|channel| pixel[channel].abs_diff(background[channel])).max().unwrap_or(0);
+        // Anti-aliased edges fade in rather than turning into a hard step.
+        let strength = (u32::from(difference.saturating_sub(24)) * 255 / 72).min(255) * u32::from(pixel[3]) / 255;
+        image::Luma([strength as u8])
+    });
+
+    // Crop to the mark, then leave Android's 2dp of padding on each side of the 24dp icon.
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, pixel) in mark.enumerate_pixels() {
+        if pixel[0] > 0 {
+            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+        }
+    }
+    if left > right {
+        return None;
+    }
+    let (width, height) = (right - left + 1, bottom - top + 1);
+    let side = width.max(height) * 24 / 20;
+    // Transparent white, so resizing blends edges into white rather than grey.
+    let mut square = image::RgbaImage::from_pixel(side, side, image::Rgba([255, 255, 255, 0]));
+    for (x, y, pixel) in mark.enumerate_pixels() {
+        if (left..=right).contains(&x) && (top..=bottom).contains(&y) {
+            let (to_x, to_y) = (x - left + (side - width) / 2, y - top + (side - height) / 2);
+            square.put_pixel(to_x, to_y, image::Rgba([255, 255, 255, pixel[0]]));
+        }
+    }
+
+    NOTIFICATION_ICON_SIZES
+        .iter()
+        .map(|(density, size)| {
+            let resized = image::imageops::resize(&square, *size, *size, image::imageops::FilterType::Lanczos3);
+            let mut png = Vec::new();
+            resized.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+            let path = format!(
+                "gen/android/app/src/main/res/drawable-{density}/{}.png",
+                laravel_mobile_config::ANDROID_NOTIFICATION_ICON
+            );
+            Some((path, png))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Installed, parse_installed};
+    use super::{Installed, notification_icons, parse_installed};
 
     #[test]
     fn reads_the_installed_build_from_dumpsys() {
@@ -182,5 +240,33 @@ mod tests {
         assert_eq!(parse_installed(&debug, "com.example.acme"), Some(Installed { version_code: 1, debuggable: true }));
         assert_eq!(parse_installed(dumpsys, "com.example.other"), None);
         assert_eq!(parse_installed("Unable to find package: com.example.acme\n", "com.example.acme"), None);
+    }
+
+    #[test]
+    fn the_notification_icon_is_the_icons_mark_in_white() {
+        let icons = notification_icons(include_bytes!("../templates/icon.png")).unwrap();
+        let paths: Vec<&str> = icons.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths[0], "gen/android/app/src/main/res/drawable-mdpi/ic_notification.png");
+        assert_eq!(paths.len(), 5);
+
+        let largest = image::load_from_memory(&icons[4].1).unwrap().into_rgba8();
+        assert_eq!(largest.dimensions(), (96, 96));
+        // The red background is gone and the white letters stay, filling the 20dp inside the padding.
+        assert_eq!(largest.get_pixel(0, 0)[3], 0);
+        assert!(largest.pixels().all(|pixel| pixel[3] == 0 || pixel.0[..3] == [255, 255, 255]));
+        let drawn: Vec<u32> =
+            largest.enumerate_pixels().filter(|(_, _, pixel)| pixel[3] >= 128).map(|(x, _, _)| x).collect();
+        let width = drawn.iter().max().unwrap() - drawn.iter().min().unwrap() + 1;
+        assert!((76..=82).contains(&width), "the mark is {width} pixels wide");
+        assert!(largest.pixels().any(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
+    fn a_flat_icon_has_no_notification_icon() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([245, 48, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(notification_icons(&png).is_none());
     }
 }

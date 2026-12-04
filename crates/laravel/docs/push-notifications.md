@@ -21,6 +21,10 @@ Android phones receive push through Firebase. In the Firebase console, open your
 
 iOS doesn't use Firebase, so the APNs settings below are all it needs.
 
+### The Notification Icon
+
+Android shows only the shape of a notification's small icon, in one colour. `laravel-mobile sync` draws it for you from your app icon: whatever differs from the icon's background colour becomes the white shape. If your icon is a photo or a gradient, save your own white-on-transparent PNG as `resources/mobile/notification-icon.png` and run `laravel-mobile sync` again.
+
 ## Registering a Phone
 
 Call `mobile.push.register()` from your JavaScript after the user logs in. It asks the user to allow notifications, unless they already have, and then resolves a `{ token, platform }` object to send to your server. It resolves `null` if the user says no, or if the page isn't running in the phone app:
@@ -67,7 +71,28 @@ impl ReceiptApproved {
 }
 ```
 
-Laravel skips a device when the app was uninstalled or its token was replaced, and the other devices still receive the notification.
+Laravel skips a device when the app was uninstalled or its token was replaced, and the other devices still receive the notification. If one device's push is refused for another reason, the rest are still sent, and the send returns that error afterwards.
+
+### Forgetting Uninstalled Phones
+
+When Firebase or Apple says a device is gone, Laravel dispatches a `DeviceGone` event. Listen for it to delete the device, so you stop sending to it:
+
+```rust
+use laravel::event::{Event, listener};
+use laravel_mobile::push::DeviceGone;
+
+#[listener]
+pub async fn forget_gone_device(event: Event<DeviceGone>) -> laravel::Result<()> {
+    Device::query()
+        .filter(Device::token.eq(&event.device.token))
+        .delete()
+        .await?;
+
+    Ok(())
+}
+```
+
+When a user logs out on a phone, delete that phone's device too, so it doesn't keep receiving their notifications. Have your logout form send the phone's token, and delete it before you log the user out.
 
 ## Configuring Credentials
 

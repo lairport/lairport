@@ -24,6 +24,9 @@
 //! }
 //! ```
 //!
+//! When Firebase or Apple says a device is gone, the channel skips it and dispatches
+//! [`DeviceGone`], so a listener can delete it.
+//!
 //! Android devices receive push through Firebase Cloud Messaging and iPhones through the Apple
 //! Push Notification service. Set the credentials in `.env`; each takes a file path, relative to
 //! the application, or the file's contents:
@@ -61,6 +64,21 @@ pub struct Device {
     /// The token Firebase or Apple gave the app.
     pub token: String,
     pub platform: Platform,
+}
+
+/// Dispatched when Firebase or Apple says a device no longer exists: the app was uninstalled, or
+/// the phone got a new token. Listen for it to forget the device:
+///
+/// ```ignore
+/// #[listener]
+/// pub async fn forget_device(event: Event<DeviceGone>) -> laravel::Result<()> {
+///     Device::query().filter(Device::token.eq(&event.device.token)).delete().await?;
+///     Ok(())
+/// }
+/// ```
+#[derive(Debug, Clone, laravel::event::Event)]
+pub struct DeviceGone {
+    pub device: Device,
 }
 
 /// What a push notification says. Tapping it opens the app at [`url`](Self::url).
@@ -166,7 +184,11 @@ impl Push {
             match sent {
                 Ok(()) => {}
                 // The app was uninstalled, or the token replaced.
-                Err(SendError::Provider(error)) if gone(&error) => {}
+                Err(SendError::Provider(error)) if gone(&error) => {
+                    if let Err(error) = (DeviceGone { device }).dispatch().await {
+                        laravel::report(error);
+                    }
+                }
                 Err(SendError::Provider(error)) => {
                     failure.get_or_insert(laravel::Error::from(error).context("couldn't send the push notification"));
                 }

@@ -3,7 +3,7 @@ use laravel::http::client;
 use laravel::notification;
 use laravel::notification::Receives;
 use laravel_mobile::MobileServiceProvider;
-use laravel_mobile::push::{Device, Platform, Push, PushMessage};
+use laravel_mobile::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use serde_json::{Value, json};
 
 struct User {
@@ -131,9 +131,15 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
                 ],
             };
 
+            let events = laravel::event::fake();
+
             notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
 
             http.assert_sent(|request| request.body().windows(9).any(|bytes| bytes == b"new-phone"));
+            // Each device the providers called gone is reported once, so the app can delete it.
+            let gone: Vec<String> =
+                events.dispatched::<DeviceGone>().iter().map(|event| event.device.token.clone()).collect();
+            assert_eq!(gone, ["old-phone", "forgotten-phone", "old-iphone"]);
         })
         .await;
 }

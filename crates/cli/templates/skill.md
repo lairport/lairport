@@ -54,7 +54,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 ## Conventions
 
 - Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
-- Push notifications: `laravel-mobile install push-notifications`, then `mobile.push.register()` on the phone and the `laravel_mobile::push::Push` notification channel (`#[via(Push)]`) on the server. Read `push-notifications.md` in the docs for the Firebase and APNs setup and the `.env` keys.
+- Push notifications: `laravel-mobile install push-notifications`, then `mobile.push.register()` on the phone and the `laravel_mobile::push::Push` notification channel (`#[via(Push)]`) on the server. Add a `#[listener]` for `laravel_mobile::push::DeviceGone` that deletes the device, and delete the phone's device on logout. Read `push-notifications.md` in the docs for the Firebase and APNs setup, the `.env` keys, and the notification icon.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
 
