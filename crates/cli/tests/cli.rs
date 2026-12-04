@@ -609,3 +609,30 @@ esac
         .stderr(predicate::str::contains("-s emulator-5554 reverse tcp:8080 tcp:8080"))
         .stderr(predicate::str::contains("tauri android dev lrm_test --config"));
 }
+
+#[test]
+fn deep_links_bring_serde_json_for_tauris_generated_context() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // An app made before the template listed serde_json, as with 0.1.1.
+    let manifest = root.join("apps/mobile/Cargo.toml");
+    let old = std::fs::read_to_string(&manifest).unwrap().replace(
+        "# tauri::generate_context! calls serde_json when tauri.conf.json has plugin settings, such as\n# the deep links sync writes.\nserde_json = \"1\"\n",
+        "",
+    );
+    std::fs::write(&manifest, &old).unwrap();
+    assert!(!old.contains("serde_json"));
+
+    // Deep links put plugin settings in tauri.conf.json, which generate_context! reads with serde_json.
+    let mobile = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(&mobile, format!("{config}\n[deep_links]\nschemes = [\"acme\"]\n")).unwrap();
+    cli(root).args(["sync"]).assert().success();
+    let synced = std::fs::read_to_string(&manifest).unwrap();
+    assert!(
+        synced.contains("[dependencies]\ntauri = { version = \"2\", features = [] }\nserde_json = \"1\"\n"),
+        "{synced}"
+    );
+    cli(root).args(["sync", "--check"]).assert().success();
+}

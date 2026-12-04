@@ -79,6 +79,17 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
         text.parse().map_err(|error| miette!("{MOBILE_DIR}/Cargo.toml is not valid TOML: {error}"))?;
     let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
 
+    // `generate_context!` calls serde_json when tauri.conf.json has plugin settings. Apps made
+    // before the template listed it get it here.
+    let needs_json = !config.deep_links.is_empty();
+    let regular = doc.entry("dependencies").or_insert(Item::Table(Table::new()));
+    if let Some(regular) = regular.as_table_mut()
+        && needs_json
+        && !regular.contains_key("serde_json")
+    {
+        regular.insert("serde_json", value("1"));
+    }
+
     let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
     let cfg =
         target.entry(MOBILE_TARGET).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(MOBILE_TARGET))?;
