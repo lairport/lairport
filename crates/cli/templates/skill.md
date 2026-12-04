@@ -48,6 +48,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 - `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it.
 - `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
 - To release: `laravel-mobile doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build. Google Play requires `[android] target_sdk = 36` or higher for a new upload; set it in `mobile.toml` and run `laravel-mobile sync`.
+- Android built with the CLI on Linux is the beta. iOS, desktop, the CLI on macOS and Windows, biometric login, secure storage, and everything after the build (`submit`, `credentials ios`, `doctor --release`) are alpha, and the CLI prints one warning line when a command uses them. When you suggest an alpha feature, say it is in alpha.
 
 ## Conventions
 

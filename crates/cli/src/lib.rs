@@ -382,6 +382,52 @@ pub fn desktop_name() -> &'static str {
     }
 }
 
+/// The parts of the release in alpha that `command` uses on `host`. Android on Linux is the
+/// beta; iOS, desktop, other hosts, two paid plugins, and store submission are alpha.
+fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
+    use commands::install::Feature;
+
+    let mut parts = Vec::new();
+    if host != "Linux" {
+        parts.push(format!("the CLI on {host}"));
+    }
+    let platform = match command {
+        Command::Doctor(args) => args.platform,
+        Command::Dev(args) => args.platform,
+        Command::Build(args) => Some(args.platform),
+        Command::Submit(args) => Some(args.platform),
+        Command::Credentials(CredentialsCommand::Ios(_)) => Some(Platform::Ios),
+        _ => None,
+    };
+    match platform {
+        Some(Platform::Ios) => parts.push("iOS".to_owned()),
+        Some(Platform::Desktop) => parts.push("the desktop app".to_owned()),
+        _ => {}
+    }
+    match command {
+        Command::Submit(_) => parts.push("store submission".to_owned()),
+        Command::Doctor(args) if args.release => parts.push("the store release check".to_owned()),
+        Command::Install(args) if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage) => {
+            parts.push(args.feature.name().replace('-', " "))
+        }
+        _ => {}
+    }
+    parts
+}
+
+/// One line naming everything alpha a command uses, such as "iOS and store submission are in
+/// alpha, so expect rough edges."
+fn alpha_warning(parts: &[String]) -> Option<String> {
+    let (last, rest) = parts.split_last()?;
+    let list = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
+    let verb = if rest.is_empty() { "is" } else { "are" };
+    let mut sentence = format!("{list} {verb} in alpha, so expect rough edges.");
+    if !sentence.starts_with("iOS") {
+        sentence[..1].make_ascii_uppercase();
+    }
+    Some(sentence)
+}
+
 /// Runs the command and returns the process exit code.
 pub fn run(cli: Cli) -> miette::Result<u8> {
     let cwd =
@@ -391,6 +437,9 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
             None => std::env::current_dir()
                 .map_err(|error| miette::miette!("cannot read the current directory: {error}"))?,
         };
+    if let Some(warning) = alpha_warning(&alpha_parts(&cli.command, desktop_name())) {
+        ui::warn(warning);
+    }
     match cli.command {
         Command::Init(args) => commands::init::run(&cwd, args),
         Command::Install(args) => commands::install::run(&cwd, args),
@@ -402,5 +451,36 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
         Command::RegistryToken => paid::registry_token(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning(host: &str, args: &[&str]) -> Option<String> {
+        let cli = Cli::try_parse_from([&["laravel-mobile"], args].concat()).unwrap();
+        alpha_warning(&alpha_parts(&cli.command, host))
+    }
+
+    #[test]
+    fn only_alpha_parts_of_the_release_warn() {
+        assert_eq!(warning("Linux", &["dev", "android"]), None);
+        assert_eq!(warning("Linux", &["build", "android", "--release"]), None);
+        assert_eq!(warning("Linux", &["credentials", "android", "create"]), None);
+        assert_eq!(warning("Linux", &["install", "offline"]), None);
+        assert_eq!(warning("Linux", &["build", "ios"]).as_deref(), Some("iOS is in alpha, so expect rough edges."));
+        assert_eq!(
+            warning("Linux", &["install", "secure-storage"]).as_deref(),
+            Some("Secure storage is in alpha, so expect rough edges.")
+        );
+        assert_eq!(
+            warning("macOS", &["submit", "ios"]).as_deref(),
+            Some("The CLI on macOS, iOS and store submission are in alpha, so expect rough edges.")
+        );
+        assert_eq!(
+            warning("Windows", &["doctor", "--release"]).as_deref(),
+            Some("The CLI on Windows and the store release check are in alpha, so expect rough edges.")
+        );
     }
 }
