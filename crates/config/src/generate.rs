@@ -1366,6 +1366,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             #[cfg(any(target_os = "linux", windows))]
             if cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() {
                 let _ = app.deep_link().register_all();
+                #[cfg(target_os = "linux")]
+                unquote_link_handler(app);
             }
             let handle = app.clone();
             app.deep_link().on_open_url(move |event| {
@@ -1397,6 +1399,32 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             });
         })
         .build()
+}
+
+/// Takes the quotes off the app's path in the link handler `register_all` writes, when the path
+/// needs none. xdg-open, which Chrome hands links to on desktops other than GNOME and KDE, cannot
+/// run a quoted `Exec`, and opens the link in the browser instead.
+#[cfg(target_os = "linux")]
+fn unquote_link_handler<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager as _;
+
+    let (Ok(exe), Ok(data)) = (tauri::utils::platform::current_exe(), app.path().data_dir()) else { return };
+    let Some(name) = exe.file_name() else { return };
+    let handler = data.join("applications").join(format!("{}-handler.desktop", name.to_string_lossy()));
+    let Ok(text) = std::fs::read_to_string(&handler) else { return };
+    let unquoted: String = text
+        .lines()
+        .map(|line| match line.strip_prefix("Exec=\"").and_then(|rest| rest.split_once("\" ")) {
+            // The characters the Desktop Entry spec requires quotes for.
+            Some((path, args)) if !path.contains(|c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c)) => {
+                format!("Exec={path} {args}\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    if unquoted != text {
+        let _ = std::fs::write(&handler, unquoted);
+    }
 }
 
 /// The app's page for a deep link: the link's path, query, and fragment on the app's server,
