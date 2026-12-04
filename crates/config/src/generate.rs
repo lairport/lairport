@@ -1323,7 +1323,7 @@ pub const OFFLINE_PAGE_PATH: &str = "offline.html";
 const OFFLINE_RS: &str = r#"
 /// Shows `offline.html`, bundled in the app, instead of the system's error page when a page of the
 /// app can't load because the device is offline or the server can't be reached. The page tries
-/// again when asked, and on its own once the phone is back online.
+/// again when asked, and on its own as soon as the server answers.
 fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("laravel-mobile-offline")
         .register_uri_scheme_protocol("laravel-mobile", |_context, _request| {
@@ -1411,6 +1411,18 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
     const retry = () => {
         if (to && /^https?:/.test(to)) location.href = to;
     };
+    // Checks the server every two seconds and goes back as soon as it answers, such as once
+    // `dev` has finished compiling it or the phone is back online. A failed connection is the
+    // only thing that rejects, so any answer counts, even an error page.
+    const check = async () => {
+        try {
+            await fetch(to, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) });
+            retry();
+        } catch {
+            setTimeout(check, 2000);
+        }
+    };
+    if (to && /^https?:/.test(to)) setTimeout(check, 2000);
     document.getElementById('retry').addEventListener('click', retry);
     addEventListener('online', retry);
 </script>
