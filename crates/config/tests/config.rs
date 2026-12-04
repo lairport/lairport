@@ -43,6 +43,7 @@ fn a_minimal_config_fills_in_defaults() {
     let bundle = &config.tauri_config()["bundle"];
     assert_eq!(bundle["category"], "productivity");
     assert_eq!(bundle.get("shortDescription"), None);
+    assert_eq!(bundle.get("license"), None, "Linux packages say `unknown` rather than guess");
 
     // A server on this machine is no homepage for a package.
     let local = MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "mobile.toml");
@@ -50,7 +51,7 @@ fn a_minimal_config_fills_in_defaults() {
 }
 
 #[test]
-fn the_description_is_one_short_line_and_a_misspelled_category_gets_a_suggestion() {
+fn the_description_is_one_short_line_the_license_is_spdx_and_a_misspelled_category_gets_a_suggestion() {
     let long = "x".repeat(81);
     for description in [long.as_str(), "First line\\nsecond line", " "] {
         let error = errors(&MINIMAL.replace("id = ", &format!("description = \"{description}\"\nid = ")));
@@ -59,6 +60,19 @@ fn the_description_is_one_short_line_and_a_misspelled_category_gets_a_suggestion
     }
     let exactly_80 = MINIMAL.replace("id = ", &format!("description = \"{}\"\nid = ", "x".repeat(80)));
     assert!(MobileConfig::parse(&exactly_80, "mobile.toml").is_ok());
+
+    for license in ["MIT License, 2026", "MIT\\n", " MIT", "MIT ", "", "GPL-3.0-or-later'"] {
+        let error = errors(&MINIMAL.replace("id = ", &format!("license = \"{license}\"\nid = ")));
+        assert_eq!(summary(&error)[0].0, "app.license", "{license}");
+        assert_eq!(error.issues()[0].line(), Some(3));
+    }
+    let error = errors(&MINIMAL.replace("id = ", "license = \"MIT/Apache-2.0\"\nid = "));
+    assert_eq!(error.issues()[0].help_text(), Some("try `MIT OR Apache-2.0`"));
+    for license in ["MIT", "Apache-2.0 OR MIT", "(MIT AND BSD-3-Clause)", "GPL-2.0+", "LicenseRef-Proprietary"] {
+        let config =
+            MobileConfig::parse(&MINIMAL.replace("id = ", &format!("license = \"{license}\"\nid = ")), "mobile.toml");
+        assert_eq!(config.unwrap().tauri_config()["bundle"]["license"], license);
+    }
 
     let error = errors(&MINIMAL.replace("id = ", "category = \"finanse\"\nid = "));
     assert_eq!(error.issues()[0].line(), Some(3));
@@ -589,6 +603,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     // Linux menus and package managers, and macOS's Finder, describe and file the app.
     assert_eq!(tauri["bundle"]["category"], "finance");
     assert_eq!(tauri["bundle"]["shortDescription"], "Expenses for teams that travel.");
+    assert_eq!(tauri["bundle"]["license"], "MIT");
     assert_eq!(tauri["bundle"]["homepage"], "https://acme.com");
 
     // Phone-only plugins build only for phones; the rest, link routing, and deep links run everywhere.

@@ -615,6 +615,9 @@ impl MobileConfig {
         if let Some(description) = &self.app.description {
             config["bundle"]["shortDescription"] = json!(description);
         }
+        if let Some(license) = &self.app.license {
+            config["bundle"]["license"] = json!(license);
+        }
         if let Ok(url) = Url::parse(&self.server.url)
             && !crate::validate::is_local(&url)
         {

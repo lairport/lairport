@@ -21,6 +21,8 @@ static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z0-9]{10}$"));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re(r"^#[0-9A-Fa-f]{6}$"));
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z][a-z0-9+.-]*$"));
 static HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"));
+/// The characters of an SPDX expression: identifiers, `+`, `:`, parentheses, and `AND`, `OR`, `WITH`.
+static SPDX_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$"));
 /// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
 pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
 
@@ -61,6 +63,25 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
             "`app.description` must be one line of 1 to 80 characters".into(),
             "invalid description",
             Some("Linux shows it as a one-line summary under the app's name; put longer text on your website".into()),
+        );
+    }
+
+    if let Some(license) = &app.license
+        && !SPDX_EXPRESSION.is_match(license)
+    {
+        // Cargo once accepted `MIT/Apache-2.0`; SPDX spells it with `OR`.
+        let help = if license.contains('/') {
+            format!("try `{}`", license.split('/').map(str::trim).collect::<Vec<_>>().join(" OR "))
+        } else {
+            "use an identifier from https://spdx.org/licenses, such as `MIT` or `Apache-2.0 OR MIT`, or \
+             `LicenseRef-Proprietary` for a closed-source app"
+                .into()
+        };
+        invalid(
+            path("app.license"),
+            format!("`{license}` is not an SPDX license expression"),
+            "invalid license",
+            Some(help),
         );
     }
 

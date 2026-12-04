@@ -70,6 +70,10 @@ pub struct App {
     /// Where the desktop app is filed: the Linux menu section and the macOS app category.
     #[serde(default)]
     pub category: Category,
+    /// The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux
+    /// packages list it, and list `unknown` without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 /// The kind of app, for the Linux menu section and the macOS app category.

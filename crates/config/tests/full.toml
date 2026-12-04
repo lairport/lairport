@@ -5,6 +5,7 @@ version = "1.2.0"
 build = 7
 description = "Expenses for teams that travel."
 category = "finance"
+license = "MIT"
 
 [server]
 url = "https://acme.com"

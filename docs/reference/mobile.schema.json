@@ -155,6 +155,13 @@
           "$ref": "#/$defs/Category",
           "description": "Where the desktop app is filed: the Linux menu section and the macOS app category.",
           "default": "productivity"
+        },
+        "license": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux\npackages list it, and list `unknown` without it."
         }
       },
       "required": [

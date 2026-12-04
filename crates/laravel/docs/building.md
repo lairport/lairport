@@ -138,13 +138,14 @@ laravel-mobile build desktop
 
 When it finishes, the command lists the installers it wrote. On macOS, that's a `.dmg` and an `.app`. On Windows, it's a `.msi` and a `-setup.exe`. On Linux, it's a `.deb`, an `.rpm`, an `.AppImage`, and a `PKGBUILD` that installs the app on Arch Linux when you run `makepkg -si` in its folder. The command builds for the system you run it on, so build on each system that you ship to.
 
-Linux menus and package managers show a one-line summary under your app's name, and file it in a section such as Office or Finance. You may set both under `[app]` in your `mobile.toml` file; `category` defaults to `productivity`, which macOS also uses as the app's category:
+Linux menus and package managers show a one-line summary under your app's name, and file it in a section such as Office or Finance. Package managers also list your app's license. You may set all three under `[app]` in your `mobile.toml` file. `category` defaults to `productivity`, which macOS also uses as the app's category, and `license` takes an SPDX expression such as `MIT`, or `LicenseRef-Proprietary` for a closed-source app. Without it, packages list `unknown`:
 
 ```toml
 [app]
 name = "Receipts"
 description = "Keep every receipt with a photo, on the web and on your phone."
 category = "finance"
+license = "MIT"
 ```
 
 Desktop apps aren't uploaded to a store, so `submit desktop` explains that. If `doctor --platform desktop` reports a missing system WebView, it says how to install it.
