@@ -1,0 +1,59 @@
+# Publishes @lairport/core to npm with trusted publishing: npm trusts this workflow through
+# GitHub's OIDC token, so there is no npm token to store or rotate, and every release carries
+# provenance that links it to this commit.
+#
+# To release: bump "version" in packages/mobile/package.json, push, then run this workflow from
+# the Actions tab. A version that is already on npm is skipped.
+name: Publish @lairport/core
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      # Trusted publishing needs npm 11.5.1 or newer, which Node 24 ships with.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the version is new
+        id: version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "@lairport/core@$version" version > /dev/null 2>&1; then
+            echo "::notice::@lairport/core $version is already on npm, so there is nothing to publish."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.published != 'true'
+        run: |
+          npm ci
+          npm test
+          npm run types:check
+
+      # prepack builds dist/ before the tarball is made.
+      - name: Publish
+        if: steps.version.outputs.published != 'true'
+        run: npm publish --access public
+
+      - name: Confirm
+        if: steps.version.outputs.published != 'true'
+        run: echo "::notice::Published @lairport/core ${{ steps.version.outputs.version }}."
