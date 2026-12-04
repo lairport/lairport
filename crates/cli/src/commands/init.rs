@@ -6,7 +6,7 @@ use std::path::Path;
 use clap::ValueEnum as _;
 use laravel_mobile_config::{FILE_NAME, MobileConfig};
 use miette::{IntoDiagnostic, Result, miette};
-use toml_edit::{Array, DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
@@ -34,6 +34,11 @@ const TEMPLATES: &[(&str, &[u8])] = &[
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
 const PACKAGE: &str = "laravel-rust-mobile";
 const PACKAGE_VERSION: &str = "0.1";
+/// Where an app keeps its copy of laravel-rust-mobile until the crate is on crates.io.
+const VENDOR_DIR: &str = "vendor";
+/// laravel-rust-mobile and its config crate, by path under `vendor/`, when this CLI was built in
+/// the laravel-rust-mobile repository. Empty in a CLI built from crates.io. See build.rs.
+const VENDORED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/vendored.rs"));
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
 const PROVIDER: &str = "providers.add(laravel_mobile::MobileServiceProvider);";
@@ -90,10 +95,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let (answers, features) = ask(&project, &args)?;
     let cargo_path = project.path("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
-    let new_cargo = add_to_workspace(&cargo)?;
+    let vendored = !VENDORED.is_empty();
+    let new_cargo = add_to_workspace(&cargo, vendored)?;
 
     let mut writes: Vec<(String, Vec<u8>)> = vec![(FILE_NAME.into(), answers.render().into_bytes())];
     writes.extend(TEMPLATES.iter().map(|(path, contents)| ((*path).to_owned(), contents.to_vec())));
+    writes.extend(VENDORED.iter().map(|(path, contents)| (format!("{VENDOR_DIR}/{path}"), contents.to_vec())));
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
     }
@@ -185,6 +192,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if new_cargo != cargo {
         ui::success(format!(
             "Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies."
+        ));
+    }
+    if vendored {
+        ui::info(format!(
+            "{PACKAGE} isn't on crates.io yet, so Cargo builds it from {VENDOR_DIR}/{PACKAGE}. Commit that folder with your app."
         ));
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
@@ -401,9 +413,10 @@ fn list_skill(agents: &str) -> Option<String> {
 }
 
 /// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and the Laravel package to the
-/// server's dependencies, keeping the file's comments and formatting. `shared` is not declared as a dependency anywhere until a crate uses it,
+/// server's dependencies, keeping the file's comments and formatting. When `vendored`, Cargo builds
+/// the package from `vendor/` instead of crates.io. `shared` is not declared as a dependency anywhere until a crate uses it,
 /// because Cargo warns on every build about a dependency nothing uses.
-fn add_to_workspace(text: &str) -> Result<String> {
+fn add_to_workspace(text: &str, vendored: bool) -> Result<String> {
     let mut doc: DocumentMut = text.parse().map_err(|error| miette!("Cargo.toml is not valid TOML: {error}"))?;
 
     let workspace = doc
@@ -428,6 +441,24 @@ fn add_to_workspace(text: &str) -> Result<String> {
         .ok_or_else(|| miette!("`dependencies` in Cargo.toml must be a table"))?;
     if !dependencies.contains_key(PACKAGE) {
         dependencies.insert(PACKAGE, value(PACKAGE_VERSION));
+    }
+    if vendored {
+        let mut implicit = Table::new();
+        implicit.set_implicit(true);
+        let mut commented = Table::new();
+        commented.decor_mut().set_prefix(format!(
+            "\n# Until {PACKAGE} is on crates.io, build it from the copy `laravel-mobile init` made.\n"
+        ));
+        let crates_io = doc
+            .entry("patch")
+            .or_insert(Item::Table(implicit))
+            .as_table_like_mut()
+            .map(|patch| patch.entry("crates-io").or_insert(Item::Table(commented)))
+            .and_then(Item::as_table_like_mut)
+            .ok_or_else(|| miette!("`patch.crates-io` in Cargo.toml must be a table"))?;
+        if crates_io.get(PACKAGE).is_none() {
+            crates_io.insert(PACKAGE, value(InlineTable::from_iter([("path", format!("{VENDOR_DIR}/{PACKAGE}"))])));
+        }
     }
     Ok(doc.to_string())
 }
@@ -500,14 +531,28 @@ mod tests {
     #[test]
     fn the_workspace_edit_is_idempotent_and_keeps_comments() {
         let original = "# My app\n[package]\nname = \"acme\"\n\n[dependencies]\nlaravel-rust = \"0.1\" # pinned\n";
-        let once = add_to_workspace(original).unwrap();
+        let once = add_to_workspace(original, false).unwrap();
         assert!(once.starts_with("# My app\n"));
         assert!(once.contains("laravel-rust = \"0.1\" # pinned"));
         assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
         assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlaravel-rust-mobile = \"0.1\"\n"), "{once}");
-        assert_eq!(add_to_workspace(&once).unwrap(), once);
+        assert_eq!(add_to_workspace(&once, false).unwrap(), once);
+
+        // Before laravel-rust-mobile is on crates.io, Cargo builds the copy in vendor/.
+        let vendored = add_to_workspace(original, true).unwrap();
+        assert!(
+            vendored.ends_with(
+                "\n\n# Until laravel-rust-mobile is on crates.io, build it from the copy `laravel-mobile init` made.\n[patch.crates-io]\nlaravel-rust-mobile = { path = \"vendor/laravel-rust-mobile\" }\n"
+            ),
+            "{vendored}"
+        );
+        assert_eq!(add_to_workspace(&vendored, true).unwrap(), vendored);
+        let own_patch = "[dependencies]\n\n[patch.crates-io]\nfoo = { path = \"../foo\" }\n";
+        assert!(add_to_workspace(own_patch, true).unwrap().contains(
+            "[patch.crates-io]\nfoo = { path = \"../foo\" }\nlaravel-rust-mobile = { path = \"vendor/laravel-rust-mobile\" }\n"
+        ));
     }
 
     #[test]

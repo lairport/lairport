@@ -1648,3 +1648,26 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
     assert!(std::fs::read_to_string(android.join("app/google-services.json")).unwrap().contains("com.acme.app"));
     cli(root).args(["sync", "--check"]).assert().success();
 }
+
+#[test]
+fn a_fresh_app_builds_before_laravel_rust_mobile_is_on_crates_io() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel = { package = \"laravel-rust\", version = \"0.2\", default-features = false, features = [\"inertia\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), "pub use laravel_mobile::MobileServiceProvider;\n").unwrap();
+    init(root);
+    assert!(root.join("vendor/laravel-rust-mobile/docs").is_dir(), "the skill's docs-path.sh finds the docs");
+
+    // Only the server: checking apps/mobile would compile Tauri, which nothing here changes.
+    let check = std::process::Command::new(env!("CARGO"))
+        .args(["check", "--quiet", "--package", "acme-app"])
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("fresh-app"))
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+}
