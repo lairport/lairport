@@ -388,9 +388,6 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     use commands::install::Feature;
 
     let mut parts = Vec::new();
-    if host != "Linux" {
-        parts.push(format!("the CLI on {host}"));
-    }
     let platform = match command {
         Command::Doctor(args) => args.platform,
         Command::Dev(args) => args.platform,
@@ -411,6 +408,10 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
             parts.push(args.feature.name().replace('-', " "))
         }
         _ => {}
+    }
+    // Last, so "the CLI on macOS, iOS" can't read as "the CLI on macOS and on iOS".
+    if host != "Linux" {
+        parts.push(format!("the CLI on {host}"));
     }
     parts
 }
@@ -476,11 +477,15 @@ mod tests {
         );
         assert_eq!(
             warning("macOS", &["submit", "ios"]).as_deref(),
-            Some("The CLI on macOS, iOS and store submission are in alpha, so expect rough edges.")
+            Some("iOS, store submission and the CLI on macOS are in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("Windows", &["doctor", "--release"]).as_deref(),
-            Some("The CLI on Windows and the store release check are in alpha, so expect rough edges.")
+            Some("The store release check and the CLI on Windows are in alpha, so expect rough edges.")
+        );
+        assert_eq!(
+            warning("macOS", &["init"]).as_deref(),
+            Some("The CLI on macOS is in alpha, so expect rough edges.")
         );
     }
 }
