@@ -81,14 +81,11 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
         ));
     }
     tauri::ensure(project)?;
-    if platform == Platform::Android
-        && std::env::var_os("ANDROID_HOME").is_none()
-        && std::env::var_os("ANDROID_SDK_ROOT").is_none()
-    {
+    if platform == Platform::Android && crate::android::sdk().is_none() {
         return Err(miette!(
             code = "native::no_android_sdk",
-            help = "run `laravel-mobile doctor --platform android` for setup steps",
-            "ANDROID_HOME is not set, so the Android SDK cannot be found"
+            help = "install it with Android Studio, or set ANDROID_HOME to where it is; `laravel-mobile doctor --platform android` lists every step",
+            "the Android SDK is not installed, or ANDROID_HOME does not point to it"
         ));
     }
     Ok(())

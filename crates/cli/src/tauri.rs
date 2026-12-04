@@ -67,6 +67,19 @@ pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process 
     if args != ["--version"] && std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none() {
         process.env.push(("CARGO_BUILD_BUILD_DIR".into(), project.path(BUILD_DIR).display().to_string()));
     }
+    // The Tauri CLI reads the SDK and NDK only from these variables. `doctor` also finds them in
+    // Android Studio's default folder, so pass on what it finds (catalog DOC-01).
+    if args.first() == Some(&"android") || args.get(1) == Some(&"android") {
+        let sdk = crate::android::sdk();
+        if let Some(sdk) = sdk.as_ref().filter(|sdk| !sdk.from_env) {
+            process.env.push(("ANDROID_HOME".into(), sdk.path.display().to_string()));
+        }
+        if std::env::var_os("NDK_HOME").is_none()
+            && let Some(ndk) = crate::android::ndk(sdk.as_ref().map(|sdk| sdk.path.as_path()))
+        {
+            process.env.push(("NDK_HOME".into(), ndk.display().to_string()));
+        }
+    }
     process
 }
 

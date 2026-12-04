@@ -1095,3 +1095,25 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
     assert!(!group_alive(), "the orphaned group was stopped");
     assert!(!marker.exists());
 }
+
+#[test]
+fn android_studios_default_sdk_works_without_android_home() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // Android Studio's default folder on Linux, with an NDK in it (catalog DOC-01).
+    let home = root.join("home");
+    let sdk = home.join(if cfg!(target_os = "macos") { "Library/Android/sdk" } else { "Android/Sdk" });
+    std::fs::create_dir_all(sdk.join("ndk/29.0.13846066")).unwrap();
+
+    cli(root)
+        .args(["dev", "android", "--dry-run", "--host", "192.168.1.20"])
+        .env("HOME", &home)
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("NDK_HOME")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("ANDROID_HOME={}", sdk.display())))
+        .stderr(predicate::str::contains(format!("NDK_HOME={}", sdk.join("ndk/29.0.13846066").display())));
+}
