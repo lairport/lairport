@@ -234,6 +234,24 @@
           "description": "The oldest Android API level the app runs on, at least 24.",
           "default": 24
         },
+        "target_sdk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The Android API level the app targets. Google Play requires a recent one for new uploads\n(36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks."
+        },
+        "compile_sdk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The Android API level the app compiles against, at least `target_sdk`. Without it, the app\nuses Tauri's."
+        },
         "meta_data": {
           "type": "object",
           "additionalProperties": {

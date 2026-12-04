@@ -139,6 +139,30 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
         );
     }
 
+    let android = &config.android;
+    if let Some(target) = android.target_sdk.filter(|&target| target < android.min_sdk) {
+        invalid(
+            path("android.target_sdk"),
+            format!("`android.target_sdk` is {target}, below `android.min_sdk` ({})", android.min_sdk),
+            "below min_sdk",
+            Some(format!("set it to at least {}, or remove it to use Tauri's", android.min_sdk)),
+        );
+    }
+    let floor = android.target_sdk.unwrap_or(android.min_sdk).max(android.min_sdk);
+    if let Some(compile) = android.compile_sdk.filter(|&compile| compile < floor) {
+        let below = if android.target_sdk.is_some_and(|target| target >= android.min_sdk) {
+            "android.target_sdk"
+        } else {
+            "android.min_sdk"
+        };
+        invalid(
+            path("android.compile_sdk"),
+            format!("`android.compile_sdk` is {compile}, below `{below}` ({floor})"),
+            "too low",
+            Some(format!("set it to at least {floor}, or remove it to use Tauri's")),
+        );
+    }
+
     // Keys `mobile.toml` already sets elsewhere, so a second value can't silently win.
     let owned_keys = [
         ("CFBundleIdentifier", "app.id"),

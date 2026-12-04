@@ -1230,6 +1230,16 @@ fn doctor_release_checks_what_the_stores_need() {
     assert!(
         release("Android targetSdk").unwrap()["detail"].as_str().unwrap().contains("34, but Google Play requires 36")
     );
+    let hint = release("Android targetSdk").unwrap()["hint"].as_str().unwrap().to_owned();
+    assert!(hint.contains("set `target_sdk = 36` under [android]"), "{hint}");
+    // `android.target_sdk` overrides the template's value, and doctor reads the one that wins.
+    let mobile = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(&mobile, format!("{config}\n[android]\ntarget_sdk = 36\n")).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert!(std::fs::read_to_string(&gradle).unwrap().contains("defaultConfig { targetSdk = 36 }"));
+    assert_eq!(release("Android targetSdk").unwrap()["status"], "ok");
+    std::fs::write(&mobile, config).unwrap();
     std::fs::write(&gradle, "android {\n    defaultConfig {\n        targetSdk = 36\n    }\n}\n").unwrap();
     assert_eq!(release("Android targetSdk").unwrap()["status"], "ok");
 

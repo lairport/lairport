@@ -532,18 +532,17 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
             Err(error) => checks.push(from_error("Google Play service account", error)),
         }
         let gradle = project.mobile_dir().join(laravel_mobile_config::ANDROID_GRADLE);
+        // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
         let target = std::fs::read_to_string(&gradle).ok().and_then(|text| {
             text.lines()
-                .find(|line| line.trim_start().starts_with("targetSdk"))
-                .and_then(|line| line.chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok())
+                .filter_map(|line| line.split_once("targetSdk =").map(|(_, value)| value))
+                .next_back()
+                .and_then(|value| value.chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok())
         });
         match target {
             Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
                 Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}"))
-                    .hint(format!(
-                        "update @tauri-apps/cli and the tauri crates, then delete {}/gen/android so build creates it again",
-                        crate::project::MOBILE_DIR
-                    )),
+                    .hint(format!("set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `laravel-mobile sync`")),
             ),
             Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", sdk.to_string())),
             None => {}

@@ -988,7 +988,7 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         }}
     }}
 }}
-// Pull to refresh, from the rules in mobile.toml.
+{sdk}// Pull to refresh, from the rules in mobile.toml.
 dependencies {{
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }}
@@ -996,7 +996,21 @@ dependencies {{
 "#,
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
+            sdk = self.android_sdk_levels(),
         )
+    }
+
+    /// `android.compile_sdk` and `android.target_sdk` for the Gradle block, which override the
+    /// values in Tauri's template because they come after them.
+    fn android_sdk_levels(&self) -> String {
+        let android = &self.android;
+        if android.compile_sdk.is_none() && android.target_sdk.is_none() {
+            return String::new();
+        }
+        let compile = android.compile_sdk.map(|sdk| format!("    compileSdk = {sdk}\n")).unwrap_or_default();
+        let target =
+            android.target_sdk.map(|sdk| format!("    defaultConfig {{ targetSdk = {sdk} }}\n")).unwrap_or_default();
+        format!("// SDK levels, from [android] in mobile.toml.\nandroid {{\n{compile}{target}}}\n")
     }
 
     /// The `MainActivity.kt` that `cargo tauri android init` generated, inside `apps/mobile`.

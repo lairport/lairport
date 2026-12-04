@@ -864,3 +864,37 @@ fn variables_only_work_in_android_meta_data_and_must_be_well_formed() {
     assert_eq!(missing, ["REGION"]);
     assert_eq!(config.android.meta_data["com.example.key"], "abc--abc");
 }
+
+#[test]
+fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
+    let config =
+        MobileConfig::parse(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 37\n"), "mobile.toml")
+            .unwrap();
+    let template = "android {\n    compileSdk = 34\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n";
+    let gradle = config.patch_android_gradle(template);
+    let block = &gradle[gradle.find("laravel-mobile").unwrap()..];
+    assert!(block.contains("android {\n    compileSdk = 37\n    defaultConfig { targetSdk = 36 }\n}\n"), "{gradle}");
+    assert_eq!(config.patch_android_gradle(&gradle), gradle, "patching again changes nothing");
+    // Without them, Tauri's values stand.
+    let tauri = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().patch_android_gradle(template);
+    assert!(!tauri[tauri.find("laravel-mobile").unwrap()..].contains("Sdk ="), "{tauri}");
+
+    let error = errors(&format!("{MINIMAL}[android]\nmin_sdk = 28\ntarget_sdk = 26\ncompile_sdk = 25\n"));
+    assert_eq!(
+        summary(&error).into_iter().map(|(path, _, message, help)| (path, message, help)).collect::<Vec<_>>(),
+        [
+            (
+                "android.target_sdk".into(),
+                "`android.target_sdk` is 26, below `android.min_sdk` (28)".into(),
+                Some("set it to at least 28, or remove it to use Tauri's".into())
+            ),
+            (
+                "android.compile_sdk".into(),
+                "`android.compile_sdk` is 25, below `android.min_sdk` (28)".into(),
+                Some("set it to at least 28, or remove it to use Tauri's".into())
+            ),
+        ]
+    );
+    let error = errors(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 35\n"));
+    assert_eq!(summary(&error)[0].2, "`android.compile_sdk` is 35, below `android.target_sdk` (36)");
+}

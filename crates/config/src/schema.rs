@@ -128,6 +128,14 @@ pub struct Android {
     /// The oldest Android API level the app runs on, at least 24.
     #[serde(default = "default_min_sdk")]
     pub min_sdk: u32,
+    /// The Android API level the app targets. Google Play requires a recent one for new uploads
+    /// (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_sdk: Option<u32>,
+    /// The Android API level the app compiles against, at least `target_sdk`. Without it, the app
+    /// uses Tauri's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_sdk: Option<u32>,
     /// `<meta-data>` entries for the app's manifest, such as
     /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
     /// environment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`,
@@ -138,7 +146,7 @@ pub struct Android {
 
 impl Default for Android {
     fn default() -> Self {
-        Self { min_sdk: default_min_sdk(), meta_data: Default::default() }
+        Self { min_sdk: default_min_sdk(), target_sdk: None, compile_sdk: None, meta_data: Default::default() }
     }
 }
 
