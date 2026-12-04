@@ -403,7 +403,8 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
             let status = fix_command(&root, &fix).status();
             match status {
                 Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`.")),
-                _ => ui::warn(format!("`{fix}` failed. Run it yourself to see why.")),
+                Ok(_) => ui::warn(format!("`{fix}` failed. Its output above says why.")),
+                Err(error) => ui::warn(format!("Could not run `{fix}`: {error}.")),
             }
         }
         results = checks(cwd, args.platform);

@@ -262,6 +262,25 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
         .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android build --aab"));
 
+    // An Android project generated for `cargo tauri` makes Gradle call cargo, which fails where
+    // only @tauri-apps/cli is installed, so it is recreated.
+    let task = root.join("apps/mobile/gen/android/buildSrc/src/main/kotlin");
+    std::fs::create_dir_all(&task).unwrap();
+    std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"cargo\"\"\";\n").unwrap();
+    cli(root)
+        .args(["build", "android", "--dry-run", "--aab"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("remove apps/mobile/gen/android, which calls another Tauri CLI"))
+        .stderr(predicate::str::contains("../../node_modules/.bin/tauri android init --ci"));
+    std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"node\"\"\";\n").unwrap();
+    cli(root)
+        .args(["build", "android", "--dry-run", "--aab"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("calls another Tauri CLI").not())
+        .stderr(predicate::str::contains("android init").not());
+
     // A project that has not added @tauri-apps/cli keeps using a global `cargo tauri`.
     std::fs::write(root.join("package.json"), r#"{ "scripts": { "dev:server": "cargo run" } }"#).unwrap();
     cli(root)
