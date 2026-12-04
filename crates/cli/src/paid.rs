@@ -112,7 +112,7 @@ fn token() -> Option<String> {
 
 fn setting(variable: &str, key: &str) -> Option<String> {
     std::env::var(variable).ok().filter(|value| !value.is_empty()).or_else(|| {
-        let saved = std::fs::read_to_string(std::env::home_dir()?.join(".lairport/cloud.json")).ok()?;
+        let saved = std::fs::read_to_string(crate::commands::login::settings_file()?).ok()?;
         let saved: serde_json::Value = serde_json::from_str(&saved).ok()?;
         saved.get(key)?.as_str().filter(|value| !value.is_empty()).map(str::to_owned)
     })

@@ -5,5 +5,6 @@ pub mod dev;
 pub mod doctor;
 pub mod init;
 pub mod install;
+pub mod login;
 pub mod submit;
 pub mod sync;

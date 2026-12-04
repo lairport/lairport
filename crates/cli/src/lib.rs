@@ -114,6 +114,18 @@ pub enum Command {
     #[command(subcommand)]
     Credentials(CredentialsCommand),
 
+    /// Sign in to your Lairport account on this machine.
+    ///
+    /// Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json.
+    /// Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the
+    /// dashboard instead.
+    Login,
+
+    /// Sign out of your Lairport account on this machine.
+    ///
+    /// Deletes the token that `login` saved in ~/.lairport/cloud.json.
+    Logout,
+
     /// Print the cloud token for Cargo, which runs this to download paid plugins.
     #[command(hide = true)]
     RegistryToken,
@@ -451,6 +463,8 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
+        Command::Login => commands::login::login(),
+        Command::Logout => commands::login::logout(),
         Command::RegistryToken => paid::registry_token(),
     }
 }

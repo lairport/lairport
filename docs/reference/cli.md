@@ -21,6 +21,8 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport credentials android create`↴](#lairport-credentials-android-create)
 * [`lairport credentials ios`↴](#lairport-credentials-ios)
 * [`lairport credentials ios check`↴](#lairport-credentials-ios-check)
+* [`lairport login`↴](#lairport-login)
+* [`lairport logout`↴](#lairport-logout)
 
 ## `lairport`
 
@@ -56,6 +58,8 @@ Documentation: https://ampcode.com/@meir/laravel-rust-mobile
 * `sync` — Regenerate the native files in apps/mobile from mobile.toml
 * `config` — Validate mobile.toml and print its schema or generated config
 * `credentials` — Create and check the keys the app stores need, on this machine
+* `login` — Sign in to your Lairport account on this machine
+* `logout` — Sign out of your Lairport account on this machine
 
 ###### **Options:**
 
@@ -366,6 +370,26 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
 **Usage:** `lairport credentials ios check`
+
+
+
+## `lairport login`
+
+Sign in to your Lairport account on this machine.
+
+Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json. Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
+
+**Usage:** `lairport login`
+
+
+
+## `lairport logout`
+
+Sign out of your Lairport account on this machine.
+
+Deletes the token that `login` saved in ~/.lairport/cloud.json.
+
+**Usage:** `lairport logout`
 
 
 

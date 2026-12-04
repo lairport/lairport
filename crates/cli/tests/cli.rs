@@ -1312,10 +1312,7 @@ fn build_stops_at_once_while_dev_runs_the_app() {
         .timeout(std::time::Duration::from_secs(20))
         .assert()
         .code(1)
-        .stderr(predicate::str::contains(format!(
-            "lairport dev (process {}) is running the app",
-            std::process::id()
-        )))
+        .stderr(predicate::str::contains(format!("lairport dev (process {}) is running the app", std::process::id())))
         .stderr(predicate::str::contains("stop it with Ctrl+C"));
     cli(root)
         .args(["build", "ios", "--simulator"])
@@ -1671,4 +1668,50 @@ fn a_fresh_app_builds_before_lairport_is_on_crates_io() {
         .output()
         .unwrap();
     assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+}
+
+#[test]
+fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("POST", "/v1/auth/device")
+        .with_body(r#"{"device_code":"dev-1","user_code":"ABCD-EFGH","verification_uri":"https://app.test/device","interval":0,"expires_in":60}"#)
+        .create();
+    // Pending once, then approved, as when the developer takes a moment in the dashboard. Mockito
+    // answers with the first mock still short of its expected calls.
+    server
+        .mock("POST", "/v1/auth/device/token")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "device_code": "dev-1" })))
+        .with_status(400)
+        .with_body(r#"{"error":"authorization_pending"}"#)
+        .expect(1)
+        .create();
+    server.mock("POST", "/v1/auth/device/token").with_body(r#"{"token":"lp_live_123","account":"Acme"}"#).create();
+    let url = server.url();
+    let lairport = |args: &[&str]| {
+        let mut command = Command::cargo_bin("lairport").unwrap();
+        command.args(args).env("HOME", home.path()).env("LAIRPORT_CLOUD_URL", &url).env_remove("LAIRPORT_CLOUD_TOKEN");
+        command
+    };
+
+    lairport(&["login"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("ABCD-EFGH"))
+        .stderr(predicate::str::contains("Signed in to Acme"));
+
+    let saved = home.path().join(".lairport/cloud.json");
+    let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    assert_eq!(settings["token"], "lp_live_123");
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&saved).unwrap().permissions()) & 0o777,
+        0o600
+    );
+    lairport(&["registry-token"]).assert().success().stdout("lp_live_123\n");
+
+    lairport(&["logout"]).assert().success().stderr(predicate::str::contains("Signed out"));
+    assert!(!saved.exists());
+    lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
 }
