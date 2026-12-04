@@ -133,7 +133,16 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
             Process { name, program: "npm".into(), args, env, dir: String::new(), color, quiet: false }
         };
         processes.push(npm("server", "dev:server", vec![], server_env.clone(), AnsiColors::Blue));
-        processes.push(npm("queue", "dev:queue", vec![], server_env, AnsiColors::Green));
+        processes.push(npm("queue", "dev:queue", vec![], server_env.clone(), AnsiColors::Green));
+        // Whatever else the app's own `npm run dev` starts, such as a scheduler, runs here too.
+        let reverb_started = endpoints.reverb.as_ref().is_some_and(|reverb| reverb.started);
+        let ours = |script: &str| {
+            ["dev:server", "dev:queue", "dev:vite"].contains(&script) || (reverb_started && script == "dev:reverb")
+        };
+        for script in dev_scripts(project).into_iter().filter(|script| !ours(script)) {
+            let name: &'static str = Box::leak(script.trim_start_matches("dev:").to_owned().into_boxed_str());
+            processes.push(npm(name, &script, vec![], server_env.clone(), AnsiColors::BrightBlue));
+        }
         let mut vite_env = vec![("APP_URL".to_owned(), url.clone())];
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             let port = reverb.server_port.to_string();
@@ -195,6 +204,26 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         processes.push(tauri);
     }
     Ok((endpoints, processes))
+}
+
+/// The `dev:*` scripts the app's `dev` script runs, such as `concurrently "npm run dev:server" …`,
+/// in order and without repeats.
+fn dev_scripts(project: &Project) -> Vec<String> {
+    let commands = project.npm_script_commands();
+    let Some((_, dev)) = commands.iter().find(|(name, _)| name == "dev") else { return Vec::new() };
+    let words: Vec<&str> =
+        dev.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').filter(|w| !w.is_empty()).collect();
+    let mut scripts: Vec<String> = Vec::new();
+    for pair in words.windows(2) {
+        if pair[0] == "run"
+            && pair[1].starts_with("dev:")
+            && commands.iter().any(|(name, _)| name == pair[1])
+            && !scripts.iter().any(|s| s == pair[1])
+        {
+            scripts.push(pair[1].to_owned());
+        }
+    }
+    scripts
 }
 
 /// The Reverb server `.env` broadcasts through, when it runs on this machine. A remote one, such

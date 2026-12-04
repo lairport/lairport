@@ -89,12 +89,25 @@ impl Project {
         !set(self.env().get("APP_KEY").map(String::as_str)) && !set(std::env::var("APP_KEY").ok().as_deref())
     }
 
-    /// The scripts in `package.json`.
+    /// The names of the scripts in `package.json`.
     pub fn npm_scripts(&self) -> Vec<String> {
+        self.npm_script_commands().into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// The scripts in `package.json`, as name and command.
+    pub fn npm_script_commands(&self) -> Vec<(String, String)> {
         std::fs::read_to_string(self.path("package.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|json| json.get("scripts")?.as_object().map(|scripts| scripts.keys().cloned().collect()))
+            .and_then(|json| {
+                let scripts = json.get("scripts")?.as_object()?;
+                Some(
+                    scripts
+                        .iter()
+                        .map(|(name, command)| (name.clone(), command.as_str().unwrap_or("").to_owned()))
+                        .collect(),
+                )
+            })
             .unwrap_or_default()
     }
 

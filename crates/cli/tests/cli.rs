@@ -177,6 +177,25 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
         .stderr(predicate::str::contains("npm run dev:vite -- --host 192.168.1.20 --port 5173 --strictPort"))
         .stderr(predicate::str::contains("tauri").not());
 
+    // What the app adds to its own `npm run dev` runs too, reachable from the phone like the server.
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    let scripts = package["scripts"].as_object_mut().unwrap();
+    scripts.insert(
+        "dev".into(),
+        r#"concurrently "npm run dev:server" "npm run dev:queue" "npm run dev:schedule" "npm run dev:vite""#.into(),
+    );
+    scripts.insert("dev:schedule".into(), "cargo run -- schedule:work".into());
+    scripts.insert("dev:ssr".into(), "node ssr.js".into());
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    cli(root)
+        .args(["dev", "--dry-run", "--host", "192.168.1.20"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=http://192.168.1.20:8080 npm run dev:schedule"))
+        .stderr(predicate::str::contains("dev:ssr").not())
+        .stderr(predicate::str::contains("npm run dev:server").count(1));
+
     cli(root)
         .args(["dev", "android", "--dry-run", "--host", "192.168.1.20", "--port", "9000", "--no-server"])
         .assert()
