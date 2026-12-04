@@ -14,6 +14,9 @@ This document contains the help content for the `laravel-mobile` command-line pr
 * [`laravel-mobile config check`↴](#laravel-mobile-config-check)
 * [`laravel-mobile config schema`↴](#laravel-mobile-config-schema)
 * [`laravel-mobile config path-config`↴](#laravel-mobile-config-path-config)
+* [`laravel-mobile credentials`↴](#laravel-mobile-credentials)
+* [`laravel-mobile credentials android`↴](#laravel-mobile-credentials-android)
+* [`laravel-mobile credentials android create`↴](#laravel-mobile-credentials-android-create)
 
 ## `laravel-mobile`
 
@@ -28,6 +31,7 @@ Examples:
   laravel-mobile dev ios           Run the app in the iOS simulator
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
+  laravel-mobile credentials android create   Create the key Google Play builds are signed with
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile
@@ -40,6 +44,7 @@ Documentation: https://ampcode.com/@meir/laravel-rust-mobile
 * `build` — Build the app on this machine
 * `sync` — Regenerate the native files in apps/mobile from mobile.toml
 * `config` — Validate mobile.toml and print its schema or generated config
+* `credentials` — Create and check the keys the app stores need, on this machine
 
 ###### **Options:**
 
@@ -189,6 +194,44 @@ Print the JSON Schema of mobile.toml, for editor completion
 Print the path-configuration.json generated from mobile.toml
 
 **Usage:** `laravel-mobile config path-config`
+
+
+
+## `laravel-mobile credentials`
+
+Create and check the keys the app stores need, on this machine
+
+**Usage:** `laravel-mobile credentials <COMMAND>`
+
+###### **Subcommands:**
+
+* `android` — Android upload keys
+
+
+
+## `laravel-mobile credentials android`
+
+Android upload keys
+
+**Usage:** `laravel-mobile credentials android <COMMAND>`
+
+###### **Subcommands:**
+
+* `create` — Create the upload key that signs release builds for Google Play
+
+
+
+## `laravel-mobile credentials android create`
+
+Create the upload key that signs release builds for Google Play.
+
+Writes a keystore and its password to ~/.laravel-mobile/keystores/<app.id>, outside the project, where `build android --release` finds them. Back both files up: Google Play needs the same key for every update.
+
+**Usage:** `laravel-mobile credentials android create [OPTIONS]`
+
+###### **Options:**
+
+* `--dry-run` — Print what would be created, then exit
 
 
 

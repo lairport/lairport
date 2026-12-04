@@ -767,6 +767,7 @@ dependencies = [
  "cliclack",
  "ctrlc",
  "dotenvy",
+ "getrandom",
  "laravel-mobile-config",
  "libc",
  "local-ip-address",

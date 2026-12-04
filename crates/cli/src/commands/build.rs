@@ -176,8 +176,7 @@ fn check_upload_key(config: &MobileConfig) -> Result<()> {
         return Err(miette!(
             code = "build::no_upload_key",
             help = format!(
-                "create an upload key with `keytool -genkeypair -keystore {keystore} -alias upload -keyalg RSA \
-                 -keysize 2048 -validity 10000`, then write storeFile, storePassword, and keyAlias to {key_file}. \
+                "run `laravel-mobile credentials android create`, which writes {keystore} and {key_file}. \
                  In CI, set ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS instead"
             ),
             "Android release builds must be signed with an upload key"

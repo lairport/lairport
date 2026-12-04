@@ -22,6 +22,7 @@ Examples:
   laravel-mobile dev ios           Run the app in the iOS simulator
   laravel-mobile build ios --simulator   Build the app for the iOS simulator
   laravel-mobile build android     Build a release APK and AAB
+  laravel-mobile credentials android create   Create the key Google Play builds are signed with
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
@@ -80,6 +81,31 @@ pub enum Command {
     /// Validate mobile.toml and print its schema or generated config.
     #[command(subcommand)]
     Config(ConfigCommand),
+
+    /// Create and check the keys the app stores need, on this machine.
+    #[command(subcommand)]
+    Credentials(CredentialsCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CredentialsCommand {
+    /// Android upload keys.
+    #[command(subcommand)]
+    Android(AndroidCredentialsCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AndroidCredentialsCommand {
+    /// Create the upload key that signs release builds for Google Play.
+    ///
+    /// Writes a keystore and its password to ~/.laravel-mobile/keystores/<app.id>, outside the
+    /// project, where `build android --release` finds them. Back both files up: Google Play needs
+    /// the same key for every update.
+    Create {
+        /// Print what would be created, then exit.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -257,5 +283,6 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Build(args) => commands::build::run(&cwd, args),
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
+        Command::Credentials(command) => commands::credentials::run(&cwd, command),
     }
 }

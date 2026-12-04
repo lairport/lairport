@@ -762,3 +762,63 @@ fn doctor_catches_a_system_rustc_ahead_of_rustup() {
         .assert()
         .stderr(predicate::str::contains("is not a rustup toolchain").not());
 }
+
+#[cfg(unix)]
+#[test]
+fn credentials_android_create_makes_the_key_release_builds_use() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // A stand-in for the JDK's keytool: it writes the keystore, and fails if the password is not
+    // in its environment or shows up in its arguments, where `ps` would show it.
+    std::fs::write(
+        bin.join("keytool"),
+        r#"#!/bin/sh
+[ -n "$LARAVEL_MOBILE_KEYSTORE_PASSWORD" ] || exit 3
+case "$*" in *"$LARAVEL_MOBILE_KEYSTORE_PASSWORD"*) exit 4 ;; esac
+while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("keytool"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(args).env("HOME", &home).env("PATH", &path).env_remove("JAVA_HOME");
+        for (env, _) in laravel_mobile_config::ANDROID_SIGNING_ENV {
+            command.env_remove(env);
+        }
+        command
+    };
+
+    run(&["build", "android", "--release", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("run `laravel-mobile credentials android create`"));
+
+    run(&["credentials", "android", "create"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Created the upload key for com.acme.app"));
+    let keys = home.join(".laravel-mobile/keystores");
+    let properties = std::fs::read_to_string(keys.join("com.acme.app.properties")).unwrap();
+    assert!(properties.contains(&format!("storeFile={}", keys.join("com.acme.app.jks").display())));
+    assert!(properties.contains("keyAlias=upload\n"));
+    let password = properties.lines().find_map(|line| line.strip_prefix("storePassword=")).unwrap();
+    assert_eq!(password.len(), 32);
+    let mode = |file: &str| std::fs::metadata(keys.join(file)).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode("com.acme.app.properties"), mode("com.acme.app.jks")), (0o600, 0o600));
+
+    // Release builds find it; a second key is refused, since Play pins the first one.
+    run(&["build", "android", "--release", "--dry-run"]).assert().success();
+    run(&["credentials", "android", "create"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("com.acme.app already has an upload key"));
+    assert_eq!(std::fs::read_to_string(keys.join("com.acme.app.properties")).unwrap(), properties);
+}
