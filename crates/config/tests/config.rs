@@ -312,7 +312,8 @@ fn native_files_carry_the_config() {
         ])
     );
 
-    // Only the app's own origin may call native code, not the OAuth host in allowed_hosts.
+    // Only the app's own origin may call native code, including the app's own commands, not the
+    // OAuth host in allowed_hosts.
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     assert_eq!(
@@ -325,7 +326,8 @@ fn native_files_carry_the_config() {
             "haptics:allow-notification-feedback",
             "haptics:allow-selection-feedback",
             "haptics:allow-vibrate",
-            "opener:default"
+            "opener:default",
+            "allow-app-commands"
         ])
     );
 
@@ -527,6 +529,10 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
         "{patched}"
     );
     assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" LaravelMobile/1.0.0 (android)\"\n  }\n"), "{patched}");
+    assert!(
+        patched.contains("  override fun onPause() {\n    super.onPause()\n    android.webkit.CookieManager.getInstance().flush()\n  }\n"),
+        "{patched}"
+    );
 
     let unknown = "class MainActivity : TauriActivity()\n";
     assert_eq!(config.patch_android_activity(unknown), unknown, "an unrecognized activity is left alone");

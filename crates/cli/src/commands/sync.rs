@@ -31,8 +31,12 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
         )
     })?;
 
-    let mut files: Vec<(PathBuf, Vec<u8>)> =
-        config.generated_files().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())).collect();
+    let commands = app_commands(&dir.join("src"));
+    let mut files: Vec<(PathBuf, Vec<u8>)> = config
+        .generated_files(&commands)
+        .into_iter()
+        .map(|file| (dir.join(file.path), file.contents.into_bytes()))
+        .collect();
     files.push((manifest, update_manifest(&text, config)?.into_bytes()));
 
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
@@ -77,6 +81,52 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     let writes =
         files.into_iter().filter(|(path, contents)| std::fs::read(path).ok().as_deref() != Some(contents)).collect();
     Ok(Plan { writes, warnings })
+}
+
+/// The commands the app registers with `tauri::generate_handler![...]` in the `.rs` files under
+/// `src`, by the name pages invoke them with: `commands::check_amount` is `check_amount`.
+fn app_commands(src: &Path) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut dirs = vec![src.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                commands.extend(handler_commands(&text));
+            }
+        }
+    }
+    commands.sort();
+    commands.dedup();
+    commands
+}
+
+fn handler_commands(text: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    for (at, _) in text.match_indices("generate_handler!") {
+        let rest = text[at + "generate_handler!".len()..].trim_start();
+        let Some(close) = rest.chars().next().and_then(|open| match open {
+            '[' => Some(']'),
+            '(' => Some(')'),
+            '{' => Some('}'),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(end) = rest.find(close) else { continue };
+        commands.extend(
+            rest[1..end]
+                .split(',')
+                .map(|item| item.rsplit("::").next().unwrap_or_default().trim())
+                .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                .map(str::to_owned),
+        );
+    }
+    commands
 }
 
 pub fn write(plan: &Plan) -> Result<()> {
@@ -204,7 +254,15 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::ignore_mobile_in_vite;
+    use super::{handler_commands, ignore_mobile_in_vite};
+
+    #[test]
+    fn app_commands_are_named_as_pages_invoke_them() {
+        let lib = "builder\n    .invoke_handler(tauri::generate_handler![\n        check_amount,\n        commands::export_csv,\n    ])";
+        assert_eq!(handler_commands(lib), ["check_amount", "export_csv"]);
+        assert_eq!(handler_commands("tauri::generate_handler!(greet)"), ["greet"]);
+        assert!(handler_commands("plugins::register(tauri::Builder::default())").is_empty());
+    }
 
     #[test]
     fn vite_ignores_the_mobile_app_in_any_list_style() {

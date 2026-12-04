@@ -182,7 +182,7 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 Regenerate the native files in apps/mobile from mobile.toml.
 
-Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. Run it after editing mobile.toml; dev runs it for you.
+Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. It also lets your server's pages call the commands you register with `tauri::generate_handler!`. Run it after editing mobile.toml or adding a command; dev runs it for you.
 
 **Usage:** `laravel-mobile sync [OPTIONS]`
 

@@ -113,7 +113,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
         }
         let config = MobileConfig::parse(&answers.render(), FILE_NAME)?;
-        for file in config.generated_files() {
+        for file in config.generated_files(&[]) {
             eprintln!("  generate {MOBILE_DIR}/{}", file.path);
         }
         return Ok(0);
