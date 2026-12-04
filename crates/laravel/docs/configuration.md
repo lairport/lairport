@@ -187,6 +187,7 @@ Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `laravel
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
+| `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/mobile/google-services.json`. |
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry. |
 | `opener` | boolean | `false` | Open links and files in other apps. |
 | `os` | boolean | `false` | Information about the device's operating system. |

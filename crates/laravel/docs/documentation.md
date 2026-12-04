@@ -9,6 +9,7 @@ These guides match the version of `laravel-rust-mobile` this application depends
 - [Directory Structure](structure.md): Where laravel-mobile init places your mobile app, which files are yours to edit, and which are generated for you.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from mobile.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the laravel-mobile build command.
+- [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.
 - [JavaScript Adapter](js-adapter.md): @laravel-rust-mobile/core lets your Inertia pages call native features such as haptics, Face ID, sharing, and notifications, while the same pages keep working in a browser.
 - [Authentication and Security](auth-and-security.md): How your app keeps Laravel sessions, CSRF protection, and native access safe on iOS and Android.

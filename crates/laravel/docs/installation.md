@@ -64,6 +64,24 @@ Or, if you would like to see exactly what `init` will change before it writes an
 laravel-mobile init --dry-run
 ```
 
+## Adding Mobile with Your Coding Agent
+
+If you would rather your coding agent add mobile to your application, you may install the `adding-mobile-apps` skill before you run `init`. The skill reads your application, explains what a mobile app would add, runs `laravel-mobile init` for you, and helps you with any output it doesn't expect. It supports Laravel Rust applications only, and it costs nothing to use.
+
+To install it, copy the `adding-mobile-apps` folder from the `skills` directory of the laravel-rust-mobile repository into your project's `.agents/skills` directory. Then ask your agent to add mobile to the application:
+
+```text
+Add mobile to this app with the adding-mobile-apps skill
+```
+
+Of course, you may also run `init` yourself. In a terminal, `init` then asks whether to have your coding agent review the application and suggest mobile features. If you say yes, it prints a prompt to paste into your agent:
+
+```text
+Review this app for mobile with the building-mobile-apps skill
+```
+
+The agent reads your routes, layouts, and pages, then suggests features as a short list, such as a native tab bar from your main navigation, an offline page in your app's style, or push notifications for the notifications your app sends. Paid features are marked as paid. The agent changes nothing until you agree to a suggestion, and each one is added with `laravel-mobile install`.
+
 ## Checking Your Machine
 
 Mobile toolchains have a lot of moving parts. To make sure yours are ready, run the `doctor` command:

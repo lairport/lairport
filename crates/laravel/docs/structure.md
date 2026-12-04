@@ -59,3 +59,5 @@ The `crates/shared` directory holds Rust that both your server and your app comp
 ## The Agent Skill
 
 The `init` command also adds a `building-mobile-apps` skill to `.agents/skills` and lists it in your `AGENTS.md` file. This way, coding agents working on your application follow the same conventions you'll find in this documentation.
+
+When you run `init` in a terminal, it asks whether to have your coding agent review the app and suggest mobile features. If you say yes, it prints this prompt to paste into your agent: "Review this app for mobile with the building-mobile-apps skill."

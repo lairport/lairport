@@ -31,7 +31,7 @@ The following official plugins are available today:
 | `dialog` | Native alert, confirm, and file dialogs. |
 | `geolocation` | The device's location. |
 | `haptics` | Vibration and haptic feedback. |
-| `notification` | Local notifications. Remote push through APNs or Firebase isn't supported yet. |
+| `notification` | Local notifications. For remote push through APNs or Firebase, see [Push Notifications](/push-notifications/). |
 | `opener` | Opening links and files in other apps. |
 | `os` | Information about the device's operating system. |
 | `store` | A persistent key-value store. |

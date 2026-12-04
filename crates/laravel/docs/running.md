@@ -31,6 +31,28 @@ This preview needs nothing but a phone on the same network, so it's a great way 
 >
 > The browser preview is not Expo Go. Expo Go is a native app that runs the Expo SDK's native modules. Our equivalent, a prebuilt dev client app that runs your enabled plugins, is planned for v0.2. Until then, test native features in a simulator, an emulator, or on a device.
 
+## Previewing from Another Network
+
+The QR code works only when the phone is on the same network as your computer. If your phone is somewhere else, such as on mobile data, pass the `--tunnel` option to `dev`. It reaches your app at a public HTTPS address that works from anywhere:
+
+```sh
+laravel-mobile dev --tunnel
+```
+
+If you would like to choose the tunnel program yourself, name it after the option. You may use `cloudflare` for Cloudflare's quick tunnels, which need no account and run `cloudflared`, or `expose` for Expose, the tunnel behind Herd's and Valet's `share`:
+
+```sh
+laravel-mobile dev --tunnel cloudflare
+```
+
+Install `cloudflared` or Expose first. Without either one, `dev` stops and names the program to install, with the error code `dev::tunnel_missing`. A tunnel can also fail to start, with `dev::tunnel_failed`, in which case the message says what to check.
+
+When `dev` starts your server, it sets `APP_URL` to the tunnel's address, so redirects and links work through the tunnel. If you run with `--no-server` and start your own server, set `APP_URL` in `.env` to the address `dev` prints.
+
+A tunnel reaches a single port, so `dev` builds your assets and rebuilds them when you save a file, instead of serving them through Vite's development server. To see a change on your phone, pull down to refresh the page. The `--tunnel` option conflicts with `--host` and `--device`, because the tunnel replaces both.
+
+Anyone with the tunnel's address can open your development server while the command runs, so stop `dev` when you have finished testing.
+
 ## Running in a Simulator or Emulator
 
 To run your real native app, pass the platform to the `dev` command:
