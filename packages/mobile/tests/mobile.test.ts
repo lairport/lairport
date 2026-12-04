@@ -32,6 +32,7 @@ describe('outside the app, including server-side rendering', () => {
         await mobile.haptics.success();
         await mobile.haptics.impact('heavy');
         expect(await mobile.biometrics.available()).toBe(false);
+        expect(await mobile.biometrics.method()).toBeNull();
         expect(await mobile.biometrics.authenticate('Unlock')).toBe(false);
         expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
         expect(await mobile.notifications.requestPermission()).toBe(false);
@@ -92,15 +93,18 @@ describe('inside the app', () => {
         });
 
         expect(await mobile.biometrics.available()).toBe(true);
-        expect(
-            await mobile.biometrics.authenticate('Unlock Acme', {
-                allowDeviceCredential: true,
-            }),
-        ).toBe(true);
+        expect(await mobile.biometrics.method()).toBe('face');
+        expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(true);
         expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
             reason: 'Unlock Acme',
             title: "Verify it's you",
             allowDeviceCredential: true,
+        });
+        await mobile.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: false });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
+            reason: 'Unlock Acme',
+            title: "Verify it's you",
+            allowDeviceCredential: false,
         });
 
         invoke.mockRejectedValueOnce({
@@ -108,6 +112,52 @@ describe('inside the app', () => {
             code: 'userCancel',
         });
         expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(false);
+    });
+
+    it('offers the passcode on an Android phone with a PIN but no fingerprint', async () => {
+        const android = 'Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv';
+        let secure = true;
+        inApp(android, (command) => {
+            if (command === 'plugin:biometric|status') {
+                return { isAvailable: false, biometryType: 0, errorCode: 'biometryNotEnrolled' };
+            }
+            if (command === 'plugin:laravel-mobile|device_secure') {
+                return { secure };
+            }
+        });
+
+        expect(await mobile.biometrics.method()).toBe('passcode');
+        expect(await mobile.biometrics.available()).toBe(true);
+
+        secure = false;
+        expect(await mobile.biometrics.method()).toBeNull();
+        expect(await mobile.biometrics.available()).toBe(false);
+    });
+
+    it('reads a missing passcode from the iOS biometric status', async () => {
+        let errorCode = 'biometryNotEnrolled';
+        inApp(undefined, (command) => {
+            if (command === 'plugin:biometric|status') {
+                return { isAvailable: false, biometryType: 0, errorCode };
+            }
+        });
+
+        expect(await mobile.biometrics.method()).toBe('passcode');
+        errorCode = 'passcodeNotSet';
+        expect(await mobile.biometrics.method()).toBeNull();
+    });
+
+    it('opens the system share sheet on Android, whose WebView has no Web Share API', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
+
+        expect(await mobile.share({ title: 'Receipt', url: 'https://acme.com/receipts/42' })).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:laravel-mobile|share', {
+            title: 'Receipt',
+            url: 'https://acme.com/receipts/42',
+        });
+
+        invoke.mockRejectedValueOnce('laravel-mobile.share not allowed');
+        expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
     });
 
     it('explains how to allow a plugin command the app was not granted', async () => {

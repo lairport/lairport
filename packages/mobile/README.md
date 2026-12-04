@@ -25,9 +25,10 @@ In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/re
 | `mobile.isNative()` | `true` | `false` |
 | `mobile.platform()` | `'ios'` or `'android'` | `'web'` |
 | `mobile.haptics.impact(style?)`, `.success()`, `.warning()`, `.error()`, `.selection()`, `.vibrate(ms)` | Haptic feedback. Needs `haptics = true` in `[plugins]`. | Nothing. |
-| `mobile.biometrics.available()` | Whether Face ID, Touch ID, or fingerprint unlock is set up. | `false` |
-| `mobile.biometrics.authenticate(reason, options?)` | `true` once the user confirms, `false` if they cancel. Needs `biometric = true` and `permissions.biometrics`. | `false` |
-| `mobile.share({ title, text, url })` | The share sheet where the WebView supports it. `false` when cancelled or unsupported, so you can fall back to copying the link. | The browser's share sheet, or `false`. |
+| `mobile.biometrics.method()` | How `authenticate` checks it's the user: `'face'`, `'fingerprint'`, or `'iris'`, `'passcode'` on a phone with only a passcode, PIN, or pattern, or `null` when it has none. | `null` |
+| `mobile.biometrics.available()` | Whether `authenticate` can check it's the user, with biometrics or the passcode. | `false` |
+| `mobile.biometrics.authenticate(reason, options?)` | `true` once the user confirms, `false` if they cancel. Falls back to the passcode unless you pass `allowDeviceCredential: false`. Needs `biometric = true` and `permissions.biometrics`. | `false` |
+| `mobile.share({ title, text, url })` | The system share sheet. `true` once the user shares (on Android, once the sheet opens), `false` when they cancel. | The browser's share sheet, or `false` where there is none, so you can fall back to copying the link. |
 | `mobile.notifications.requestPermission()`, `.granted()`, `.send(title, { body })` | Native notifications. Needs `notification = true` and `permissions.notifications`. | Web notifications. |
 | `mobile.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept on the device between launches, like Laravel's cache. Not for secrets. Needs `store = true`. | `localStorage`. |
 | `mobile.clipboard.copy(text)`, `.read()` | The system clipboard. Needs `clipboard-manager = true`. | The browser's clipboard, or `false` and `null`. |
@@ -35,7 +36,5 @@ In React or Vue components, use `useMobile()` from `@laravel-rust-mobile/core/re
 | `mobile.scanner.scan(options?)`, `.cancel()` | The first barcode or QR code the camera reads, or `null` when cancelled. Scans behind the page by default (`windowed: true`), so give the page a transparent background and a Cancel button that calls `cancel()`. Needs `barcode-scanner = true` and `permissions.camera`. | `null` |
 | `mobile.network.online()`, `.onChange(callback)` | Whether the device is online, and a listener for changes that returns a function to stop it. | The same. |
 | `mobile.invoke(command, args?)` | Calls your own Tauri command in `apps/mobile/src/lib.rs`. | Throws; check `mobile.isNative()` first. |
-
-Android's WebView has no share sheet yet, so `share` resolves `false` there until the native navigation plugin adds one.
 
 Calling a feature whose plugin is not enabled throws an error that names the `[plugins]` line to add to `mobile.toml`.

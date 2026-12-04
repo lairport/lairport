@@ -327,6 +327,7 @@ fn native_files_carry_the_config() {
             "haptics:allow-selection-feedback",
             "haptics:allow-vibrate",
             "opener:default",
+            "laravel-mobile:default",
             "allow-app-commands"
         ])
     );
@@ -340,8 +341,12 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains("builder.plugin(tauri_plugin_biometric::init())"));
     assert!(!plugins.contains("tauri_plugin_store"));
     // Pages from server.url and allowed_hosts stay in the app; other links open with the system.
-    assert!(plugins.contains("builder.plugin(links())"));
+    assert!(plugins.contains("builder.plugin(laravel_mobile())"));
     assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "auth.acme.com"];"#), "{plugins}");
+    // The native side of the share sheet and device-credential check lives in the app's package.
+    assert!(plugins.contains(r#"register_android_plugin("com.acme.app", "LaravelMobilePlugin")"#), "{plugins}");
+    assert_eq!(config.android_plugin_path(), "gen/android/app/src/main/java/com/acme/app/LaravelMobilePlugin.kt");
+    assert!(config.android_plugin().contains("package com.acme.app\n"));
     // [deep_links] opens each link on its page, which is how OAuth returns to the app.
     assert!(plugins.contains("builder.plugin(deep_links())"));
     // Only the app's own schemes and app link hosts are pages of the app, so a shared file:// URL
@@ -349,7 +354,7 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains(r#"const SCHEMES: &[&str] = &["acme"];"#), "{plugins}");
     assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
-    assert!(minimal.contains("builder.plugin(links())"));
+    assert!(minimal.contains("builder.plugin(laravel_mobile())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
     assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
 }

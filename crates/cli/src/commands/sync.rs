@@ -54,6 +54,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     let activity = dir.join(config.android_activity_path());
     if let Ok(current) = std::fs::read_to_string(&activity) {
         files.push((activity, config.patch_android_activity(&current).into_bytes()));
+        files.push((dir.join(config.android_plugin_path()), config.android_plugin().into_bytes()));
     }
     let gradle = dir.join(ANDROID_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&gradle) {

@@ -33,7 +33,7 @@ export interface NotificationOptions {
 export interface AuthenticateOptions {
     /** The prompt's title on Android. Defaults to "Verify it's you". */
     title?: string;
-    /** Let the user fall back to the device passcode or PIN. */
+    /** Let the user fall back to the phone's passcode, PIN, or pattern. Defaults to `true`. */
     allowDeviceCredential?: boolean;
     /** The label of the cancel button. */
     cancelTitle?: string;
@@ -104,17 +104,47 @@ const haptics = {
     },
 };
 
-const biometrics = {
-    /** Whether Face ID, Touch ID, or fingerprint unlock is set up and usable. */
-    async available(): Promise<boolean> {
-        const status = await call<{ isAvailable: boolean }>('plugin:biometric|status');
+/** How `mobile.biometrics.authenticate` checks it's the user. */
+export type VerificationMethod = 'face' | 'fingerprint' | 'iris' | 'passcode';
 
-        return status?.isAvailable ?? false;
+interface BiometricStatus {
+    isAvailable: boolean;
+    biometryType?: number;
+    errorCode?: string;
+}
+
+const biometrics = {
+    /**
+     * How `authenticate` will check it's the user: `'face'`, `'fingerprint'`, or `'iris'` when one
+     * is set up, `'passcode'` when the phone only has a passcode, PIN, or pattern, and `null`
+     * when it has none or this is not the app.
+     */
+    async method(): Promise<VerificationMethod | null> {
+        if (!internals()) {
+            return null;
+        }
+
+        const status = await call<BiometricStatus>('plugin:biometric|status');
+
+        if (status?.isAvailable) {
+            return ({ 2: 'face', 3: 'iris', 4: 'iris' } as const)[status.biometryType ?? 1] ?? 'fingerprint';
+        }
+
+        return (await hasPasscode(status)) ? 'passcode' : null;
     },
 
     /**
-     * Asks the user to confirm it's them. Resolves `true` once they do, and `false` when they
-     * cancel, fail, or the device can't check, including in a browser.
+     * Whether `authenticate` can check it's the user, with biometrics or the phone's passcode.
+     * Call `method()` to tell which.
+     */
+    async available(): Promise<boolean> {
+        return (await biometrics.method()) !== null;
+    },
+
+    /**
+     * Asks the user to confirm it's them, with biometrics or else the phone's passcode. Resolves
+     * `true` once they do, and `false` when they cancel, fail, or the device can't check,
+     * including in a browser. Pass `allowDeviceCredential: false` to accept biometrics only.
      */
     async authenticate(reason: string, options: AuthenticateOptions = {}): Promise<boolean> {
         if (!internals()) {
@@ -126,6 +156,7 @@ const biometrics = {
             await call('plugin:biometric|authenticate', {
                 reason,
                 title: "Verify it's you",
+                allowDeviceCredential: true,
                 ...options,
             });
 
@@ -135,6 +166,23 @@ const biometrics = {
         }
     },
 };
+
+/**
+ * Whether a phone without usable biometrics has a passcode. iOS reports a missing passcode in
+ * the biometric status; Android's WebView can't tell, so the app's own plugin asks the system.
+ */
+async function hasPasscode(status: BiometricStatus | undefined): Promise<boolean> {
+    if (mobile.platform() === 'ios') {
+        return status !== undefined && status.errorCode !== 'passcodeNotSet';
+    }
+
+    try {
+        return (await call<{ secure: boolean }>('plugin:laravel-mobile|device_secure'))?.secure ?? false;
+    } catch {
+        // Apps synced before the plugin existed don't have it.
+        return false;
+    }
+}
 
 export interface Coordinates {
     latitude: number;
@@ -441,10 +489,22 @@ export const mobile = {
     network,
 
     /**
-     * Opens the system share sheet. Resolves `true` when the user shared, and `false` when they
-     * cancelled or this device has no share sheet, so you can fall back to copying a link.
+     * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the
+     * sheet opens), and `false` when they cancel or there is no share sheet, as in most desktop
+     * browsers, so you can fall back to copying a link.
      */
     async share(data: ShareData): Promise<boolean> {
+        // Android's WebView has no Web Share API, so the app's own plugin opens the system sheet.
+        if (mobile.platform() === 'android') {
+            try {
+                await call('plugin:laravel-mobile|share', { ...data });
+
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
         if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
             return false;
         }
