@@ -243,10 +243,31 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !features.contains(&Feature::Tabs) {
         steps.push(("laravel-mobile install tabs".to_owned(), "add a native tab bar when you're ready"));
     }
+    // A coding agent with the skill can read the app and suggest features to install, such as tabs
+    // from its own navigation and an offline page in its own style.
+    let review = ui::interactive() && !args.yes;
+    if !review {
+        steps.push((format!("\"{REVIEW_PROMPT}\""), "ask your coding agent, which suggests features to add"));
+    }
     let steps: Vec<(&str, &str)> = steps.iter().map(|(command, why)| (command.as_str(), *why)).collect();
     ui::next_steps(&steps);
+
+    if review
+        && cliclack::confirm("Have your coding agent review the app and suggest mobile features?")
+            .initial_value(true)
+            .interact()
+            .into_diagnostic()?
+    {
+        eprintln!();
+        ui::info("Paste this into Claude Code, Cursor, Amp, or any agent that reads .agents/skills:");
+        eprintln!();
+        eprintln!("  {}", ui::cyan(REVIEW_PROMPT));
+    }
     Ok(0)
 }
+
+/// What to ask a coding agent, whose `building-mobile-apps` skill knows how to review the app.
+const REVIEW_PROMPT: &str = "Review this app for mobile with the building-mobile-apps skill";
 
 /// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`,
 /// and the features to add.

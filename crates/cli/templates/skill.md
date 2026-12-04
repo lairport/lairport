@@ -26,7 +26,7 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 
 ## Conventions
 
-- Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
+- Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
 - Push notifications: `laravel-mobile install push-notifications`, then save the Firebase project's `google-services.json` as `resources/mobile/google-services.json` (Android; iOS uses APNs and needs nothing in the project). After login, call `const device = await mobile.push.register()` and post `device.token` and `device.platform` to your server with Inertia's `router.post`. Tapping a notification whose data has a `url`, such as `/orders/42`, opens that page. Send from Laravel with the `laravel_mobile::push::Push` notification channel: store the posted devices as `laravel_mobile::push::Device { token, platform }`, implement `Receives<Push>` on the user to return them, and give the notification a `#[via(Push)]` method returning `PushMessage::new("Order shipped").body("...").url("/orders/42")`. Set `FIREBASE_CREDENTIALS` (the Firebase service account's JSON key, a path or the JSON) for Android, and `APNS_KEY` (the `.p8`, a path or the key) and `APNS_KEY_ID` for iPhones; the team and topic come from `ios.team_id` and `app.id`, and `APNS_PRODUCTION=true` targets App Store and TestFlight builds. Devices whose app was uninstalled are skipped. In tests, fake Firebase and Apple with `laravel::http::client::fake()`.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
@@ -54,6 +54,20 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
 - Leave `server.url` as the production URL. `laravel-mobile dev` points the app at this machine for you.
+
+## Reviewing an app for mobile
+
+When asked to review the app for mobile, read its routes, layouts, and pages, then suggest features as a short list: what each gives this app, and the command that adds it. Run a command only once the developer agrees, and never add a feature by hand.
+
+- Tabs: when the app has a main navigation, such as a sidebar, suggest `laravel-mobile install tabs`, then set `[[tabs]]` to its top destinations (2 to 5) and hide the web navigation when `mobile.is_app` is true.
+- Offline page: suggest `laravel-mobile install offline-page`, then restyle `resources/mobile/offline.html` with the app's name, colors, and dark mode. It shows when the server cannot be reached, so it cannot be an Inertia page: keep it one HTML file with inline styles, no server assets, and keep its script that returns to the app.
+- Push notifications: when the app sends notifications (`#[notification]` impls), suggest `laravel-mobile install push-notifications` and a `#[via(Push)]` method on the notifications people should get on their phone.
+- Biometric login (paid): when the app has a login, suggest `biometric-login` to sign people back in with Face ID or a fingerprint.
+- Secure storage (paid): when pages keep tokens or secrets in `localStorage`, suggest `secure-storage`.
+- Offline forms and SQLite (paid): when people fill in forms where the network is poor, such as in the field, suggest `offline`; for data that must live on the phone, `sqlite`.
+- Permissions: for each device API a page calls, check `[permissions]` has a reason that says what this app uses it for.
+
+Say which suggestions are paid. Finish by running `laravel-mobile doctor` and `laravel-mobile sync --check`.
 
 ## Calling the device from a page
 

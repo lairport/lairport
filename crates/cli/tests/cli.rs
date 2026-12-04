@@ -1545,7 +1545,8 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("laravel-mobile install tabs"));
+        .stderr(predicate::str::contains("laravel-mobile install tabs"))
+        .stderr(predicate::str::contains("Review this app for mobile with the building-mobile-apps skill"));
 }
 
 #[test]
