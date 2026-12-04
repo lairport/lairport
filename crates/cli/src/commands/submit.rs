@@ -122,7 +122,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
 
 /// The service account key: `GOOGLE_APPLICATION_CREDENTIALS`, Google's own variable for it, or
 /// the file in the home directory.
-fn play_key() -> Result<PathBuf> {
+pub(crate) fn play_key() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }

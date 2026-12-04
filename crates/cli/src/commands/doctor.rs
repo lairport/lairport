@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use laravel_mobile_config::MobileConfig;
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
@@ -419,7 +420,7 @@ fn android_checks() -> Vec<Check> {
     checks
 }
 
-pub fn checks(cwd: &Path, platform: Option<Platform>) -> Vec<Check> {
+pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Check> {
     let mut checks = project_checks(cwd);
     checks.extend(rust_checks(platform));
     checks.extend(node_checks());
@@ -429,7 +430,109 @@ pub fn checks(cwd: &Path, platform: Option<Platform>) -> Vec<Check> {
     if platform.is_none_or(|p| p == Platform::Android) {
         checks.extend(android_checks());
     }
+    if release
+        && let Ok(project) = Project::find(cwd)
+        && let Ok(config) = project.config()
+    {
+        checks.extend(release_checks(&project, &config, platform));
+    }
     checks
+}
+
+/// Google Play rejects new apps and updates that target an older Android API level.
+const PLAY_TARGET_SDK: u32 = 36;
+
+/// What `build --release` and `submit` need, so a release fails here in a second rather than
+/// after a long build.
+fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Platform>) -> Vec<Check> {
+    const G: &str = "Release";
+    let from_error = |name: &str, error: miette::Report| {
+        let check = Check::fail(G, name, error.to_string());
+        match error.help() {
+            Some(help) => check.hint(help.to_string()),
+            None => check,
+        }
+    };
+    let mut checks = Vec::new();
+
+    let host = config.server_host();
+    if config.server.url.starts_with("http://") || ["localhost", "127.0.0.1"].contains(&host.as_str()) {
+        checks.push(
+            Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url))
+                .hint("release builds load server.url, so set it to your app's https URL in mobile.toml"),
+        );
+    } else {
+        checks.push(Check::ok(G, "server.url", config.server.url.clone()));
+    }
+
+    if platform.is_none_or(|p| p == Platform::Android) {
+        match crate::commands::build::check_upload_key(config) {
+            Ok(()) => checks.push(Check::ok(G, "Android upload key", format!("~/{}", config.android_key_file()))),
+            Err(error) => {
+                let missing =
+                    !home().join(config.android_key_file()).exists() && std::env::var_os("ANDROID_KEYSTORE").is_none();
+                let check = from_error("Android upload key", error);
+                checks.push(if missing { check.fix("laravel-mobile credentials android create") } else { check });
+            }
+        }
+        match crate::commands::submit::play_key().and_then(|path| crate::play::ServiceAccount::read(&path)) {
+            Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
+            Err(error) => checks.push(from_error("Google Play service account", error)),
+        }
+        let gradle = project.mobile_dir().join(laravel_mobile_config::ANDROID_GRADLE);
+        let target = std::fs::read_to_string(&gradle).ok().and_then(|text| {
+            text.lines()
+                .find(|line| line.trim_start().starts_with("targetSdk"))
+                .and_then(|line| line.chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok())
+        });
+        match target {
+            Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
+                Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}"))
+                    .hint(format!(
+                        "update @tauri-apps/cli and the tauri crates, then delete {}/gen/android so build creates it again",
+                        crate::project::MOBILE_DIR
+                    )),
+            ),
+            Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", sdk.to_string())),
+            None => {}
+        }
+    }
+
+    if platform.is_none_or(|p| p == Platform::Ios) {
+        match config.ios.team_id.clone().or_else(|| std::env::var("APPLE_DEVELOPMENT_TEAM").ok()) {
+            Some(team) => checks.push(Check::ok(G, "Apple team", team)),
+            None => checks.push(Check::fail(G, "Apple team", "ios.team_id is not set").hint(
+                "set ios.team_id in mobile.toml to your 10-character team ID from https://developer.apple.com/account",
+            )),
+        }
+        let key = std::env::var("APPLE_API_KEY").ok().filter(|key| !key.is_empty());
+        let issuer = std::env::var("APPLE_API_ISSUER").ok().filter(|issuer| !issuer.is_empty());
+        let hint = "create an API key in App Store Connect (Users and Access, Integrations) with the App Manager role, \
+                    then set APPLE_API_KEY, APPLE_API_ISSUER, and APPLE_API_KEY_PATH, or save the .p8 to ~/.appstoreconnect/private_keys/";
+        match (key, issuer) {
+            (Some(key), Some(_)) => {
+                let file = std::env::var_os("APPLE_API_KEY_PATH")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| home().join(format!(".appstoreconnect/private_keys/AuthKey_{key}.p8")));
+                if file.exists() {
+                    checks.push(Check::ok(G, "App Store Connect key", key));
+                } else {
+                    checks.push(
+                        Check::fail(G, "App Store Connect key", format!("{} does not exist", file.display()))
+                            .hint(hint),
+                    );
+                }
+            }
+            _ => checks.push(
+                Check::fail(G, "App Store Connect key", "APPLE_API_KEY and APPLE_API_ISSUER are not set").hint(hint),
+            ),
+        }
+    }
+    checks
+}
+
+fn home() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
 }
 
 fn print(checks: &[Check]) {
@@ -458,7 +561,7 @@ fn print(checks: &[Check]) {
 }
 
 pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
-    let mut results = checks(cwd, args.platform);
+    let mut results = checks(cwd, args.platform, args.release);
 
     if args.fix && !args.json {
         let mut fixes: Vec<String> = Vec::new();
@@ -484,7 +587,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                 Err(error) => ui::warn(format!("Could not run `{fix}`: {error}.")),
             }
         }
-        results = checks(cwd, args.platform);
+        results = checks(cwd, args.platform, args.release);
     }
 
     let failed = results.iter().filter(|c| c.status == Status::Fail).count();

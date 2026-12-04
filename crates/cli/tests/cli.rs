@@ -917,3 +917,63 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .stderr(predicate::str::contains("Google Play could not start an edit (404 Not Found): Package not found"))
         .stderr(predicate::str::contains("create the app in Play Console"));
 }
+
+#[test]
+fn doctor_release_checks_what_the_stores_need() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let release = |name: &str| {
+        let mut command = cli(root);
+        command.args(["doctor", "--json", "--release", "--platform", "android"]).env("HOME", &home);
+        command.env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        for (env, _) in laravel_mobile_config::ANDROID_SIGNING_ENV {
+            command.env_remove(env);
+        }
+        let output = command.output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
+    };
+
+    let key = release("Android upload key").unwrap();
+    assert_eq!(key["status"], "fail");
+    assert_eq!(key["fix"], "laravel-mobile credentials android create");
+    let account = release("Google Play service account").unwrap();
+    assert_eq!(account["status"], "fail");
+    assert!(account["hint"].as_str().unwrap().contains("google-play.json"));
+    assert_eq!(release("server.url").unwrap()["status"], "ok");
+    assert_eq!(release("Apple team"), None, "--platform android skips iOS release checks");
+
+    // Google Play rejects targets below API 36.
+    let gradle = root.join("apps/mobile/gen/android/app/build.gradle.kts");
+    std::fs::create_dir_all(gradle.parent().unwrap()).unwrap();
+    std::fs::write(&gradle, "android {\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n").unwrap();
+    assert!(
+        release("Android targetSdk").unwrap()["detail"].as_str().unwrap().contains("34, but Google Play requires 36")
+    );
+    std::fs::write(&gradle, "android {\n    defaultConfig {\n        targetSdk = 36\n    }\n}\n").unwrap();
+    assert_eq!(release("Android targetSdk").unwrap()["status"], "ok");
+
+    let keys = home.join(".laravel-mobile/keystores");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("com.acme.app.jks"), "key").unwrap();
+    std::fs::write(
+        keys.join("com.acme.app.properties"),
+        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", keys.join("com.acme.app.jks").display()),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".laravel-mobile/google-play.json"),
+        r#"{"client_email":"release@acme.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----","token_uri":"https://oauth2.googleapis.com/token"}"#,
+    )
+    .unwrap();
+    assert_eq!(release("Android upload key").unwrap()["status"], "ok");
+    assert_eq!(release("Google Play service account").unwrap()["detail"], "release@acme.iam.gserviceaccount.com");
+
+    // Release builds load server.url, so a local one fails.
+    let toml = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    std::fs::write(root.join("mobile.toml"), toml.replace("https://acme.com", "http://localhost:8000")).unwrap();
+    assert_eq!(release("server.url").unwrap()["status"], "fail");
+}

@@ -155,6 +155,11 @@ pub struct DoctorArgs {
     #[arg(long, value_enum)]
     pub platform: Option<Platform>,
 
+    /// Also check what a store release needs: a production server.url, signing keys, and the
+    /// store credentials `submit` uses.
+    #[arg(long)]
+    pub release: bool,
+
     /// Run the fix for every failed check that has one, then check again.
     #[arg(long)]
     pub fix: bool,

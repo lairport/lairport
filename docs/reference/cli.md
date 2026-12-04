@@ -89,6 +89,7 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS and An
 
   Possible values: `ios`, `android`
 
+* `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
 * `--fix` — Run the fix for every failed check that has one, then check again
 * `-y`, `--yes` — With --fix, run fixes without asking
 * `--json` — Print the results as JSON
