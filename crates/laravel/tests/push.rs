@@ -113,6 +113,9 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
                     "fcm.googleapis.com/*",
                     client::sequence()
                         .push(client::response().status(404).json(json!({ "error": { "status": "UNREGISTERED" } })))
+                        .push(client::response().status(404).json(
+                            json!({ "error": { "code": 404, "message": "NotRegistered", "status": "NOT_FOUND" } }),
+                        ))
                         .push(json!({ "name": "projects/acme-push/messages/2" })),
                 )
                 .with(
@@ -122,6 +125,7 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
             let user = User {
                 devices: vec![
                     phone("old-phone", Platform::Android),
+                    phone("forgotten-phone", Platform::Android),
                     phone("old-iphone", Platform::Ios),
                     phone("new-phone", Platform::Android),
                 ],
@@ -135,20 +139,25 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
 }
 
 #[tokio::test]
-async fn a_refused_message_fails_the_send_with_the_providers_reason() {
+async fn a_refused_message_fails_the_send_with_the_providers_reason_after_the_other_devices() {
     credentials()
         .scope(async || {
-            let _http = client::fake()
+            let http = client::fake()
                 .with("oauth2.googleapis.com/*", json!({ "access_token": "ya29.test", "expires_in": 3600 }))
                 .with(
                     "fcm.googleapis.com/*",
-                    client::response().status(400).json(
-                        json!({ "error": { "status": "INVALID_ARGUMENT", "message": "Invalid data payload key" } }),
-                    ),
+                    client::sequence()
+                        .push(client::response().status(400).json(
+                            json!({ "error": { "status": "INVALID_ARGUMENT", "message": "Invalid data payload key" } }),
+                        ))
+                        .push(json!({ "name": "projects/acme-push/messages/3" })),
                 );
-            let user = User { devices: vec![phone("fcm-token", Platform::Android)] };
+            let user =
+                User { devices: vec![phone("fcm-token", Platform::Android), phone("next-phone", Platform::Android)] };
 
             let error = notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap_err();
+
+            http.assert_sent(|request| request.body().windows(10).any(|bytes| bytes == b"next-phone"));
 
             let error = format!("{error:#}");
             assert!(error.contains("couldn't send the push notification"), "{error}");

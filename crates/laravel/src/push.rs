@@ -156,6 +156,8 @@ pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&larave
 impl Push {
     async fn send(devices: Vec<Device>, message: PushMessage) -> laravel::Result<()> {
         let settings = laravel::config().section::<PushSettings>().clone();
+        // One device's failure doesn't keep the others from their push; the first is reported after.
+        let mut failure = None;
         for device in devices {
             let sent = match device.platform {
                 Platform::Android => firebase(&settings, &device.token, &message).await,
@@ -163,15 +165,15 @@ impl Push {
             };
             match sent {
                 Ok(()) => {}
-                // The app was uninstalled, or the token replaced; the other devices still get it.
+                // The app was uninstalled, or the token replaced.
                 Err(SendError::Provider(error)) if gone(&error) => {}
                 Err(SendError::Provider(error)) => {
-                    return Err(laravel::Error::from(error).context("couldn't send the push notification"));
+                    failure.get_or_insert(laravel::Error::from(error).context("couldn't send the push notification"));
                 }
                 Err(SendError::Setup(message)) => return Err(laravel::Error::msg(message)),
             }
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     fn check(message: &PushMessage) -> laravel::Result<()> {
@@ -228,6 +230,8 @@ fn gone(error: &client::Error) -> bool {
         let reason = response.json::<Value>().unwrap_or_default();
         status == 410
             || reason["error"]["status"] == "UNREGISTERED"
+            // Firebase answers a token it has never heard of, or has forgotten, with NOT_FOUND.
+            || reason["error"]["status"] == "NOT_FOUND"
             || reason["reason"] == "BadDeviceToken"
             || reason["reason"] == "Unregistered"
     })
