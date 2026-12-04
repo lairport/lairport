@@ -161,7 +161,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Hosts that stay inside the app besides `url`'s host, such as an OAuth provider. Links to\nevery other host open in the system browser.",
+          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that\npages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
           "default": []
         }
       },

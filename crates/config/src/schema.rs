@@ -69,8 +69,10 @@ pub struct Server {
     /// The first page the app opens, such as `/dashboard`.
     #[serde(default = "default_start_path")]
     pub start_path: String,
-    /// Hosts that stay inside the app besides `url`'s host, such as an OAuth provider. Links to
-    /// every other host open in the system browser.
+    /// Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or
+    /// `*.acme.com` for every subdomain. Links to every other host open in the system browser,
+    /// and `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that
+    /// pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
 }

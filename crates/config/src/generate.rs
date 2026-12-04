@@ -365,10 +365,67 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         for plugin in self.enabled_plugins() {
             source.push_str(&format!("    #[cfg(mobile)]\n    let builder = builder.plugin({});\n", plugin.init));
         }
-        source.push_str("    builder\n}\n");
+        source.push_str("    #[cfg(mobile)]\n    let builder = builder.plugin(links());\n    builder\n}\n");
+        let hosts: Vec<String> = std::iter::once(self.server_host())
+            .chain(self.server.allowed_hosts.iter().cloned())
+            .map(|host| format!("{host:?}"))
+            .collect();
+        source.push_str(&LINKS_RS.replace("HOSTS_PLACEHOLDER", &hosts.join(", ")));
         source
     }
 }
+
+/// The link routing in `src/plugins.rs`. Hosts come from `server.url` and `server.allowed_hosts`.
+const LINKS_RS: &str = r#"
+/// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
+#[cfg(mobile)]
+const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
+
+/// Keeps the app's own pages in the app and opens every other link with the system: other
+/// websites in the browser, `mailto:` in the mail app, and `tel:` in the phone app.
+#[cfg(mobile)]
+fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri::Manager as _;
+    use tauri_plugin_opener::OpenerExt as _;
+
+    tauri::plugin::Builder::new("laravel-mobile-links")
+        .on_navigation(|webview, url| {
+            if stays_in_app(webview, url) {
+                return true;
+            }
+            // Opening waits on the native side, which runs on this thread, so ask from another.
+            let (app, url) = (webview.app_handle().clone(), url.to_string());
+            std::thread::spawn(move || {
+                let _ = app.opener().open_url(url, None::<&str>);
+            });
+            false
+        })
+        .build()
+}
+
+#[cfg(mobile)]
+fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) -> bool {
+    use tauri::Manager as _;
+
+    match url.scheme() {
+        "http" | "https" => {}
+        "about" | "blob" | "data" | "javascript" | "tauri" | "asset" => return true,
+        _ => return false,
+    }
+    let Some(host) = url.host_str() else { return true };
+    // `laravel-mobile dev` opens the window on this machine's address instead of `server.url`.
+    let window_hosts = webview.config().app.windows.iter().filter_map(|window| match &window.url {
+        tauri::WebviewUrl::External(start) => start.host_str(),
+        _ => None,
+    });
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || HOSTS.iter().copied().chain(window_hosts).any(|allowed| match allowed.strip_prefix("*.") {
+            Some(domain) => host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.')),
+            None => allowed.eq_ignore_ascii_case(host),
+        })
+}
+"#;
 
 fn pretty(value: &Value) -> String {
     let mut text = serde_json::to_string_pretty(value).expect("JSON values always serialize");

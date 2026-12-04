@@ -337,6 +337,9 @@ fn native_files_carry_the_config() {
     let plugins = config.plugins_rs();
     assert!(plugins.contains("builder.plugin(tauri_plugin_biometric::init())"));
     assert!(!plugins.contains("tauri_plugin_store"));
+    // Pages from server.url and allowed_hosts stay in the app; other links open with the system.
+    assert!(plugins.contains("builder.plugin(links())"));
+    assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "auth.acme.com"];"#), "{plugins}");
 }
 
 #[test]
