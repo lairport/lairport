@@ -11,8 +11,8 @@ use miette::{Result, miette};
 /// A tunnel program `dev --tunnel` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Provider {
-    /// Cloudflare's quick tunnels, which need no account: `cloudflared`.
-    Cloudflare,
+    /// Quick tunnels from `cloudflared`, which need no account.
+    Cloudflared,
     /// Expose, the tunnel behind Herd's and Valet's `share`: `expose`.
     Expose,
 }
@@ -20,7 +20,7 @@ pub enum Provider {
 impl Provider {
     pub fn program(self) -> &'static str {
         match self {
-            Self::Cloudflare => "cloudflared",
+            Self::Cloudflared => "cloudflared",
             Self::Expose => "expose",
         }
     }
@@ -28,7 +28,7 @@ impl Provider {
     fn args(self, port: u16) -> Vec<String> {
         let local = format!("http://127.0.0.1:{port}");
         match self {
-            Self::Cloudflare => vec!["tunnel".into(), "--no-autoupdate".into(), "--url".into(), local],
+            Self::Cloudflared => vec!["tunnel".into(), "--no-autoupdate".into(), "--url".into(), local],
             Self::Expose => vec!["share".into(), local],
         }
     }
@@ -37,7 +37,7 @@ impl Provider {
     /// `https://calm-river.trycloudflare.com`.
     fn public_url(self, line: &str) -> Option<String> {
         let host = match self {
-            Self::Cloudflare => ".trycloudflare.com",
+            Self::Cloudflared => ".trycloudflare.com",
             Self::Expose => "",
         };
         if self == Self::Expose && !line.contains("Public HTTPS") && !line.contains("Public HTTP") {
@@ -55,7 +55,7 @@ impl Provider {
 
 /// The provider to use: the one asked for, else the first one installed.
 pub fn pick(wanted: Option<Provider>) -> Result<Provider> {
-    let provider = wanted.or_else(|| [Provider::Cloudflare, Provider::Expose].into_iter().find(|p| p.installed()));
+    let provider = wanted.or_else(|| [Provider::Cloudflared, Provider::Expose].into_iter().find(|p| p.installed()));
     match provider {
         Some(provider) if provider.installed() => Ok(provider),
         Some(provider) => Err(miette!(
@@ -73,9 +73,8 @@ pub fn pick(wanted: Option<Provider>) -> Result<Provider> {
 }
 
 fn install_help() -> String {
-    "install cloudflared, which needs no account (`brew install cloudflared`, or see \
-     https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), \
-     or Expose (https://expose.dev), then run dev --tunnel again"
+    "install cloudflared, which needs no account (`brew install cloudflared`, or your system's \
+     package manager), or Expose (https://expose.dev), then run dev --tunnel again"
         .into()
 }
 
@@ -144,7 +143,7 @@ pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
         help = match provider {
             Provider::Expose =>
                 "Expose needs a token: run `expose token <token>` from https://expose.dev, or install cloudflared",
-            Provider::Cloudflare => "check this machine can reach the internet, then run dev --tunnel again",
+            Provider::Cloudflared => "check this machine can reach the internet, then run dev --tunnel again",
         },
         "{} gave no public address{}",
         provider.program(),
@@ -158,14 +157,14 @@ mod tests {
 
     #[test]
     fn reads_the_public_address_from_each_tunnels_output() {
-        let cloudflare =
+        let cloudflared =
             "2026-12-04T15:00:00Z INF |  https://calm-river-forest.trycloudflare.com                                |";
         assert_eq!(
-            Provider::Cloudflare.public_url(cloudflare).as_deref(),
+            Provider::Cloudflared.public_url(cloudflared).as_deref(),
             Some("https://calm-river-forest.trycloudflare.com")
         );
-        // cloudflared also prints its own links, such as its terms, which are not the tunnel.
-        assert_eq!(Provider::Cloudflare.public_url("INF see https://www.cloudflare.com/website-terms/"), None);
+        // cloudflared names its tunnel service before the address arrives.
+        assert_eq!(Provider::Cloudflared.public_url("INF Requesting new quick Tunnel on trycloudflare.com..."), None);
 
         assert_eq!(
             Provider::Expose.public_url("Public HTTPS:          https://acme.sharedwithexpose.com").as_deref(),

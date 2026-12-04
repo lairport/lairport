@@ -39,10 +39,10 @@ The QR code works only when the phone is on the same network as your computer. I
 laravel-mobile dev --tunnel
 ```
 
-If you would like to choose the tunnel program yourself, name it after the option. You may use `cloudflare` for Cloudflare's quick tunnels, which need no account and run `cloudflared`, or `expose` for Expose, the tunnel behind Herd's and Valet's `share`:
+If you would like to choose the tunnel program yourself, name it after the option. You may use `cloudflared` for its quick tunnels, which need no account, or `expose` for Expose, the tunnel behind Herd's and Valet's `share`:
 
 ```sh
-laravel-mobile dev --tunnel cloudflare
+laravel-mobile dev --tunnel cloudflared
 ```
 
 Install `cloudflared` or Expose first. Without either one, `dev` stops and names the program to install, with the error code `dev::tunnel_missing`. A tunnel can also fail to start, with `dev::tunnel_failed`, in which case the message says what to check.

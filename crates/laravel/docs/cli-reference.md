@@ -161,8 +161,8 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 * `--tunnel <PROVIDER>` — Reach the app at a public HTTPS address, for a phone that isn't on this network. Uses cloudflared or Expose, whichever is installed; name one to choose it
 
   Possible values:
-  - `cloudflare`:
-    Cloudflare's quick tunnels, which need no account: `cloudflared`
+  - `cloudflared`:
+    Quick tunnels from `cloudflared`, which need no account
   - `expose`:
     Expose, the tunnel behind Herd's and Valet's `share`: `expose`
 
