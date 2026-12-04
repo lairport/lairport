@@ -26,6 +26,7 @@ pub const ANDROID_GRADLE: &str = "gen/android/app/build.gradle.kts";
 const GRADLE_BLOCK_START: &str = "// laravel-mobile: release signing. Written by `laravel-mobile sync`; do not edit.";
 const GRADLE_BLOCK_END: &str = "// end laravel-mobile";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
+const ACTIVITY_BLOCK_START: &str = "// laravel-mobile: keep pages clear of the system bars and keyboard. Written by `laravel-mobile sync`; do not edit.";
 
 /// Environment variables that sign Android release builds, overriding the upload key file.
 pub const ANDROID_SIGNING_ENV: [(&str, &str); 4] = [
@@ -299,6 +300,50 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
         )
+    }
+
+    /// The `MainActivity.kt` that `cargo tauri android init` generated, inside `apps/mobile`.
+    pub fn android_activity_path(&self) -> String {
+        format!("gen/android/app/src/main/java/{}/MainActivity.kt", self.app.id.replace('.', "/"))
+    }
+
+    /// `activity`, Tauri's `MainActivity.kt`, with a marked block after `super.onCreate` that
+    /// pads the WebView by the status bar, display cutout, navigation bar, and keyboard. Tauri
+    /// turns on edge-to-edge (Android 15 forces it), so without this the page draws under the
+    /// clock and the keyboard covers inputs. iOS already keeps the WebView in the safe area.
+    /// Patching again changes nothing; an unrecognized file is left as is.
+    pub fn patch_android_activity(&self, activity: &str) -> String {
+        let mut lines: Vec<&str> = Vec::new();
+        let mut in_block = false;
+        for line in activity.lines() {
+            match line.trim() {
+                l if l.starts_with(ACTIVITY_BLOCK_START) => in_block = true,
+                GRADLE_BLOCK_END if in_block => in_block = false,
+                _ if !in_block => lines.push(line),
+                _ => {}
+            }
+        }
+        let Some(index) = lines.iter().position(|line| line.contains("super.onCreate(savedInstanceState)")) else {
+            return activity.to_owned();
+        };
+        let indent: String = lines[index].chars().take_while(|c| c.is_whitespace()).collect();
+        let block = [
+            ACTIVITY_BLOCK_START,
+            "androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->",
+            "  val edges = insets.getInsets(",
+            "    androidx.core.view.WindowInsetsCompat.Type.systemBars() or",
+            "      androidx.core.view.WindowInsetsCompat.Type.displayCutout() or",
+            "      androidx.core.view.WindowInsetsCompat.Type.ime()",
+            "  )",
+            "  view.setPadding(edges.left, edges.top, edges.right, edges.bottom)",
+            "  androidx.core.view.WindowInsetsCompat.CONSUMED",
+            "}",
+            GRADLE_BLOCK_END,
+        ];
+        let mut out: Vec<String> = lines[..=index].iter().map(|line| (*line).to_owned()).collect();
+        out.extend(block.iter().map(|line| format!("{indent}{line}")));
+        out.extend(lines[index + 1..].iter().map(|line| (*line).to_owned()));
+        out.join("\n") + "\n"
     }
 
     /// `src/plugins.rs`, which registers every enabled plugin with the Tauri builder.

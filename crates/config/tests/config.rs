@@ -428,3 +428,24 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     assert_eq!(repatched.matches("laravelMobileSigning = ").count(), 1);
     assert!(repatched.contains("com.acme.mobile.properties") && !repatched.contains("com.acme.app.properties"));
 }
+
+#[test]
+fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
+    // Tauri's MainActivity.kt template, which turns on edge-to-edge.
+    let template = "package com.acme.app\n\nimport android.os.Bundle\nimport androidx.activity.enableEdgeToEdge\n\nclass MainActivity : TauriActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    enableEdgeToEdge()\n    super.onCreate(savedInstanceState)\n  }\n}\n";
+    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert_eq!(config.android_activity_path(), "gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
+
+    let patched = config.patch_android_activity(template);
+    let after_super = patched.split("super.onCreate(savedInstanceState)\n").nth(1).unwrap();
+    assert!(after_super.starts_with("    // laravel-mobile: keep pages clear"), "{patched}");
+    assert!(patched.contains(
+        "    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content))"
+    ));
+    assert!(patched.contains("WindowInsetsCompat.Type.ime()"), "the keyboard must not cover inputs");
+    assert!(patched.ends_with("    // end laravel-mobile\n  }\n}\n"), "{patched}");
+    assert_eq!(config.patch_android_activity(&patched), patched, "patching again changes nothing");
+
+    let unknown = "class MainActivity : TauriActivity()\n";
+    assert_eq!(config.patch_android_activity(unknown), unknown, "an unrecognized activity is left alone");
+}

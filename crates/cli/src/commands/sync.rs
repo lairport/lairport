@@ -40,6 +40,10 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     if let Ok(current) = std::fs::read_to_string(&manifest) {
         files.push((manifest, config.patch_android_manifest(&current).into_bytes()));
     }
+    let activity = dir.join(config.android_activity_path());
+    if let Ok(current) = std::fs::read_to_string(&activity) {
+        files.push((activity, config.patch_android_activity(&current).into_bytes()));
+    }
     let gradle = dir.join(ANDROID_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&gradle) {
         files.push((gradle, config.patch_android_gradle(&current).into_bytes()));
