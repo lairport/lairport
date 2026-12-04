@@ -21,6 +21,8 @@ static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z0-9]{10}$"));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re(r"^#[0-9A-Fa-f]{6}$"));
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z][a-z0-9+.-]*$"));
 static HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"));
+/// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
+pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
 
 pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     let mut issues = Vec::new();
@@ -159,6 +161,27 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
                 format!("`{key}` comes from `{instead}`"),
                 "set elsewhere in mobile.toml",
                 Some(format!("remove it here and set `{instead}` instead")),
+            );
+        }
+    }
+
+    for (key, value) in &config.ios.info_plist {
+        if value.to_string().contains("${") {
+            invalid(
+                path("ios.info_plist").key(key),
+                format!("`{key}` uses a `${{...}}` variable, which only `android.meta_data` fills in"),
+                "not filled in",
+                Some("Info.ios.plist is committed, so write the value itself here".into()),
+            );
+        }
+    }
+    for (name, value) in &config.android.meta_data {
+        if value.matches("${").count() != ENV_VARIABLE.find_iter(value).count() {
+            invalid(
+                path("android.meta_data").key(name),
+                format!("`{value}` has a `${{` that is not a variable"),
+                "invalid variable",
+                Some("write it as `${NAME}`, with letters, digits, and `_` in the name".into()),
             );
         }
     }

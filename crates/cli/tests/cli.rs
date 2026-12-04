@@ -1395,3 +1395,43 @@ fn an_apps_own_offline_page_replaces_the_generated_one() {
     assert_eq!(std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap(), "<h1>Back soon</h1>");
     cli(root).args(["sync", "--check"]).assert().success();
 }
+
+#[test]
+fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // The Android project as `cargo tauri android init` leaves it.
+    let manifest = root.join("apps/mobile/gen/android/app/src/main/AndroidManifest.xml");
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    std::fs::write(&manifest, include_str!("../../config/tests/AndroidManifest.xml")).unwrap();
+    let mobile = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(
+        &mobile,
+        format!("{config}\n[android.meta_data]\n\"com.google.android.geo.API_KEY\" = \"${{GOOGLE_MAPS_KEY}}\"\n"),
+    )
+    .unwrap();
+
+    cli(root)
+        .arg("sync")
+        .env_remove("GOOGLE_MAPS_KEY")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("`android.meta_data` in mobile.toml uses `GOOGLE_MAPS_KEY`, which is not set"))
+        .stderr(predicate::str::contains("add `GOOGLE_MAPS_KEY=` to .env"));
+
+    let env = std::fs::read_to_string(root.join(".env")).unwrap();
+    std::fs::write(root.join(".env"), format!("{env}GOOGLE_MAPS_KEY=from-dotenv\n")).unwrap();
+    cli(root).arg("sync").env_remove("GOOGLE_MAPS_KEY").assert().success();
+    let written = std::fs::read_to_string(&manifest).unwrap();
+    assert!(
+        written.contains(r#"android:name="com.google.android.geo.API_KEY" android:value="from-dotenv""#),
+        "{written}"
+    );
+
+    // The environment wins over .env, as in Laravel, and the key never reaches a committed file.
+    cli(root).arg("sync").env("GOOGLE_MAPS_KEY", "from-environment").assert().success();
+    assert!(std::fs::read_to_string(&manifest).unwrap().contains(r#"android:value="from-environment""#));
+    assert!(!std::fs::read_to_string(root.join("apps/mobile/Info.ios.plist")).unwrap().contains("from-"));
+}

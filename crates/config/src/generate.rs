@@ -799,6 +799,25 @@ impl MobileConfig {
     /// `manifest`, the `AndroidManifest.xml` that `cargo tauri android init` generated, with the
     /// permissions from `[permissions]` in a marked block before `<application`. Replaces the
     /// block from an earlier sync, so running it again changes nothing.
+    /// Fills in each `${NAME}` in `android.meta_data` with `env(NAME)`, and returns the names `env`
+    /// doesn't have. The values only reach the Android project under `gen/`, which isn't committed.
+    pub fn fill_env(&mut self, env: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        let mut missing = Vec::new();
+        for value in self.android.meta_data.values_mut() {
+            *value = crate::validate::ENV_VARIABLE
+                .replace_all(value, |captures: &regex::Captures| {
+                    env(&captures[1]).unwrap_or_else(|| {
+                        if !missing.contains(&captures[1].to_owned()) {
+                            missing.push(captures[1].to_owned());
+                        }
+                        String::new()
+                    })
+                })
+                .into_owned();
+        }
+        missing
+    }
+
     pub fn patch_android_manifest(&self, manifest: &str) -> String {
         let mut lines: Vec<&str> = Vec::new();
         let mut in_block = false;

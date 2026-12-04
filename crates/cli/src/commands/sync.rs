@@ -58,7 +58,20 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
     let manifest = dir.join(ANDROID_MANIFEST);
     if let Ok(current) = std::fs::read_to_string(&manifest) {
-        files.push((manifest, config.patch_android_manifest(&current).into_bytes()));
+        let dotenv = project.env();
+        let mut filled = config.clone();
+        let missing = filled.fill_env(|name| std::env::var(name).ok().or_else(|| dotenv.get(name).cloned()));
+        if !missing.is_empty() {
+            let names = missing.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+            let lines = missing.iter().map(|name| format!("{name}=")).collect::<Vec<_>>().join(" and ");
+            return Err(miette!(
+                code = "env::missing",
+                help = format!("add `{lines}` to .env, or set it in the environment"),
+                "`android.meta_data` in mobile.toml uses {names}, which {} not set",
+                if missing.len() == 1 { "is" } else { "are" }
+            ));
+        }
+        files.push((manifest, filled.patch_android_manifest(&current).into_bytes()));
         files.extend(
             config.android_backup_rules().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())),
         );

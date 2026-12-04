@@ -784,3 +784,40 @@ fn info_plist_keys_mobile_toml_already_sets_point_at_their_own_key() {
 fn indent(text: &str) -> String {
     text.lines().map(|line| format!("    {line}\n")).collect()
 }
+
+#[test]
+fn variables_only_work_in_android_meta_data_and_must_be_well_formed() {
+    let error = errors(&format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [ios.info_plist]
+            GMSApiKey = "${GOOGLE_MAPS_KEY}"
+
+            [android.meta_data]
+            "com.example.key" = "${GOOGLE MAPS}"
+        "#}
+    ));
+    assert_eq!(
+        summary(&error),
+        [
+            (
+                "ios.info_plist.GMSApiKey".into(),
+                Some(8),
+                "`GMSApiKey` uses a `${...}` variable, which only `android.meta_data` fills in".into(),
+                Some("Info.ios.plist is committed, so write the value itself here".into())
+            ),
+            (
+                "android.meta_data.com.example.key".into(),
+                Some(11),
+                "`${GOOGLE MAPS}` has a `${` that is not a variable".into(),
+                Some("write it as `${NAME}`, with letters, digits, and `_` in the name".into())
+            ),
+        ]
+    );
+
+    let source = format!("{MINIMAL}[android.meta_data]\n\"com.example.key\" = \"${{KEY}}-${{REGION}}-${{KEY}}\"\n");
+    let mut config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+    let missing = config.fill_env(|name| (name == "KEY").then(|| "abc".to_owned()));
+    assert_eq!(missing, ["REGION"]);
+    assert_eq!(config.android.meta_data["com.example.key"], "abc--abc");
+}

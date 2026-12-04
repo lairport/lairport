@@ -129,8 +129,9 @@ pub struct Android {
     #[serde(default = "default_min_sdk")]
     pub min_sdk: u32,
     /// `<meta-data>` entries for the app's manifest, such as
-    /// `"com.google.android.geo.API_KEY" = "AIza…"`. A value starting with `@`, such as
-    /// `@xml/config`, refers to a resource.
+    /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
+    /// environment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`,
+    /// such as `@xml/config`, refers to a resource.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub meta_data: std::collections::BTreeMap<String, String>,
 }

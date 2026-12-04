@@ -236,7 +236,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"AIza…\"`. A value starting with `@`, such as\n`@xml/config`, refers to a resource."
+          "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"${GOOGLE_MAPS_KEY}\"`. `${NAME}` comes from the\nenvironment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`,\nsuch as `@xml/config`, refers to a resource."
         }
       }
     },
