@@ -17,6 +17,10 @@ The first time you build for a platform, the `build` command creates the Xcode o
 
 Native iOS builds require a Mac with Xcode. If you're on another machine, you can still preview your app on an iPhone using `laravel-mobile dev`.
 
+> **Caution**
+>
+> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds that run without a Mac are available on request, and you can ask for access by joining the waitlist on the pricing page.
+
 ### Building for the Simulator
 
 Simulator builds don't need to be signed, which makes them the quickest way to try a release build. To build for the simulator, provide the `--simulator` option:
@@ -122,6 +126,10 @@ The `release` section also holds `play_track`, the Google Play track to upload t
 
 ## Building for Desktop
 
+> **Caution**
+>
+> Desktop builds are alpha. They work, but they may change, and you use them at your own risk.
+
 To package your app as an installer for the computer you're on, run `build desktop`:
 
 ```sh
@@ -173,6 +181,10 @@ laravel-mobile build android -- --target aarch64
 ```
 
 ## Uploading to the Stores
+
+> **Caution**
+>
+> The commands in this section are alpha. They run after the build, at your own risk, and they may change before they are stable.
 
 Before you upload to TestFlight, you may check that your App Store Connect key works and that your app is ready for it. The `credentials ios check` command signs in with your key, then checks that your app's ID is registered to your team and has an app record in App Store Connect. It runs on any machine, and it changes nothing:
 

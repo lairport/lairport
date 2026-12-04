@@ -35,6 +35,10 @@ If you'd rather install dependencies yourself, you may provide the `--no-install
 
 ## iOS
 
+> **Caution**
+>
+> iOS support is alpha. Build and run it on your own Mac at your own risk.
+
 To build and run your iOS app, you'll need:
 
 - A Mac with Xcode, the iOS simulator, and CocoaPods.

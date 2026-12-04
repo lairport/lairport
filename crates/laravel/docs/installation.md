@@ -13,6 +13,10 @@ Before you begin, make sure your machine meets the [requirements](/requirements/
 cargo install laravel-mobile-cli
 ```
 
+> **Caution**
+>
+> The CLI is beta on Linux, with the Android SDK installed. On macOS and Windows it is alpha, and iOS builds are alpha on any machine. The [status](/status/) page lists the stage of each feature.
+
 Once it finishes, the `laravel-mobile` command is available everywhere on your machine. To upgrade later, run the same command again.
 
 ## Adding Mobile to Your Application

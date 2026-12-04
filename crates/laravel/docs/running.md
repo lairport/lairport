@@ -55,6 +55,10 @@ Anyone with the tunnel's address can open your development server while the comm
 
 ## Running in a Simulator or Emulator
 
+> **Caution**
+>
+> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows.
+
 To run your real native app, pass the platform to the `dev` command:
 
 ```sh
@@ -107,6 +111,10 @@ laravel-mobile dev ios --device "Taylor's iPhone"
 ```
 
 ## Running on Your Computer
+
+> **Caution**
+>
+> Running as a desktop app is alpha, at your own risk.
 
 To run your app as a desktop app on macOS, Windows, or Linux, run `dev desktop`. It opens the app in a resizable window on this computer, and the window reloads when you change your pages:
 

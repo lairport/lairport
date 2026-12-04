@@ -77,7 +77,20 @@ To start with a tab bar, run `laravel-mobile install tabs`. It adds a Home tab a
 
 ## Premium Plugins
 
-Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, background geolocation, and offline sync, are planned for the paid plans after v0.1.
+Four paid plugins add features that the free plugins don't cover. Each one is enabled in the `[plugins]` section of `mobile.toml`, such as `biometric-login = true`, or with `laravel-mobile install <feature>`:
+
+| Plugin | Provides | Stage |
+| --- | --- | --- |
+| `biometric-login` | Signs people back in with Face ID, Touch ID, or a fingerprint. | Alpha |
+| `secure-storage` | Keeps tokens and secrets in the iOS Keychain and the Android Keystore. | Alpha |
+| `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Beta |
+| `sqlite` | A local SQLite database, with migrations. | Beta |
+
+> **Caution**
+>
+> Try them in a test app first, and expect their settings to change before they are stable.
+
+Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, and background geolocation, are planned for the paid plans after v0.1.
 
 ## Writing Your Own Plugins
 
