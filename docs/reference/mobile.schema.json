@@ -74,6 +74,7 @@
         "geolocation": false,
         "haptics": false,
         "notification": false,
+        "offline": false,
         "opener": false,
         "os": false,
         "secure-storage": false,
@@ -397,6 +398,11 @@
         "notification": {
           "type": "boolean",
           "description": "Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
+          "default": false
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry.",
           "default": false
         },
         "opener": {

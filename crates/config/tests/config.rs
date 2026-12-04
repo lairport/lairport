@@ -641,6 +641,21 @@ fn sqlite_is_granted_and_its_database_stays_in_backups() {
 }
 
 #[test]
+fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "mobile.toml").unwrap();
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("offline:default")));
+    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_offline::init())"));
+    for rules in config.android_backup_rules() {
+        assert!(
+            rules.contents.contains(r#"<exclude domain="root" path="laravel-mobile-outbox" />"#),
+            "{}",
+            rules.contents
+        );
+    }
+}
+
+#[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";

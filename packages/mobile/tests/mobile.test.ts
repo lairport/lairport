@@ -453,6 +453,162 @@ describe('the local database, a paid plugin', () => {
     });
 });
 
+describe('offline support, a paid plugin', () => {
+    type Stored = Record<string, unknown> & { id: string; status: string; attempts: number; response: unknown };
+
+    /** The app with a native outbox kept in memory, and a server answered by `server`. */
+    function offlineApp(server: (url: string, init: RequestInit) => Response | Promise<Response>) {
+        const outbox: Stored[] = [];
+        inApp(undefined, (command, args) => {
+            if (command === 'plugin:offline|queue') {
+                const entry = args?.entry as Stored;
+                if (!outbox.some((stored) => stored.id === entry.id)) {
+                    outbox.push({ ...entry, queuedAt: 1, attempts: 0, status: 'pending', response: null });
+                }
+            } else if (command === 'plugin:offline|entries') {
+                return outbox.map((stored) => ({ ...stored }));
+            } else if (command === 'plugin:offline|record') {
+                const stored = outbox.find((entry) => entry.id === args?.id)!;
+                Object.assign(stored, { attempts: stored.attempts + 1, status: args?.status, response: args?.response });
+            } else if (command === 'plugin:offline|forget') {
+                outbox.splice(outbox.findIndex((entry) => entry.id === args?.id), 1);
+            }
+        });
+        const fetch = vi.fn(async (url: string, init: RequestInit) => server(url, init));
+        globals.fetch = fetch;
+
+        return { outbox, fetch };
+    }
+
+    const headers = (init: RequestInit) => init.headers as Record<string, string>;
+    const down = () => {
+        throw new TypeError('Failed to fetch');
+    };
+
+    afterEach(() => {
+        delete globals.fetch;
+        delete globals.document;
+    });
+
+    it('sends right away when online, as Inertia would', async () => {
+        globals.document = { cookie: 'theme=dark; XSRF-TOKEN=eyJpdiI6%3D%3D' };
+        const { outbox, fetch } = offlineApp(() => new Response('{"id":7}', { status: 201 }));
+
+        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+
+        expect(result.status).toBe('sent');
+        expect(result.status === 'sent' && (await result.response.json())).toEqual({ id: 7 });
+        expect(outbox).toEqual([]);
+        const [url, init] = fetch.mock.calls[0];
+        expect([url, init.method, init.body, init.credentials]).toEqual(['/drafts', 'POST', '{"title":"Lunch"}', 'same-origin']);
+        expect(headers(init)['X-XSRF-TOKEN']).toBe('eyJpdiI6==');
+        expect(headers(init)['X-Requested-With']).toBe('XMLHttpRequest');
+        expect(headers(init)['Idempotency-Key']).toMatch(/.{8,}/);
+    });
+
+    it('queues requests that cannot reach the server and sends them in order with the same key', async () => {
+        let online = false;
+        const received: string[] = [];
+        const { outbox, fetch } = offlineApp((url, init) => {
+            if (!online) {
+                down();
+            }
+            received.push(`${init.method} ${url} ${init.body}`);
+
+            return new Response(null, { status: 302 });
+        });
+
+        const first = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        expect(first.status).toBe('queued');
+        online = true;
+        // One request still waits, so the next one queues behind it instead of overtaking it.
+        const second = await mobile.offline.delete('/drafts/3');
+        expect(second.status).toBe('queued');
+        const summary = await mobile.offline.sync();
+
+        expect(received).toEqual(['POST /drafts {"title":"Lunch"}', 'DELETE /drafts/3 undefined']);
+        expect(summary).toEqual({ sent: 2, failed: 0, pending: 0 });
+        expect(outbox).toEqual([]);
+        const keys = fetch.mock.calls.map(([, init]) => headers(init)['Idempotency-Key']);
+        expect(keys[0]).toBe(first.status === 'queued' && first.id);
+        expect(keys[1]).toBe(keys[0]);
+        expect(keys[2]).toBe(second.status === 'queued' && second.id);
+    });
+
+    it('keeps validation failures, and waits for a login before sending the rest', async () => {
+        let online = false;
+        const { outbox } = offlineApp((url) => {
+            if (!online) {
+                down();
+            }
+            if (url.endsWith('/invalid')) {
+                return new Response('{"errors":{"title":["The title field is required."]}}', { status: 422 });
+            }
+            if (url.endsWith('/expired')) {
+                return new Response('Page Expired', { status: 419 });
+            }
+
+            return new Response('{}', { status: 200 });
+        });
+        const synced = vi.fn();
+        mobile.offline.onSync(synced);
+
+        await mobile.offline.post('/invalid', {});
+        await mobile.offline.post('/ok', {});
+        await mobile.offline.post('/expired', {});
+        await mobile.offline.post('/after', {});
+        online = true;
+
+        expect(await mobile.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 2 });
+        expect(synced).toHaveBeenCalledWith({ sent: 1, failed: 1, pending: 2 });
+        expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
+            ['/invalid', 'failed', 1],
+            ['/expired', 'pending', 1],
+            ['/after', 'pending', 0],
+        ]);
+        expect(outbox[0].response).toEqual({ status: 422, body: { errors: { title: ['The title field is required.'] } } });
+        expect(outbox[1].response).toEqual({ status: 419, body: 'Page Expired' });
+
+        // A failed request stays until the page forgets it, and later syncs skip it.
+        await mobile.offline.forget(outbox[0].id);
+        expect((await mobile.offline.queued()).map((request) => request.url)).toEqual(['/expired', '/after']);
+    });
+
+    it('rethrows errors that are not about the connection instead of queueing', async () => {
+        const { outbox } = offlineApp(() => {
+            throw new SyntaxError('bad URL');
+        });
+
+        await expect(mobile.offline.post('/drafts', {})).rejects.toThrow('bad URL');
+        expect(outbox).toEqual([]);
+    });
+
+    it('says how to install it when the app does not have it', async () => {
+        globals.fetch = vi.fn(down);
+        const invoke = inApp(undefined, () => []);
+        invoke.mockImplementation(async (command: string) => {
+            if (command === 'plugin:offline|entries') {
+                return [];
+            }
+            throw 'plugin offline not found';
+        });
+
+        await expect(mobile.offline.post('/drafts', {})).rejects.toThrow(
+            'Offline support is a paid plugin. Add `offline = true` under [plugins]',
+        );
+    });
+
+    it('sends right away in a browser and never queues', async () => {
+        const fetch = vi.fn(async () => new Response('{}', { status: 200 }));
+        globals.fetch = fetch;
+
+        expect((await mobile.offline.patch('/drafts/3', { title: 'Taxi' })).status).toBe('sent');
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(await mobile.offline.queued()).toEqual([]);
+        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+    });
+});
+
 describe('inside the desktop app', () => {
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {

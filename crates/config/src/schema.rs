@@ -257,6 +257,10 @@ pub struct Plugins {
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
+    /// Requests made offline wait on the phone and are sent once it is back online, for
+    /// `mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry.
+    #[serde(default)]
+    pub offline: bool,
     /// Open links and files in other apps.
     #[serde(default)]
     pub opener: bool,

@@ -708,6 +708,257 @@ const db = {
     },
 };
 
+/** A request waiting in the offline outbox. */
+export interface OfflineRequest {
+    /** Its idempotency key, sent as `Idempotency-Key` with every attempt. */
+    id: string;
+    method: string;
+    url: string;
+    data: unknown;
+    /** When it was queued, in milliseconds since 1970. */
+    queuedAt: number;
+    attempts: number;
+    /** `pending` until it is sent; `failed` when the server refused it, such as with validation errors. */
+    status: 'pending' | 'failed';
+    /** The server's last answer, such as `{ status: 422, body: { errors } }`. */
+    response: { status: number; body: unknown } | null;
+}
+
+/** What `mobile.offline.post()` and the other methods did: sent the request now, or queued it. */
+export type OfflineResult = { status: 'sent'; response: Response } | { status: 'queued'; id: string };
+
+/** What a sync did, and how many requests still wait. */
+export interface SyncSummary {
+    sent: number;
+    failed: number;
+    pending: number;
+}
+
+const syncListeners = new Set<(summary: SyncSummary) => void>();
+let syncing: Promise<SyncSummary> | undefined;
+let listening = false;
+
+/** Syncs whenever the connection comes back, once per page. */
+function syncWhenOnline(): void {
+    if (listening || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+        return;
+    }
+
+    listening = true;
+    window.addEventListener('online', () => {
+        offline.sync().catch(() => {});
+    });
+}
+
+function requestId(): string {
+    return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** The CSRF token Laravel keeps in the `XSRF-TOKEN` cookie, read when the request is sent. */
+function xsrfToken(): string | undefined {
+    if (typeof document === 'undefined') {
+        return undefined;
+    }
+
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
+
+    return match ? decodeURIComponent(match[1]) : undefined;
+}
+
+function absolute(url: string): string {
+    return typeof location === 'undefined' ? url : new URL(url, location.href).href;
+}
+
+/** Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key. */
+async function deliver(method: string, url: string, data: unknown, id: string): Promise<Response> {
+    const token = xsrfToken();
+
+    return fetch(url, {
+        method,
+        credentials: 'same-origin',
+        redirect: 'manual',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Idempotency-Key': id,
+            ...(token ? { 'X-XSRF-TOKEN': token } : {}),
+        },
+        body: data == null ? undefined : JSON.stringify(data),
+    });
+}
+
+/** Whether the server took the request: a success, or the redirect Laravel answers a form with. */
+function accepted(response: Response): boolean {
+    return response.ok || response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+}
+
+async function answer(response: Response): Promise<{ status: number; body: unknown }> {
+    const text = await response.text().catch(() => '');
+
+    try {
+        return { status: response.status, body: JSON.parse(text) };
+    } catch {
+        return { status: response.status, body: text };
+    }
+}
+
+async function send(method: string, url: string, data?: unknown): Promise<OfflineResult> {
+    const id = requestId();
+
+    if (!phone()) {
+        return { status: 'sent', response: await deliver(method, url, data, id) };
+    }
+
+    syncWhenOnline();
+    // Requests already waiting go first, so the server sees them in order.
+    const waiting = (await offline.queued()).some((request) => request.status === 'pending');
+
+    if (!waiting && mobile.network.online()) {
+        try {
+            return { status: 'sent', response: await deliver(method, url, data, id) };
+        } catch (error) {
+            // fetch rejects with a TypeError when the request never reached the server.
+            if (!(error instanceof TypeError)) {
+                throw error;
+            }
+        }
+    }
+
+    await callPaid('Offline support', 'plugin:offline|queue', {
+        entry: { id, method, url: absolute(url), data: data ?? null },
+    });
+
+    if (waiting && mobile.network.online()) {
+        offline.sync().catch(() => {});
+    }
+
+    return { status: 'queued', id };
+}
+
+/** Sends every pending request in order, stopping at the first that has to wait longer. */
+async function flush(): Promise<SyncSummary> {
+    let sent = 0;
+    let failed = 0;
+
+    for (const request of await offline.queued()) {
+        if (request.status !== 'pending') {
+            continue;
+        }
+
+        let response: Response;
+
+        try {
+            response = await deliver(request.method, request.url, request.data, request.id);
+        } catch (error) {
+            if (error instanceof TypeError) {
+                break;
+            }
+
+            throw error;
+        }
+
+        if (accepted(response)) {
+            await offline.forget(request.id);
+            sent++;
+            continue;
+        }
+
+        // Logged out (401, 419), rate limited, or a server error: try again later, in order.
+        const retry = [401, 419, 429].includes(response.status) || response.status >= 500;
+        await callPaid('Offline support', 'plugin:offline|record', {
+            id: request.id,
+            status: retry ? 'pending' : 'failed',
+            response: await answer(response),
+        });
+
+        if (retry) {
+            break;
+        }
+
+        failed++;
+    }
+
+    const pending = (await offline.queued()).filter((request) => request.status === 'pending').length;
+    const summary = { sent, failed, pending };
+    syncListeners.forEach((callback) => callback(summary));
+
+    return summary;
+}
+
+/**
+ * Requests that keep working offline. `post`, `put`, `patch`, and `delete` send a JSON request
+ * right away when they can, with the session cookie and CSRF token as Inertia does. When the
+ * phone is offline they queue it on the phone instead, where it survives the app closing, and
+ * send it once the connection is back, in order. Each request carries an `Idempotency-Key`
+ * header, the same on every attempt, so your server can ignore a request it has seen.
+ *
+ * ```ts
+ * const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+ *
+ * if (result.status === 'queued') {
+ *     toast('Saved. It will sync when you are back online.');
+ * }
+ * ```
+ *
+ * Call `mobile.offline.sync()` once when the app starts, to send what an earlier launch queued.
+ * A server that refuses a queued request, such as with validation errors, marks it `failed`, and
+ * `queued()` keeps it with the server's answer until you `forget()` it. A paid plugin: enable it
+ * with `offline = true` under [plugins]. In a browser the requests are sent right away and never
+ * queued.
+ */
+const offline = {
+    post(url: string, data?: unknown): Promise<OfflineResult> {
+        return send('POST', url, data);
+    },
+
+    put(url: string, data?: unknown): Promise<OfflineResult> {
+        return send('PUT', url, data);
+    },
+
+    patch(url: string, data?: unknown): Promise<OfflineResult> {
+        return send('PATCH', url, data);
+    },
+
+    delete(url: string, data?: unknown): Promise<OfflineResult> {
+        return send('DELETE', url, data);
+    },
+
+    /** Every queued request, oldest first, including failed ones. */
+    async queued(): Promise<OfflineRequest[]> {
+        return (await callPaid<OfflineRequest[]>('Offline support', 'plugin:offline|entries')) ?? [];
+    },
+
+    /** Sends the pending requests now, in order. Resolves what it did. */
+    async sync(): Promise<SyncSummary> {
+        if (!phone()) {
+            return { sent: 0, failed: 0, pending: 0 };
+        }
+
+        syncWhenOnline();
+        syncing ??= flush().finally(() => {
+            syncing = undefined;
+        });
+
+        return syncing;
+    },
+
+    /** Calls `callback` after every sync. Returns a function that stops listening. */
+    onSync(callback: (summary: SyncSummary) => void): () => void {
+        syncWhenOnline();
+        syncListeners.add(callback);
+
+        return () => {
+            syncListeners.delete(callback);
+        };
+    },
+
+    /** Removes a queued request, such as a failed one the user dismissed. */
+    async forget(id: string): Promise<void> {
+        await callPaid('Offline support', 'plugin:offline|forget', { id });
+    },
+};
+
 export const mobile = {
     /** Whether this page is running inside the native app. */
     isNative(): boolean {
@@ -735,6 +986,7 @@ export const mobile = {
     secureStorage,
     biometricLogin,
     db,
+    offline,
 
     /**
      * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the

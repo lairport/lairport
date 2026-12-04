@@ -153,6 +153,13 @@ pub const PLUGINS: &[Plugin] = &[
         Some("notifications"),
         true,
     ),
+    paid(
+        "offline",
+        "laravel-mobile-offline",
+        "laravel_mobile_offline::init()",
+        &["offline:default"],
+        &["root:laravel-mobile-outbox"],
+    ),
     plugin(
         "opener",
         "tauri-plugin-opener",
@@ -194,6 +201,7 @@ impl Plugins {
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
             "notification" => self.notification,
+            "offline" => self.offline,
             "opener" => self.opener,
             "os" => self.os,
             "store" => self.store,
