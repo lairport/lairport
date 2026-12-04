@@ -507,6 +507,92 @@ const notifications = {
     },
 };
 
+/** A device's push token, which your server sends notifications to. */
+export interface PushToken {
+    /** The FCM registration token on Android, or the APNs device token on iOS. */
+    token: string;
+    /** Which service the token is for. */
+    platform: 'ios' | 'android';
+}
+
+interface ChannelMessage {
+    message?: unknown;
+    index?: number;
+    end?: boolean;
+}
+
+/** Listens to a native plugin's event, as `@tauri-apps/api`'s `addPluginListener` does. */
+async function listen<T>(plugin: string, event: string, callback: (payload: T) => void): Promise<void> {
+    const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+
+    if (!tauri?.transformCallback) {
+        return;
+    }
+
+    const id = tauri.transformCallback((raw) => {
+        const message = raw as ChannelMessage;
+
+        if (message && typeof message === 'object' && 'index' in message) {
+            if (!message.end) {
+                callback(message.message as T);
+            }
+        } else {
+            callback(raw as T);
+        }
+    });
+    await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
+}
+
+let tapsOpenPages = false;
+
+const push = {
+    /**
+     * Asks the user to allow notifications, then registers the phone for push notifications.
+     * Resolves the token to send to your server, or `null` when the user says no or the page is
+     * not in the phone app. Call it on every launch, such as after login: tokens change.
+     *
+     * Tapping a notification whose data has a `url`, such as `/orders/42`, opens that page.
+     */
+    async register(): Promise<PushToken | null> {
+        if (!phone()) {
+            return null;
+        }
+
+        const permission = await call<string>('plugin:notifications|request_permission');
+
+        if (permission !== 'granted') {
+            return null;
+        }
+
+        await openTappedPages();
+        const token = await call<string>('plugin:notifications|register_for_push_notifications');
+
+        return token ? { token, platform: mobile.platform() as 'ios' | 'android' } : null;
+    },
+
+    /** Stops push notifications to this phone, such as when the user logs out. */
+    async unregister(): Promise<void> {
+        await callPhone('plugin:notifications|unregister_for_push_notifications');
+    },
+};
+
+/** Opens the page a tapped notification names in its data's `url`, including the tap that launched the app. */
+async function openTappedPages(): Promise<void> {
+    if (tapsOpenPages) {
+        return;
+    }
+    tapsOpenPages = true;
+
+    await listen<{ data?: Record<string, string> }>('notifications', 'notificationClicked', (tapped) => {
+        const url = tapped?.data?.url;
+
+        if (url && new URL(url, location.href).origin === location.origin) {
+            location.assign(url);
+        }
+    });
+    await call('plugin:notifications|set_click_listener_active', { active: true });
+}
+
 /** Calls a paid plugin's command, saying how to install the plugin when the app lacks it. */
 async function callPaid<T>(name: string, command: string, args?: Record<string, unknown>): Promise<T | undefined> {
     try {
@@ -978,6 +1064,7 @@ export const mobile = {
     haptics,
     biometrics,
     notifications,
+    push,
     storage,
     clipboard,
     location: geolocation,

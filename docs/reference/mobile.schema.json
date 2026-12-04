@@ -74,6 +74,7 @@
         "geolocation": false,
         "haptics": false,
         "notification": false,
+        "push-notifications": false,
         "offline": false,
         "opener": false,
         "os": false,
@@ -416,6 +417,11 @@
         "notification": {
           "type": "boolean",
           "description": "Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
+          "default": false
+        },
+        "push-notifications": {
+          "type": "boolean",
+          "description": "Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs\n`permissions.notifications`, and on Android your Firebase project's\n`resources/mobile/google-services.json`.",
           "default": false
         },
         "offline": {

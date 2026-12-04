@@ -744,3 +744,45 @@ it('gives React and Vue components the same API', () => {
     expect(useReactMobile()).toBe(mobile);
     expect(useVueMobile()).toBe(mobile);
 });
+
+describe('push notifications', () => {
+    it('returns the token once the user allows them, and a tapped notification opens its page', async () => {
+        expect(await mobile.push.register()).toBeNull();
+
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            ({
+                'plugin:notifications|request_permission': 'granted',
+                'plugin:notifications|register_for_push_notifications': 'fcm-token',
+            })[command],
+        );
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
+        const assign = vi.fn();
+        globals.location = { href: 'https://acme.com/dashboard', origin: 'https://acme.com', assign };
+
+        expect(await mobile.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
+        expect(invoke).toHaveBeenCalledWith('plugin:notifications|register_listener', {
+            event: 'notificationClicked',
+            handler: '__CHANNEL__:0',
+        });
+        expect(invoke).toHaveBeenCalledWith('plugin:notifications|set_click_listener_active', { active: true });
+
+        callbacks[0]({ message: { id: 1, data: { url: '/orders/42' } }, index: 0 });
+        callbacks[0]({ message: { id: 2, data: { url: 'https://evil.example/phish' } }, index: 1 });
+        callbacks[0]({ message: { id: 3 }, index: 2 });
+        expect(assign.mock.calls).toEqual([['/orders/42']]);
+
+        // Registering again, as on the next login, doesn't open a page twice per tap.
+        await mobile.push.register();
+        expect(callbacks).toHaveLength(1);
+        delete globals.location;
+    });
+
+    it('returns null when the user says no', async () => {
+        inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            command === 'plugin:notifications|request_permission' ? 'denied' : 'unexpected',
+        );
+        expect(await mobile.push.register()).toBeNull();
+    });
+});

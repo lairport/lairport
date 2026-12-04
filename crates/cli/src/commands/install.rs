@@ -20,6 +20,8 @@ pub enum Feature {
     Tabs,
     /// Your own copy of the offline page, at resources/mobile/offline.html, to edit.
     OfflinePage,
+    /// Push notifications through Firebase and APNs, with `mobile.push`.
+    PushNotifications,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: keep tokens in the iOS Keychain and Android Keystore.
@@ -43,7 +45,7 @@ impl Feature {
 
     /// Whether the feature is a paid plugin, whose `[plugins]` key is its name.
     fn paid(self) -> bool {
-        !matches!(self, Feature::Tabs | Feature::OfflinePage)
+        !matches!(self, Feature::Tabs | Feature::OfflinePage | Feature::PushNotifications)
     }
 }
 
@@ -84,7 +86,9 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
                 true
             }
         }
-        _ => add_plugin(&mut document, &name, feature == Feature::BiometricLogin),
+        Feature::BiometricLogin => add_plugin(&mut document, &name, Some(("biometrics", value(BIOMETRICS_REASON)))),
+        Feature::PushNotifications => add_plugin(&mut document, &name, Some(("notifications", value(true)))),
+        _ => add_plugin(&mut document, &name, None),
     };
     let mut stubs = Vec::new();
     for (_, path, contents) in STUBS.iter().filter(|(owner, ..)| *owner == feature) {
@@ -117,6 +121,12 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
         )),
         _ => ui::success(format!("Added `{name} = true` to [plugins] in {FILE_NAME}.")),
     }
+    if feature == Feature::PushNotifications && !project.path(sync::GOOGLE_SERVICES).exists() {
+        ui::info(format!(
+            "Download google-services.json from your Firebase project's Android app and save it as {}, then call `mobile.push.register()` after login.",
+            sync::GOOGLE_SERVICES
+        ));
+    }
     for path in stubs {
         ui::success(format!("Created {path}."));
     }
@@ -143,17 +153,17 @@ fn add_tabs(document: &mut DocumentMut) -> bool {
     true
 }
 
-/// `[plugins] key = true`, and a Face ID reason for biometric login when there is none.
-fn add_plugin(document: &mut DocumentMut, key: &str, biometrics: bool) -> bool {
+/// `[plugins] key = true`, and the `[permissions]` entry the plugin needs when there is none.
+fn add_plugin(document: &mut DocumentMut, key: &str, permission: Option<(&str, Item)>) -> bool {
     let plugins = document.entry("plugins").or_insert(Item::Table(Table::new()));
     if plugins.get(key).and_then(Item::as_bool) == Some(true) {
         return false;
     }
     plugins[key] = value(true);
-    if biometrics {
+    if let Some((name, item)) = permission {
         let permissions = document.entry("permissions").or_insert(Item::Table(Table::new()));
-        if permissions.get("biometrics").is_none() {
-            permissions["biometrics"] = value(BIOMETRICS_REASON);
+        if permissions.get(name).is_none() {
+            permissions[name] = item;
         }
     }
     true

@@ -265,6 +265,11 @@ pub struct Plugins {
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
+    /// Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs
+    /// `permissions.notifications`, and on Android your Firebase project's
+    /// `resources/mobile/google-services.json`.
+    #[serde(default)]
+    pub push_notifications: bool,
     /// Requests made offline wait on the phone and are sent once it is back online, for
     /// `mobile.offline`. A paid plugin, from the `laravel-mobile` Cargo registry.
     #[serde(default)]

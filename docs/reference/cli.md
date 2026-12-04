@@ -87,6 +87,8 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
     A native tab bar with Home and Settings tabs
   - `offline-page`:
     Your own copy of the offline page, at resources/mobile/offline.html, to edit
+  - `push-notifications`:
+    Push notifications through Firebase and APNs, with `mobile.push`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:
@@ -116,6 +118,8 @@ Updates mobile.toml, adds the feature's files without replacing any you have, an
     A native tab bar with Home and Settings tabs
   - `offline-page`:
     Your own copy of the offline page, at resources/mobile/offline.html, to edit
+  - `push-notifications`:
+    Push notifications through Firebase and APNs, with `mobile.push`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:

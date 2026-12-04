@@ -23,6 +23,20 @@ pub const ANDROID_MANIFEST: &str = "gen/android/app/src/main/AndroidManifest.xml
 /// The Gradle build file of the Android app inside `apps/mobile`, once `cargo tauri android init` ran.
 pub const ANDROID_GRADLE: &str = "gen/android/app/build.gradle.kts";
 
+/// The Android project's top-level Gradle build file inside `apps/mobile`.
+pub const ANDROID_ROOT_GRADLE: &str = "gen/android/build.gradle.kts";
+
+/// Where `sync` copies the app's Firebase config for push notifications on Android.
+pub const ANDROID_GOOGLE_SERVICES: &str = "gen/android/app/google-services.json";
+
+/// The Google Services Gradle plugin, which reads `google-services.json` for Firebase.
+const GOOGLE_SERVICES_CLASSPATH: &str =
+    "        classpath(\"com.google.gms:google-services:4.6.0\") // laravel-mobile: push-notifications";
+
+/// APNs, in the iOS app's entitlements, for push notifications. Xcode turns it into
+/// `production` when it signs a build for the App Store.
+const APS_ENVIRONMENT: &str = "\t<key>aps-environment</key>\n\t<string>development</string>\n";
+
 const GRADLE_BLOCK_START: &str = "// laravel-mobile: release signing. Written by `laravel-mobile sync`; do not edit.";
 const GRADLE_BLOCK_END: &str = "// end laravel-mobile";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
@@ -988,7 +1002,7 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
         }}
     }}
 }}
-{sdk}// Pull to refresh, from the rules in mobile.toml.
+{sdk}{push}// Pull to refresh, from the rules in mobile.toml.
 dependencies {{
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }}
@@ -997,7 +1011,56 @@ dependencies {{
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
             sdk = self.android_sdk_levels(),
+            push = if self.push_notifications() {
+                "// Firebase, for push notifications, once resources/mobile/google-services.json exists.\n\
+                 if (file(\"google-services.json\").exists()) apply(plugin = \"com.google.gms.google-services\")\n"
+            } else {
+                ""
+            },
         )
+    }
+
+    /// Whether `[plugins] push-notifications` is on.
+    pub fn push_notifications(&self) -> bool {
+        self.plugins.push_notifications
+    }
+
+    /// `gradle`, the Android project's top-level `build.gradle.kts`, with the Google Services
+    /// classpath when push notifications are on, and without it when they are off.
+    pub fn patch_android_root_gradle(&self, gradle: &str) -> String {
+        let mut lines: Vec<&str> = gradle.lines().filter(|line| *line != GOOGLE_SERVICES_CLASSPATH).collect();
+        if self.push_notifications()
+            && let Some(at) = lines
+                .iter()
+                .position(|line| line.trim_start().starts_with("classpath(\"com.android.tools.build:gradle"))
+        {
+            lines.insert(at + 1, GOOGLE_SERVICES_CLASSPATH);
+        }
+        let mut patched = lines.join("\n");
+        if gradle.ends_with('\n') {
+            patched.push('\n');
+        }
+        patched
+    }
+
+    /// `entitlements`, the iOS app's `.entitlements` plist, with `aps-environment` when push
+    /// notifications are on. A value the developer set stays.
+    pub fn patch_ios_entitlements(&self, entitlements: &str) -> String {
+        let without = entitlements.replace(APS_ENVIRONMENT, "");
+        if !self.push_notifications() {
+            return without.replace("<dict>\n</dict>", "<dict/>");
+        }
+        if without.contains("<key>aps-environment</key>") {
+            return without;
+        }
+        if without.contains("<dict/>") {
+            without.replacen("<dict/>", &format!("<dict>\n{APS_ENVIRONMENT}</dict>"), 1)
+        } else {
+            match without.rfind("</dict>") {
+                Some(at) => format!("{}{APS_ENVIRONMENT}{}", &without[..at], &without[at..]),
+                None => without,
+            }
+        }
     }
 
     /// `android.compile_sdk` and `android.target_sdk` for the Gradle block, which override the

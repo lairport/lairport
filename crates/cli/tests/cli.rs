@@ -1506,6 +1506,15 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
         .stderr(predicate::str::contains("already has offline-page"));
     assert_eq!(std::fs::read_to_string(root.join("resources/mobile/offline.html")).unwrap(), "<p>Ours</p>");
 
+    cli(root)
+        .args(["install", "push-notifications"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("save it as resources/mobile/google-services.json"))
+        .stderr(predicate::str::contains("paid plugin").not());
+    assert!(mobile().contains("push-notifications = true") && mobile().contains("notifications = true"));
+    cli(root).args(["sync", "--check"]).assert().success();
+
     cli(root).args(["install", "biometrics"]).assert().failure().stderr(predicate::str::contains("biometric-login"));
 }
 
@@ -1537,4 +1546,47 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         .assert()
         .success()
         .stderr(predicate::str::contains("laravel-mobile install tabs"));
+}
+
+#[test]
+fn push_notifications_bring_their_crate_and_firebase_config() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let android = root.join("apps/mobile/gen/android");
+    std::fs::create_dir_all(android.join("app")).unwrap();
+    std::fs::write(android.join("build.gradle.kts"), "        classpath(\"com.android.tools.build:gradle:9.5.2\")\n")
+        .unwrap();
+    let mobile = root.join("mobile.toml");
+    let config = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(
+        &mobile,
+        config.replace("[plugins]\n", "[plugins]\npush-notifications = true\n")
+            + "\n[permissions]\nnotifications = true\n",
+    )
+    .unwrap();
+
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(
+        "Push notifications need your Firebase project's google-services.json at resources/mobile/google-services.json",
+    ));
+    let cargo = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains("tauri-plugin-notifications = { version = \"0.4.6\", features = [\"push-notifications\"] }"),
+        "{cargo}"
+    );
+    assert!(std::fs::read_to_string(android.join("build.gradle.kts")).unwrap().contains("google-services:4.6.0"));
+    let capability = std::fs::read_to_string(root.join("apps/mobile/capabilities/mobile.json")).unwrap();
+    assert!(capability.contains("notifications:default"), "{capability}");
+
+    // A Firebase file for another app is reported; the right one is copied into the Android project.
+    std::fs::write(root.join("resources/mobile/google-services.json"), r#"{"package_name": "com.other.app"}"#).unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no Android app with the package name `com.acme.app`"));
+    std::fs::write(root.join("resources/mobile/google-services.json"), r#"{"package_name": "com.acme.app"}"#).unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("no Android app").not());
+    assert!(std::fs::read_to_string(android.join("app/google-services.json")).unwrap().contains("com.acme.app"));
+    cli(root).args(["sync", "--check"]).assert().success();
 }

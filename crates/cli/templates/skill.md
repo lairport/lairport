@@ -27,6 +27,7 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 ## Conventions
 
 - Optional features come from `laravel-mobile install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
+- Push notifications: `laravel-mobile install push-notifications`, then save the Firebase project's `google-services.json` as `resources/mobile/google-services.json` (Android; iOS uses APNs and needs nothing in the project). After login, call `const device = await mobile.push.register()` and post `device.token` and `device.platform` to your server with Inertia's `router.post`. Tapping a notification whose data has a `url`, such as `/orders/42`, opens that page.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
 

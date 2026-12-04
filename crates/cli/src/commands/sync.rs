@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use laravel_mobile_config::{
-    ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_STRINGS, MobileConfig, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
+    ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS, MobileConfig,
+    OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -21,6 +22,9 @@ pub const DESKTOP_TARGET: &str = r#"cfg(not(any(target_os = "android", target_os
 
 /// The plugin that keeps the desktop app to one window, which `src/plugins.rs` registers first.
 const SINGLE_INSTANCE: &str = "tauri-plugin-single-instance";
+
+/// Where an app keeps its Firebase config for push notifications on Android, next to its icon.
+pub const GOOGLE_SERVICES: &str = "resources/mobile/google-services.json";
 
 /// Where an app keeps its own offline page, next to its icon.
 pub const OWN_OFFLINE_PAGE: &str = "resources/mobile/offline.html";
@@ -93,6 +97,21 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     if let Ok(current) = std::fs::read_to_string(&gradle) {
         files.push((gradle, config.patch_android_gradle(&current).into_bytes()));
     }
+    let root_gradle = dir.join(ANDROID_ROOT_GRADLE);
+    if let Ok(current) = std::fs::read_to_string(&root_gradle) {
+        files.push((root_gradle, config.patch_android_root_gradle(&current).into_bytes()));
+    }
+    // The iOS project names its entitlements after the app: gen/apple/<name>_iOS/<name>_iOS.entitlements.
+    for entry in std::fs::read_dir(dir.join("gen/apple")).into_iter().flatten().flatten() {
+        let folder = entry.path();
+        let Some(name) = folder.file_name().and_then(|name| name.to_str()).filter(|name| name.ends_with("_iOS")) else {
+            continue;
+        };
+        let path = folder.join(format!("{name}.entitlements"));
+        if let Ok(current) = std::fs::read_to_string(&path) {
+            files.push((path, config.patch_ios_entitlements(&current).into_bytes()));
+        }
+    }
 
     // Gradle writes HTML reports under apps/mobile/gen, and Vite reloads the page on any HTML change.
     for name in ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"] {
@@ -106,6 +125,24 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     }
 
     let mut warnings = Vec::new();
+    if config.push_notifications() {
+        match std::fs::read_to_string(project.path(GOOGLE_SERVICES)) {
+            Ok(firebase) => {
+                if !firebase.contains(&format!("\"{}\"", config.app.id)) {
+                    warnings.push(format!(
+                        "{GOOGLE_SERVICES} has no Android app with the package name `{}`. Add one with that name in your Firebase project's settings, then download the file again.",
+                        config.app.id
+                    ));
+                }
+                if dir.join("gen/android/app").is_dir() {
+                    files.push((dir.join(ANDROID_GOOGLE_SERVICES), firebase.into_bytes()));
+                }
+            }
+            Err(_) => warnings.push(format!(
+                "Push notifications need your Firebase project's google-services.json at {GOOGLE_SERVICES} to work on Android. The app builds without it; `mobile.push.register()` fails until it is there."
+            )),
+        }
+    }
     for name in config.unknown_material_icons() {
         warnings.push(format!(
             "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `laravel-mobile config schema` lists for `icon`."
@@ -269,7 +306,16 @@ pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
 
 /// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry.
 fn dependency(plugin: &Plugin) -> Item {
-    plugin.registry.map_or_else(|| value("2"), paid::dependency)
+    if let Some(registry) = plugin.registry {
+        return paid::dependency(registry);
+    }
+    if plugin.features.is_empty() {
+        return value(plugin.version);
+    }
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("version", plugin.version.into());
+    table.insert("features", toml_edit::Array::from_iter(plugin.features.iter().copied()).into());
+    value(table)
 }
 
 /// `[dependencies]`.

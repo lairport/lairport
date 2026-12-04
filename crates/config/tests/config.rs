@@ -929,3 +929,48 @@ fn sync_keeps_what_plugin_build_scripts_add_to_the_manifest() {
         assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
     }
 }
+
+#[test]
+fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
+    let error = errors(&format!("{MINIMAL}[plugins]\npush-notifications = true\n"));
+    assert!(summary(&error)[0].2.contains("notifications"), "{:?}", summary(&error));
+
+    let on = MobileConfig::parse(
+        &format!("{MINIMAL}[plugins]\npush-notifications = true\n\n[permissions]\nnotifications = true\n"),
+        "mobile.toml",
+    )
+    .unwrap();
+    let off = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+
+    // Tauri's template, with the Google Services classpath after the Android Gradle plugin's.
+    let root = "buildscript {\n    dependencies {\n        classpath(\"com.android.tools.build:gradle:9.5.2\")\n        classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10\")\n    }\n}\n";
+    let patched = on.patch_android_root_gradle(root);
+    assert!(
+        patched.contains("gradle:9.5.2\")\n        classpath(\"com.google.gms:google-services:4.6.0\")"),
+        "{patched}"
+    );
+    assert_eq!(on.patch_android_root_gradle(&patched), patched, "patching again changes nothing");
+    assert_eq!(off.patch_android_root_gradle(&patched), root, "turning push off removes it");
+
+    // The app applies the plugin only once google-services.json is there, so it still builds without one.
+    let app = on.patch_android_gradle("android {\n}\n");
+    assert!(
+        app.contains("if (file(\"google-services.json\").exists()) apply(plugin = \"com.google.gms.google-services\")")
+    );
+    assert!(!off.patch_android_gradle("android {\n}\n").contains("google-services"));
+
+    // Tauri's entitlements start empty; aps-environment comes and goes with push.
+    let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
+    let entitled = on.patch_ios_entitlements(empty);
+    assert!(
+        entitled.contains("<dict>\n\t<key>aps-environment</key>\n\t<string>development</string>\n</dict>"),
+        "{entitled}"
+    );
+    assert_eq!(on.patch_ios_entitlements(&entitled), entitled);
+    assert_eq!(off.patch_ios_entitlements(&entitled), empty);
+    let groups = "<plist version=\"1.0\">\n<dict>\n\t<key>com.apple.security.application-groups</key>\n\t<array/>\n</dict>\n</plist>\n";
+    assert!(on.patch_ios_entitlements(groups).contains("<array/>\n\t<key>aps-environment</key>"));
+    let production =
+        groups.replace("<array/>\n", "<array/>\n\t<key>aps-environment</key>\n\t<string>production</string>\n");
+    assert_eq!(on.patch_ios_entitlements(&production), production, "a value the developer set stays");
+}

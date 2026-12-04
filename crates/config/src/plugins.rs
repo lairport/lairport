@@ -26,6 +26,10 @@ pub struct Plugin {
     /// Paths in the app's private storage, as `domain:path`, that Android backups leave out
     /// because they only decrypt on this device, such as `sharedpref:secrets.xml`.
     pub backup_excludes: &'static [&'static str],
+    /// The crate's version requirement, `2` for the official plugins.
+    pub version: &'static str,
+    /// The crate's Cargo features `sync` turns on.
+    pub features: &'static [&'static str],
 }
 
 const fn plugin(
@@ -37,7 +41,19 @@ const fn plugin(
     requires: Option<&'static str>,
     desktop: bool,
 ) -> Plugin {
-    Plugin { key, crate_name, init, permissions, npm, requires, desktop, registry: None, backup_excludes: &[] }
+    Plugin {
+        key,
+        crate_name,
+        init,
+        permissions,
+        npm,
+        requires,
+        desktop,
+        registry: None,
+        backup_excludes: &[],
+        version: "2",
+        features: &[],
+    }
 }
 
 /// The Cargo registry paid plugins come from.
@@ -153,6 +169,21 @@ pub const PLUGINS: &[Plugin] = &[
         Some("notifications"),
         true,
     ),
+    // tauri-apps has no push plugin; this one handles FCM on Android and APNs on iOS, and is
+    // confirmed on real devices by other Tauri apps. Pages use `mobile.push`.
+    Plugin {
+        version: "0.4.6",
+        features: &["push-notifications"],
+        ..plugin(
+            "push-notifications",
+            "tauri-plugin-notifications",
+            "tauri_plugin_notifications::init()",
+            &["notifications:default"],
+            "@laravel-rust-mobile/core",
+            Some("notifications"),
+            false,
+        )
+    },
     paid(
         "offline",
         "laravel-mobile-offline",
@@ -201,6 +232,7 @@ impl Plugins {
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
             "notification" => self.notification,
+            "push-notifications" => self.push_notifications,
             "offline" => self.offline,
             "opener" => self.opener,
             "os" => self.os,
