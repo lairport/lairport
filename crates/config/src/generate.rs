@@ -303,6 +303,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -343,9 +345,16 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
     private var refresh: SwipeRefreshLayout? = null
     private var onTabPage = false
     private var keyboardOpen = false
+    private var webView: WebView? = null
+    private val back = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = goBack()
+    }
 
     // Wraps the WebView in pull to refresh, and puts the tab bar under it.
     override fun load(webView: WebView) {
+        this.webView = webView
+        // Added after Tauri's own, so it handles Back first.
+        (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
         webView.post {
             val parent = webView.parent as? ViewGroup ?: return@post
             val index = parent.indexOfChild(webView)
@@ -436,11 +445,40 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
         tabBar?.visibility = if (onTabPage && !keyboardOpen) View.VISIBLE else View.GONE
     }
 
+    // Back closes an open dialog first, as it does in Chrome. On the offline page it also skips the
+    // visit that failed, which would only show the offline page again, so each Back goes one page
+    // back and the first page leaves the app.
+    private fun goBack() {
+        val webView = webView ?: return leave()
+        webView.evaluateJavascript(CLOSE_DIALOG) { closed ->
+            if (closed == "true") return@evaluateJavascript
+            val offline = Uri.parse(webView.url ?: "").host == "laravel-mobile.localhost"
+            val steps = if (offline) -2 else -1
+            if (webView.canGoBackOrForward(steps)) webView.goBackOrForward(steps) else leave()
+        }
+    }
+
+    // What Back does on an app's first page since Android 12: the app goes to the background.
+    private fun leave() {
+        activity.moveTaskToBack(true)
+    }
+
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
     private fun open(webView: WebView, tab: Tab) {
         val current = Uri.parse(webView.url ?: return)
         val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
         if (target.toString() == webView.url) webView.reload() else webView.loadUrl(target.toString())
+    }
+
+    private companion object {
+        // Closes the top modal <dialog> the way Escape does, and says whether there was one.
+        const val CLOSE_DIALOG = """(() => {
+            const dialog = [...document.querySelectorAll('dialog:modal')].pop();
+            if (!dialog) return false;
+            if (dialog.requestClose) dialog.requestClose();
+            else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+            return true;
+        })()"""
     }
 
     // Android's WebView has no Web Share API, so `mobile.share` opens the system sheet here.
