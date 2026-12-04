@@ -42,18 +42,13 @@ pub fn webview() -> Option<String> {
 }
 
 fn missing_on_linux() -> Option<Missing> {
-    let webkit = pkg_config_version("webkit2gtk-4.1").is_some();
-    // Tauri's menus link against libxdo, which ships no pkg-config file.
-    let xdo = ["/usr/include/xdo.h", "/usr/local/include/xdo.h"].iter().any(|path| std::path::Path::new(path).exists());
-    let what = match (webkit, xdo) {
-        (true, true) => return None,
-        (false, true) => "WebKitGTK 4.1",
-        (true, false) => "libxdo",
-        (false, false) => "WebKitGTK 4.1 and libxdo",
-    };
+    // Only WebKitGTK: libxdo is needed only with Tauri's opt-in `linux-libxdo` feature.
+    if pkg_config_version("webkit2gtk-4.1").is_some() {
+        return None;
+    }
     let fix = linux_install_command();
     Some(Missing {
-        what: what.into(),
+        what: "WebKitGTK 4.1".into(),
         hint: match fix {
             Some(_) => "the desktop app on Linux needs the system WebView and its build files".into(),
             None => {
