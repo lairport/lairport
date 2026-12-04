@@ -2,6 +2,8 @@
 //! lives in [`commands`].
 
 pub mod commands;
+mod native;
+mod process;
 mod project;
 mod ui;
 
@@ -15,6 +17,8 @@ Examples:
   laravel-mobile doctor            Check the iOS and Android toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
+  laravel-mobile build ios --simulator   Build the app for the iOS simulator
+  laravel-mobile build android     Build a release APK and AAB
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile";
@@ -52,6 +56,13 @@ pub enum Command {
     /// them. With no platform, prints a URL and QR code to open on any phone on the same network.
     /// With ios or android, also builds and launches the native app, pointed at this machine.
     Dev(DevArgs),
+
+    /// Build the app on this machine.
+    ///
+    /// Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon
+    /// size from icon.source, applies mobile.toml, then runs `cargo tauri <platform> build`. Release
+    /// builds load server.url, so it must be your production URL.
+    Build(BuildArgs),
 
     /// Regenerate the native files in apps/mobile from mobile.toml.
     ///
@@ -139,6 +150,37 @@ pub struct DevArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct BuildArgs {
+    /// The platform to build for.
+    #[arg(value_enum)]
+    pub platform: Platform,
+
+    /// Build with debug symbols and the web inspector, allowing a local server.url.
+    #[arg(long)]
+    pub debug: bool,
+
+    /// iOS only: build an .app for the simulator, which needs no signing.
+    #[arg(long)]
+    pub simulator: bool,
+
+    /// Android only: build an APK.
+    #[arg(long)]
+    pub apk: bool,
+
+    /// Android only: build an AAB for Google Play.
+    #[arg(long)]
+    pub aab: bool,
+
+    /// Print the commands build would run, then exit.
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Extra arguments passed to `cargo tauri <platform> build`, after `--`.
+    #[arg(last = true, value_name = "TAURI_ARGS")]
+    pub tauri_args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct SyncArgs {
     /// Fail if any generated file is out of date, without writing. For CI.
     #[arg(long)]
@@ -191,6 +233,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Init(args) => commands::init::run(&cwd, args),
         Command::Doctor(args) => commands::doctor::run(&cwd, args),
         Command::Dev(args) => commands::dev::run(&cwd, args),
+        Command::Build(args) => commands::build::run(&cwd, args),
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
     }

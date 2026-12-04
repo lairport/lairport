@@ -332,3 +332,23 @@ fn the_schema_documents_every_table() {
     );
     assert_eq!(schema["required"], json!(["app", "server"]));
 }
+
+#[test]
+fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
+    let template = include_str!("AndroidManifest.xml");
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+
+    let patched = config.patch_android_manifest(template);
+    let block_start = patched.find("<!-- laravel-mobile: permissions").expect("block inserted");
+    assert!(block_start < patched.find("<application").unwrap(), "permissions go before <application");
+    assert!(patched.contains("    <uses-permission android:name=\"android.permission.CAMERA\" />\n"));
+    assert!(patched.contains("android.permission.USE_BIOMETRIC"));
+    assert!(patched.contains("android.permission.POST_NOTIFICATIONS"));
+    assert!(!patched.contains("RECORD_AUDIO"));
+    assert_eq!(patched.matches("android.permission.INTERNET").count(), 1, "Tauri's own permissions stay");
+    assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+
+    // Removing every permission from mobile.toml removes the block and restores the template.
+    let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert_eq!(none.patch_android_manifest(&patched), template);
+}

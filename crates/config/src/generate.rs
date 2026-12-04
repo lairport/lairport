@@ -13,6 +13,13 @@ pub struct GeneratedFile {
     pub contents: String,
 }
 
+const ANDROID_BLOCK_START: &str =
+    "<!-- laravel-mobile: permissions from mobile.toml. Edit mobile.toml, not this block. -->";
+const ANDROID_BLOCK_END: &str = "<!-- end laravel-mobile -->";
+
+/// The path of the Android manifest inside `apps/mobile`, once `cargo tauri android init` ran.
+pub const ANDROID_MANIFEST: &str = "gen/android/app/src/main/AndroidManifest.xml";
+
 /// The `window` label of the app's single WebView.
 pub const MAIN_WINDOW: &str = "main";
 
@@ -154,6 +161,67 @@ impl MobileConfig {
             "settings": { "start_path": self.server.start_path, "allowed_hosts": hosts, "tabs": tabs },
             "rules": rules.collect::<Vec<_>>(),
         })
+    }
+
+    /// The `<uses-permission>` elements for `[permissions]`, in the order of that table.
+    pub fn android_permissions(&self) -> Vec<&'static str> {
+        let p = &self.permissions;
+        let mut permissions = Vec::new();
+        let mut add = |enabled: bool, elements: &[&'static str]| {
+            if enabled {
+                permissions.extend_from_slice(elements);
+            }
+        };
+        add(p.camera.is_some(), &[r#"<uses-permission android:name="android.permission.CAMERA" />"#]);
+        add(p.microphone.is_some(), &[r#"<uses-permission android:name="android.permission.RECORD_AUDIO" />"#]);
+        add(
+            p.photos.is_some(),
+            &[
+                r#"<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />"#,
+                r#"<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />"#,
+            ],
+        );
+        add(
+            p.location.is_some(),
+            &[
+                r#"<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />"#,
+                r#"<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />"#,
+            ],
+        );
+        add(p.contacts.is_some(), &[r#"<uses-permission android:name="android.permission.READ_CONTACTS" />"#]);
+        add(p.biometrics.is_some(), &[r#"<uses-permission android:name="android.permission.USE_BIOMETRIC" />"#]);
+        add(p.notifications, &[r#"<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />"#]);
+        permissions
+    }
+
+    /// `manifest`, the `AndroidManifest.xml` that `cargo tauri android init` generated, with the
+    /// permissions from `[permissions]` in a marked block before `<application`. Replaces the
+    /// block from an earlier sync, so running it again changes nothing.
+    pub fn patch_android_manifest(&self, manifest: &str) -> String {
+        let mut lines: Vec<&str> = Vec::new();
+        let mut in_block = false;
+        for line in manifest.lines() {
+            match line.trim() {
+                ANDROID_BLOCK_START => in_block = true,
+                ANDROID_BLOCK_END => in_block = false,
+                _ if !in_block => lines.push(line),
+                _ => {}
+            }
+        }
+
+        let permissions = self.android_permissions();
+        let application = lines.iter().position(|line| line.trim_start().starts_with("<application"));
+        if let (false, Some(index)) = (permissions.is_empty(), application) {
+            let indent: String = lines[index].chars().take_while(|c| c.is_whitespace()).collect();
+            let mut block = vec![format!("{indent}{ANDROID_BLOCK_START}")];
+            block.extend(permissions.iter().map(|element| format!("{indent}{element}")));
+            block.push(format!("{indent}{ANDROID_BLOCK_END}"));
+            let mut out: Vec<String> = lines[..index].iter().map(|line| (*line).to_owned()).collect();
+            out.extend(block);
+            out.extend(lines[index..].iter().map(|line| (*line).to_owned()));
+            return out.join("\n") + "\n";
+        }
+        lines.join("\n") + "\n"
     }
 
     /// `src/plugins.rs`, which registers every enabled plugin with the Tauri builder.

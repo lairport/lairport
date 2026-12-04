@@ -1,0 +1,41 @@
+---
+name: building-mobile-apps
+description: Builds and configures this app's native iOS and Android apps with laravel-rust-mobile, the Laravel way. Use when changing mobile.toml, adding native plugins, permissions, tab bars, or deep links, writing code in apps/mobile or crates/shared, or running laravel-mobile commands.
+---
+
+# Building mobile apps
+
+This app ships to iOS and Android with laravel-rust-mobile. The phone app is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most mobile work is ordinary Laravel Rust work. Keep it that way: reach for native code only for what a web page cannot do.
+
+## Where things go
+
+- `mobile.toml`: the only mobile configuration. App name and ID, `server.url`, permissions, plugins, tabs, and navigation rules. Run `laravel-mobile config check` after editing it; errors point at the line and suggest the fix.
+- `apps/mobile/src/lib.rs`: your own Tauri commands and plugin setup. Keep it small.
+- `crates/shared`: Rust used by both the server (`use shared::...` in `src/`) and the app, such as validation rules and domain types. It also compiles for phones, so never add `laravel-rust` or other server-only crates to it.
+- `resources/mobile/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
+- Generated, never edit: `apps/mobile/tauri.conf.json`, `capabilities/`, `Info.ios.plist`, `path-configuration.json`, `src/plugins.rs`, `icons/`, and everything in `apps/mobile/gen/`. Change `mobile.toml` instead, then run `laravel-mobile sync`.
+
+## Commands
+
+- `laravel-mobile dev` serves the app on your network and prints a QR code; `laravel-mobile dev ios` or `dev android` runs the native app with live reload.
+- `laravel-mobile build ios --simulator`, `build ios`, or `build android` builds on this machine.
+- `laravel-mobile doctor` checks the toolchain and prints each fix; `--fix` runs them.
+- `laravel-mobile sync --check` fails when generated files are stale. Run it in CI.
+
+## Conventions
+
+- Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
+
+  ```toml
+  [permissions]
+  camera = "Scan receipts to attach them to expenses."
+
+  [plugins]
+  barcode-scanner = true
+  ```
+
+- Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
+- Keep one Inertia frontend. Branch on the platform in a page only when the experience must differ, and keep the browser path working.
+- Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
+- Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
+- Leave `server.url` as the production URL. `laravel-mobile dev` points the app at this machine for you.

@@ -1,0 +1,82 @@
+//! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
+
+use std::process::Command;
+
+use miette::{Result, miette};
+use owo_colors::AnsiColors;
+
+use crate::project::Project;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    /// The prefix on this process's output in `dev`, such as `server`.
+    pub name: &'static str,
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Relative to the project root.
+    pub dir: String,
+    pub color: AnsiColors,
+}
+
+impl Process {
+    pub fn new(name: &'static str, program: &str, args: &[&str], dir: &str) -> Self {
+        Self {
+            name,
+            program: program.to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env: Vec::new(),
+            dir: dir.to_owned(),
+            color: AnsiColors::Default,
+        }
+    }
+
+    /// The command as a shell line.
+    pub fn display(&self) -> String {
+        let mut words: Vec<String> = Vec::new();
+        if !self.dir.is_empty() {
+            words.push(format!("cd {} &&", self.dir));
+        }
+        words.extend(self.env.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))));
+        words.push(self.program.clone());
+        words.extend(self.args.iter().map(|arg| shell_quote(arg)));
+        words.join(" ")
+    }
+
+    pub fn command(&self, project: &Project) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).envs(self.env.iter().cloned()).current_dir(project.path(&self.dir));
+        command
+    }
+
+    /// Runs the process in the foreground with its output shown, failing if it fails.
+    pub fn run(&self, project: &Project) -> Result<()> {
+        crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
+        let status = self.command(project).status().map_err(|error| {
+            miette!(
+                code = "process::spawn_failed",
+                help = "run `laravel-mobile doctor` to check your toolchain",
+                "cannot start `{}`: {error}",
+                self.display()
+            )
+        })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(miette!(
+                code = "process::failed",
+                help = "the output above shows why; run `laravel-mobile doctor` if a tool is missing",
+                "`{}` failed ({status})",
+                self.display()
+            ))
+        }
+    }
+}
+
+pub fn shell_quote(text: &str) -> String {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,".contains(c)) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}

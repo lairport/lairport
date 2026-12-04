@@ -1,0 +1,139 @@
+//! `laravel-mobile build`: builds the app for a simulator, a device, or the stores on this
+//! machine, wrapping `cargo tauri <platform> build`.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use laravel_mobile_config::{FILE_NAME, MobileConfig};
+use miette::{Result, miette};
+
+use crate::commands::sync;
+use crate::process::Process;
+use crate::project::{MOBILE_DIR, Project};
+use crate::{BuildArgs, Platform, native, ui};
+
+/// The `cargo tauri` command for these arguments, after checking they make sense together.
+pub fn tauri_build(config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
+    let usage =
+        |message: String, help: &str| miette!(code = "build::invalid_flags", help = help.to_owned(), "{message}");
+    match args.platform {
+        Platform::Android if args.simulator => {
+            return Err(usage(
+                "--simulator is for iOS".into(),
+                "Android builds run on emulators and devices alike; drop --simulator",
+            ));
+        }
+        Platform::Ios if args.apk || args.aab => {
+            return Err(usage(
+                "--apk and --aab are for Android".into(),
+                "iOS builds produce an .ipa, or an .app with --simulator",
+            ));
+        }
+        _ => {}
+    }
+
+    let host = config.server_host();
+    if !args.debug && (host == "localhost" || host == "127.0.0.1") {
+        return Err(miette!(
+            code = "build::local_server_url",
+            help = format!("set server.url in {FILE_NAME} to your production URL, or pass --debug for a test build"),
+            "server.url is {}, which a phone cannot reach",
+            config.server.url
+        ));
+    }
+
+    let device_build = args.platform == Platform::Ios && !args.simulator;
+    if device_build && config.ios.team_id.is_none() && std::env::var_os("APPLE_DEVELOPMENT_TEAM").is_none() {
+        return Err(miette!(
+            code = "build::no_team_id",
+            help = format!(
+                "set ios.team_id in {FILE_NAME} to your 10-character Apple team ID (Membership details at \
+                 https://developer.apple.com/account), or pass --simulator to build for the simulator"
+            ),
+            "iOS device builds must be signed by an Apple developer team"
+        ));
+    }
+
+    let mut tauri: Vec<String> = ["tauri", args.platform.tauri(), "build"].map(str::to_owned).to_vec();
+    if args.debug {
+        tauri.push("--debug".into());
+    }
+    if args.simulator {
+        let target = if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64-sim" };
+        tauri.extend(["--target".into(), target.into()]);
+    }
+    if args.apk {
+        tauri.push("--apk".into());
+    }
+    if args.aab {
+        tauri.push("--aab".into());
+    }
+    if !ui::interactive() {
+        tauri.push("--ci".into());
+    }
+    tauri.extend(args.tauri_args.iter().cloned());
+
+    let mut process = Process::new("build", "cargo", &[], MOBILE_DIR);
+    process.args = tauri;
+    Ok(process)
+}
+
+pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
+    let build = tauri_build(&config, &args)?;
+
+    if args.dry_run {
+        ui::heading("laravel-mobile build would run:");
+        native::print_steps(&project, &config, args.platform);
+        eprintln!("  {}", build.display());
+        return Ok(0);
+    }
+
+    let plan = sync::plan(&project, &config)?;
+    sync::write(&plan)?;
+    native::prepare(&project, &config, args.platform)?;
+
+    let started = SystemTime::now();
+    build.run(&project)?;
+
+    let outputs = outputs(&project.mobile_dir().join(native::gen_dir(args.platform)), started);
+    eprintln!();
+    ui::success(format!("Built {} {} for {}.", config.app.name, config.app.version, args.platform.name()));
+    for output in &outputs {
+        eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
+    }
+    if args.platform == Platform::Ios && args.simulator {
+        eprintln!(
+            "  {}",
+            ui::dim("Drag the .app onto a running simulator, or run `laravel-mobile dev ios` for live reload.")
+        );
+    }
+    Ok(0)
+}
+
+/// The .app, .ipa, .apk, and .aab files under `dir` written since `since`, newest first.
+fn outputs(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
+    fn walk(dir: &Path, since: SystemTime, found: &mut Vec<(SystemTime, PathBuf)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_output = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ["app", "ipa", "apk", "aab"].contains(&ext));
+            let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+            if is_output {
+                if modified >= since {
+                    found.push((modified, path));
+                }
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                walk(&path, since, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, since, &mut found);
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    found.into_iter().map(|(_, path)| path).collect()
+}

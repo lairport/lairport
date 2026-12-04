@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use laravel_mobile_config::{MobileConfig, PLUGINS};
+use laravel_mobile_config::{ANDROID_MANIFEST, MobileConfig, PLUGINS};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -35,11 +35,17 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
         config.generated_files().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())).collect();
     files.push((manifest, update_manifest(&text, config)?.into_bytes()));
 
+    // The Android project exists only after `cargo tauri android init`; patch it when it does.
+    let manifest = dir.join(ANDROID_MANIFEST);
+    if let Ok(current) = std::fs::read_to_string(&manifest) {
+        files.push((manifest, config.patch_android_manifest(&current).into_bytes()));
+    }
+
     let mut warnings = Vec::new();
     match std::fs::read(project.path(&config.icon.source)) {
         Ok(icon) => files.push((dir.join("icons/icon.png"), icon)),
         Err(_) => warnings
-            .push(format!("icon.source `{}` does not exist; add a square 1024×1024 PNG there", config.icon.source)),
+            .push(format!("icon.source `{}` does not exist. Add a square 1024×1024 PNG there.", config.icon.source)),
     }
 
     let writes =
@@ -100,7 +106,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
     if args.check {
         if plan.writes.is_empty() {
-            ui::success("Native files are up to date");
+            ui::success("Native files are up to date.");
             return Ok(0);
         }
         ui::warn(format!("{} generated files are out of date:", plan.writes.len()));
@@ -113,10 +119,10 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
     write(&plan)?;
     if plan.writes.is_empty() {
-        ui::success("Native files are already up to date");
+        ui::success("Native files are already up to date.");
     }
     for (path, _) in &plan.writes {
-        ui::success(format!("Wrote {}", ui::relative(path, &project.root)));
+        ui::step(format!("Wrote {}.", ui::relative(path, &project.root)));
     }
     Ok(0)
 }

@@ -25,7 +25,13 @@ const TEMPLATES: &[(&str, &[u8])] = &[
     ("apps/mobile/.gitignore", include_bytes!("../../templates/mobile/gitignore.txt")),
     ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml")),
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
+    (SKILL_PATH, include_bytes!("../../templates/skill.md")),
 ];
+
+/// The agent skill that teaches coding agents this app's mobile conventions, next to the
+/// skills a Laravel Rust app ships with.
+const SKILL_PATH: &str = ".agents/skills/building-mobile-apps/SKILL.md";
+const SKILL_LINE: &str = "- `building-mobile-apps` — The iOS and Android apps: `mobile.toml`, native plugins and permissions, `apps/mobile`, `crates/shared`, and `laravel-mobile` commands.";
 
 #[derive(Debug, Clone)]
 struct Answers {
@@ -87,6 +93,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         if new_cargo != cargo {
             eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace] and depend on `shared`");
         }
+        if std::fs::read_to_string(project.path("AGENTS.md")).ok().and_then(|agents| list_skill(&agents)).is_some() {
+            eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
+        }
         let config = MobileConfig::parse(&answers.render(), FILE_NAME)?;
         for file in config.generated_files() {
             eprintln!("  generate {MOBILE_DIR}/{}", file.path);
@@ -104,16 +113,22 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
     }
+    let agents_path = project.path("AGENTS.md");
+    if let Ok(agents) = std::fs::read_to_string(&agents_path)
+        && let Some(updated) = list_skill(&agents)
+    {
+        std::fs::write(&agents_path, updated).into_diagnostic()?;
+    }
 
     let config = project.config()?;
     let plan = sync::plan(&project, &config)?;
     sync::write(&plan)?;
 
-    ui::success(format!("Created {FILE_NAME}, {MOBILE_DIR}, and {SHARED_DIR}"));
+    ui::success(format!("Created {FILE_NAME}, {MOBILE_DIR}, and {SHARED_DIR}."));
     if new_cargo != cargo {
-        ui::success(format!("Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace"));
+        ui::success(format!("Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace."));
     }
-    ui::success(format!("Generated {} native files from {FILE_NAME}", plan.writes.len()));
+    ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
     if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
         ui::warn(format!(
             "server.url is {}. Set it to your production URL in {FILE_NAME} before you build for the stores; \
@@ -227,6 +242,19 @@ fn id_segment(package: &str) -> String {
     }
 }
 
+/// Adds the mobile skill to the `## Skills` list in `AGENTS.md`, or `None` when it is already
+/// listed or the file has no such list.
+fn list_skill(agents: &str) -> Option<String> {
+    if agents.contains("`building-mobile-apps`") {
+        return None;
+    }
+    let heading = agents.find("\n## Skills")?;
+    let section_end = agents[heading + 1..].find("\n## ").map_or(agents.len(), |end| heading + 1 + end);
+    let last_item = agents[heading..section_end].rfind("\n- ")? + heading;
+    let insert_at = agents[last_item + 1..].find('\n').map_or(agents.len(), |end| last_item + 1 + end);
+    Some(format!("{}\n{SKILL_LINE}{}", &agents[..insert_at], &agents[insert_at..]))
+}
+
 /// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and `shared` to the server's
 /// dependencies, keeping the file's comments and formatting.
 fn add_to_workspace(text: &str) -> Result<String> {
@@ -270,6 +298,18 @@ mod tests {
         assert_eq!(title_case("laravel-rust-skeleton"), "Laravel Rust Skeleton");
         assert_eq!(id_segment("Acme-App"), "acme_app");
         assert_eq!(id_segment("3d-shop"), "app_3d_shop");
+    }
+
+    #[test]
+    fn the_skill_is_listed_after_the_last_skill_once() {
+        let agents = "# App\n\n## Skills\n\nLoad these:\n\n- `a` — A.\n- `b` — B.\n\n## Other\n";
+        let listed = list_skill(agents).unwrap();
+        assert_eq!(
+            listed,
+            format!("# App\n\n## Skills\n\nLoad these:\n\n- `a` — A.\n- `b` — B.\n{SKILL_LINE}\n\n## Other\n")
+        );
+        assert_eq!(list_skill(&listed), None);
+        assert_eq!(list_skill("# App without skills\n"), None);
     }
 
     #[test]

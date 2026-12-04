@@ -2,7 +2,7 @@
 
 Ship native iOS and Android apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
-> Status: v0.1 in progress. `init`, `doctor`, `dev`, `sync`, and `config` work today; local `build` comes next.
+> Status: v0.1 in progress. `init`, `doctor`, `dev`, `build`, `sync`, and `config` work today.
 
 ## Quick start
 
@@ -22,6 +22,7 @@ laravel-mobile dev ios               # or runs it in the iOS simulator
 | `laravel-mobile init` | Adds `mobile.toml`, the Tauri shell in `apps/mobile`, and `crates/shared`, and joins them to the Cargo workspace. `--yes`, `--name`, `--id`, `--url`, `--dry-run`, `--force`. |
 | `laravel-mobile doctor` | Checks the project and the iOS and Android toolchains. Each failure prints its fix; `--fix` runs them, `--json` prints results. |
 | `laravel-mobile dev [ios\|android]` | Runs the server, queue worker, and Vite on your LAN address, then the Tauri dev loop or a QR code. `--host`, `--port`, `--device`, `--no-server`, `--dry-run`. |
+| `laravel-mobile build ios\|android` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `cargo tauri <platform> build`. `--simulator`, `--debug`, `--apk`, `--aab`, `--dry-run`. |
 | `laravel-mobile sync` | Regenerates `apps/mobile` native files from `mobile.toml`. `--check` fails when they are stale, for CI. |
 | `laravel-mobile config check\|schema\|path-config` | Validates `mobile.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
 
@@ -30,6 +31,10 @@ The full reference is generated into [`docs/reference/cli.md`](docs/reference/cl
 ```shell
 UPDATE_DOCS=1 cargo test -p laravel-mobile-cli
 ```
+
+## The Laravel way
+
+Every command, config key, message, and template here should feel like it shipped with Laravel. The standard is the [`writing-the-laravel-way`](.agents/skills/writing-the-laravel-way/SKILL.md) skill, which coding agents load before changing the CLI. `laravel-mobile init` also installs a `building-mobile-apps` skill into each app, so agents working on an app follow the same conventions.
 
 ## Repository layout
 

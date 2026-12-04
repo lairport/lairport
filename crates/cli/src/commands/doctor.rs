@@ -316,7 +316,7 @@ fn print(checks: &[Check]) {
         match check.status {
             Status::Ok => ui::success(line),
             Status::Warn => ui::warn(line),
-            Status::Fail => eprintln!("{} {line}", ui::red("✗")),
+            Status::Fail => ui::error(line),
         }
         if check.status != Status::Ok {
             if let Some(fix) = &check.fix {
@@ -342,11 +342,11 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                     continue;
                 }
             }
-            ui::info(format!("Running {}", ui::cyan(&fix)));
+            ui::step(format!("Running {}...", ui::cyan(&fix)));
             let status = fix_command(cwd, &fix).status();
             match status {
-                Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`")),
-                _ => ui::warn(format!("`{fix}` failed; run it yourself to see why")),
+                Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`.")),
+                _ => ui::warn(format!("`{fix}` failed. Run it yourself to see why.")),
             }
         }
         results = checks(cwd, args.platform);
@@ -362,12 +362,12 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         eprintln!();
         if failed == 0 {
             ui::success(format!(
-                "No problems found{}",
+                "No problems found{}.",
                 if warned > 0 { format!(" ({})", count(warned, "warning")) } else { String::new() }
             ));
         } else {
             let fixable = results.iter().filter(|c| c.status == Status::Fail && c.fix.is_some()).count();
-            eprintln!("{} {} failed, {}", ui::red("✗"), count(failed, "check"), count(warned, "warning"));
+            ui::error(format!("{} failed, {}.", count(failed, "check"), count(warned, "warning")));
             if fixable > 0 && !args.fix {
                 let what = match (fixable, failed) {
                     (1, 1) => "it".to_owned(),

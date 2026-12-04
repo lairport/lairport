@@ -17,7 +17,7 @@ fn main() -> ExitCode {
             // Show each mobile.toml problem as its own report instead of nesting them.
             match report.downcast_ref::<ConfigError>() {
                 Some(error) => {
-                    eprintln!("{} {error}\n", "✗".if_supports_color(Stderr, |t| t.red()));
+                    eprintln!("{} {error}.\n", "■".if_supports_color(Stderr, |t| t.red()));
                     for issue in error.issues() {
                         eprintln!("{:?}", miette::Report::new(issue.clone()));
                     }

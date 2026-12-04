@@ -4,7 +4,7 @@
 use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, TcpListener};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
 use laravel_mobile_config::MobileConfig;
@@ -13,45 +13,9 @@ use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
 use crate::commands::sync;
+use crate::process::Process;
 use crate::project::Project;
 use crate::{DevArgs, ui};
-
-/// One process `dev` runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Process {
-    pub name: &'static str,
-    pub program: String,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-    /// Relative to the project root.
-    pub dir: String,
-    color: AnsiColors,
-}
-
-impl Process {
-    /// The command as a shell line, for `--dry-run` and errors.
-    pub fn display(&self) -> String {
-        let env: Vec<String> = self.env.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))).collect();
-        let cd = if self.dir.is_empty() { String::new() } else { format!("cd {} && ", self.dir) };
-        let args: Vec<String> = self.args.iter().map(|a| shell_quote(a)).collect();
-        format!(
-            "{cd}{}{} {}",
-            if env.is_empty() { String::new() } else { env.join(" ") + " " },
-            self.program,
-            args.join(" ")
-        )
-        .trim_end()
-        .to_owned()
-    }
-}
-
-fn shell_quote(text: &str) -> String {
-    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,".contains(c)) {
-        text.to_owned()
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
-}
 
 /// Where phones reach this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +170,9 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
 
     if args.dry_run {
         ui::heading("laravel-mobile dev would run:");
+        if let Some(platform) = args.platform {
+            crate::native::print_steps(&project, &config, platform);
+        }
         for process in &processes {
             eprintln!("  {}", process.display());
         }
@@ -216,7 +183,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Synced {} native files from mobile.toml", plan.writes.len()));
+        ui::success(format!("Synced {} native files from mobile.toml.", plan.writes.len()));
+    }
+    if let Some(platform) = args.platform {
+        crate::native::prepare(&project, &config, platform)?;
     }
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
@@ -224,7 +194,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     }
 
     eprintln!();
-    ui::heading(format!("{} is running on your network", config.app.name));
+    ui::heading(format!("{} is running on your network.", config.app.name));
     eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(&open));
     eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
     if args.platform.is_none() {
@@ -254,14 +224,8 @@ fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
     let width = processes.iter().map(|p| p.name.len()).max().unwrap_or(0);
 
     for process in processes {
-        let mut command = Command::new(&process.program);
-        command
-            .args(&process.args)
-            .envs(process.env.iter().cloned())
-            .current_dir(project.path(&process.dir))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = process.command(project);
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = match command.spawn() {
@@ -311,7 +275,7 @@ fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
             }
             Ok(Event::Interrupted) => {
                 eprintln!();
-                ui::info("Stopping…");
+                ui::info("Stopping...");
                 break;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -319,10 +283,10 @@ fn supervise(project: &Project, processes: Vec<Process>) -> Result<u8> {
                     children.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
                 {
                     if !status.success() {
-                        ui::warn(format!("{name} exited with {status}; stopping the others"));
+                        ui::warn(format!("{name} exited with {status}. Stopping the others..."));
                         code = 1;
                     } else {
-                        ui::info(format!("{name} exited; stopping the others"));
+                        ui::info(format!("{name} exited. Stopping the others..."));
                     }
                     break;
                 }

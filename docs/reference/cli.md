@@ -8,6 +8,7 @@ This document contains the help content for the `laravel-mobile` command-line pr
 * [`laravel-mobile init`↴](#laravel-mobile-init)
 * [`laravel-mobile doctor`↴](#laravel-mobile-doctor)
 * [`laravel-mobile dev`↴](#laravel-mobile-dev)
+* [`laravel-mobile build`↴](#laravel-mobile-build)
 * [`laravel-mobile sync`↴](#laravel-mobile-sync)
 * [`laravel-mobile config`↴](#laravel-mobile-config)
 * [`laravel-mobile config check`↴](#laravel-mobile-config-check)
@@ -25,6 +26,8 @@ Examples:
   laravel-mobile doctor            Check the iOS and Android toolchains
   laravel-mobile dev               Serve the app to phones on your network
   laravel-mobile dev ios           Run the app in the iOS simulator
+  laravel-mobile build ios --simulator   Build the app for the iOS simulator
+  laravel-mobile build android     Build a release APK and AAB
   laravel-mobile sync              Regenerate native files after editing mobile.toml
 
 Documentation: https://ampcode.com/@meir/laravel-rust-mobile
@@ -34,6 +37,7 @@ Documentation: https://ampcode.com/@meir/laravel-rust-mobile
 * `init` — Add a mobile app to a Laravel Rust project
 * `doctor` — Check that this machine can build and run the app
 * `dev` — Run the app on a phone, simulator, or emulator with live reload
+* `build` — Build the app on this machine
 * `sync` — Regenerate the native files in apps/mobile from mobile.toml
 * `config` — Validate mobile.toml and print its schema or generated config
 
@@ -104,6 +108,32 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one
 * `--dry-run` — Print the commands dev would run, then exit
+
+
+
+## `laravel-mobile build`
+
+Build the app on this machine.
+
+Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `cargo tauri <platform> build`. Release builds load server.url, so it must be your production URL.
+
+**Usage:** `laravel-mobile build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
+
+###### **Arguments:**
+
+* `<PLATFORM>` — The platform to build for
+
+  Possible values: `ios`, `android`
+
+* `<TAURI_ARGS>` — Extra arguments passed to `cargo tauri <platform> build`, after `--`
+
+###### **Options:**
+
+* `--debug` — Build with debug symbols and the web inspector, allowing a local server.url
+* `--simulator` — iOS only: build an .app for the simulator, which needs no signing
+* `--apk` — Android only: build an APK
+* `--aab` — Android only: build an AAB for Google Play
+* `--dry-run` — Print the commands build would run, then exit
 
 
 

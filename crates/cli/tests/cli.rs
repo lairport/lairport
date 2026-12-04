@@ -22,6 +22,7 @@ fn laravel_app() -> TempDir {
         r#"{ "scripts": { "dev:server": "cargo run", "dev:queue": "cargo run -- queue:work", "dev:vite": "vp dev" } }"#,
     )
     .unwrap();
+    std::fs::write(root.join("AGENTS.md"), "# App\n\n## Skills\n\n- `inertia-frontend` — Pages.\n").unwrap();
     std::fs::write(root.join(".env"), "APP_NAME=Acme\nAPP_URL=http://localhost:8000\nSERVER_PORT=8080\n").unwrap();
     dir
 }
@@ -64,11 +65,14 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "apps/mobile/icons/icon.png",
         "crates/shared/src/lib.rs",
         "resources/mobile/icon.png",
+        ".agents/skills/building-mobile-apps/SKILL.md",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
     }
     let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
     assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
+    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("- `inertia-frontend` — Pages.\n- `building-mobile-apps` —"), "{agents}");
 
     cli(root).args(["sync", "--check"]).assert().success();
     cli(root).args(["init", "--yes"]).assert().code(1).stderr(predicate::str::contains("already has mobile.toml"));
@@ -222,4 +226,49 @@ fn generated_docs_are_up_to_date() {
         stale.is_empty(),
         "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p laravel-mobile-cli`"
     );
+}
+
+#[test]
+fn build_dry_run_prepares_the_native_project_then_builds() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    cli(root)
+        .args(["build", "android", "--dry-run", "--aab"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android init --ci"))
+        .stderr(predicate::str::contains("cargo tauri icon"))
+        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android build --aab"));
+}
+
+#[test]
+fn build_explains_flags_and_settings_that_cannot_work() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+
+    cli(root)
+        .args(["build", "ios", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("must be signed by an Apple developer team"))
+        .stderr(predicate::str::contains("--simulator"));
+    cli(root)
+        .args(["build", "android", "--simulator", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--simulator is for iOS"));
+    cli(root).args(["build", "ios", "--simulator", "--dry-run"]).assert().success();
+
+    let path = root.join("mobile.toml");
+    let local = std::fs::read_to_string(&path).unwrap().replace("https://acme.com", "http://localhost:8000");
+    std::fs::write(&path, local).unwrap();
+    cli(root)
+        .args(["build", "android", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("which a phone cannot reach"));
+    cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
 }

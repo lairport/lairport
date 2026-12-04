@@ -25,7 +25,7 @@ mod schema;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};
-pub use generate::{GeneratedFile, MAIN_WINDOW};
+pub use generate::{ANDROID_MANIFEST, GeneratedFile, MAIN_WINDOW};
 pub use plugins::{PLUGINS, Plugin};
 pub use schema::*;
 

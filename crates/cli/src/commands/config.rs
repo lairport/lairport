@@ -18,7 +18,7 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
         }
         ConfigCommand::Check => {
             let config = Project::find(cwd)?.config()?;
-            ui::success(format!("{FILE_NAME} is valid"));
+            ui::success(format!("{FILE_NAME} is valid."));
             let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
             let rows = [
                 (
