@@ -621,14 +621,13 @@ fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 });
                 return false;
             }
-            // While you develop, say how to keep a website in the app instead. It shows in the
-            // `laravel-mobile dev` output: from the console on Android, from stdout on iOS.
+            // While you develop, say how to keep a website in the app instead. Vite shows the
+            // page's console in the `laravel-mobile dev` output.
             #[cfg(debug_assertions)]
             if let (Some(host), "http" | "https") = (url.host_str(), url.scheme()) {
                 let message = format!(
                     "Opened {host} in the browser. To keep it in the app, add it to server.allowed_hosts in mobile.toml."
                 );
-                println!("{message}");
                 let _ = webview.eval(format!("console.warn({})", serde_json::Value::from(message)));
             }
             // Opening waits on the native side, which runs on this thread, so ask from another.

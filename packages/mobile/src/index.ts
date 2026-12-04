@@ -337,6 +337,17 @@ const scanner = {
         }
 
         try {
+            // The plugin does not ask for the camera itself; without it, scan() fails at once.
+            const status = await call<{ camera: string }>('plugin:barcode-scanner|check_permissions');
+
+            if (status?.camera !== 'granted') {
+                const asked = await call<{ camera: string }>('plugin:barcode-scanner|request_permissions');
+
+                if (asked?.camera !== 'granted') {
+                    return null;
+                }
+            }
+
             const scanned = await call<{ content: string }>('plugin:barcode-scanner|scan', {
                 windowed: options.windowed ?? true,
                 cameraDirection: options.camera ?? 'back',
