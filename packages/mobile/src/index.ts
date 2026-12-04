@@ -678,7 +678,11 @@ interface BiometricLoginResult {
  * every method resolves `false` and nothing is stored.
  */
 const biometricLogin = {
-    /** Whether the phone has Face ID, Touch ID, or a fingerprint set up. */
+    /**
+     * Whether the phone has Face ID, Touch ID, or a fingerprint enrolled. A phone with only a PIN
+     * or passcode answers `false`, because the login is bound to the enrolled biometrics, so hide
+     * the option when this is `false`.
+     */
     async available(): Promise<boolean> {
         return (await callPaid<{ available: boolean }>('Biometric login', 'plugin:biometric-login|status'))?.available ?? false;
     },
