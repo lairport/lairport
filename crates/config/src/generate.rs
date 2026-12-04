@@ -392,29 +392,37 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     use tauri::Manager as _;
     use tauri_plugin_deep_link::DeepLinkExt as _;
 
-    // A link that launches the app can arrive before its page exists; open it once it does.
-    let pending = std::sync::Arc::new(std::sync::Mutex::new(None::<tauri::Url>));
-    let ready = pending.clone();
+    let first_load = std::sync::atomic::AtomicBool::new(true);
     tauri::plugin::Builder::new("laravel-mobile-deep-links")
-        .setup(move |app, _api| {
+        .setup(|app, _api| {
             let handle = app.clone();
             app.deep_link().on_open_url(move |event| {
-                let Some(page) = event.urls().first().and_then(|link| page_for(handle.config(), link)) else {
-                    return;
-                };
-                match handle.get_webview_window("main") {
-                    Some(webview) => {
-                        let _ = webview.navigate(page);
-                    }
-                    None => *pending.lock().unwrap() = Some(page),
+                let page = event.urls().first().and_then(|link| page_for(handle.config(), link));
+                if let (Some(page), Some(webview)) = (page, handle.get_webview_window("main")) {
+                    let _ = webview.navigate(page);
                 }
             });
             Ok(())
         })
-        .on_webview_ready(move |webview| {
-            if let Some(page) = ready.lock().unwrap().take() {
-                let _ = webview.navigate(page);
+        // A link that launches the app arrives while the start page is still loading, which then
+        // replaces it. Once that first page has loaded, open the link the app was launched with.
+        .on_page_load(move |webview, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished
+                || !first_load.swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return;
             }
+            let webview = webview.clone();
+            // Asking the plugin waits on the native side, which runs on this thread.
+            std::thread::spawn(move || {
+                let launched = webview.deep_link().get_current().ok().flatten().unwrap_or_default();
+                let Some(page) = launched.first().and_then(|link| page_for(webview.config(), link)) else {
+                    return;
+                };
+                if webview.url().ok().as_ref() != Some(&page) {
+                    let _ = webview.navigate(page);
+                }
+            });
         })
         .build()
 }
