@@ -42,6 +42,7 @@ Every command, config key, message, and template here should feel like it shippe
 | --- | --- | --- |
 | `crates/config` | `laravel-mobile-config` | `mobile.toml` types, validation with line-accurate errors, JSON Schema, and native file generators. |
 | `crates/cli` | `laravel-mobile-cli` (binary `laravel-mobile`) | The CLI and the `apps/mobile` and `crates/shared` starter templates. |
+| `packages/mobile` | `@laravel-rust/mobile` (npm) | Device APIs for Inertia pages: haptics, biometrics, share, notifications, and your own commands. No-ops in a browser. |
 | `docs/reference` | | Generated CLI reference and schema for the docs site. |
 
 ## License

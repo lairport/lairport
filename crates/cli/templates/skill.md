@@ -35,7 +35,7 @@ This app ships to iOS and Android with laravel-rust-mobile. The phone app is a s
   ```
 
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
-- Keep one Inertia frontend. Branch on the platform in a page only when the experience must differ, and keep the browser path working.
+- Keep one Inertia frontend. Call device APIs through `@laravel-rust/mobile` (`mobile.haptics.success()`, `mobile.biometrics.authenticate(...)`, `useMobile()` in React or Vue). They do nothing in a browser and during server-side rendering, so the same page works everywhere. Branch on `mobile.isNative()` only when the experience must differ.
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/mobile` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
 - Leave `server.url` as the production URL. `laravel-mobile dev` points the app at this machine for you.
