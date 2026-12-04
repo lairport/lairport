@@ -50,7 +50,8 @@
       "description": "Custom URL schemes and universal or app links that open the app.",
       "default": {
         "schemes": [],
-        "hosts": []
+        "hosts": [],
+        "android_fingerprints": []
       }
     },
     "permissions": {
@@ -270,6 +271,14 @@
             "type": "string"
           },
           "description": "Hosts whose `https` links open the app (iOS universal links, Android app links), on the\nlink's path of `server.url`.",
+          "default": []
+        },
+        "android_fingerprints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from\nPlay Console under Test and release, App integrity. The Laravel package serves them in\n`/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app.",
           "default": []
         }
       }

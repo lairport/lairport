@@ -28,6 +28,14 @@ const TEMPLATES: &[(&str, &[u8])] = &[
     (SKILL_PATH, include_bytes!("../../templates/skill.md")),
 ];
 
+/// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
+const PACKAGE: &str = "laravel-rust-mobile";
+const PACKAGE_VERSION: &str = "0.1";
+const APP_PATH: &str = "src/app.rs";
+const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
+const PROVIDER: &str = "providers.add(laravel_mobile::MobileServiceProvider);";
+const MOBILE_PROP: &str = "mobile => laravel_mobile::Mobile::from(request),";
+
 /// The agent skill that teaches coding agents this app's mobile conventions, next to the
 /// skills a Laravel Rust app ships with.
 const SKILL_PATH: &str = ".agents/skills/building-mobile-apps/SKILL.md";
@@ -92,6 +100,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         None => None,
     };
     let manager = PackageManager::detect(&project.root);
+    // The Laravel package: its provider in src/app.rs and the `mobile` prop on every page.
+    let app_rs = std::fs::read_to_string(project.path(APP_PATH)).unwrap_or_default();
+    let new_app_rs = register_provider(&app_rs);
+    let inertia_rs = std::fs::read_to_string(project.path(INERTIA_PATH)).unwrap_or_default();
+    let new_inertia_rs = share_mobile_prop(&inertia_rs);
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
     if args.dry_run {
@@ -100,7 +113,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace]");
+            eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
+        }
+        if new_app_rs.is_some() {
+            eprintln!("  update {APP_PATH}: add MobileServiceProvider");
+        }
+        if new_inertia_rs.is_some() {
+            eprintln!("  update {INERTIA_PATH}: share the mobile prop");
         }
         if new_package.is_some() {
             eprintln!("  update package.json: add {added}");
@@ -128,6 +147,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
     }
+    if let Some(app_rs) = &new_app_rs {
+        std::fs::write(project.path(APP_PATH), app_rs).into_diagnostic()?;
+    }
+    if let Some(inertia_rs) = &new_inertia_rs {
+        std::fs::write(project.path(INERTIA_PATH), inertia_rs).into_diagnostic()?;
+    }
     let agents_path = project.path("AGENTS.md");
     if let Ok(agents) = std::fs::read_to_string(&agents_path)
         && let Some(updated) = list_skill(&agents)
@@ -145,9 +170,25 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     ui::success(format!("Created {FILE_NAME}, {MOBILE_DIR}, and {SHARED_DIR}."));
     if new_cargo != cargo {
-        ui::success(format!("Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace."));
+        ui::success(format!(
+            "Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies."
+        ));
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
+    match new_app_rs {
+        Some(_) => ui::success(format!("Registered MobileServiceProvider in {APP_PATH}.")),
+        None if !app_rs.contains("MobileServiceProvider") => ui::warn(format!(
+            "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {APP_PATH} did not match the skeleton's."
+        )),
+        None => {}
+    }
+    match new_inertia_rs {
+        Some(_) => ui::success(format!("Shared the mobile prop from {INERTIA_PATH}.")),
+        None if !inertia_rs.contains("laravel_mobile::Mobile") => ui::warn(format!(
+            "Add `{MOBILE_PROP}` to the props your HandleInertiaRequests shares, so pages know when they run in the app."
+        )),
+        None => {}
+    }
     match (&new_package, package.is_some()) {
         (Some(_), _) if args.no_install => {
             ui::success(format!("Added {added} to package.json. Run `{}` to install them.", manager.install()))
@@ -302,8 +343,8 @@ fn list_skill(agents: &str) -> Option<String> {
     Some(format!("{}\n{SKILL_LINE}{}", &agents[..insert_at], &agents[insert_at..]))
 }
 
-/// Adds `apps/mobile` and `crates/shared` to `[workspace] members`, keeping the file's comments
-/// and formatting. `shared` is not declared as a dependency anywhere until a crate uses it,
+/// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and the Laravel package to the
+/// server's dependencies, keeping the file's comments and formatting. `shared` is not declared as a dependency anywhere until a crate uses it,
 /// because Cargo warns on every build about a dependency nothing uses.
 fn add_to_workspace(text: &str) -> Result<String> {
     let mut doc: DocumentMut = text.parse().map_err(|error| miette!("Cargo.toml is not valid TOML: {error}"))?;
@@ -323,7 +364,54 @@ fn add_to_workspace(text: &str) -> Result<String> {
             members.push(member);
         }
     }
+    let dependencies = doc
+        .entry("dependencies")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| miette!("`dependencies` in Cargo.toml must be a table"))?;
+    if !dependencies.contains_key(PACKAGE) {
+        dependencies.insert(PACKAGE, value(PACKAGE_VERSION));
+    }
     Ok(doc.to_string())
+}
+
+/// Registers `MobileServiceProvider` in the skeleton's `src/app.rs`. `None` when it already is,
+/// or when the file doesn't look like the skeleton's, so `init` says what to add instead.
+fn register_provider(app: &str) -> Option<String> {
+    if app.contains("MobileServiceProvider") {
+        return None;
+    }
+    if let Some(at) = app.find(".with_providers(|providers| {") {
+        let line_end = at + app[at..].find('\n')?;
+        let indent = indent_of(app, at) + "    ";
+        return Some(format!("{}\n{indent}{PROVIDER}{}", &app[..line_end], &app[line_end..]));
+    }
+    let at = app.find("Application::configure()")?;
+    let line_end = at + app[at..].find('\n')?;
+    let indent = indent_of(app, line_end + 1);
+    Some(format!(
+        "{}\n{indent}.with_providers(|providers| {{\n{indent}    {PROVIDER}\n{indent}}}){}",
+        &app[..line_end],
+        &app[line_end..]
+    ))
+}
+
+/// Shares the `mobile` prop from the skeleton's `HandleInertiaRequests`, so every page knows
+/// whether it runs in the app. `None` when it already does, or when the file doesn't match.
+fn share_mobile_prop(middleware: &str) -> Option<String> {
+    if middleware.contains("laravel_mobile::Mobile") || !middleware.contains(", request: &Request") {
+        return None;
+    }
+    let at = middleware.find("props! {")?;
+    let line_end = at + middleware[at..].find('\n')?;
+    let indent = indent_of(middleware, line_end + 1);
+    Some(format!("{}\n{indent}{MOBILE_PROP}{}", &middleware[..line_end], &middleware[line_end..]))
+}
+
+/// The whitespace that starts the line containing byte `at`.
+fn indent_of(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    text[start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect()
 }
 
 #[cfg(test)]
@@ -359,6 +447,36 @@ mod tests {
         assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
+        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlaravel-rust-mobile = \"0.1\"\n"), "{once}");
         assert_eq!(add_to_workspace(&once).unwrap(), once);
+    }
+
+    #[test]
+    fn the_provider_and_prop_join_the_skeleton_once() {
+        let app = "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_migrations(migrations())\n}\n";
+        let registered = register_provider(app).unwrap();
+        assert_eq!(
+            registered,
+            "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_providers(|providers| {\n            providers.add(laravel_mobile::MobileServiceProvider);\n        })\n        .with_migrations(migrations())\n}\n"
+        );
+        assert_eq!(register_provider(&registered), None);
+
+        // An app that already adds providers gets one more line in its closure.
+        let with_providers = "    Application::configure()\n        .with_providers(|providers| {\n            providers.add(Stripe);\n        })\n";
+        assert!(register_provider(with_providers).unwrap().contains(
+            ".with_providers(|providers| {\n            providers.add(laravel_mobile::MobileServiceProvider);\n            providers.add(Stripe);"
+        ));
+        assert_eq!(register_provider("fn main() {}\n"), None);
+
+        let middleware = "    async fn share(&self, request: &Request) -> laravel::Result<Props> {\n        Ok(props! {\n            name => laravel::config().app.name.clone(),\n        })\n";
+        let shared = share_mobile_prop(middleware).unwrap();
+        assert!(
+            shared.contains(
+                "Ok(props! {\n            mobile => laravel_mobile::Mobile::from(request),\n            name =>"
+            ),
+            "{shared}"
+        );
+        assert_eq!(share_mobile_prop(&shared), None);
+        assert_eq!(share_mobile_prop(&middleware.replace("request: &Request", "_request: &Request")), None);
     }
 }
