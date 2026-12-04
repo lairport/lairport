@@ -422,6 +422,26 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
 }
 
 #[test]
+fn names_with_file_name_characters_still_build_and_show_in_full() {
+    // Tauri refuses `/ \ : * ? " < > |` in productName, which also names files (catalog GEN-01).
+    let config =
+        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = 'Say "Hi": Bikes'"#, 1), "mobile.toml")
+            .unwrap();
+    assert_eq!(config.tauri_config()["productName"], "Say Hi Bikes");
+    assert!(
+        config.info_plist().contains("<key>CFBundleDisplayName</key>\n    <string>Say &quot;Hi&quot;: Bikes</string>")
+    );
+    assert!(
+        config
+            .patch_android_strings("<string name=\"app_name\">x</string>\n")
+            .contains(r#""Say \&quot;Hi\&quot;: Bikes""#)
+    );
+    let only_symbols =
+        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = "???""#, 1), "mobile.toml").unwrap();
+    assert_eq!(only_symbols.product_name(), "app");
+}
+
+#[test]
 fn the_android_app_name_follows_mobile_toml_after_a_rename() {
     // What `cargo tauri android init` wrote for the app's first name (catalog GEN-01).
     let template = "<resources>\n    <string name=\"app_name\">\"Laravel Rust Skeleton\"</string>\n    <string name=\"main_activity_title\">\"Laravel Rust Skeleton\"</string>\n</resources>\n";

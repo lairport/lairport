@@ -93,9 +93,13 @@ pub fn plan(project: &Project, config: &MobileConfig, args: &DevArgs) -> Result<
         && let Some(installed) = android::installed(&device.serial, &config.app.id)
         && (!installed.debuggable || installed.version_code > u64::from(config.app.build))
     {
-        let what = if installed.debuggable { "a newer build" } else { "a release build" };
+        let (what, code) = if installed.debuggable {
+            ("a newer build", "dev::newer_build_installed")
+        } else {
+            ("a release build", "dev::release_installed")
+        };
         return Err(miette!(
-            code = "dev::release_installed",
+            code = code,
             help = format!(
                 "uninstall it with `{} -s {} uninstall {}`, which also deletes the app's data on the device",
                 android::adb_path().display(),
