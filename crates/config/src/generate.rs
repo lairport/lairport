@@ -377,14 +377,35 @@ if (laravelMobileSigning.getProperty("storeFile") != null) {{
             .collect();
         source.push_str(&LINKS_RS.replace("HOSTS_PLACEHOLDER", &hosts.join(", ")));
         if deep_links {
-            source.push_str(DEEP_LINKS_RS);
+            let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
+            source.push_str(
+                &DEEP_LINKS_RS
+                    .replace("SCHEMES_PLACEHOLDER", &list(&self.deep_links.schemes))
+                    .replace("LINK_HOSTS_PLACEHOLDER", &list(&self.deep_links.hosts)),
+            );
+        } else {
+            source.push_str(NO_DEEP_LINKS_RS);
         }
         source
     }
 }
 
+/// The stand-in for [`DEEP_LINKS_RS`] in an app without `[deep_links]`.
+const NO_DEEP_LINKS_RS: &str = r#"
+#[cfg(mobile)]
+fn page_for(_config: &tauri::Config, _link: &tauri::Url) -> Option<tauri::Url> {
+    None
+}
+"#;
+
 /// The deep link routing in `src/plugins.rs`, when the `deep-link` plugin is installed.
 const DEEP_LINKS_RS: &str = r#"
+/// `deep_links.schemes` and `deep_links.hosts`: the only links that open a page of the app.
+#[cfg(mobile)]
+const SCHEMES: &[&str] = &[SCHEMES_PLACEHOLDER];
+#[cfg(mobile)]
+const LINK_HOSTS: &[&str] = &[LINK_HOSTS_PLACEHOLDER];
+
 /// Opens deep links, such as `acme://receipts/42` or an app link to `https://acme.com/receipts/42`,
 /// on that page of the app, so an OAuth provider that sends people back with one signs them in.
 #[cfg(mobile)]
@@ -440,9 +461,16 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
         _ => None,
     })?;
     // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
+    // Anything else, such as a shared `file://` URL, is not a page of the app.
     let path = match (link.scheme(), link.host_str()) {
-        ("http" | "https", _) | (_, None) => link.path().to_owned(),
-        (_, Some(host)) => format!("/{host}{}", link.path()),
+        ("https", Some(host)) if LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) => {
+            link.path().to_owned()
+        }
+        (scheme, host) if SCHEMES.contains(&scheme) => match host {
+            Some(host) => format!("/{host}{}", link.path()),
+            None => link.path().to_owned(),
+        },
+        _ => return None,
     };
     page.set_path(&path);
     page.set_query(link.query());
@@ -468,6 +496,15 @@ fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .on_navigation(|webview, url| {
             if stays_in_app(webview, url) {
                 return true;
+            }
+            // A link to an app link host opens its page here. Handed to the system, Android would
+            // only send it straight back to this app.
+            if let Some(page) = page_for(webview.config(), url) {
+                let webview = webview.clone();
+                std::thread::spawn(move || {
+                    let _ = webview.navigate(page);
+                });
+                return false;
             }
             // Opening waits on the native side, which runs on this thread, so ask from another.
             let (app, url) = (webview.app_handle().clone(), url.to_string());

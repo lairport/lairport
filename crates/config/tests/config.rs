@@ -342,9 +342,14 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "auth.acme.com"];"#), "{plugins}");
     // [deep_links] opens each link on its page, which is how OAuth returns to the app.
     assert!(plugins.contains("builder.plugin(deep_links())"));
+    // Only the app's own schemes and app link hosts are pages of the app, so a shared file:// URL
+    // is ignored (catalog LNK-06), and a link to an app link host opens here (LNK-04).
+    assert!(plugins.contains(r#"const SCHEMES: &[&str] = &["acme"];"#), "{plugins}");
+    assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
     assert!(minimal.contains("builder.plugin(links())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
+    assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
 }
 
 #[test]
