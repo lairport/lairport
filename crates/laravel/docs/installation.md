@@ -13,10 +13,6 @@ Before you begin, make sure your machine meets the [requirements](/requirements/
 cargo install lairport-cli
 ```
 
-> **Note**
->
-> The `lairport-cli` crate and the `@lairport/core` npm package are published when Lairport launches. [Join the waitlist](https://lairport.app/pricing/#waitlist) to hear when they are out.
-
 > **Caution**
 >
 > The CLI is beta on Linux, with the Android SDK installed. On macOS and Windows it is alpha, and iOS builds are alpha on any machine. The [status](/status/) page lists the stage of each feature.

@@ -63,7 +63,7 @@ The `tauri::not_installed` error means the Tauri CLI that `init` added to your `
 npm install
 ```
 
-If your project doesn't list `@tauri-apps/cli` at all, for example because you ran `init` with `lairport-cli` 0.1.0, add it yourself:
+If your project doesn't list `@tauri-apps/cli` at all, for example because you ran `init` with `laravel-mobile-cli` 0.1.0, add it yourself:
 
 ```sh
 npm install --save-dev @tauri-apps/cli@^2
@@ -87,7 +87,7 @@ On an Android phone connected over USB, `dev android` loads the app from `127.0.
 
 ## The Camera Opens the Photo Picker
 
-On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `mobile.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `lairport-cli` 0.1.1 uses to declare them.
+On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `mobile.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `laravel-mobile-cli` 0.1.1 uses to declare them.
 
 ## Pages Can't Call Your Commands
 
@@ -113,7 +113,7 @@ With `--no-server`, you run Reverb yourself, so `dev` doesn't start it. It still
 
 ## Dev Android Loops on a Device Prompt
 
-In `lairport-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
+In `laravel-mobile-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
 
 Until 0.1.2 ships, avoid the loop by naming the device, which you can find with `adb devices`:
 

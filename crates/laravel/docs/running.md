@@ -97,7 +97,7 @@ When a phone or emulator is connected this way, `dev` forwards the server and Vi
 
 > **Caution**
 >
-> In `lairport-cli` 0.1.1, if two or more Android phones or emulators are connected and you run `dev android` without `--device`, Tauri's device prompt repeats forever, filling your disk with log output and ignoring Ctrl+C. In 0.1.2, `dev` stops at once and lists the devices instead, so pass `--device` with the one you want, such as `lairport dev android --device ZY22J64W7V`. Until you upgrade, disconnect the extra device. See [troubleshooting](/troubleshooting/#dev-android-loops-on-a-device-prompt).
+> In `laravel-mobile-cli` 0.1.1, if two or more Android phones or emulators are connected and you run `dev android` without `--device`, Tauri's device prompt repeats forever, filling your disk with log output and ignoring Ctrl+C. In 0.1.2, `dev` stops at once and lists the devices instead, so pass `--device` with the one you want, such as `lairport dev android --device ZY22J64W7V`. Until you upgrade, disconnect the extra device. See [troubleshooting](/troubleshooting/#dev-android-loops-on-a-device-prompt).
 
 For an iPhone, you'll need a Mac and an Apple Developer team, since every app on an iPhone must be signed. Add your team ID to `mobile.toml`, then enable developer mode on the iPhone:
 

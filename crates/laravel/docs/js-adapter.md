@@ -23,15 +23,11 @@ If you created your mobile app with `lairport init`, the package is already in y
 npm install @lairport/core
 ```
 
-> **Note**
->
-> `@lairport/core` is published when Lairport launches. [Join the waitlist](https://lairport.app/pricing/#waitlist) to hear when it is out.
-
 The package has no dependencies of its own. React and Vue are optional peer dependencies, so you only need the framework your app already uses.
 
 > **Note**
 >
-> If you're using `lairport-cli` 0.1.0, the agent skill that `init` installs still mentions the package's earlier name, `@laravel-rust/mobile`. The package you want is `@lairport/core`.
+> If you're using `laravel-mobile-cli` 0.1.0, the agent skill that `init` installs still mentions the package's earlier name, `@laravel-rust/mobile`. The package you want is `@lairport/core`.
 
 Each feature also needs its plugin enabled in `mobile.toml`. For example, to use haptics and Face ID:
 

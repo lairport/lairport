@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Receipts is a small app for keeping a photo of each receipt. It's the reference app for Lairport, and the best place to see the guides in this documentation working together. It runs on iOS and Android from the same code as its web version. A copy runs on Laravel Cloud at [laravel-mobile-receipts-production-xgpvxg.laravel.cloud](https://laravel-mobile-receipts-production-xgpvxg.laravel.cloud).
+Receipts is a small app for keeping a photo of each receipt. It's the reference app for Lairport, and the best place to see the guides in this documentation working together. It runs on iOS and Android from the same code as its web version. A copy runs on Laravel Cloud at [lairport-receipts-production-xgpvxg.laravel.cloud](https://lairport-receipts-production-xgpvxg.laravel.cloud).
 
 The app lives in `examples/receipts` in the repository. It starts as a Laravel Rust project, created with `laravel new receipts --rust`, and `lairport init` adds the native app. It uses SQLite on your machine, so you don't need a database server. On Laravel Cloud, attach a Postgres database, and `DATABASE_URL` switches the app to it.
 

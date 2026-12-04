@@ -67,7 +67,7 @@ Either way, add a `camera` entry to the `permissions` section. On iOS, its text 
 
 > **Note**
 >
-> On Android, the camera intents are declared by `lairport-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
+> On Android, the camera intents are declared by `laravel-mobile-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
 
 ## The Native Tab Bar
 
