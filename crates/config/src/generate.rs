@@ -407,9 +407,12 @@ class LaravelMobilePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    // Each visit, including Inertia's, selects its tab and applies its rule.
+    // Each visit, including Inertia's, selects its tab and applies its rule. It also saves the
+    // cookies: Chromium writes them only every 30 seconds or so, and a visit follows each login,
+    // so the session survives the app being killed right after signing in.
     override fun onWebViewHistoryChanged(webView: WebView) {
         follow(webView)
+        android.webkit.CookieManager.getInstance().flush()
     }
 
     private fun follow(webView: WebView) {

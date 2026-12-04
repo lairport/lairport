@@ -558,9 +558,11 @@ const push = {
             return null;
         }
 
-        const permission = await call<string>('plugin:notifications|request_permission');
+        // Ask only when not yet allowed: on Android 13+ the plugin never answers a request for a
+        // permission the user already granted.
+        const granted = await call<boolean | null>('plugin:notifications|is_permission_granted');
 
-        if (permission !== 'granted') {
+        if (granted !== true && (await call<string>('plugin:notifications|request_permission')) !== 'granted') {
             return null;
         }
 

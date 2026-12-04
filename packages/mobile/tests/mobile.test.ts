@@ -751,6 +751,7 @@ describe('push notifications', () => {
 
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
             ({
+                'plugin:notifications|is_permission_granted': null,
                 'plugin:notifications|request_permission': 'granted',
                 'plugin:notifications|register_for_push_notifications': 'fcm-token',
             })[command],
@@ -773,15 +774,21 @@ describe('push notifications', () => {
         callbacks[0]({ message: { id: 3 }, index: 2 });
         expect(assign.mock.calls).toEqual([['/orders/42']]);
 
-        // Registering again, as on the next login, doesn't open a page twice per tap.
-        await mobile.push.register();
+        // Registering again, as on the next launch, doesn't ask again (Android never answers a
+        // request for a granted permission) and doesn't open a page twice per tap.
+        invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:notifications|is_permission_granted' ? true : 'fcm-token',
+        );
+        invoke.mockClear();
+        expect(await mobile.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
+        expect(invoke).not.toHaveBeenCalledWith('plugin:notifications|request_permission', undefined);
         expect(callbacks).toHaveLength(1);
         delete globals.location;
     });
 
     it('returns null when the user says no', async () => {
         inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
-            command === 'plugin:notifications|request_permission' ? 'denied' : 'unexpected',
+            command === 'plugin:notifications|request_permission' ? 'denied' : command.endsWith('is_permission_granted') ? false : 'unexpected',
         );
         expect(await mobile.push.register()).toBeNull();
     });
