@@ -206,7 +206,8 @@ fn check_upload_key(config: &MobileConfig) -> Result<()> {
     Ok(())
 }
 
-/// The .app, .ipa, .apk, and .aab files under `dir` written since `since`, newest first.
+/// The .app, .ipa, .apk, and .aab files under `dir` written since `since`, newest first, without
+/// Gradle's intermediate bundles.
 fn outputs(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
     fn walk(dir: &Path, since: SystemTime, found: &mut Vec<(SystemTime, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -221,7 +222,7 @@ fn outputs(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
                 if modified >= since {
                     found.push((modified, path));
                 }
-            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name() != "intermediates" {
                 walk(&path, since, found);
             }
         }

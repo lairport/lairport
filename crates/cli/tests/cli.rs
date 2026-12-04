@@ -179,7 +179,7 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
         .assert()
         .success()
         .stderr(predicate::str::contains("npm run").not())
-        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android dev --config"))
+        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android dev --config"))
         .stderr(predicate::str::contains(r#""devUrl":"http://192.168.1.20:9000""#));
 }
 
@@ -253,9 +253,14 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android init --ci"))
+        // Each app builds in its own Cargo build dir; the skeleton's shared one skips Tauri's
+        // build script for the second app on a machine, so TauriActivity.kt goes missing.
+        .stderr(predicate::str::contains(format!(
+            "cd apps/mobile && CARGO_BUILD_BUILD_DIR={}/target/mobile-build ../../node_modules/.bin/tauri android init --ci",
+            root.display()
+        )))
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
-        .stderr(predicate::str::contains("cd apps/mobile && ../../node_modules/.bin/tauri android build --aab"));
+        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android build --aab"));
 
     // A project that has not added @tauri-apps/cli keeps using a global `cargo tauri`.
     std::fs::write(root.join("package.json"), r#"{ "scripts": { "dev:server": "cargo run" } }"#).unwrap();
@@ -263,7 +268,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("cd apps/mobile && cargo tauri android build --aab"));
+        .stderr(predicate::str::contains("/target/mobile-build cargo tauri android build --aab"));
 }
 
 #[test]

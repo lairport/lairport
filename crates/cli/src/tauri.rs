@@ -45,16 +45,29 @@ pub fn declared(project: &Project) -> bool {
         })
 }
 
+/// Where Cargo keeps the app's intermediate build files, relative to the project root.
+pub const BUILD_DIR: &str = "target/mobile-build";
+
 /// `tauri <args>`, run in `apps/mobile` with the project's binary, or `cargo tauri` without one.
+///
+/// Laravel Rust's skeleton shares one Cargo `build-dir` between every app on the machine. Tauri's
+/// build script writes `TauriActivity.kt` into the app as a side effect, so when Cargo finds it
+/// fresh from another app it skips it, and the second app's Android build fails with
+/// "Unresolved reference 'TauriActivity'". Each app therefore gets its own build directory,
+/// unless `CARGO_BUILD_BUILD_DIR` is already set.
 pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process {
-    match source(project) {
+    let mut process = match source(project) {
         Source::Package => Process::new(name, LOCAL_BIN, args, MOBILE_DIR),
         Source::Cargo => {
             let mut process = Process::new(name, "cargo", &["tauri"], MOBILE_DIR);
             process.args.extend(args.iter().map(|arg| (*arg).to_owned()));
             process
         }
+    };
+    if args != ["--version"] && std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none() {
+        process.env.push(("CARGO_BUILD_BUILD_DIR".into(), project.path(BUILD_DIR).display().to_string()));
     }
+    process
 }
 
 /// What `tauri --version` says about the Tauri CLI.
