@@ -169,6 +169,11 @@ pub struct DeepLinks {
     /// link's path of `server.url`.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from
+    /// Play Console under Test and release, App integrity. The Laravel package serves them in
+    /// `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app.
+    #[serde(default)]
+    pub android_fingerprints: Vec<String>,
 }
 
 impl DeepLinks {

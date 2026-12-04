@@ -179,6 +179,20 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
         }
     }
     check_hosts(&config.deep_links.hosts, path("deep_links.hosts"), &mut invalid);
+    for (index, fingerprint) in config.deep_links.android_fingerprints.iter().enumerate() {
+        let pairs: Vec<&str> = fingerprint.split(':').collect();
+        if pairs.len() != 32 || !pairs.iter().all(|pair| pair.len() == 2 && pair.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            invalid(
+                path("deep_links.android_fingerprints").index(index),
+                format!("`{fingerprint}` is not a SHA-256 fingerprint"),
+                "invalid fingerprint",
+                Some(
+                    "copy the SHA-256 certificate fingerprint from Play Console: 32 hex pairs separated by `:`".into(),
+                ),
+            );
+        }
+    }
 
     let permissions = [
         ("camera", &config.permissions.camera),

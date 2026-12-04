@@ -257,6 +257,36 @@ impl MobileConfig {
         plist
     }
 
+    /// `/.well-known/assetlinks.json`, which Android fetches from each `deep_links.hosts` domain
+    /// before letting its links open the app. `None` without hosts or signing key fingerprints.
+    pub fn asset_links(&self) -> Option<Value> {
+        let fingerprints = &self.deep_links.android_fingerprints;
+        (!self.deep_links.hosts.is_empty() && !fingerprints.is_empty()).then(|| {
+            json!([{
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": self.app.id,
+                    "sha256_cert_fingerprints": fingerprints,
+                },
+            }])
+        })
+    }
+
+    /// `/.well-known/apple-app-site-association`, which iOS fetches from each `deep_links.hosts`
+    /// domain before letting its links open the app. `None` without hosts or `ios.team_id`.
+    pub fn apple_app_site_association(&self) -> Option<Value> {
+        let team_id = self.ios.team_id.as_ref().filter(|_| !self.deep_links.hosts.is_empty())?;
+        Some(json!({
+            "applinks": {
+                "details": [{
+                    "appIDs": [format!("{team_id}.{}", self.app.id)],
+                    "components": [{ "/": "/*" }],
+                }],
+            },
+        }))
+    }
+
     /// `path-configuration.json`, which the native tab bar and the JS adapter read.
     pub fn path_configuration(&self) -> Value {
         let mut hosts = vec![self.server_host()];

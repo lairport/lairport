@@ -1,0 +1,65 @@
+use laravel::Application;
+use laravel::testing::prelude::*;
+use laravel_mobile::{Mobile, MobileServiceProvider, Platform};
+use serde_json::json;
+
+const ANDROID: &str = "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 LaravelMobile/1.2.0 (android)";
+const BROWSER: &str =
+    "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+
+fn app(base_path: &str) -> Application {
+    Application::configure()
+        .for_testing(base_path)
+        .with_providers(|providers| {
+            providers.add(MobileServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/scan", async || "Scanner").middleware(laravel_mobile::mobile);
+            });
+        })
+        .create()
+}
+
+fn acme() -> Application {
+    app(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app"))
+}
+
+#[test]
+fn the_user_agent_marker_names_the_app() {
+    assert_eq!(
+        Mobile::from_user_agent(ANDROID),
+        Mobile { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()) }
+    );
+    assert_eq!(Mobile::from_user_agent(BROWSER), Mobile::default());
+    assert_eq!(serde_json::to_value(Mobile::from_user_agent(ANDROID)).unwrap()["platform"], "android");
+}
+
+#[tokio::test]
+async fn serves_the_path_configuration_and_well_known_files() {
+    let app = acme();
+    app.get("/.well-known/laravel-mobile/path-configuration.json")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "settings": { "start_path": "/", "allowed_hosts": ["acme.com"] } }));
+    let links = app.get("/.well-known/assetlinks.json").await;
+    links.assert_ok();
+    assert_eq!(links.json()[0]["target"]["package_name"], "com.acme.app");
+    app.get("/.well-known/apple-app-site-association")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "applinks": { "details": [{ "appIDs": ["ABCDE12345.com.acme.app"] }] } }));
+}
+
+#[tokio::test]
+async fn the_mobile_middleware_serves_only_the_app() {
+    let app = acme();
+    app.get("/scan").header("user-agent", ANDROID).await.assert_ok().assert_see("Scanner");
+    app.get("/scan").header("user-agent", BROWSER).await.assert_status(404);
+}
+
+#[tokio::test]
+async fn an_application_without_an_app_serves_no_mobile_routes() {
+    let app = app(env!("CARGO_MANIFEST_DIR"));
+    app.get("/.well-known/laravel-mobile/path-configuration.json").await.assert_status(404);
+}

@@ -360,6 +360,28 @@ fn native_files_carry_the_config() {
 }
 
 #[test]
+fn well_known_files_verify_app_links() {
+    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let links = config.asset_links().unwrap();
+    assert_eq!(links[0]["target"]["package_name"], "com.acme.app");
+    assert_eq!(links[0]["target"]["sha256_cert_fingerprints"][0].as_str().unwrap().len(), 95);
+    assert_eq!(
+        config.apple_app_site_association().unwrap()["applinks"]["details"][0]["appIDs"],
+        json!(["ABCDE12345.com.acme.app"])
+    );
+
+    // Without app link hosts there is nothing for Android or iOS to verify.
+    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert_eq!(minimal.asset_links(), None);
+    assert_eq!(minimal.apple_app_site_association(), None);
+
+    let error =
+        MobileConfig::parse(&format!("{MINIMAL}\n[deep_links]\nandroid_fingerprints = [\"14:6D\"]\n"), "mobile.toml")
+            .unwrap_err();
+    assert!(format!("{error:?}").contains("`14:6D` is not a SHA-256 fingerprint"), "{error:?}");
+}
+
+#[test]
 fn the_schema_documents_every_table() {
     let schema = laravel_mobile_config::json_schema();
     let tables: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();

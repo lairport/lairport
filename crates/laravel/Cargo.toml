@@ -1,0 +1,21 @@
+[package]
+name = "laravel-rust-mobile"
+description = "Laravel Rust's side of laravel-rust-mobile: mobile:* commands, the app's well-known files, and request helpers that tell the app from a browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "laravel_mobile"
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["inertia"] }
+laravel-mobile-config = { path = "../config", version = "0.1.1" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["inertia"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
