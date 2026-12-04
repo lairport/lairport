@@ -18,6 +18,9 @@ const VERSION: &str = "0.1";
 /// The app's Cargo settings, where the registry is named.
 const CARGO_CONFIG: &str = ".cargo/config.toml";
 
+/// Where Cargo finds the paid plugins.
+const INDEX: &str = "sparse+https://registry.lairport.app/cargo/index/";
+
 /// A paid plugin's dependency, from the registry the app's `.cargo/config.toml` defines.
 pub fn dependency(registry: &str) -> Item {
     let mut table = InlineTable::new();
@@ -28,36 +31,18 @@ pub fn dependency(registry: &str) -> Item {
 
 /// The app's `.cargo/config.toml` with the paid plugins' registry, when a paid plugin is on and
 /// the file doesn't name the registry yet.
-pub fn configure(
-    project: &Project,
-    config: &MobileConfig,
-    warnings: &mut Vec<String>,
-) -> Result<Option<(PathBuf, Vec<u8>)>> {
-    let Some((plugin, registry)) =
-        config.enabled_plugins().into_iter().find_map(|plugin| Some((plugin, plugin.registry?)))
-    else {
+pub fn configure(project: &Project, config: &MobileConfig) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let Some(registry) = config.enabled_plugins().into_iter().find_map(|plugin| plugin.registry) else {
         return Ok(None);
     };
     let path = project.path(CARGO_CONFIG);
     let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let url = cloud_url();
-    if url.is_none() && !names_registry(&current, registry) {
-        warnings.push(format!(
-            "Run `laravel-mobile login`, then `laravel-mobile sync`, so Cargo can download `{}` from your cloud account.",
-            plugin.crate_name
-        ));
-        return Ok(None);
-    }
-    Ok(cargo_config(&current, registry, url.as_deref().unwrap_or_default())?.map(|text| (path, text.into_bytes())))
-}
-
-fn names_registry(text: &str, registry: &str) -> bool {
-    text.parse::<DocumentMut>().is_ok_and(|doc| doc.get("registries").and_then(|r| r.get(registry)).is_some())
+    Ok(cargo_config(&current, registry)?.map(|text| (path, text.into_bytes())))
 }
 
 /// `text` with the registry's index and credential provider added, keeping everything else.
 /// `None` when both are already set.
-fn cargo_config(text: &str, name: &str, url: &str) -> Result<Option<String>> {
+fn cargo_config(text: &str, name: &str) -> Result<Option<String>> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|error| miette!(code = "paid::invalid_cargo_config", "{CARGO_CONFIG} is not valid TOML: {error}"))?;
@@ -69,7 +54,7 @@ fn cargo_config(text: &str, name: &str, url: &str) -> Result<Option<String>> {
     };
     let mut changed = false;
     if !registry.contains_key("index") {
-        registry.insert("index", value(format!("sparse+{}/cargo/index/", url.trim_end_matches('/'))));
+        registry.insert("index", value(INDEX));
         changed = true;
     }
     if !registry.contains_key("credential-provider") {
@@ -120,11 +105,6 @@ pub fn notice(key: &str) {
     }
 }
 
-/// The cloud's address: LRM_CLOUD_URL, or the one `laravel-mobile login` saved.
-fn cloud_url() -> Option<String> {
-    setting("LRM_CLOUD_URL", "url")
-}
-
 /// The cloud API token: LRM_CLOUD_TOKEN, as in CI, or the one `laravel-mobile login` saved.
 fn token() -> Option<String> {
     setting("LRM_CLOUD_TOKEN", "token")
@@ -145,21 +125,21 @@ mod tests {
     #[test]
     fn names_the_registry_and_keeps_the_developers_settings() {
         let before = "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n";
-        let after = cargo_config(before, "laravel-mobile", "https://cloud.example.com/").unwrap().unwrap();
+        let after = cargo_config(before, "laravel-mobile").unwrap().unwrap();
         assert_eq!(
             after,
             "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n\n\
              [registries.laravel-mobile]\n\
-             index = \"sparse+https://cloud.example.com/cargo/index/\"\n\
+             index = \"sparse+https://registry.lairport.app/cargo/index/\"\n\
              credential-provider = [\"cargo:token-from-stdout\", \"laravel-mobile\", \"registry-token\"]\n"
         );
-        assert_eq!(cargo_config(&after, "laravel-mobile", "https://elsewhere.example.com").unwrap(), None);
+        assert_eq!(cargo_config(&after, "laravel-mobile").unwrap(), None);
     }
 
     #[test]
     fn keeps_an_index_the_developer_set() {
         let before = "[registries.laravel-mobile]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
-        let after = cargo_config(before, "laravel-mobile", "https://cloud.example.com").unwrap().unwrap();
+        let after = cargo_config(before, "laravel-mobile").unwrap().unwrap();
         assert!(after.contains("index = \"sparse+https://mirror.example.com/index/\""));
         assert!(after.contains("credential-provider"));
     }

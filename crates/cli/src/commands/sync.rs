@@ -154,7 +154,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
             .push(format!("icon.source `{}` does not exist. Add a square 1024×1024 PNG there.", config.icon.source)),
     }
 
-    files.extend(paid::configure(project, config, &mut warnings)?);
+    files.extend(paid::configure(project, config)?);
 
     let writes = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
     Ok(Plan { writes, warnings })
