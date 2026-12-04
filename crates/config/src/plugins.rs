@@ -78,6 +78,16 @@ pub const PLUGINS: &[Plugin] = &[
         Some("biometrics"),
         false,
     ),
+    Plugin {
+        requires: Some("biometrics"),
+        ..paid(
+            "biometric-login",
+            "laravel-mobile-biometric-login",
+            "laravel_mobile_biometric_login::init()",
+            &["biometric-login:default"],
+            &["sharedpref:laravel_mobile_biometric_login.xml"],
+        )
+    },
     plugin(
         "clipboard-manager",
         "tauri-plugin-clipboard-manager",
@@ -176,6 +186,7 @@ impl Plugins {
         match key {
             "barcode-scanner" => self.barcode_scanner,
             "biometric" => self.biometric,
+            "biometric-login" => self.biometric_login,
             "clipboard-manager" => self.clipboard_manager,
             "deep-link" => self.deep_link,
             "dialog" => self.dialog,

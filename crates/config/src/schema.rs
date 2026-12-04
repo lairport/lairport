@@ -234,6 +234,11 @@ pub struct Plugins {
     /// Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`.
     #[serde(default)]
     pub biometric: bool,
+    /// Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for
+    /// `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the
+    /// `laravel-mobile` Cargo registry.
+    #[serde(default)]
+    pub biometric_login: bool,
     /// Read and write the clipboard.
     #[serde(default)]
     pub clipboard_manager: bool,

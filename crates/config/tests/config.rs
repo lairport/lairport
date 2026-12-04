@@ -613,6 +613,25 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
 }
 
 #[test]
+fn biometric_login_needs_the_biometrics_reason() {
+    let without = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "mobile.toml");
+    let error = format!("{:?}", without.unwrap_err());
+    assert!(error.contains("biometrics"), "{error}");
+
+    let config = MobileConfig::parse(
+        &format!(
+            "{MINIMAL}\n[permissions]\nbiometrics = \"Log in with Face ID.\"\n\n[plugins]\nbiometric-login = true\n"
+        ),
+        "mobile.toml",
+    )
+    .unwrap();
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("biometric-login:default")));
+    assert!(config.plugins_rs().contains("builder.plugin(laravel_mobile_biometric_login::init())"));
+    assert!(config.android_backup_rules()[0].contents.contains(r#"path="laravel_mobile_biometric_login.xml""#));
+}
+
+#[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
     let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";

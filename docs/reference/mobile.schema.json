@@ -67,6 +67,7 @@
       "default": {
         "barcode-scanner": false,
         "biometric": false,
+        "biometric-login": false,
         "clipboard-manager": false,
         "deep-link": false,
         "dialog": false,
@@ -360,6 +361,11 @@
         "biometric": {
           "type": "boolean",
           "description": "Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`.",
+          "default": false
+        },
+        "biometric-login": {
+          "type": "boolean",
+          "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`laravel-mobile` Cargo registry.",
           "default": false
         },
         "clipboard-manager": {

@@ -563,6 +563,69 @@ const secureStorage = {
     },
 };
 
+export interface BiometricLoginOptions {
+    /** The prompt's title on Android. Defaults to "Verify it's you". */
+    title?: string;
+}
+
+interface BiometricLoginResult {
+    ok: boolean;
+    reason?: string;
+}
+
+/**
+ * Keeps users logged in for weeks behind Face ID, Touch ID, or a fingerprint. After a "remember
+ * me" login, `enable()` moves Laravel's remember cookie out of the WebView into the Keychain or
+ * the Android Keystore, where only the biometrics enrolled now can read it. When the session
+ * ends, `login()` puts it back for one request, and Laravel's guard logs the user in.
+ *
+ * ```ts
+ * // On the login page:
+ * if (await mobile.biometricLogin.login('Log in to Acme')) {
+ *     router.visit('/dashboard');
+ * }
+ * ```
+ *
+ * A paid plugin: enable it with `biometric-login = true` under [plugins]. Outside the phone app
+ * every method resolves `false` and nothing is stored.
+ */
+const biometricLogin = {
+    /** Whether the phone has Face ID, Touch ID, or a fingerprint set up. */
+    async available(): Promise<boolean> {
+        return (await callPaid<{ available: boolean }>('Biometric login', 'plugin:biometric-login|status'))?.available ?? false;
+    },
+
+    /** Whether a login is protected by biometrics on this phone. */
+    async enabled(): Promise<boolean> {
+        return (await callPaid<{ enabled: boolean }>('Biometric login', 'plugin:biometric-login|status'))?.enabled ?? false;
+    },
+
+    /**
+     * Protects the current login with biometrics, once the user confirms. Call it after a login
+     * with remember me. Resolves `false` when they cancel or the phone has no biometrics.
+     */
+    async enable(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
+        const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|enable', { reason, ...options });
+
+        return result?.ok ?? false;
+    },
+
+    /**
+     * Logs the user back in once they confirm with biometrics. Resolves `true` when the next
+     * request will be logged in, and `false` when they cancel or biometric login is not enabled.
+     */
+    async login(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
+        const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|restore', { reason, ...options });
+
+        return result?.ok ?? false;
+    },
+
+    /** Forgets the protected login. Call it when the user logs out. */
+    async disable(): Promise<void> {
+        await callPaid('Biometric login', 'plugin:biometric-login|disable');
+    },
+};
+
 export const mobile = {
     /** Whether this page is running inside the native app. */
     isNative(): boolean {
@@ -588,6 +651,7 @@ export const mobile = {
     scanner,
     network,
     secureStorage,
+    biometricLogin,
 
     /**
      * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the

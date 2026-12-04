@@ -334,6 +334,59 @@ describe('secure storage, a paid plugin', () => {
     });
 });
 
+describe('biometric login, a paid plugin', () => {
+    it('enables, logs in with, and disables the protected login', async () => {
+        let enabled = false;
+        const invoke = inApp(undefined, (command) => {
+            if (command === 'plugin:biometric-login|status') {
+                return { available: true, enabled };
+            }
+            if (command === 'plugin:biometric-login|enable') {
+                enabled = true;
+
+                return { ok: true };
+            }
+            if (command === 'plugin:biometric-login|restore') {
+                return enabled ? { ok: true } : { ok: false, reason: 'notEnabled' };
+            }
+            if (command === 'plugin:biometric-login|disable') {
+                enabled = false;
+            }
+        });
+
+        expect(await mobile.biometricLogin.available()).toBe(true);
+        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
+        expect(await mobile.biometricLogin.enable('Stay logged in', { title: 'Acme' })).toBe(true);
+        expect(await mobile.biometricLogin.enabled()).toBe(true);
+        expect(await mobile.biometricLogin.login('Log in')).toBe(true);
+        await mobile.biometricLogin.disable();
+        expect(await mobile.biometricLogin.enabled()).toBe(false);
+        expect(invoke).toHaveBeenCalledWith('plugin:biometric-login|enable', { reason: 'Stay logged in', title: 'Acme' });
+    });
+
+    it('resolves false when the user cancels', async () => {
+        inApp(undefined, () => ({ ok: false, reason: 'cancelled' }));
+
+        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
+    });
+
+    it('says how to install it when the app does not have it', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin biometric-login not found');
+
+        await expect(mobile.biometricLogin.enable('Stay logged in')).rejects.toThrow(
+            'Biometric login is a paid plugin. Add `biometric-login = true` under [plugins]',
+        );
+    });
+
+    it('does nothing outside the phone app', async () => {
+        expect(await mobile.biometricLogin.available()).toBe(false);
+        expect(await mobile.biometricLogin.enable('Stay logged in')).toBe(false);
+        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
+        await mobile.biometricLogin.disable();
+    });
+});
+
 describe('inside the desktop app', () => {
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {
