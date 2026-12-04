@@ -1117,3 +1117,29 @@ fn android_studios_default_sdk_works_without_android_home() {
         .stderr(predicate::str::contains(format!("ANDROID_HOME={}", sdk.display())))
         .stderr(predicate::str::contains(format!("NDK_HOME={}", sdk.join("ndk/29.0.13846066").display())));
 }
+
+#[test]
+fn changing_app_id_remakes_the_android_project() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // An Android project made for the first app.id.
+    let activity = root.join("apps/mobile/gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
+    std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
+    std::fs::write(&activity, "class MainActivity : TauriActivity()\n").unwrap();
+    let dry_run = || {
+        let mut command = cli(root);
+        command.args(["build", "android", "--debug", "--dry-run"]);
+        command
+    };
+    dry_run().assert().success().stderr(predicate::str::contains("android init").not());
+
+    // Its MainActivity.kt now sits under the old ID, where sync no longer looks (catalog SET-08).
+    let toml = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    std::fs::write(root.join("mobile.toml"), toml.replace("com.acme.app", "com.acme.notes")).unwrap();
+    dry_run()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("remove apps/mobile/gen/android, which was made for another app.id"))
+        .stderr(predicate::str::contains("android init --ci"));
+}

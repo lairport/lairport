@@ -34,10 +34,27 @@ pub fn calls_other_tauri(project: &Project, platform: Platform) -> bool {
     (executable == "cargo") != (tauri::source(project) == tauri::Source::Cargo)
 }
 
+/// Why the generated native project must be made again, if it must.
+fn outdated(project: &Project, config: &MobileConfig, platform: Platform) -> Option<&'static str> {
+    if calls_other_tauri(project, platform) {
+        return Some("calls another Tauri CLI than this project uses");
+    }
+    // `app.id` changed since it was made: its MainActivity.kt sits under the old ID, so the patch
+    // that keeps pages clear of the system bars would be skipped (catalog SET-08).
+    let dir = project.mobile_dir().join(gen_dir(platform));
+    if platform == Platform::Android
+        && dir.exists()
+        && !project.mobile_dir().join(config.android_activity_path()).exists()
+    {
+        return Some("was made for another app.id");
+    }
+    None
+}
+
 /// The commands `prepare` runs, in order.
 pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Vec<Process> {
     let mut steps = Vec::new();
-    if !project.mobile_dir().join(gen_dir(platform)).exists() || calls_other_tauri(project, platform) {
+    if !project.mobile_dir().join(gen_dir(platform)).exists() || outdated(project, config, platform).is_some() {
         steps.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
     }
     let icon = project.path(&config.icon.source);
@@ -56,10 +73,10 @@ pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Ve
 /// project gets `mobile.toml`'s permissions and `icons/icon.png` stays the 1024px source.
 pub fn prepare(project: &Project, config: &MobileConfig, platform: Platform) -> Result<()> {
     check_toolchain(project, platform)?;
-    if calls_other_tauri(project, platform) {
+    if let Some(reason) = outdated(project, config, platform) {
         let dir = project.mobile_dir().join(gen_dir(platform));
         ui::step(format!(
-            "{} calls another Tauri CLI than this project uses. Recreating it; it is generated from mobile.toml.",
+            "{} {reason}. Recreating it; it is generated from mobile.toml.",
             ui::relative(&dir, &project.root)
         ));
         std::fs::remove_dir_all(&dir).map_err(|error| miette!("cannot remove {}: {error}", dir.display()))?;
@@ -93,8 +110,8 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
 
 /// Prints the prepare steps for `--dry-run`.
 pub fn print_steps(project: &Project, config: &MobileConfig, platform: Platform) {
-    if calls_other_tauri(project, platform) {
-        eprintln!("  remove {MOBILE_DIR}/{}, which calls another Tauri CLI", gen_dir(platform));
+    if let Some(reason) = outdated(project, config, platform) {
+        eprintln!("  remove {MOBILE_DIR}/{}, which {reason}", gen_dir(platform));
     }
     for step in steps(project, config, platform) {
         eprintln!("  {}", step.display());
