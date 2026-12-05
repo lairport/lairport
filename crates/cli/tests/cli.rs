@@ -1874,6 +1874,9 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     assert_eq!(package["dependencies"]["@lairport/core"], "^0.2.0", "init's own packages still go in");
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
+    assert!(mobile.contains("\n[header]\n"), "the native header replaces the kit's own in the app: {mobile}");
+    assert!(mobile.contains("\"^/login\", \"^/register\"") && mobile.contains("header = false"), "{mobile}");
+    cli(root).args(["sync", "--check"]).assert().success();
 
     // The native kit adds its SwiftUI and Compose screens, and opens their pages natively.
     let native = laravel_app();

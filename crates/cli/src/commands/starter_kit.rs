@@ -23,6 +23,9 @@ pub enum StarterKit {
 static HYBRID: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/hybrid");
 static NATIVE: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/native");
 
+/// The kit's guest pages, which draw their own branding instead of the native header.
+const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
+
 /// The pages the native kit draws natively: `[[rules]] presentation = "native"` in mobile.toml.
 const NATIVE_PAGES: &[&str] = &["^/dashboard$", "^/login$"];
 
@@ -51,24 +54,31 @@ impl StarterKit {
         files
     }
 
-    /// Points the native kit's pages at its native screens in mobile.toml, once init has written
-    /// it, then syncs.
+    /// Turns on the native header, hides it on the guest pages, which keep their own branding,
+    /// and points the native kit's pages at its native screens, once init has written
+    /// mobile.toml. Then syncs.
     pub fn configure(self, project: &Project) -> Result<()> {
-        if self != StarterKit::Native {
-            return Ok(());
-        }
         let source = project.config_source()?;
         let mut document: DocumentMut = source.parse().into_diagnostic()?;
-        let mut rule = Table::new();
-        rule.insert("patterns", value(NATIVE_PAGES.iter().copied().collect::<Array>()));
-        rule.insert("presentation", value("native"));
-        match document.get_mut("rules").and_then(Item::as_array_of_tables_mut) {
-            Some(rules) => rules.push(rule),
-            None => {
-                let mut rules = ArrayOfTables::new();
-                rules.push(rule);
-                document.insert("rules", Item::ArrayOfTables(rules));
-            }
+        if !document.contains_key("header") {
+            document.insert("header", Item::Table(Table::new()));
+        }
+        let mut guest = Table::new();
+        guest.insert("patterns", value(GUEST_PAGES.iter().copied().collect::<Array>()));
+        guest.insert("header", value(false));
+        let mut rules = vec![guest];
+        if self == StarterKit::Native {
+            let mut native = Table::new();
+            native.insert("patterns", value(NATIVE_PAGES.iter().copied().collect::<Array>()));
+            native.insert("presentation", value("native"));
+            rules.push(native);
+        }
+        if !matches!(document.get("rules"), Some(Item::ArrayOfTables(_))) {
+            document.insert("rules", Item::ArrayOfTables(ArrayOfTables::new()));
+        }
+        let existing = document["rules"].as_array_of_tables_mut().expect("rules was just made an array of tables");
+        for rule in rules {
+            existing.push(rule);
         }
         let updated = document.to_string();
         MobileConfig::parse(&updated, FILE_NAME)?;
