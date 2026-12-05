@@ -1886,7 +1886,12 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }
     let mobile = std::fs::read_to_string(native.path().join("mobile.toml")).unwrap();
-    assert!(mobile.contains("patterns = [\"^/dashboard$\", \"^/login$\"]\npresentation = \"native\""), "{mobile}");
+    // The last matching rule decides everything, so login's native rule, after the guest rule,
+    // keeps the header off.
+    let guest = mobile.find("\"^/login\", \"^/register\"").unwrap();
+    let login = "[[rules]]\npatterns = [\"^/login$\"]\npresentation = \"native\"\nheader = false\n";
+    assert!(mobile.find(login).is_some_and(|at| at > guest), "{mobile}");
+    assert!(mobile.contains("[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n\n"), "{mobile}");
     cli(native.path()).args(["sync", "--check"]).assert().success();
 
     // An app with pages of its own keeps them, and gets nothing.

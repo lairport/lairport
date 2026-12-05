@@ -26,8 +26,9 @@ static NATIVE: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/na
 /// The kit's guest pages, which draw their own branding instead of the native header.
 const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
 
-/// The pages the native kit draws natively: `[[rules]] presentation = "native"` in mobile.toml.
-const NATIVE_PAGES: &[&str] = &["^/dashboard$", "^/login$"];
+/// The pages the native kit draws natively, with whether each keeps the native header. Rules
+/// aren't merged, the last match decides everything, so login's rule turns the header off again.
+const NATIVE_PAGES: &[(&str, bool)] = &[("^/dashboard$", true), ("^/login$", false)];
 
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[
@@ -68,10 +69,15 @@ impl StarterKit {
         guest.insert("header", value(false));
         let mut rules = vec![guest];
         if self == StarterKit::Native {
-            let mut native = Table::new();
-            native.insert("patterns", value(NATIVE_PAGES.iter().copied().collect::<Array>()));
-            native.insert("presentation", value("native"));
-            rules.push(native);
+            for &(pattern, header) in NATIVE_PAGES {
+                let mut native = Table::new();
+                native.insert("patterns", value([pattern].into_iter().collect::<Array>()));
+                native.insert("presentation", value("native"));
+                if !header {
+                    native.insert("header", value(false));
+                }
+                rules.push(native);
+            }
         }
         if !matches!(document.get("rules"), Some(Item::ArrayOfTables(_))) {
             document.insert("rules", Item::ArrayOfTables(ArrayOfTables::new()));
