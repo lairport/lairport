@@ -88,6 +88,13 @@ fn the_full_example_parses() {
     assert_eq!(config.app.build, 7);
     assert_eq!(config.tabs[1].icon, TabIcon::Settings);
     assert_eq!(config.rules[0].presentation, Presentation::Modal);
+    let native = MobileConfig::parse(
+        &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n"),
+        "mobile.toml",
+    )
+    .unwrap();
+    assert_eq!(native.rules[0].presentation, Presentation::Native);
+    assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
     let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
     assert_eq!(plugins, ["biometric", "deep-link", "haptics", "opener"]);
 }

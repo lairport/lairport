@@ -423,6 +423,9 @@ pub enum Presentation {
     Replace,
     /// Open in the system browser.
     External,
+    /// Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
+    /// page's props, instead of the WebView. Opens in the WebView until the native runtime lands.
+    Native,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
