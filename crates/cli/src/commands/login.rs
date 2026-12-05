@@ -1,5 +1,5 @@
-//! `lairport login` and `lairport logout`: the cloud account that paid plugins and cloud builds
-//! use on this machine. Login gets an API token through a code you approve in the dashboard, and
+//! `lairport login` and `lairport logout`: the Lairport Cloud account that cloud builds and paid
+//! plugins use on this machine. Login gets an API token through a code you approve in the dashboard, and
 //! saves it with the API URL in ~/.lairport/cloud.json, where Cargo's registry token comes from.
 
 use std::io::Write;
@@ -66,7 +66,7 @@ pub fn login() -> Result<u8> {
             let token = answer["token"].as_str().unwrap_or_default();
             save(&file, &json!({ "url": url, "token": token }))?;
             ui::success(format!(
-                "Signed in to {}. Paid plugins and cloud builds use this account on this machine.",
+                "Signed in to {}. Cloud builds and paid plugins use this account on this machine.",
                 answer["account"].as_str().unwrap_or("your cloud account")
             ));
             return Ok(0);
@@ -96,7 +96,7 @@ pub fn logout() -> Result<u8> {
     match file.as_deref().filter(|file| file.exists()) {
         Some(file) => {
             std::fs::remove_file(file).into_diagnostic()?;
-            ui::success("Signed out. This machine no longer downloads paid plugins or starts cloud builds.");
+            ui::success("Signed out. This machine no longer starts cloud builds or downloads paid plugins.");
         }
         None => ui::info("You are not signed in on this machine."),
     }
@@ -107,7 +107,7 @@ pub fn logout() -> Result<u8> {
 }
 
 /// The API URL: LAIRPORT_CLOUD_URL, then the one saved at the last sign-in, then the default.
-fn api_url(saved: &Value) -> Result<String> {
+pub(crate) fn api_url(saved: &Value) -> Result<String> {
     let url = std::env::var("LAIRPORT_CLOUD_URL")
         .ok()
         .filter(|url| !url.is_empty())

@@ -3,6 +3,7 @@
 
 mod android;
 mod app_store;
+mod cloud;
 pub mod commands;
 mod desktop;
 mod native;
@@ -117,8 +118,8 @@ pub enum Command {
     /// Sign in to your Lairport account on this machine.
     ///
     /// Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json.
-    /// Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the
-    /// dashboard instead.
+    /// Cloud builds use it, and Cargo uses it to download paid plugins. In CI, set
+    /// LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
     Login,
 
     /// Sign out of your Lairport account on this machine.
@@ -163,7 +164,17 @@ pub enum AndroidCredentialsCommand {
         /// Print what would be created, then exit.
         #[arg(long)]
         dry_run: bool,
+
+        /// Create the key in Lairport Cloud instead, where it never leaves the cloud and signs
+        /// cloud builds. For an app Google Play has never seen. Needs `lairport login`.
+        #[arg(long, conflicts_with = "dry_run")]
+        cloud: bool,
     },
+
+    /// Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+    ///
+    /// Reads the key `create` wrote to ~/.lairport/keystores/<app.id>. Needs `lairport login`.
+    Push,
 }
 
 #[derive(Debug, Args)]
@@ -297,6 +308,19 @@ pub struct BuildArgs {
     /// Use this build number instead of app.build. Stores reject a number they have already seen.
     #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(u32).range(1..=2_100_000_000))]
     pub build_number: Option<u32>,
+
+    /// Android only (beta): build on Lairport Cloud instead of this machine, then download the
+    /// APK, or the AAB with --aab or --release, to target/mobile-cloud. Needs `lairport login`.
+    #[arg(long, conflicts_with_all = ["debug", "simulator", "dry_run", "tauri_args"])]
+    pub cloud: bool,
+
+    /// With --cloud: build with this environment's variables from the dashboard, such as staging.
+    #[arg(long, requires = "cloud", value_name = "NAME")]
+    pub environment: Option<String>,
+
+    /// With --cloud: start the build and return, instead of following its log and downloading it.
+    #[arg(long, requires = "cloud")]
+    pub no_wait: bool,
 
     /// Print the commands build would run, then exit.
     #[arg(long)]

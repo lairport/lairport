@@ -1682,6 +1682,117 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
 }
 
 #[test]
+fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .match_header("authorization", "Bearer lrm_test")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+            "app_id": "com.acme.app", "platform": "android", "format": "apk"
+        })))
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .create();
+    let part = server.mock("PUT", "/v1/builds/b1/source/1").create();
+    server.mock("POST", "/v1/builds/b1/start").with_body(r#"{"charged":[{"bucket":"monthly","credits":1}]}"#).create();
+    server
+        .mock("GET", "/v1/builds/b1/logs?from=0")
+        .with_header("x-build-state", "succeeded")
+        .with_header("x-next-offset", "16")
+        .with_body("Built the APK.\n")
+        .create();
+    server.mock("GET", "/v1/builds/b1").with_body(r#"{"id":"b1","number":7,"signed":true}"#).create();
+    server.mock("GET", "/v1/builds/b1/artifact").with_body("APK BYTES").create();
+    let url = server.url();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(args).env("HOME", home.path()).env("LAIRPORT_CLOUD_URL", &url);
+        command
+    };
+
+    lairport(&["build", "android", "--cloud"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Built the APK."))
+        .stderr(predicate::str::contains("Cloud builds are in beta"))
+        .stderr(predicate::str::contains("using 1 credit"))
+        .stderr(predicate::str::contains("Built and signed target/mobile-cloud/build-7.apk."))
+        .stderr(predicate::str::contains("adb install target/mobile-cloud/build-7.apk"));
+    create.assert();
+    part.assert();
+    assert_eq!(std::fs::read_to_string(root.join("target/mobile-cloud/build-7.apk")).unwrap(), "APK BYTES");
+    assert!(!root.join("target/mobile-cloud/source.tar.gz").exists(), "the upload is cleaned up");
+
+    // No credits left: the API's own message, and where to buy more.
+    let mut broke = mockito::Server::new();
+    broke
+        .mock("POST", "/v1/builds")
+        .with_body(r#"{"id":"b2","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .create();
+    broke.mock("PUT", "/v1/builds/b2/source/1").create();
+    broke
+        .mock("POST", "/v1/builds/b2/start")
+        .with_status(402)
+        .with_body(r#"{"error":"no_credits","message":"This account has no credits or bonus builds left this month. Buy a pack or upgrade the plan."}"#)
+        .create();
+    lairport(&["build", "android", "--cloud"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .env("LAIRPORT_CLOUD_URL", broke.url())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cloud::no_credits"))
+        .stderr(predicate::str::contains("no credits or bonus builds left this month"));
+
+    lairport(&["build", "android", "--cloud"])
+        .env_remove("LAIRPORT_CLOUD_TOKEN")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("you are not signed in to Lairport Cloud"))
+        .stderr(predicate::str::contains("lairport login"));
+
+    // An app that already has a key in the cloud keeps it; the API says where to replace it.
+    let keys = home.path().join(".lairport/keystores/com.acme.app");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("upload.jks"), "KEY").unwrap();
+    let key_file = home.path().join(
+        lairport_config::MobileConfig::parse(
+            &std::fs::read_to_string(root.join("mobile.toml")).unwrap(),
+            "mobile.toml",
+        )
+        .unwrap()
+        .android_key_file(),
+    );
+    std::fs::create_dir_all(key_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &key_file,
+        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", keys.join("upload.jks").display()),
+    )
+    .unwrap();
+    let mut vault = mockito::Server::new();
+    vault
+        .mock("PUT", "/v1/projects/com.acme.app/credentials/android")
+        .with_status(409)
+        .with_body(r#"{"error":"key_exists","message":"This app already has an upload key in Lairport Cloud. Replace it from the dashboard's Signing page."}"#)
+        .create();
+    lairport(&["credentials", "android", "push"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .env("LAIRPORT_CLOUD_URL", vault.url())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cloud::key_exists"))
+        .stderr(predicate::str::contains("Replace it from the dashboard's Signing page."));
+
+    lairport(&["build", "ios", "--cloud"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cloud builds are for Android only for now"));
+}
+
+#[test]
 fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();

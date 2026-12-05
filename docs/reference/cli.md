@@ -19,6 +19,7 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport credentials`↴](#lairport-credentials)
 * [`lairport credentials android`↴](#lairport-credentials-android)
 * [`lairport credentials android create`↴](#lairport-credentials-android-create)
+* [`lairport credentials android push`↴](#lairport-credentials-android-push)
 * [`lairport credentials ios`↴](#lairport-credentials-ios)
 * [`lairport credentials ios check`↴](#lairport-credentials-ios-check)
 * [`lairport login`↴](#lairport-login)
@@ -226,6 +227,9 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
+* `--cloud` — Android only (beta): build on Lairport Cloud instead of this machine, then download the APK, or the AAB with --aab or --release, to target/mobile-cloud. Needs `lairport login`
+* `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
+* `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--dry-run` — Print the commands build would run, then exit
 
 
@@ -334,6 +338,7 @@ Android upload keys
 ###### **Subcommands:**
 
 * `create` — Create the upload key that signs release builds for Google Play
+* `push` — Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it
 
 
 
@@ -348,6 +353,17 @@ Writes a keystore and its password to ~/.lairport/keystores/<app.id>, outside th
 ###### **Options:**
 
 * `--dry-run` — Print what would be created, then exit
+* `--cloud` — Create the key in Lairport Cloud instead, where it never leaves the cloud and signs cloud builds. For an app Google Play has never seen. Needs `lairport login`
+
+
+
+## `lairport credentials android push`
+
+Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+
+Reads the key `create` wrote to ~/.lairport/keystores/<app.id>. Needs `lairport login`.
+
+**Usage:** `lairport credentials android push`
 
 
 
@@ -377,7 +393,7 @@ Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then chec
 
 Sign in to your Lairport account on this machine.
 
-Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json. Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
+Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json. Cloud builds use it, and Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
 
 **Usage:** `lairport login`
 

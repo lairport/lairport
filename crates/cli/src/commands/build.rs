@@ -13,6 +13,43 @@ use crate::process::Process;
 use crate::project::{DevState, Project};
 use crate::{BuildArgs, Platform, native, tauri, ui};
 
+/// `build android --cloud`: checks what the cloud can't fix for the developer, then builds there.
+fn cloud(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<u8> {
+    if args.platform != Platform::Android {
+        return Err(miette!(
+            code = "build::cloud_android_only",
+            help = format!("build on this machine with `lairport build {}`", args.platform.tauri()),
+            "cloud builds are for Android only for now"
+        ));
+    }
+    if args.apk && (args.aab || args.release) {
+        return Err(miette!(
+            code = "build::invalid_flags",
+            help = "drop --apk for a Google Play bundle, or --aab and --release for an APK",
+            "--apk can't be used with --aab or --release"
+        ));
+    }
+    if let Some(version) = project.outdated_laravel_rust() {
+        return Err(miette!(
+            code = "build::laravel_rust_outdated",
+            help = format!("upgrade first: {}", crate::project::LARAVEL_RUST_UPGRADE),
+            "this app uses laravel-rust {version}, and lairport needs 0.2 or newer"
+        ));
+    }
+    let host = config.server_host();
+    if host == "localhost" || host == "127.0.0.1" {
+        return Err(miette!(
+            code = "build::local_server_url",
+            help = format!("set server.url in {FILE_NAME} to your production URL"),
+            "server.url is {}, which a phone cannot reach",
+            config.server.url
+        ));
+    }
+    ui::warn("Cloud builds are in beta, so expect rough edges.");
+    let format = if args.aab || args.release { "aab" } else { "apk" };
+    crate::cloud::build_android(project, config, format, args.build_number, args.environment.as_deref(), !args.no_wait)
+}
+
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
 pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
     let usage =
@@ -138,6 +175,9 @@ fn signs_ad_hoc(platform: Platform) -> bool {
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    if args.cloud {
+        return cloud(&project, &config, &args);
+    }
     let build = tauri_build(&project, &config, &args)?;
 
     if args.dry_run {

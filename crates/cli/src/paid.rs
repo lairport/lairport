@@ -106,7 +106,7 @@ pub fn notice(key: &str) {
 }
 
 /// The cloud API token: LAIRPORT_CLOUD_TOKEN, as in CI, or the one `lairport login` saved.
-fn token() -> Option<String> {
+pub(crate) fn token() -> Option<String> {
     setting("LAIRPORT_CLOUD_TOKEN", "token")
 }
 

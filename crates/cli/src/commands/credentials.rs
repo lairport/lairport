@@ -14,7 +14,13 @@ const ALIAS: &str = "upload";
 
 pub fn run(cwd: &Path, command: CredentialsCommand) -> Result<u8> {
     match command {
-        CredentialsCommand::Android(AndroidCredentialsCommand::Create { dry_run }) => create_android(cwd, dry_run),
+        CredentialsCommand::Android(AndroidCredentialsCommand::Create { cloud: true, .. }) => {
+            crate::cloud::create_android_key(&Project::find(cwd)?.config()?)
+        }
+        CredentialsCommand::Android(AndroidCredentialsCommand::Create { dry_run, .. }) => create_android(cwd, dry_run),
+        CredentialsCommand::Android(AndroidCredentialsCommand::Push) => {
+            crate::cloud::push_android_key(&Project::find(cwd)?.config()?)
+        }
         CredentialsCommand::Ios(IosCredentialsCommand::Check) => check_ios(cwd),
     }
 }

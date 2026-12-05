@@ -1,0 +1,514 @@
+//! `lairport build android --cloud` (beta): packs the app, uploads it to Lairport Cloud, starts
+//! the build, streams its log, and downloads the APK or AAB. Also sends or creates the Android
+//! upload key that cloud builds are signed with. Uses the account `lairport login` signed in to,
+//! or LAIRPORT_CLOUD_TOKEN in CI.
+
+use std::io::{Read as _, Seek as _, SeekFrom, Write};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use base64::Engine as _;
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use lairport_config::MobileConfig;
+use miette::{IntoDiagnostic, Result, miette};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::project::Project;
+use crate::ui;
+
+/// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
+const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
+/// Parts uploaded at once.
+const UPLOAD_THREADS: usize = 4;
+/// Never uploaded, whatever .gitignore says: build output, dependencies, the generated native
+/// projects, and secrets.
+const ALWAYS_SKIP: &[&str] = &["target", "node_modules", "apps/mobile/gen", ".git"];
+const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem"];
+/// Where downloaded builds go, relative to the project.
+const OUTPUT_DIR: &str = "target/mobile-cloud";
+
+fn not_signed_in(message: &str) -> miette::Report {
+    miette!(
+        code = "cloud::not_signed_in",
+        help = "run `lairport login`, or set LAIRPORT_CLOUD_TOKEN to an API token from your dashboard",
+        "{message}"
+    )
+}
+
+struct Cloud {
+    url: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+impl Cloud {
+    fn connect() -> Result<Self> {
+        let saved: Value = crate::commands::login::settings_file()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        let url = crate::commands::login::api_url(&saved)?;
+        let token = crate::paid::token().ok_or_else(|| not_signed_in("you are not signed in to Lairport Cloud"))?;
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .build()
+            .new_agent();
+        Ok(Self { url, token, agent })
+    }
+
+    fn auth(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+
+    fn unreachable(&self, error: impl std::fmt::Display) -> miette::Report {
+        miette!(
+            code = "cloud::unreachable",
+            help = "check your connection, or LAIRPORT_CLOUD_URL if you set it",
+            "couldn't reach {}: {error}",
+            self.url
+        )
+    }
+
+    /// Calls the API and returns its JSON, turning its errors into ones the developer can act on.
+    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+        let url = format!("{}{path}", self.url);
+        let response = match (method, body) {
+            ("GET", _) => self.agent.get(&url).header("Authorization", &self.auth()).call(),
+            ("PUT", Some(body)) => self.agent.put(&url).header("Authorization", &self.auth()).send_json(body),
+            (_, Some(body)) => self.agent.post(&url).header("Authorization", &self.auth()).send_json(body),
+            (_, None) => self.agent.post(&url).header("Authorization", &self.auth()).send_empty(),
+        };
+        let mut response = response.map_err(|error| self.unreachable(error))?;
+        let status = response.status().as_u16();
+        let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+        let message = value["message"].as_str().unwrap_or("Lairport Cloud gave no reason").to_owned();
+        match status {
+            200..=299 => Ok(value),
+            401 => Err(not_signed_in("Lairport Cloud didn't accept your sign-in; it may have been revoked")),
+            402 => Err(miette!(
+                code = "cloud::no_credits",
+                help = format!("see your plan and buy a credit pack at {}", self.url),
+                "{message}"
+            )),
+            413 => Err(miette!(code = "cloud::too_large", "{message}")),
+            409 if value["error"] == "key_exists" => Err(miette!(code = "cloud::key_exists", "{message}")),
+            // The cloud's messages already say what is wrong and how to fix it.
+            _ => Err(miette!(code = "cloud::refused", "{message}")),
+        }
+    }
+}
+
+/// `build android --cloud`: `apk` for a phone, `aab` for Google Play.
+pub fn build_android(
+    project: &Project,
+    config: &MobileConfig,
+    format: &str,
+    build_number: Option<u32>,
+    environment: Option<&str>,
+    wait: bool,
+) -> Result<u8> {
+    let cloud = Cloud::connect()?;
+    let root = &project.root;
+    let dir = root.join(OUTPUT_DIR);
+    std::fs::create_dir_all(&dir).into_diagnostic()?;
+    let tarball = dir.join("source.tar.gz");
+
+    ui::step("Packing the app, without build output, .env files, or keys...");
+    pack(root, std::fs::File::create(&tarball).into_diagnostic()?)?;
+    let size = std::fs::metadata(&tarball).into_diagnostic()?.len();
+    if size > WARN_UPLOAD {
+        ui::warn(format!(
+            "The app packs to {} MB, where most pack to a few. Add build output and large media to .gitignore.",
+            size / 1_000_000
+        ));
+    }
+
+    // An upload that was interrupted resumes when the app packs to the same bytes.
+    let digest = sha256(&tarball)?;
+    let pending_file = dir.join("pending.json");
+    let pending: Value = std::fs::read_to_string(&pending_file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let resumed = match (pending["sha256"].as_str(), pending["id"].as_str(), pending["format"].as_str()) {
+        (Some(sha), Some(id), Some(was)) if sha == digest && was == format => cloud
+            .call("GET", &format!("/v1/builds/{id}/source"), None)
+            .ok()
+            .filter(|source| source["state"] == "created")
+            .map(|source| (id.to_owned(), source)),
+        _ => None,
+    };
+    let (id, source) = match resumed {
+        Some((id, source)) => {
+            ui::info("Resuming the upload that was interrupted.");
+            (id, source)
+        }
+        None => {
+            let build = cloud.call(
+                "POST",
+                "/v1/builds",
+                Some(json!({
+                    "app_id": config.app.id,
+                    "name": config.app.name,
+                    "platform": "android",
+                    "format": format,
+                    "build_number": build_number,
+                    "environment": environment,
+                    "size": size,
+                    "git": commit(root),
+                })),
+            )?;
+            let id = build["id"].as_str().unwrap_or_default().to_owned();
+            std::fs::write(&pending_file, json!({ "id": id, "sha256": digest, "format": format }).to_string())
+                .into_diagnostic()?;
+            let mut source = build["upload"].clone();
+            source["uploaded"] = json!([]);
+            (id, source)
+        }
+    };
+    upload(&cloud, &id, &tarball, &source)?;
+
+    let started = cloud.call("POST", &format!("/v1/builds/{id}/start"), None)?;
+    let _ = std::fs::remove_file(&pending_file);
+    let _ = std::fs::remove_file(&tarball);
+    let charged: Vec<String> = started["charged"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|charge| match charge["bucket"].as_str() {
+            Some(bucket) if bucket.starts_with("bonus") => "a bonus build".to_owned(),
+            _ => match charge["credits"].as_u64() {
+                Some(1) => "1 credit".to_owned(),
+                Some(credits) => format!("{credits} credits"),
+                None => "credits".to_owned(),
+            },
+        })
+        .collect();
+    let using = if charged.is_empty() { String::new() } else { format!(", using {}", charged.join(" and ")) };
+    ui::success(format!("Queued the cloud build{using}. Failed builds are refunded."));
+    if !wait {
+        ui::info(format!("It runs without you. Follow it and download it from your dashboard at {}.", cloud.url));
+        return Ok(0);
+    }
+    ui::step("Following its log...");
+    follow(&cloud, project, &id, format)
+}
+
+fn sha256(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path).into_diagnostic()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer).into_diagnostic()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Sends the parts of `tarball` the cloud doesn't have yet, a few at a time, retrying each.
+fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()> {
+    let size = source["size"].as_u64().unwrap_or_default();
+    let part_size = source["part_size"].as_u64().unwrap_or(u64::MAX).max(1);
+    let count = source["parts"].as_u64().unwrap_or_default();
+    let done: Vec<u64> = source["uploaded"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+    let missing: Vec<u64> = (1..=count).filter(|part| !done.contains(part)).collect();
+    let left: u64 = missing.iter().map(|part| part_size.min(size.saturating_sub((part - 1) * part_size))).sum();
+    ui::step(format!("Uploading {} MB...", left.div_ceil(1_000_000).max(1)));
+
+    let next = AtomicUsize::new(0);
+    let failure: Mutex<Option<miette::Report>> = Mutex::new(None);
+    std::thread::scope(|scope| {
+        for _ in 0..UPLOAD_THREADS.min(missing.len()) {
+            scope.spawn(|| {
+                while let Some(&part) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if failure.lock().unwrap().is_some() {
+                        return;
+                    }
+                    let offset = (part - 1) * part_size;
+                    let length = part_size.min(size - offset);
+                    if let Err(error) = send_part(cloud, id, tarball, part, offset, length) {
+                        failure.lock().unwrap().get_or_insert(error);
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    match failure.into_inner().unwrap() {
+        Some(error) => Err(error.wrap_err("the upload stopped; run the same command again to resume it")),
+        None => Ok(()),
+    }
+}
+
+fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, length: u64) -> Result<()> {
+    let mut bytes = vec![0; length as usize];
+    let mut file = std::fs::File::open(tarball).into_diagnostic()?;
+    file.seek(SeekFrom::Start(offset)).into_diagnostic()?;
+    file.read_exact(&mut bytes).into_diagnostic()?;
+    let mut last = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(2 << attempt));
+        }
+        let response = cloud
+            .agent
+            .put(format!("{}/v1/builds/{id}/source/{part}", cloud.url))
+            .header("Authorization", &cloud.auth())
+            .send(&bytes[..]);
+        match response {
+            Ok(response) if response.status().is_success() => return Ok(()),
+            Ok(mut response) => {
+                last = format!("{} {}", response.status(), response.body_mut().read_to_string().unwrap_or_default());
+                if response.status().is_client_error() {
+                    break;
+                }
+            }
+            Err(error) => last = error.to_string(),
+        }
+    }
+    Err(miette!(code = "cloud::upload_failed", "part {part} of the upload failed: {last}"))
+}
+
+/// Streams the build's log until it finishes, then downloads what it made.
+fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8> {
+    let mut offset = 0u64;
+    let mut stdout = std::io::stdout();
+    let state = loop {
+        let mut response = cloud
+            .agent
+            .get(format!("{}/v1/builds/{id}/logs?from={offset}", cloud.url))
+            .header("Authorization", &cloud.auth())
+            .call()
+            .map_err(|error| cloud.unreachable(error))?;
+        let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
+        let next: u64 = header("x-next-offset").and_then(|value| value.parse().ok()).unwrap_or(offset);
+        let state = header("x-build-state").unwrap_or_default();
+        let mut bytes = Vec::new();
+        response.body_mut().as_reader().read_to_end(&mut bytes).into_diagnostic()?;
+        stdout.write_all(&bytes).into_diagnostic()?;
+        stdout.flush().into_diagnostic()?;
+        offset = next;
+        if ["succeeded", "failed", "canceled"].contains(&state.as_str()) {
+            break state;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    };
+
+    let build = cloud.call("GET", &format!("/v1/builds/{id}"), None)?;
+    if state != "succeeded" {
+        let refund = if state == "failed" { " Its credit was refunded." } else { "" };
+        return Err(miette!(
+            code = "cloud::build_failed",
+            help = "fix what the log above shows, then run the same command again",
+            "the cloud build {state}: {}.{refund}",
+            build["error"].as_str().unwrap_or("see the log above").trim_end_matches('.')
+        ));
+    }
+
+    let signed = build["signed"].as_bool().unwrap_or(false);
+    let number = build["number"].as_u64().map_or_else(|| id.chars().take(8).collect(), |n| n.to_string());
+    let dir = project.root.join(OUTPUT_DIR);
+    let path = dir.join(format!("build-{number}{}.{format}", if signed { "" } else { "-unsigned" }));
+    let mut response = cloud
+        .agent
+        .get(format!("{}/v1/builds/{id}/artifact", cloud.url))
+        .header("Authorization", &cloud.auth())
+        .call()
+        .map_err(|error| cloud.unreachable(error))?;
+    if !response.status().is_success() {
+        return Err(miette!(
+            code = "cloud::download_failed",
+            help = "download it from the build's page in your dashboard",
+            "the build finished, but its {} couldn't be downloaded ({})",
+            format.to_uppercase(),
+            response.status()
+        ));
+    }
+    let mut file = std::fs::File::create(&path).into_diagnostic()?;
+    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).into_diagnostic()?;
+
+    let shown = ui::relative(&path, &project.root);
+    if !signed {
+        ui::warn(format!(
+            "Built {shown}, unsigned because Lairport Cloud has no upload key for {}, so phones and Google Play won't take it.",
+            project_id(build.get("app_id"), project)
+        ));
+        ui::next_steps(&[
+            ("lairport credentials android push", "send this machine's upload key, if you have one"),
+            ("lairport credentials android create --cloud", "or create one that never leaves the cloud"),
+        ]);
+        return Ok(0);
+    }
+    ui::success(format!("Built and signed {shown}."));
+    let next = if format == "apk" {
+        (format!("adb install {shown}"), "install it on a phone connected by USB")
+    } else {
+        (format!("lairport submit android --path {shown}"), "upload it to Google Play")
+    };
+    ui::next_steps(&[(next.0.as_str(), next.1)]);
+    Ok(0)
+}
+
+fn project_id(from_build: Option<&Value>, project: &Project) -> String {
+    from_build
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| project.config().ok().map(|config| config.app.id))
+        .unwrap_or_else(|| "this app".to_owned())
+}
+
+/// The commit the app is checked out at, for the build's history. Null outside a Git checkout.
+fn commit(root: &Path) -> Value {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let Some(sha) = git(&["rev-parse", "HEAD"]) else { return Value::Null };
+    json!({
+        "sha": sha,
+        "ref": git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD"),
+        "message": git(&["log", "-1", "--format=%s"]),
+        "author": git(&["log", "-1", "--format=%an"]),
+    })
+}
+
+/// `credentials android push`: sends this machine's upload key to Lairport Cloud, so cloud builds
+/// of the app are signed with it.
+pub fn push_android_key(config: &MobileConfig) -> Result<u8> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let key_file = home.join(config.android_key_file());
+    let properties = lairport_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
+    let property = |key: &str| properties.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    let (Some(store), Some(store_password), Some(alias)) =
+        (property("storeFile"), property("storePassword"), property("keyAlias"))
+    else {
+        return Err(miette!(
+            code = "cloud::no_upload_key",
+            help = "run `lairport credentials android create` to make one here, or `lairport credentials android create --cloud` to make one in the cloud",
+            "~/{} has no upload key",
+            config.android_key_file()
+        ));
+    };
+    let keystore = std::fs::read(&store)
+        .map_err(|error| miette!(code = "cloud::no_upload_key", "couldn't read the keystore {store}: {error}"))?;
+    let mut body = json!({
+        "keystore": base64::engine::general_purpose::STANDARD.encode(keystore),
+        "storePassword": store_password,
+        "keyAlias": alias,
+    });
+    if let Some(password) = property("keyPassword") {
+        body["keyPassword"] = json!(password);
+    }
+    Cloud::connect()?.call("PUT", &format!("/v1/projects/{}/credentials/android", config.app.id), Some(body))?;
+    ui::success(format!(
+        "Sent the upload key {alias} for {} to Lairport Cloud. Cloud builds of this app are now signed.",
+        config.app.id
+    ));
+    Ok(0)
+}
+
+/// `credentials android create --cloud`: creates an upload key that lives only in Lairport Cloud,
+/// for an app Google Play has never seen. The dashboard offers a backup.
+pub fn create_android_key(config: &MobileConfig) -> Result<u8> {
+    ui::step(format!("Creating an upload key for {} in Lairport Cloud...", config.app.id));
+    let created = Cloud::connect()?.call(
+        "POST",
+        &format!("/v1/projects/{}/credentials/android/generate", config.app.id),
+        Some(json!({ "name": config.app.name })),
+    )?;
+    ui::success(format!(
+        "Created the upload key {}. Cloud builds of this app are now signed.",
+        created["key_alias"].as_str().unwrap_or("upload")
+    ));
+    ui::info(format!(
+        "Its certificate's SHA-256 fingerprint is {}.",
+        created["sha256"].as_str().unwrap_or("in your dashboard")
+    ));
+    ui::warn(
+        "Download a backup from the app's page in your dashboard and keep it safe. Google Play needs this key for every update.",
+    );
+    Ok(0)
+}
+
+/// The project as a gzip tarball: what .gitignore keeps, minus build output and secrets. The same
+/// files always give the same bytes, so an interrupted upload can resume.
+fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
+    let mut archive = tar::Builder::new(GzEncoder::new(out, Compression::fast()));
+    let walk = ignore::WalkBuilder::new(root)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_string_lossy();
+            !ALWAYS_SKIP.iter().any(|skip| entry.path().ends_with(skip))
+                && !(name.starts_with(".env") && name != ".env.example")
+                && !SECRET_EXTENSIONS.iter().any(|ext| name.ends_with(&format!(".{ext}")))
+        })
+        .build();
+    for entry in walk {
+        let entry = entry.into_diagnostic()?;
+        let relative = entry.path().strip_prefix(root).into_diagnostic()?;
+        if relative.as_os_str().is_empty() || !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        archive.append_path_with_name(entry.path(), relative).into_diagnostic()?;
+    }
+    archive.into_inner().into_diagnostic()?.finish().into_diagnostic()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+
+    #[test]
+    fn pack_leaves_out_secrets_build_output_and_ignored_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for file in [
+            "Cargo.toml",
+            "src/main.rs",
+            "apps/mobile/src/lib.rs",
+            ".env.example",
+            ".env",
+            ".env.production",
+            "upload.jks",
+            "keys/release.keystore",
+            "target/debug/app",
+            "node_modules/vite/index.js",
+            "apps/mobile/gen/android/build.gradle.kts",
+            "public/build/app.js",
+        ] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "/public/build\n").unwrap();
+
+        let tarball = super::pack(root, Vec::new()).unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&tarball[..]));
+        let mut names: Vec<String> = archive
+            .entries()
+            .unwrap()
+            .map(|entry| {
+                let mut entry = entry.unwrap();
+                entry.read_to_end(&mut Vec::new()).unwrap();
+                entry.path().unwrap().display().to_string()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names, [".env.example", ".gitignore", "Cargo.toml", "apps/mobile/src/lib.rs", "src/main.rs"]);
+    }
+}
