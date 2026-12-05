@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { mobile } from '../src/index';
+import { mobile, nativeChrome } from '../src/index';
 import { useMobile as useReactMobile } from '../src/react';
 import { useMobile as useVueMobile } from '../src/vue';
 
@@ -819,5 +819,20 @@ describe('push notifications', () => {
             command === 'plugin:notifications|request_permission' ? 'denied' : command.endsWith('is_permission_granted') ? false : 'unexpected',
         );
         expect(await mobile.push.register()).toBeNull();
+    });
+});
+
+describe('native chrome, from the mobile prop', () => {
+    it('is none in a browser', () => {
+        expect(nativeChrome({ is_app: false })).toEqual({ header: false, tabs: false });
+        expect(nativeChrome(undefined)).toEqual({ header: false, tabs: false });
+    });
+
+    it('is the tab bar alone in apps that do not report their chrome', () => {
+        expect(nativeChrome({ is_app: true, platform: 'android' })).toEqual({ header: false, tabs: true });
+    });
+
+    it('is what the app reports when it does', () => {
+        expect(nativeChrome({ is_app: true, chrome: { header: true, tabs: false } })).toEqual({ header: true, tabs: false });
     });
 });

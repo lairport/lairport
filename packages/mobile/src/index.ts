@@ -19,6 +19,33 @@
 
 export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'web';
 
+/** The `mobile` prop that `lairport::Mobile` shares with every page. */
+export interface MobileProp {
+    is_app: boolean;
+    platform?: 'ios' | 'android' | null;
+    version?: string | null;
+    /** The chrome the installed app draws natively, from apps that report it. */
+    chrome?: Partial<NativeChrome> | null;
+}
+
+/** Which parts of the page's chrome the app draws natively, so the layout can hide its own. */
+export interface NativeChrome {
+    header: boolean;
+    tabs: boolean;
+}
+
+/**
+ * The chrome the app draws natively for a request, read from its `mobile` prop. In a browser,
+ * both are false. Apps that don't report their chrome yet have no native header, and a native
+ * tab bar in place of the page's own navigation.
+ */
+export function nativeChrome(prop: MobileProp | null | undefined): NativeChrome {
+    return {
+        header: prop?.chrome?.header ?? false,
+        tabs: prop?.chrome?.tabs ?? prop?.is_app ?? false,
+    };
+}
+
 const DESKTOPS: readonly Platform[] = ['macos', 'windows', 'linux'];
 
 export type ImpactStyle = 'light' | 'medium' | 'heavy' | 'soft' | 'rigid';
