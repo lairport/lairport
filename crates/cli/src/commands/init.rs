@@ -276,6 +276,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     for feature in &features {
         install::add(&project, *feature)?;
     }
+    if let Some(kit) = starter_kit {
+        kit.configure(&project)?;
+    }
 
     let mut steps = vec![
         ("lairport doctor".to_owned(), "check the iOS and Android toolchains"),

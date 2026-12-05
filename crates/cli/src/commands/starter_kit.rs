@@ -3,8 +3,11 @@
 
 use clap::ValueEnum;
 use include_dir::{Dir, include_dir};
+use lairport_config::{FILE_NAME, MobileConfig};
 use miette::{IntoDiagnostic, Result, miette};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
+use crate::commands::sync;
 use crate::project::Project;
 use crate::tauri;
 
@@ -13,9 +16,15 @@ use crate::tauri;
 pub enum StarterKit {
     /// shadcn's interface in a WebView, with the native tab bar in place of its sidebar.
     Hybrid,
+    /// The hybrid kit, plus SwiftUI and Compose screens for the dashboard and login.
+    Native,
 }
 
 static HYBRID: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/hybrid");
+static NATIVE: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/native");
+
+/// The pages the native kit draws natively: `[[rules]] presentation = "native"` in mobile.toml.
+const NATIVE_PAGES: &[&str] = &["^/dashboard$", "^/login$"];
 
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[
@@ -36,7 +45,35 @@ impl StarterKit {
     fn files(self) -> Vec<(String, &'static [u8])> {
         let mut files = Vec::new();
         collect(&HYBRID, &mut files);
+        if self == StarterKit::Native {
+            collect(&NATIVE, &mut files);
+        }
         files
+    }
+
+    /// Points the native kit's pages at its native screens in mobile.toml, once init has written
+    /// it, then syncs.
+    pub fn configure(self, project: &Project) -> Result<()> {
+        if self != StarterKit::Native {
+            return Ok(());
+        }
+        let source = project.config_source()?;
+        let mut document: DocumentMut = source.parse().into_diagnostic()?;
+        let mut rule = Table::new();
+        rule.insert("patterns", value(NATIVE_PAGES.iter().copied().collect::<Array>()));
+        rule.insert("presentation", value("native"));
+        match document.get_mut("rules").and_then(Item::as_array_of_tables_mut) {
+            Some(rules) => rules.push(rule),
+            None => {
+                let mut rules = ArrayOfTables::new();
+                rules.push(rule);
+                document.insert("rules", Item::ArrayOfTables(rules));
+            }
+        }
+        let updated = document.to_string();
+        MobileConfig::parse(&updated, FILE_NAME)?;
+        std::fs::write(project.path(FILE_NAME), updated).into_diagnostic()?;
+        sync::write(&sync::plan(project, &project.config()?)?)
     }
 
     fn packages(self) -> &'static [(&'static str, &'static str, &'static str)] {

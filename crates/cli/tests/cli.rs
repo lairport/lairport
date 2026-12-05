@@ -1875,6 +1875,17 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
 
+    // The native kit adds its SwiftUI and Compose screens, and opens their pages natively.
+    let native = laravel_app();
+    std::fs::create_dir_all(native.path().join("resources/js/pages")).unwrap();
+    cli(native.path()).args(["init", "--yes", "--no-install", "--starter-kit=native"]).assert().success();
+    for screen in ["apps/mobile/ios/Screens/LoginScreen.swift", "apps/mobile/android/screens/LoginScreen.kt"] {
+        assert!(native.path().join(screen).exists(), "{screen} was not added");
+    }
+    let mobile = std::fs::read_to_string(native.path().join("mobile.toml")).unwrap();
+    assert!(mobile.contains("patterns = [\"^/dashboard$\", \"^/login$\"]\npresentation = \"native\""), "{mobile}");
+    cli(native.path()).args(["sync", "--check"]).assert().success();
+
     // An app with pages of its own keeps them, and gets nothing.
     let existing = laravel_app();
     std::fs::create_dir_all(existing.path().join("resources/js/pages")).unwrap();
