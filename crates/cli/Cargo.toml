@@ -1,7 +1,7 @@
 [package]
 name = "lairport-cli"
 description = "The lairport CLI: init, doctor, dev, and sync for Laravel Rust mobile apps."
-version = "0.2.1"
+version = "0.2.2"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"
