@@ -213,6 +213,25 @@ fn sha256(path: &Path) -> Result<String> {
     Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// The packages in `package.json` that `package-lock.json` doesn't have, which make the cloud's
+/// `npm ci` fail. `None` when the project has no npm lockfile at all.
+pub fn missing_from_npm_lock(root: &Path) -> Option<Vec<String>> {
+    let read =
+        |file: &str| -> Option<Value> { serde_json::from_str(&std::fs::read_to_string(root.join(file)).ok()?).ok() };
+    let lock = read("package-lock.json")?;
+    let package = read("package.json").unwrap_or(Value::Null);
+    let locked = &lock["packages"][""];
+    let mut missing = Vec::new();
+    for table in ["dependencies", "devDependencies"] {
+        for (name, wanted) in package[table].as_object().into_iter().flatten() {
+            if locked[table][name] != *wanted {
+                missing.push(name.clone());
+            }
+        }
+    }
+    Some(missing)
+}
+
 /// Sends the parts of `tarball` the cloud doesn't have yet, a few at a time, retrying each.
 fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()> {
     let size = source["size"].as_u64().unwrap_or_default();

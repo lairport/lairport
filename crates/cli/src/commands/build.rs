@@ -45,6 +45,28 @@ fn cloud(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<u
             config.server.url
         ));
     }
+    // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
+    // Say so here rather than after an upload and a queued build.
+    if crate::tauri::PackageManager::detect(&project.root) == crate::tauri::PackageManager::Npm {
+        match crate::cloud::missing_from_npm_lock(&project.root) {
+            None => {
+                return Err(miette!(
+                    code = "build::no_lockfile",
+                    help = "run `npm install`, then build again",
+                    "this app has no package-lock.json, which cloud builds install from"
+                ));
+            }
+            Some(missing) if !missing.is_empty() => {
+                return Err(miette!(
+                    code = "build::stale_lockfile",
+                    help = "run `npm install` to update package-lock.json, then build again",
+                    "package-lock.json is out of date with package.json: {}",
+                    missing.join(", ")
+                ));
+            }
+            Some(_) => {}
+        }
+    }
     ui::warn("Cloud builds are in beta, so expect rough edges.");
     let format = if args.aab || args.release { "aab" } else { "apk" };
     crate::cloud::build_android(project, config, format, args.build_number, args.environment.as_deref(), !args.no_wait)

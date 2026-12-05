@@ -1713,6 +1713,21 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         command
     };
 
+    // `init --no-install` added packages the lockfile doesn't have yet; the cloud's `npm ci` would fail.
+    std::fs::write(root.join("package-lock.json"), r#"{"packages":{"":{}}}"#).unwrap();
+    lairport(&["build", "android", "--cloud"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("package-lock.json is out of date with package.json: @lairport/core"))
+        .stderr(predicate::str::contains("run `npm install`"));
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    let locked = serde_json::json!({ "packages": { "": {
+        "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
+    } } });
+    std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+
     lairport(&["build", "android", "--cloud"])
         .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
         .assert()
