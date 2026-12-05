@@ -103,6 +103,12 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
   - `sqlite`:
     Paid: a SQLite database on the phone
 
+* `--starter-kit <KIT>` — Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. In a terminal on a new app, init asks
+
+  Possible values:
+  - `hybrid`:
+    shadcn's interface in a WebView, with the native tab bar in place of its sidebar
+
 
 
 

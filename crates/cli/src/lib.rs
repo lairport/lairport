@@ -210,6 +210,11 @@ pub struct InitArgs {
     /// Also add these features, as `lairport install` does. In a terminal, init asks.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "FEATURES")]
     pub with: Vec<commands::install::Feature>,
+
+    /// Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a
+    /// layout for the web and the app. In a terminal on a new app, init asks.
+    #[arg(long, value_enum, value_name = "KIT", num_args = 0..=1, default_missing_value = "hybrid")]
+    pub starter_kit: Option<commands::starter_kit::StarterKit>,
 }
 
 #[derive(Debug, Args)]

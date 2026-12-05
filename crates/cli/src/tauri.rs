@@ -223,11 +223,17 @@ const ADDED: [(&str, &str, &str); 2] =
 /// `devDependencies`, keeping its key order and indentation, and the packages it added; `None`
 /// when it already lists both.
 pub fn add_to_package_json(text: &str) -> Result<Option<(String, Vec<&'static str>)>> {
+    add_packages(text, &ADDED)
+}
+
+/// `package.json` with each `(table, package, version)` added where it isn't listed yet, keeping
+/// its key order and indentation, and the packages it added; `None` when it lists them all.
+pub fn add_packages<'a>(text: &str, packages: &[(&str, &'a str, &str)]) -> Result<Option<(String, Vec<&'a str>)>> {
     let mut json: Value = serde_json::from_str(text)
         .map_err(|error| miette!(code = "init::invalid_package_json", "package.json is not valid JSON: {error}"))?;
     let object = json.as_object_mut().ok_or_else(|| miette!("package.json must be a JSON object"))?;
     let mut added = Vec::new();
-    for (table, package, version) in ADDED {
+    for &(table, package, version) in packages {
         let listed = ["devDependencies", "dependencies"]
             .iter()
             .any(|table| object.get(*table).and_then(|deps| deps.get(package)).is_some());

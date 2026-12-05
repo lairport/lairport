@@ -53,7 +53,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 
 ## Conventions
 
-- Optional features come from `lairport install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
+- Optional features come from `lairport install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start. On a new `laravel new --rust` app only, `init --starter-kit` (Alpha) also adds login, registration, settings, and shadcn's interface, with the native tab bar in place of its sidebar; it refuses an app that has pages of its own.
 - Push notifications: `lairport install push-notifications`, then `mobile.push.register()` on the phone and the `lairport::push::Push` notification channel (`#[via(Push)]`) on the server. Add a `#[listener]` for `lairport::push::DeviceGone` that deletes the device, and delete the phone's device on logout. Read `push-notifications.md` in the docs for the Firebase and APNs setup, the `.env` keys, and the notification icon.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
@@ -86,7 +86,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 
 When asked to review the app for mobile, read its routes, layouts, and pages, then suggest features as a short list: what each gives this app, and the command that adds it. Run a command only once the developer agrees, and never add a feature by hand.
 
-- Tabs: when the app has a main navigation, such as a sidebar, suggest `lairport install tabs`, then set `[[tabs]]` to its top destinations (2 to 5) and hide the web navigation when `mobile.is_app` is true.
+- Tabs: when the app has a main navigation, such as a sidebar, suggest `lairport install tabs`, then set `[[tabs]]` to its top destinations (2 to 5) and hide the web navigation in the app. In React, `useNativeChrome()` from `@lairport/core/react` says whether the app draws the tab bar (`tabs`) and header (`header`), and `<AppOnly>` and `<WebOnly>` show their children in one place only, all read from the `mobile` prop so nothing flashes.
 - Offline page: suggest `lairport install offline-page`, then restyle `resources/mobile/offline.html` with the app's name, colors, and dark mode. It shows when the server cannot be reached, so it cannot be an Inertia page: keep it one HTML file with inline styles, no server assets, and keep its script that returns to the app.
 - Push notifications: when the app sends notifications (`#[notification]` impls), suggest `lairport install push-notifications` and a `#[via(Push)]` method on the notifications people should get on their phone.
 - Biometric login (paid): when the app has a login, suggest `biometric-login` to sign people back in with Face ID or a fingerprint.

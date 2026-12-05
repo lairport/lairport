@@ -10,6 +10,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
+use crate::commands::starter_kit::StarterKit;
 use crate::commands::sync;
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
 use crate::tauri::{self, PackageManager};
@@ -97,10 +98,26 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    let (answers, features) = ask(&project, &args)?;
+    if let Some(kit) = args.starter_kit {
+        kit.check(&project)?;
+    }
+    let (answers, mut features, starter_kit) = ask(&project, &args)?;
     let cargo_path = project.path("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
     let new_cargo = add_to_workspace(&cargo)?;
+    // The kit's own files go first, so the steps below see its package.json and middleware.
+    if let Some(kit) = starter_kit {
+        if !features.contains(&Feature::Tabs) {
+            features.insert(0, Feature::Tabs);
+        }
+        if !args.dry_run {
+            let written = kit.write(&project)?;
+            ui::success(format!(
+                "Added the {} starter kit's {written} files: login, registration, settings, and a layout for the web and the app.",
+                kit.name()
+            ));
+        }
+    }
 
     let mut writes: Vec<(String, Vec<u8>)> = vec![(FILE_NAME.into(), answers.render().into_bytes())];
     writes.extend(TEMPLATES.iter().map(|(path, contents)| ((*path).to_owned(), contents.to_vec())));
@@ -124,6 +141,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     if args.dry_run {
         ui::heading("lairport init would:");
+        if let Some(kit) = starter_kit {
+            eprintln!(
+                "  add the {} starter kit: {} files, and its packages in package.json",
+                kit.name(),
+                kit.paths().len()
+            );
+        }
         for (path, _) in &writes {
             eprintln!("  create {path}");
         }
@@ -288,8 +312,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 const REVIEW_PROMPT: &str = "Review this app for mobile with the building-mobile-apps skill";
 
 /// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`,
-/// and the features to add.
-fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
+/// the features to add, and the starter kit, if any.
+fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Option<StarterKit>)> {
     let env = project.env();
     let mut answers = Answers {
         name: args.name.clone().unwrap_or_else(|| {
@@ -306,6 +330,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
     answers.url = answers.url.trim_end_matches('/').to_owned();
     answers.id = args.id.clone().unwrap_or_else(|| suggested_id(&answers.url, &project.package_name));
     let mut features = args.with.clone();
+    let mut starter_kit = args.starter_kit;
 
     if ui::interactive() && !args.yes {
         cliclack::intro("lairport init").into_diagnostic()?;
@@ -343,6 +368,16 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
                 .into_diagnostic()?;
             set(&mut answers, path, answer.trim());
         }
+        // Only a new app is offered a kit, and the default is no: most apps already have pages.
+        if starter_kit.is_none()
+            && StarterKit::Hybrid.check(project).is_ok()
+            && cliclack::confirm("Add the starter kit's login, registration, and settings pages?")
+                .initial_value(false)
+                .interact()
+                .into_diagnostic()?
+        {
+            starter_kit = Some(StarterKit::Hybrid);
+        }
         if args.with.is_empty() {
             let mut prompt =
                 cliclack::multiselect("Add any of these now? (space to pick, enter to go on)").required(false);
@@ -366,7 +401,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>)> {
             problems.join("\n")
         ));
     }
-    Ok((answers, features))
+    Ok((answers, features, starter_kit))
 }
 
 fn set(answers: &mut Answers, path: &str, value: &str) {

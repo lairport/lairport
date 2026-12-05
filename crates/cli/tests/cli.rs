@@ -1852,3 +1852,38 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     assert!(!saved.exists());
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
 }
+
+#[test]
+fn init_starter_kit_goes_on_a_new_app_only() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::create_dir_all(root.join("resources/js/pages")).unwrap();
+    std::fs::write(root.join("resources/js/pages/Welcome.tsx"), "").unwrap();
+
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--starter-kit"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Added the hybrid starter kit's"));
+    let routes = std::fs::read_to_string(root.join("src/routes/web.rs")).unwrap();
+    assert!(routes.contains("route.get(\"/login\", sessions::create);"), "{routes}");
+    assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    assert_eq!(package["dependencies"]["@ui-sdk/react"], "^0.1.0-beta.24");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.2.0", "init's own packages still go in");
+    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
+
+    // An app with pages of its own keeps them, and gets nothing.
+    let existing = laravel_app();
+    std::fs::create_dir_all(existing.path().join("resources/js/pages")).unwrap();
+    std::fs::write(existing.path().join("resources/js/pages/Receipts.tsx"), "export default 1").unwrap();
+    cli(existing.path())
+        .args(["init", "--yes", "--no-install", "--starter-kit=hybrid"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("init::not_a_new_app"));
+    assert!(!existing.path().join("mobile.toml").exists());
+    assert!(!existing.path().join("src/routes/web.rs").exists());
+}
