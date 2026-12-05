@@ -487,7 +487,11 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert_eq!(paths["rules"][2]["properties"]["large_title"], true);
 
     let android = config.android_plugin();
-    assert!(android.contains("if (true) {\n                val header = MaterialToolbar"), "{android}");
+    assert!(android.contains("private val hasHeader = true"), "{android}");
+    // The activity keeps running when dark mode changes, so the colors follow it there.
+    assert!(android.contains(
+        "override fun onConfigurationChanged(newConfig: Configuration) {\n        webView?.post { paint(newConfig) }"
+    ));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
     assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false),"#), "{android}");
     assert!(
@@ -500,14 +504,14 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains(r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true),"#));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Android only tells Tauri a page's title, so pages send it to the header themselves.
-    assert!(config.plugins_rs().contains("if (true && 'PLATFORM' === 'android')"));
+    assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
     assert!(config.user_agent_marker("android").ends_with("(android; header)"));
 
     // Without [header], there is no header and no titles are sent.
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
-    assert!(minimal.android_plugin().contains("if (false) {"));
+    assert!(minimal.android_plugin().contains("private val hasHeader = false"));
     assert!(minimal.ios_plugin().contains("private let hasHeader = false"));
-    assert!(minimal.plugins_rs().contains("if (false && 'PLATFORM' === 'android')"));
+    assert!(!minimal.plugins_rs().contains("plugin:lairport|title"));
     assert!(minimal.user_agent_marker("android").ends_with("(android; none)"));
 
     // The menu opens from the header, so it needs one.

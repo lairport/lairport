@@ -192,6 +192,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
     private let tabBar = UITabBar()
     private let refresh = UIRefreshControl()
     private var observers: [NSKeyValueObservation] = []
+    // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
+    private var tabLanding: URL?
+    private var tabTapped = false
     private var toTop: NSLayoutConstraint?
     private var belowHeader: NSLayoutConstraint?
     private var aboveTabBar: NSLayoutConstraint?
@@ -218,7 +221,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
         })
         observers.append(webview.observe(\.isLoading) { [weak self] webview, _ in
             if !webview.isLoading {
-                DispatchQueue.main.async { self?.refresh.endRefreshing() }
+                DispatchQueue.main.async {
+                    self?.refresh.endRefreshing()
+                    self?.tabTapped = false
+                }
             }
         })
         follow()
@@ -326,7 +332,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
             header.prefersLargeTitles = rule?.largeTitle ?? false
             headerItem.title = webview.title
             // A tab's own page is the top of its stack, so it has no Back, as the tab bar is the way out.
-            let tabRoot = current.map { trimmed(page) == trimmed(tabs[$0].path) } ?? false
+            // Until the tab's page finishes loading, its last address is where the tap landed.
+            if tabTapped {
+                tabLanding = webview.url
+            }
+            let tabRoot = current.map { trimmed(page) == trimmed(tabs[$0].path) } ?? false || webview.url == tabLanding
             headerItem.leftBarButtonItem = webview.canGoBack && !tabRoot
                 ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
                 : nil
@@ -354,12 +364,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
 
     // Tapping the current tab again goes back to its page, or reloads it when already there.
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        open(tabs[item.tag].path)
+        open(tabs[item.tag].path, fromTab: true)
     }
 
     // A tab or menu link opens its page on the server the page came from, which is this machine
     // under `dev`, and reloads it when it is already open.
-    private func open(_ path: String) {
+    private func open(_ path: String, fromTab: Bool = false) {
         guard let webview = webview, let url = webview.url,
             var target = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         target.percentEncodedPath = path
@@ -368,6 +378,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
         if target.url == url {
             webview.reload()
         } else if let page = target.url {
+            tabTapped = fromTab
             webview.load(URLRequest(url: page))
         }
     }
@@ -451,6 +462,10 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private val links = listOf<Tab>(
         MENU
     )
+    private val hasHeader = HAS_HEADER
+    // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
+    private var tabLanding: String? = null
+    private var tabTapped = false
     private var header: MaterialToolbar? = null
     private var backIcon: android.graphics.drawable.Drawable? = null
     private var tabBar: BottomNavigationView? = null
@@ -480,35 +495,18 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             column.addView(refresh, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-            // The strips behind the status and navigation bars, and the tab bar, match the splash
-            // screen, in dark mode too, with icons that stay readable on it.
-            val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            val background = Color.parseColor(if (night) "DARK_BACKGROUND" else "BACKGROUND")
-            val light = ColorUtils.calculateLuminance(background) > 0.5
-            val foreground = if (light) Color.BLACK else Color.WHITE
-            activity.window.decorView.setBackgroundColor(background)
             // Without this, Android tints the navigation bar strip with a translucent scrim.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) activity.window.isNavigationBarContrastEnforced = false
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-                isAppearanceLightStatusBars = light
-                isAppearanceLightNavigationBars = light
-            }
 
             // The header above the page: its title, Back on pages below a tab's own, and the menu.
-            if (HAS_HEADER) {
+            if (hasHeader) {
                 val header = MaterialToolbar(activity).apply {
-                    setBackgroundColor(background)
-                    setTitleTextColor(foreground)
-                    backIcon = androidx.core.content.ContextCompat.getDrawable(activity, androidx.appcompat.R.drawable.abc_ic_ab_back_material)
-                        ?.mutate()?.apply { setTint(foreground) }
+                    backIcon = androidx.core.content.ContextCompat.getDrawable(activity, androidx.appcompat.R.drawable.abc_ic_ab_back_material)?.mutate()
                     setNavigationOnClickListener { goBack() }
                     links.forEachIndexed { index, link ->
-                        menu.add(Menu.NONE, index, index, link.title).setIcon(link.icon).apply {
-                            icon?.mutate()?.setTint(foreground)
-                            setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                        }
+                        menu.add(Menu.NONE, index, index, link.title).setIcon(link.icon)
+                            .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
                     }
-                    overflowIcon?.mutate()?.setTint(foreground)
                     setOnMenuItemClickListener { item -> open(webView, links[item.itemId]); true }
                 }
                 column.addView(header, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -516,16 +514,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             if (tabs.isNotEmpty()) {
-                val colors = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(foreground, ColorUtils.setAlphaComponent(foreground, 0x99)),
-                )
                 val tabBar = BottomNavigationView(activity).apply {
                     labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-                    setBackgroundColor(background)
-                    itemIconTintList = colors
-                    itemTextColor = colors
-                    itemActiveIndicatorColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(foreground, 0x1F))
                     tabs.forEachIndexed { index, tab -> menu.add(Menu.NONE, index, index, tab.title).setIcon(tab.icon) }
                     setOnItemSelectedListener { item -> open(webView, tabs[item.itemId]); true }
                     // Tapping the current tab again goes back to its page, or reloads it when already there.
@@ -545,7 +535,44 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             }
             parent.addView(column, index, params)
             this.refresh = refresh
+            paint(activity.resources.configuration)
             follow(webView)
+        }
+    }
+
+    // The activity handles dark mode itself rather than restarting, so the colors follow it here.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        webView?.post { paint(newConfig) }
+    }
+
+    // The strips behind the status and navigation bars, the header, and the tab bar match the
+    // splash screen, in dark mode too, with icons and text that stay readable on it.
+    private fun paint(configuration: Configuration) {
+        val night = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val background = Color.parseColor(if (night) "DARK_BACKGROUND" else "BACKGROUND")
+        val light = ColorUtils.calculateLuminance(background) > 0.5
+        val foreground = if (light) Color.BLACK else Color.WHITE
+        activity.window.decorView.setBackgroundColor(background)
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+        header?.apply {
+            setBackgroundColor(background)
+            setTitleTextColor(foreground)
+            backIcon?.setTint(foreground)
+            overflowIcon?.mutate()?.setTint(foreground)
+            for (index in 0 until menu.size()) menu.getItem(index).icon?.mutate()?.setTint(foreground)
+        }
+        tabBar?.apply {
+            val colors = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(foreground, ColorUtils.setAlphaComponent(foreground, 0x99)),
+            )
+            setBackgroundColor(background)
+            itemIconTintList = colors
+            itemTextColor = colors
+            itemActiveIndicatorColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(foreground, 0x1F))
         }
     }
 
@@ -570,7 +597,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             header.visibility = if (rule.header) View.VISIBLE else View.GONE
             webView.title?.let { header.title = it }
             // A tab's own page is the top of its stack, so it has no Back, as the tab bar is the way out.
-            val tabRoot = current != null && path.trimEnd('/') == tabs[current].path.trimEnd('/')
+            if (tabTapped) {
+                tabLanding = webView.url
+                tabTapped = false
+            }
+            val tabRoot = (current != null && path.trimEnd('/') == tabs[current].path.trimEnd('/')) || webView.url == tabLanding
             val back = webView.canGoBack() && !tabRoot
             header.navigationIcon = if (back) backIcon else null
             header.navigationContentDescription = if (back) "Back" else null
@@ -614,7 +645,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private fun open(webView: WebView, tab: Tab) {
         val current = Uri.parse(webView.url ?: return)
         val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
-        if (target.toString() == webView.url) webView.reload() else webView.loadUrl(target.toString())
+        if (target.toString() == webView.url) return webView.reload()
+        tabTapped = tabs.contains(tab)
+        webView.loadUrl(target.toString())
     }
 
     private companion object {
@@ -1676,7 +1709,7 @@ dependencies {{
             &LINKS_RS
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
                 .replace("PACKAGE", &self.app.id)
-                .replace("HEADER_TITLES", if self.header.is_some() { "true" } else { "false" }),
+                .replace("    HEADER_TITLES\n", if self.header.is_some() { HEADER_TITLES } else { "" }),
         );
         source.push_str(OFFLINE_RS);
         if deep_links {
@@ -1961,6 +1994,20 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
 </html>
 "#;
 
+/// For `[header]`: Android tells only Tauri when a page's title changes, and Inertia changes it
+/// after each visit, so each page sends its title to the native header.
+const HEADER_TITLES: &str = r"    // The native header shows the page's title, which each page sends, as Android tells only Tauri.
+    if ('PLATFORM' === 'android') {
+        let sent = null;
+        const send = () => {
+            if (document.title === sent || !window.__TAURI_INTERNALS__) return;
+            sent = document.title;
+            window.__TAURI_INTERNALS__.invoke('plugin:lairport|title', { title: sent }).catch(() => {});
+        };
+        new MutationObserver(send).observe(document, { subtree: true, childList: true, characterData: true });
+    }
+";
+
 /// The link routing in `src/plugins.rs`. Hosts come from `server.url` and `server.allowed_hosts`.
 const LINKS_RS: &str = r#"
 #[cfg(target_os = "ios")]
@@ -2064,17 +2111,7 @@ const NEW_TAB_LINKS: &str = r"(() => {
             console.warn(`Opened ${url.hostname} in the browser. To keep it in the app, add it to server.allowed_hosts in mobile.toml.`);
         }
     }, true);
-    // The native header shows the page's title. Android tells only Tauri when it changes, and
-    // Inertia changes it after each visit, so the page sends it.
-    if (HEADER_TITLES && 'PLATFORM' === 'android') {
-        let sent = null;
-        const send = () => {
-            if (document.title === sent || !window.__TAURI_INTERNALS__) return;
-            sent = document.title;
-            window.__TAURI_INTERNALS__.invoke('plugin:lairport|title', { title: sent }).catch(() => {});
-        };
-        new MutationObserver(send).observe(document, { subtree: true, childList: true, characterData: true });
-    }
+    HEADER_TITLES
 })();";
 
 fn stays_in_app<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) -> bool {

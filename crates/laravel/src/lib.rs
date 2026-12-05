@@ -60,7 +60,7 @@ impl ServiceProvider for MobileServiceProvider {
         let Ok(source) = std::fs::read_to_string(&path) else { return };
         let config = MobileConfig::parse(&source, "mobile.toml")
             .map(Arc::new)
-            .map_err(|error| format!("mobile.toml is invalid; run `lairport config validate` to see why: {error}"));
+            .map_err(|error| format!("mobile.toml is invalid; run `lairport config check` to see why: {error}"));
         let routes = config.clone().ok();
         app.instance(Manifest(config));
 
