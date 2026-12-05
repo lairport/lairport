@@ -1881,7 +1881,17 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     // The native kit adds its SwiftUI and Compose screens, and opens their pages natively.
     let native = laravel_app();
     std::fs::create_dir_all(native.path().join("resources/js/pages")).unwrap();
-    cli(native.path()).args(["init", "--yes", "--no-install", "--starter-kit=native"]).assert().success();
+    // It is coming soon, so init refuses it until the app can open native screens.
+    cli(native.path())
+        .args(["init", "--yes", "--no-install", "--starter-kit=native"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("native starter kit is coming soon"));
+    cli(native.path())
+        .env("LAIRPORT_PREVIEW_NATIVE_KIT", "1")
+        .args(["init", "--yes", "--no-install", "--starter-kit=native"])
+        .assert()
+        .success();
     for screen in ["apps/mobile/ios/Screens/LoginScreen.swift", "apps/mobile/android/screens/LoginScreen.kt"] {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }

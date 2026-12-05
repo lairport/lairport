@@ -108,8 +108,6 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
   Possible values:
   - `hybrid`:
     shadcn's interface in a WebView, with the native tab bar in place of its sidebar
-  - `native`:
-    The hybrid kit, plus SwiftUI and Compose screens for the dashboard and login
 
 
 

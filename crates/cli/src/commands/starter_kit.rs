@@ -16,7 +16,9 @@ use crate::tauri;
 pub enum StarterKit {
     /// shadcn's interface in a WebView, with the native tab bar in place of its sidebar.
     Hybrid,
-    /// The hybrid kit, plus SwiftUI and Compose screens for the dashboard and login.
+    /// The hybrid kit, plus SwiftUI and Compose screens for the dashboard and login. Hidden until
+    /// the app can open native screens; `LAIRPORT_PREVIEW_NATIVE_KIT=1` turns it on to work on it.
+    #[value(hide = true)]
     Native,
 }
 
@@ -103,6 +105,13 @@ impl StarterKit {
 
     /// Refuses unless the app is a new `laravel new --rust` app, whose pages the kit replaces.
     pub fn check(self, project: &Project) -> Result<()> {
+        if self == StarterKit::Native && std::env::var_os("LAIRPORT_PREVIEW_NATIVE_KIT").is_none() {
+            return Err(miette!(
+                code = "init::native_kit_coming_soon",
+                help = "use `--starter-kit=hybrid` for now; it has the same pages, with the native tab bar and header",
+                "the native starter kit is coming soon: apps can't open native screens yet"
+            ));
+        }
         let routes = std::fs::read_to_string(project.path("src/routes/web.rs")).unwrap_or_default();
         let pages: Vec<String> = std::fs::read_dir(project.path("resources/js/pages"))
             .map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
