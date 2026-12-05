@@ -1,4 +1,4 @@
-use lairport::{Mobile, MobileServiceProvider, Platform};
+use lairport::{Chrome, Mobile, MobileServiceProvider, Platform};
 use laravel::Application;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -29,8 +29,18 @@ fn acme() -> Application {
 fn the_user_agent_marker_names_the_app() {
     assert_eq!(
         Mobile::from_user_agent(ANDROID),
-        Mobile { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()) }
+        Mobile { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), chrome: None },
+        "apps from before the chrome was reported leave it to the page"
     );
+    let ios = Mobile::from_user_agent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Lairport/2.0.1 (ios; tabs)");
+    assert_eq!(ios.platform, Some(Platform::Ios));
+    assert_eq!(ios.version.as_deref(), Some("2.0.1"));
+    assert_eq!(ios.chrome, Some(Chrome { header: false, tabs: true }));
+    let both = Mobile::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; header; tabs)");
+    assert_eq!(both.chrome, Some(Chrome { header: true, tabs: true }));
+    let plain = Mobile::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; none)");
+    assert_eq!(plain.platform, Some(Platform::Android));
+    assert_eq!(plain.chrome, Some(Chrome::default()));
     assert_eq!(Mobile::from_user_agent(BROWSER), Mobile::default());
     assert_eq!(serde_json::to_value(Mobile::from_user_agent(ANDROID)).unwrap()["platform"], "android");
 }

@@ -91,6 +91,24 @@
       "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open.",
       "default": []
     },
+    "header": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Header"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`."
+    },
+    "menu": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MenuItem"
+      },
+      "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`."
+    },
     "rules": {
       "type": "array",
       "items": {
@@ -563,6 +581,33 @@
       ],
       "description": "A built-in tab icon."
     },
+    "Header": {
+      "type": "object",
+      "description": "The native header. It has no settings yet: its title comes from each page, and its colors\nfrom `[splash]`."
+    },
+    "MenuItem": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The link's label."
+        },
+        "path": {
+          "type": "string",
+          "description": "The page it opens, such as `/help`."
+        },
+        "icon": {
+          "$ref": "#/$defs/TabIcon",
+          "description": "A built-in icon, the same names as `[[tabs]]`."
+        }
+      },
+      "required": [
+        "title",
+        "path",
+        "icon"
+      ],
+      "description": "A link in the native header's menu."
+    },
     "Rule": {
       "type": "object",
       "properties": {
@@ -582,6 +627,16 @@
           "type": "boolean",
           "description": "Whether pulling down reloads matching pages.",
           "default": true
+        },
+        "header": {
+          "type": "boolean",
+          "description": "Whether matching pages show the native header from `[header]`. Set `false` for pages\nwith their own branding, such as the login page.",
+          "default": true
+        },
+        "large_title": {
+          "type": "boolean",
+          "description": "iOS only: show matching pages' titles large, as the top page of an iOS app does.",
+          "default": false
         }
       },
       "required": [

@@ -40,6 +40,14 @@ pub struct MobileConfig {
     /// on others, such as the login page, and while the keyboard is open.
     #[serde(default)]
     pub tabs: Vec<Tab>,
+    /// The native header: a title bar above each page, with the page's `<Head title>` and a back
+    /// button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some
+    /// pages with `header = false` in `[[rules]]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Header>,
+    /// Links in the native header's menu, such as Help or Settings. Needs `[header]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<MenuItem>,
     /// Navigation rules, applied in order; later matches override earlier ones.
     #[serde(default)]
     pub rules: Vec<Rule>,
@@ -408,6 +416,29 @@ pub struct Rule {
     /// Whether pulling down reloads matching pages.
     #[serde(default = "default_true")]
     pub pull_to_refresh: bool,
+    /// Whether matching pages show the native header from `[header]`. Set `false` for pages
+    /// with their own branding, such as the login page.
+    #[serde(default = "default_true")]
+    pub header: bool,
+    /// iOS only: show matching pages' titles large, as the top page of an iOS app does.
+    #[serde(default)]
+    pub large_title: bool,
+}
+
+/// The native header. It has no settings yet: its title comes from each page, and its colors
+/// from `[splash]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Header {}
+
+/// A link in the native header's menu.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct MenuItem {
+    /// The link's label.
+    pub title: String,
+    /// The page it opens, such as `/help`.
+    pub path: String,
+    /// A built-in icon, the same names as `[[tabs]]`.
+    pub icon: TabIcon,
 }
 
 /// How a page opens.

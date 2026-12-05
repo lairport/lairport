@@ -331,10 +331,18 @@ fn path_configuration_merges_defaults_tabs_and_rules() {
                     { "title": "Home", "path": "/dashboard", "icon": { "ios": "house", "android": "home" } },
                     { "title": "Settings", "path": "/settings", "icon": { "ios": "gear", "android": "settings" } },
                 ],
+                "header": false,
+                "menu": [],
             },
             "rules": [
-                { "patterns": [".*"], "properties": { "presentation": "push", "pull_to_refresh": true } },
-                { "patterns": ["/new$", "/edit$"], "properties": { "presentation": "modal", "pull_to_refresh": true } },
+                {
+                    "patterns": [".*"],
+                    "properties": { "presentation": "push", "pull_to_refresh": true, "header": true, "large_title": false },
+                },
+                {
+                    "patterns": ["/new$", "/edit$"],
+                    "properties": { "presentation": "modal", "pull_to_refresh": true, "header": true, "large_title": false },
+                },
             ],
         })
     );
@@ -412,8 +420,14 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     let plugin = config.ios_plugin();
     assert!(plugin.contains(r#"        Tab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
-    assert!(plugin.contains(r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true),"#), "{plugin}");
-    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios)""#), "{plugin}");
+    assert!(
+        plugin.contains(
+            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true, header: true, largeTitle: false),"#
+        ),
+        "{plugin}"
+    );
+    // The marker tells the server the app draws its own tab bar, so layouts can drop theirs.
+    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios; tabs)""#), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("MARKER"));
 }
 
@@ -424,7 +438,10 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Home", "/dashboard", R.drawable.lairport_tab_home),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
-    assert!(plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true),"#), "{plugin}");
+    assert!(
+        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true, true),"#),
+        "{plugin}"
+    );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
     assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
     let light_only = MobileConfig::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "mobile.toml").unwrap();
@@ -448,6 +465,54 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
     assert!(minimal.android_plugin().contains("private val tabs = listOf<Tab>(\n    )"));
     assert!(minimal.android_tab_icons().is_empty());
+}
+
+#[test]
+fn the_native_header_comes_from_header_menu_and_rules() {
+    let toml = format!(
+        "{MINIMAL}\n[header]\n\n[[menu]]\ntitle = \"Help\"\npath = \"/help\"\nicon = \"bell\"\n\n\
+         [[rules]]\npatterns = [\"^/login$\"]\nheader = false\n\n\
+         [[rules]]\npatterns = [\"^/dashboard$\"]\nlarge_title = true\n"
+    );
+    let config = MobileConfig::parse(&toml, "mobile.toml").unwrap();
+
+    let paths = config.path_configuration();
+    assert_eq!(paths["settings"]["header"], true);
+    assert_eq!(
+        paths["settings"]["menu"],
+        json!([{ "title": "Help", "path": "/help", "icon": { "ios": "bell", "android": "notifications" } }])
+    );
+    assert_eq!(paths["rules"][1]["properties"]["header"], false);
+    assert_eq!(paths["rules"][2]["properties"]["header"], true, "a rule shows the header unless it says not to");
+    assert_eq!(paths["rules"][2]["properties"]["large_title"], true);
+
+    let android = config.android_plugin();
+    assert!(android.contains("if (true) {\n                val header = MaterialToolbar"), "{android}");
+    assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
+    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false),"#), "{android}");
+    assert!(
+        config.android_tab_icons().iter().any(|icon| icon.path.ends_with("lairport_tab_notifications.xml")),
+        "menu icons ship as drawables"
+    );
+    let ios = config.ios_plugin();
+    assert!(ios.contains("private let hasHeader = true"), "{ios}");
+    assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
+    assert!(ios.contains(r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true),"#));
+    assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
+    // Android only tells Tauri a page's title, so pages send it to the header themselves.
+    assert!(config.plugins_rs().contains("if (true && 'PLATFORM' === 'android')"));
+    assert!(config.user_agent_marker("android").ends_with("(android; header)"));
+
+    // Without [header], there is no header and no titles are sent.
+    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    assert!(minimal.android_plugin().contains("if (false) {"));
+    assert!(minimal.ios_plugin().contains("private let hasHeader = false"));
+    assert!(minimal.plugins_rs().contains("if (false && 'PLATFORM' === 'android')"));
+    assert!(minimal.user_agent_marker("android").ends_with("(android; none)"));
+
+    // The menu opens from the header, so it needs one.
+    let error = MobileConfig::parse(&toml.replace("[header]\n", ""), "mobile.toml").unwrap_err();
+    assert!(format!("{error:?}").contains("add `[header]` to mobile.toml"), "{error:?}");
 }
 
 #[test]
@@ -491,6 +556,8 @@ fn the_schema_documents_every_table() {
             "permissions",
             "plugins",
             "tabs",
+            "header",
+            "menu",
             "rules",
             "release"
         ]
@@ -766,7 +833,7 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
         patched.contains("class MainActivity : TauriActivity() {\n  // lairport: mark requests from the app."),
         "{patched}"
     );
-    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android)\"\n  }\n"), "{patched}");
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n  }\n"), "{patched}");
     assert!(
         patched.contains("  override fun onPause() {\n    super.onPause()\n    android.webkit.CookieManager.getInstance().flush()\n  }\n"),
         "{patched}"

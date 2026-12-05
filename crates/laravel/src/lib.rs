@@ -28,7 +28,7 @@ use laravel::http::{Json, Next, Request, Response, middleware};
 use serde_json::Value;
 
 pub use idempotency::idempotent;
-pub use request::{Mobile, MobileRequest, Platform};
+pub use request::{Chrome, Mobile, MobileRequest, Platform};
 
 /// Registers the `mobile:*` commands and the routes below, which come from `mobile.toml` at the
 /// application's base path:

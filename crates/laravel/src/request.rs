@@ -25,22 +25,39 @@ pub struct Mobile {
     pub platform: Option<Platform>,
     /// The app's `app.version` from `mobile.toml`, such as `"1.2.0"`.
     pub version: Option<String>,
+    /// What the installed app draws natively, so layouts hide their own header or navigation
+    /// only when the app draws one. `None` for apps built before they reported it.
+    pub chrome: Option<Chrome>,
+}
+
+/// The chrome the installed app draws natively, from `[header]` and `[[tabs]]` in the
+/// `mobile.toml` it was built with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Chrome {
+    /// A native header with the page's title and a back button.
+    pub header: bool,
+    /// A native tab bar.
+    pub tabs: bool,
 }
 
 impl Mobile {
     /// Reads the app's marker from a user agent, such as
-    /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android)`.
+    /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android; tabs)`.
     pub fn from_user_agent(user_agent: &str) -> Self {
         let Some((_, marker)) = user_agent.rsplit_once("Lairport/") else {
             return Self::default();
         };
         let (version, rest) = marker.split_once(' ').unwrap_or((marker, ""));
-        let platform = match rest.trim().trim_start_matches('(').split(')').next() {
-            Some("ios") => Some(Platform::Ios),
-            Some("android") => Some(Platform::Android),
+        let inside = rest.trim().trim_start_matches('(').split(')').next().unwrap_or_default();
+        let parts: Vec<&str> = inside.split(';').map(str::trim).collect();
+        let platform = match parts.first() {
+            Some(&"ios") => Some(Platform::Ios),
+            Some(&"android") => Some(Platform::Android),
             _ => None,
         };
-        Self { is_app: true, platform, version: (!version.is_empty()).then(|| version.to_owned()) }
+        let chrome =
+            (parts.len() > 1).then(|| Chrome { header: parts.contains(&"header"), tabs: parts.contains(&"tabs") });
+        Self { is_app: true, platform, version: (!version.is_empty()).then(|| version.to_owned()), chrome }
     }
 }
 

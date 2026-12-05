@@ -34,3 +34,6 @@ haptics = true
 # title = "Settings"
 # path = "/settings"
 # icon = "settings"
+
+# A native header with each page's title and a back button.
+# [header]

@@ -219,6 +219,39 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 
 Built-in icons: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, `user`.
 
+## `[header]`
+
+The native header: a title bar above each page, in the splash screen's colors. It shows the page's title, which you set with Inertia's `<Head title>`, and a back button on pages you reached from another, except a tab's own page. Adding the table turns it on; it has no keys yet:
+
+```toml
+[header]
+
+[[rules]]
+patterns = ["^/login$"]
+header = false
+```
+
+Hide it on pages with their own branding, such as the login page, with `header = false` in `[[rules]]`. On iOS, `large_title = true` shows a page's title large, as the top page of an iOS app does.
+
+The app tells your server it draws the header, so a layout can drop its own: `mobile.chrome.header` is `true` in the `mobile` prop, and `useNativeChrome()` reads it in React.
+
+## `[[menu]]`
+
+Links in the native header's menu, such as Help or Settings. On Android, the first ones show as icons when they fit, and the rest open from the overflow menu; on iOS, they open from a menu button. The menu needs `[header]`.
+
+```toml
+[[menu]]
+title = "Help"
+path = "/help"
+icon = "chat"
+```
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `title` | string | required | The link's label. |
+| `path` | string | required | The page it opens, such as `/help`. |
+| `icon` | one of the tab icons | required | A built-in icon, the same names as `[[tabs]]`. |
+
 ## `[[rules]]`
 
 Navigation rules, applied in order; later matches override earlier ones.
@@ -226,13 +259,16 @@ Navigation rules, applied in order; later matches override earlier ones.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`. |
-| `presentation` | `push`, `modal`, `replace`, `external` | `"push"` | How matching pages open. |
+| `presentation` | `push`, `modal`, `replace`, `external`, `native` | `"push"` | How matching pages open. |
 | `pull_to_refresh` | boolean | `true` | Whether pulling down reloads matching pages. |
+| `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. |
+| `large_title` | boolean | `false` | iOS only: show matching pages' titles large. |
 
 - `push`: Push onto the navigation stack.
 - `modal`: Open as a modal sheet. Falls back to `push` until v0.2.
 - `replace`: Replace the current page.
 - `external`: Open in the system browser.
+- `native`: Open as a native screen from the app's Swift and Kotlin screens, with the page's props. Opens in the WebView until the native runtime lands.
 
 ## `[release]`
 

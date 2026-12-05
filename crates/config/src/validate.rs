@@ -355,6 +355,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
     }
 
     validate_tabs(config, &mut invalid);
+    validate_menu(config, &mut invalid);
 
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
@@ -470,6 +471,31 @@ fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
             None => "use a hostname such as `auth.acme.com`, or `*.acme.com` for every subdomain".into(),
         };
         invalid(at.clone().index(index), format!("`{host}` is not a hostname"), "invalid host", Some(help));
+    }
+}
+
+fn validate_menu(config: &MobileConfig, invalid: &mut Report<'_>) {
+    if !config.menu.is_empty() && config.header.is_none() {
+        invalid(
+            path("menu").index(0),
+            "the menu opens from the native header, which is off".into(),
+            "menu without a header",
+            Some("add `[header]` to mobile.toml".into()),
+        );
+    }
+    for (index, item) in config.menu.iter().enumerate() {
+        let at = path("menu").index(index);
+        if item.title.trim().is_empty() {
+            invalid(at.clone().key("title"), "a menu link needs a title".into(), "empty title", None);
+        }
+        if !item.path.starts_with('/') {
+            invalid(
+                at.clone().key("path"),
+                format!("menu path `{}` must start with `/`", item.path),
+                "not an absolute path",
+                Some(format!("use `/{}`", item.path)),
+            );
+        }
     }
 }
 
