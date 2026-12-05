@@ -2064,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-cli"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "assert_cmd",
  "base64 0.22.1",
