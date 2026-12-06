@@ -541,7 +541,7 @@ try {
             continue;
         }
         if (step.visit) {
-            landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`) });
+            landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl) });
             // The simulator and emulator switch appearance a moment after asked; wait until the
             // page sees it, so a screenshot never shows the wrong mode.
             for (let tries = 0; device.dark && landed && step.screen && landed.dark !== dark && tries < 10; tries++) {

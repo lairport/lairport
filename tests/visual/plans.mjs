@@ -37,8 +37,9 @@ export const plans = {
         { visit: '{other}/__lairport/insets', expect: '^/__lairport/insets$' },
         { invoke: 'plugin:app|version', allowed: false, label: 'A page on another origin cannot call native code' },
         // Safe areas and the keyboard: the page clears the system bars, 100vh is the window, and a
-        // focused field at the bottom stays above the keyboard.
-        { visit: '/__lairport/insets', screen: 'insets', label: 'Safe areas', expect: '^/__lairport/insets$' },
+        // focused field at the bottom stays above the keyboard. Back on the app's own origin first,
+        // where its session cookie is.
+        { visit: '{app}/__lairport/insets', screen: 'insets', label: 'Safe areas', expect: '^/__lairport/insets$' },
         { measure: 'page', label: '100vh is the window height, not 0' },
         { keyboard: true },
         { measure: 'keyboard', screen: 'insets-keyboard', label: 'A focused field stays above the keyboard' },
