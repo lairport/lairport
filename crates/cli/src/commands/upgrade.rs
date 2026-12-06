@@ -10,8 +10,9 @@ use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, value};
 
 use crate::UpgradeArgs;
-use crate::commands::init::{PACKAGE_NAME, PACKAGE_VERSION, package};
+use crate::commands::init::{PACKAGE_NAME, package, package_version};
 use crate::project::{NATIVE_DIR, Project, RENAMED};
+use crate::tauri::CORE_VERSION;
 use crate::ui;
 
 /// One line saying which old names the app still uses, or `None` when it uses none.
@@ -156,7 +157,7 @@ fn upgrade_package_json(text: &str) -> String {
     let Some(close) = text[open..].find('"').map(|i| open + i) else { return text.to_owned() };
     let version = text[open..close].trim_start_matches(['^', '~', '=']);
     if ["0.2", "0.3", "0.4", "0.5"].iter().any(|old| version.starts_with(old)) {
-        format!("{}^0.6.0{}", &text[..open], &text[close..])
+        format!("{}{CORE_VERSION}{}", &text[..open], &text[close..])
     } else {
         text.to_owned()
     }
@@ -217,7 +218,7 @@ fn rename_package(dependency: &mut Item) {
         let mut renamed = toml_edit::InlineTable::new();
         renamed.insert("package", PACKAGE_NAME.into());
         for (key, item) in inline.iter() {
-            let item = if key == "version" { PACKAGE_VERSION.into() } else { item.clone() };
+            let item = if key == "version" { package_version().into() } else { item.clone() };
             renamed.insert(key, item);
         }
         renamed.fmt();
@@ -226,7 +227,7 @@ fn rename_package(dependency: &mut Item) {
     } else if let Some(table) = dependency.as_table_like_mut() {
         table.insert("package", value(PACKAGE_NAME));
         if table.contains_key("version") {
-            table.insert("version", value(PACKAGE_VERSION));
+            table.insert("version", value(package_version()));
         }
     }
 }
@@ -235,12 +236,21 @@ fn rename_package(dependency: &mut Item) {
 mod tests {
     use super::*;
 
+    /// `text` with this CLI's versions where it says 0.6, so the tests pass on a pre-release too.
+    fn current(text: &str) -> String {
+        text.replace("^0.6.0", CORE_VERSION)
+            .replace("version = \"0.6\"", &format!("version = \"{}\"", package_version()))
+    }
+
     #[test]
     fn cargo_toml_gets_the_new_member_and_package_and_keeps_comments() {
         let old = "[package]\nname = \"acme\"\n\n[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]\n\n[dependencies]\nlairport = \"0.2\" # the app\n";
         let new = upgrade_cargo(old).unwrap();
         assert!(new.contains("members = [\"apps/native\", \"crates/shared\"]"), "{new}");
-        assert!(new.contains("lairport = { package = \"lairport-laravel\", version = \"0.6\" } # the app"), "{new}");
+        assert!(
+            new.contains(&current("lairport = { package = \"lairport-laravel\", version = \"0.6\" } # the app")),
+            "{new}"
+        );
         assert_eq!(upgrade_cargo(&new).unwrap(), new);
     }
 
@@ -249,18 +259,20 @@ mod tests {
         // 0.3, the library's last version under the `lairport` name, in a virtual workspace.
         let virtual_workspace = "[workspace]\nmembers = [\"app\"]\n\n[workspace.dependencies]\nlairport = \"0.3\"\n";
         let new = upgrade_cargo(virtual_workspace).unwrap();
-        assert!(new.contains("lairport = { package = \"lairport-laravel\", version = \"0.6\" }"), "{new}");
+        assert!(new.contains(&current("lairport = { package = \"lairport-laravel\", version = \"0.6\" }")), "{new}");
         let member = "[dependencies]\nlairport = { workspace = true }\n";
         assert_eq!(upgrade_cargo(member).unwrap(), member);
 
         let features = "[dependencies]\nlairport = { version = \"0.3\", features = [\"a\"] }\n";
         assert_eq!(
             upgrade_cargo(features).unwrap(),
-            "[dependencies]\nlairport = { package = \"lairport-laravel\", version = \"0.6\", features = [\"a\"] }\n"
+            current(
+                "[dependencies]\nlairport = { package = \"lairport-laravel\", version = \"0.6\", features = [\"a\"] }\n"
+            )
         );
         let table = "[dependencies.lairport]\nversion = \"0.3\"\n";
         let new = upgrade_cargo(table).unwrap();
-        assert!(new.contains("package = \"lairport-laravel\"") && new.contains("version = \"0.6\""), "{new}");
+        assert!(new.contains("package = \"lairport-laravel\"") && new.contains(&current("version = \"0.6\"")), "{new}");
 
         let path = "[dependencies]\nlairport = { path = \"../lairport/crates/laravel\" }\n";
         assert_eq!(
@@ -269,20 +281,20 @@ mod tests {
         );
         // Already renamed, under any key.
         for done in [
-            "[dependencies]\nlairport = { package = \"lairport-laravel\", version = \"0.6\" }\n",
-            "[dependencies]\nnative = { package = \"lairport-laravel\", version = \"0.6\" }\n",
+            &current("[dependencies]\nlairport = { package = \"lairport-laravel\", version = \"0.6\" }\n"),
+            &current("[dependencies]\nnative = { package = \"lairport-laravel\", version = \"0.6\" }\n"),
         ] {
-            assert_eq!(upgrade_cargo(done).unwrap(), done);
+            assert_eq!(upgrade_cargo(done).unwrap(), *done);
         }
     }
 
     #[test]
     fn package_json_moves_older_lairport_core_to_0_6() {
         let old = "{\n  \"dependencies\": {\n    \"@lairport/core\": \"^0.2.1\",\n    \"react\": \"^19\"\n  }\n}\n";
-        assert_eq!(upgrade_package_json(old), old.replace("^0.2.1", "^0.6.0"));
+        assert_eq!(upgrade_package_json(old), old.replace("^0.2.1", CORE_VERSION));
         let recent = old.replace("^0.2.1", "^0.3.0");
-        assert_eq!(upgrade_package_json(&recent), old.replace("^0.2.1", "^0.6.0"));
-        let current = old.replace("^0.2.1", "^0.6.0");
+        assert_eq!(upgrade_package_json(&recent), old.replace("^0.2.1", CORE_VERSION));
+        let current = old.replace("^0.2.1", CORE_VERSION);
         assert_eq!(upgrade_package_json(&current), current);
         let pinned = old.replace("^0.2.1", "file:../packages/mobile");
         assert_eq!(upgrade_package_json(&pinned), pinned);

@@ -37,7 +37,15 @@ const TEMPLATES: &[(&str, &[u8])] = &[
 /// The app depends on `lairport-laravel` under the `lairport` name, so its code says `lairport::`.
 const PACKAGE: &str = "lairport";
 pub const PACKAGE_NAME: &str = "lairport-laravel";
-pub const PACKAGE_VERSION: &str = "0.6";
+/// The `lairport-laravel` version `init` asks for: the CLI's minor version, such as "0.6", or a
+/// pre-release itself, such as "0.6.0-rc.1", which "0.6" doesn't match.
+pub fn package_version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match version.rsplit_once('.') {
+        Some((minor, _)) if !version.contains('-') => minor.to_owned(),
+        _ => version.to_owned(),
+    }
+}
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
 const PROVIDER: &str = "providers.add(lairport::NativeServiceProvider);";
@@ -561,7 +569,7 @@ fn add_to_workspace(text: &str) -> Result<String> {
 pub fn package() -> toml_edit::InlineTable {
     let mut package = toml_edit::InlineTable::new();
     package.insert("package", PACKAGE_NAME.into());
-    package.insert("version", PACKAGE_VERSION.into());
+    package.insert("version", package_version().into());
     package
 }
 
@@ -686,9 +694,10 @@ mod tests {
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
         assert!(
-            once.contains(
-                "laravel-rust = \"0.1\" # pinned\nlairport = { package = \"lairport-laravel\", version = \"0.6\" }\n"
-            ),
+            once.contains(&format!(
+                "laravel-rust = \"0.1\" # pinned\nlairport = {{ package = \"lairport-laravel\", version = \"{}\" }}\n",
+                package_version()
+            )),
             "{once}"
         );
         assert_eq!(add_to_workspace(&once).unwrap(), once);
