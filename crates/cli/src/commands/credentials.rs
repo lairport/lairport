@@ -50,15 +50,20 @@ fn check_ios(cwd: &Path) -> Result<u8> {
         }
         (Some(bundle), Some(team)) if &bundle.team != team => {
             failed += 1;
-            ui::error(format!("{id} belongs to team {}, but ios.team_id in lairport.toml is {team}.", bundle.team));
-            hint(&format!("set team_id = \"{}\" under [ios] in lairport.toml", bundle.team));
+            ui::error(format!(
+                "{id} belongs to team {}, but ios.team_id in {} is {team}.",
+                bundle.team,
+                project.config_file()
+            ));
+            hint(&format!("set team_id = \"{}\" under [ios] in {}", bundle.team, project.config_file()));
         }
         (Some(bundle), _) => {
             ui::success(format!("{id} is registered to team {}.", bundle.team));
             if team.is_none() {
                 ui::warn(format!(
-                    "ios.team_id is not set, so device and release builds cannot be signed. Add team_id = \"{}\" under [ios] in lairport.toml.",
-                    bundle.team
+                    "ios.team_id is not set, so device and release builds cannot be signed. Add team_id = \"{}\" under [ios] in {}.",
+                    bundle.team,
+                    project.config_file()
                 ));
             }
         }

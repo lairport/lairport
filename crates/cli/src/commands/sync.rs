@@ -76,7 +76,8 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
             return Err(miette!(
                 code = "env::missing",
                 help = format!("add `{lines}` to .env, or set it in the environment"),
-                "`android.meta_data` in lairport.toml uses {names}, which {} not set",
+                "`android.meta_data` in {} uses {names}, which {} not set",
+                project.config_file(),
                 if missing.len() == 1 { "is" } else { "are" }
             ));
         }
