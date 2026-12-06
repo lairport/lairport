@@ -88,14 +88,14 @@ Your coding agent can help at two points: setting Lairport up from scratch, and 
 
 ### Setting Up from Scratch
 
-If you would rather your coding agent do the whole setup, open it in the root of your application and paste this starter prompt. You don't need to install anything first; the prompt tells the agent what to download and walks it through every step, using the `adding-mobile-apps` skill from the Lairport repository:
+If you would rather your coding agent do the whole setup, open it in the root of your application and paste this starter prompt. You don't need to install anything first; the prompt tells the agent what to download and walks it through every step, using the `adding-mobile-apps` skill from the latest release of the Lairport repository:
 
 ```text
 Set up Lairport in this Laravel Rust app, so it gets
 native iOS and Android apps.
 
-1. Copy the skills/adding-mobile-apps folder from
-   https://github.com/lairport/lairport into this project's
+1. Copy the skills/adding-mobile-apps folder from the latest
+   release of https://github.com/lairport/lairport into this project's
    .agents/skills directory, then follow that skill.
 2. Check this is a Laravel Rust app, review it, and tell me
    what a mobile app would add. Ask before you change anything.

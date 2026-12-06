@@ -4,9 +4,9 @@
 
 ## Introduction
 
-You drive your mobile app with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the CLI on `main`. Add `--help` to any command to read the same text in your terminal.
+You drive your mobile app with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the latest release of the CLI. Add `--help` to any command to read the same text in your terminal.
 
-If you are just getting started, begin with the [installation guide](/installation/). Commands that aren't built yet, such as `submit`, are tracked on the [status and roadmap](/status/) page. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
+If you are just getting started, begin with the [installation guide](/installation/). Commands that aren't built yet, such as `submit`, are tracked on the [status and roadmap](/status/) page. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
 ## `lairport`
 

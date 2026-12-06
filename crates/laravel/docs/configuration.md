@@ -8,7 +8,7 @@ You configure your iOS and Android apps in one file, `lairport.toml`, at the roo
 
 You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/native` from this file, and `dev` and `build` sync for you.
 
-To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
+To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
 ## Example Configuration
 
