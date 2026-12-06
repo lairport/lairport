@@ -1,0 +1,5 @@
+# Free plugins, published to crates.io under the Lairport Source License. Their own workspace,
+# so the CLI's tests don't build Tauri.
+[workspace]
+resolver = "3"
+members = ["keyboard"]

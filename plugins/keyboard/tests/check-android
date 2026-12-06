@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Runs the keyboard check page on a running Android emulator or phone: taps the field to open the
+# keyboard, lets the page hide it, and opens it again for a listener that stopped. Takes a
+# screenshot with the keyboard open into out/, and exits non-zero unless every check passes. With
+# tests/visual in the tree, `results.mjs` then compares done.png with its reference for the public
+# screenshot runs.
+#
+#   plugins/keyboard/tests/check-android out/keyboard.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.keyboardcheck
+mkdir -p "$out"
+
+demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
+show_ime="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
+# Leaves the phone as it was found: its real clock and keyboard setting back, and the server stopped.
+finish() {
+    demo exit || true
+    [[ "$show_ime" == 1 ]] || adb shell settings put secure show_ime_with_hard_keyboard "${show_ime/null/0}" || true
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+}
+trap finish EXIT
+adb logcat -c || true
+
+# Emulators have a hardware keyboard, which keeps the on-screen one closed unless told otherwise.
+adb shell settings put secure show_ime_with_hard_keyboard 1
+
+# Demo mode, as tests/visual/run.mjs sets it, so screenshots keep the same status bar.
+adb shell settings put global sysui_demo_allowed 1
+demo enter
+demo clock -e hhmm 0941
+demo notifications -e visible false
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+sleep 1
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+screenshot() {
+    adb exec-out screencap -p > "$out/$1.png"
+}
+
+wait_for_step() {
+    for _ in $(seq 1 90); do
+        grep -q "step $1" "$log" && return 0
+        sleep 1
+    done
+    screenshot "stuck-$(tr ' ' - <<< "$1")"
+    echo "The page never started \"$1\"."
+    cat "$log"
+    return 1
+}
+
+# Taps the page's text field, which the WebView lists as an EditText.
+tap_field() {
+    local xy
+    for _ in $(seq 1 10); do
+        xy="$(adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml | python3 -c '
+import re, sys
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    if "class=\"android.widget.EditText\"" in node:
+        x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+')" || true
+        [[ -n "$xy" ]] && { adb shell input tap $xy; return 0; }
+        sleep 1
+    done
+    screenshot stuck-field
+    echo "Couldn't find the text field."
+    return 1
+}
+
+# Whether the on-screen keyboard is showing.
+keyboard_open() {
+    adb shell dumpsys input_method | grep -q 'mInputShown=true'
+}
+
+wait_for_step 'open the keyboard'
+sleep 2
+tap_field
+for _ in $(seq 1 15); do keyboard_open && break; sleep 1; done
+sleep 2
+screenshot open
+
+wait_for_step 'stop listening'
+sleep 2
+tap_field
+
+for _ in $(seq 1 90); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+sleep 1
+screenshot done
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

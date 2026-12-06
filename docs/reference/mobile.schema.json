@@ -73,6 +73,7 @@
         "dialog": false,
         "geolocation": false,
         "haptics": false,
+        "keyboard": false,
         "notification": false,
         "push-notifications": false,
         "offline": false,
@@ -478,6 +479,11 @@
         "haptics": {
           "type": "boolean",
           "description": "Vibration and haptic feedback.",
+          "default": false
+        },
+        "keyboard": {
+          "type": "boolean",
+          "description": "The on-screen keyboard for `mobile.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
           "default": false
         },
         "notification": {

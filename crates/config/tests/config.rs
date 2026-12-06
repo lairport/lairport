@@ -768,6 +768,20 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
 }
 
 #[test]
+fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "mobile.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "0.1.0-alpha.1"));
+    assert!(!plugin.desktop);
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("keyboard:default")));
+    assert!(
+        config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_keyboard::init());")
+    );
+}
+
+#[test]
 fn biometric_login_needs_the_biometrics_reason() {
     let without = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "mobile.toml");
     let error = format!("{:?}", without.unwrap_err());

@@ -599,6 +599,59 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
     await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
 
+/** The on-screen keyboard, as `mobile.keyboard.onChange` reports it. */
+export interface KeyboardState {
+    open: boolean;
+    /** The keyboard's height in CSS pixels, or 0 when it's closed. */
+    height: number;
+}
+
+/**
+ * The on-screen keyboard. Needs `keyboard = true` under [plugins]. Alpha. In a browser and the
+ * desktop app, `hide` takes the focus off the field and `onChange` never calls back.
+ */
+const keyboard = {
+    /** Closes the keyboard, leaving the field as it is. */
+    async hide(): Promise<void> {
+        if (phone()) {
+            await call('plugin:keyboard|hide');
+
+            return;
+        }
+
+        if (typeof document !== 'undefined') {
+            (document.activeElement as HTMLElement | null)?.blur?.();
+        }
+    },
+
+    /**
+     * Calls `callback` each time the keyboard opens, closes, or changes height. Returns a function
+     * that stops calling it.
+     */
+    onChange(callback: (keyboard: KeyboardState) => void): () => void {
+        let listening = true;
+
+        if (phone()) {
+            listen<KeyboardState>('keyboard', 'change', (state) => listening && callback(state)).catch((error) =>
+                console.error(
+                    `${error instanceof Error ? error.message : String(error)}. The keyboard needs \`keyboard = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
+                ),
+            );
+        }
+
+        return () => {
+            listening = false;
+        };
+    },
+
+    /** Shows or hides the bar of arrows and Done above the keyboard on iOS. Android has none. */
+    async accessoryBar(visible: boolean): Promise<void> {
+        if (mobile.platform() === 'ios') {
+            await call('plugin:keyboard|accessory_bar', { visible });
+        }
+    },
+};
+
 let tapsOpenPages = false;
 
 const push = {
@@ -1311,6 +1364,7 @@ export const mobile = {
 
     haptics,
     biometrics,
+    keyboard,
     notifications,
     push,
     storage,

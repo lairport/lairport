@@ -160,6 +160,19 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         false,
     ),
+    // Free and source-available, from crates.io. Pages use `mobile.keyboard`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "keyboard",
+            "lairport-keyboard",
+            "lairport_keyboard::init()",
+            &["keyboard:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     plugin(
         "notification",
         "tauri-plugin-notification",
@@ -237,6 +250,7 @@ impl Plugins {
             "dialog" => self.dialog,
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
+            "keyboard" => self.keyboard,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
             "oauth" => self.oauth,
