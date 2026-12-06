@@ -1,5 +1,6 @@
-//! `lairport build android --cloud` (beta): packs the app, uploads it to Lairport Cloud, starts
-//! the build, streams its log, and downloads the APK or AAB. Also sends or creates the Android
+//! `lairport build android --cloud` (beta) and `lairport build desktop --cloud` (alpha): packs the
+//! app, uploads it to Lairport Cloud, starts the build, streams its log, and downloads the APK or
+//! AAB, or the unsigned Linux and Windows installers. Also sends or creates the Android
 //! upload key that cloud builds are signed with. Uses the account `lairport login` signed in to,
 //! or LAIRPORT_CLOUD_TOKEN in CI.
 
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::project::Project;
-use crate::ui;
+use crate::{DesktopTarget, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
 const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
@@ -109,16 +110,47 @@ impl Cloud {
     }
 }
 
-/// `build android --cloud`: `apk` for a phone, `aab` for Google Play.
-pub fn build_android(
+/// What a cloud build makes.
+pub enum Kind {
+    /// `apk` for a phone, `aab` for Google Play.
+    Android(&'static str),
+    /// Unsigned installers for these systems.
+    Desktop(Vec<DesktopTarget>),
+}
+
+impl Kind {
+    fn platform(&self) -> &'static str {
+        match self {
+            Self::Android(_) => "android",
+            Self::Desktop(_) => "desktop",
+        }
+    }
+
+    /// The build's format as the API takes it: `apk`, `aab`, or the systems, such as `linux,windows`.
+    fn format(&self) -> String {
+        match self {
+            Self::Android(format) => (*format).to_owned(),
+            Self::Desktop(targets) => targets
+                .iter()
+                .map(|target| if *target == DesktopTarget::Windows { "windows" } else { "linux" })
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+}
+
+/// `build android --cloud` and `build desktop --cloud`.
+pub fn build(
     project: &Project,
     config: &Config,
-    format: &str,
+    kind: Kind,
     build_number: Option<u32>,
     environment: Option<&str>,
     wait: bool,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
+    let format = kind.format();
+    let format = format.as_str();
     let root = &project.root;
     let dir = root.join(OUTPUT_DIR);
     std::fs::create_dir_all(&dir).into_diagnostic()?;
@@ -143,6 +175,7 @@ pub fn build_android(
         .unwrap_or(Value::Null);
     // A resumed upload keeps the build it was started for, so every setting must match.
     let same = pending["sha256"] == json!(digest)
+        && pending["platform"] == json!(kind.platform())
         && pending["format"] == json!(format)
         && pending["build_number"] == json!(build_number)
         && pending["environment"] == json!(environment);
@@ -166,7 +199,7 @@ pub fn build_android(
                 Some(json!({
                     "app_id": config.app.id,
                     "name": config.app.name,
-                    "platform": "android",
+                    "platform": kind.platform(),
                     "format": format,
                     "build_number": build_number,
                     "environment": environment,
@@ -178,6 +211,7 @@ pub fn build_android(
             let pending = json!({
                 "id": id,
                 "sha256": digest,
+                "platform": kind.platform(),
                 "format": format,
                 "build_number": build_number,
                 "environment": environment,
@@ -215,7 +249,7 @@ pub fn build_android(
     }
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     ui::step("Following its log...");
-    follow(&cloud, project, &id, format)
+    follow(&cloud, project, &id, &kind)
 }
 
 fn sha256(path: &Path) -> Result<String> {
@@ -323,7 +357,7 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
 }
 
 /// Streams the build's log until it finishes, then downloads what it made.
-fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8> {
+fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind) -> Result<u8> {
     let mut offset = 0u64;
     // With --json, stdout is the JSON document alone, so the log goes to stderr.
     let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
@@ -391,27 +425,17 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
         ));
     }
 
-    let signed = build["signed"].as_bool().unwrap_or(false);
     let number = build["number"].as_u64().map_or_else(|| id.chars().take(8).collect(), |n| n.to_string());
     let dir = project.root.join(OUTPUT_DIR);
+    let format = match kind {
+        Kind::Android(format) => *format,
+        Kind::Desktop(_) => {
+            return download_installers(cloud, project, id, &build, &dir.join(format!("build-{number}")));
+        }
+    };
+    let signed = build["signed"].as_bool().unwrap_or(false);
     let path = dir.join(format!("build-{number}{}.{format}", if signed { "" } else { "-unsigned" }));
-    let mut response = cloud
-        .agent
-        .get(format!("{}/v1/builds/{id}/artifact", cloud.url))
-        .header("Authorization", &cloud.auth())
-        .call()
-        .map_err(|error| cloud.unreachable(error))?;
-    if !response.status().is_success() {
-        return Err(miette!(
-            code = "cloud::download_failed",
-            help = format!("download it from {}", cloud.build_url(id)),
-            "the build finished, but its {} couldn't be downloaded ({})",
-            format.to_uppercase(),
-            response.status()
-        ));
-    }
-    let mut file = std::fs::File::create(&path).into_diagnostic()?;
-    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).into_diagnostic()?;
+    download(cloud, id, &format!("/v1/builds/{id}/artifact"), &path, &format.to_uppercase())?;
 
     let shown = ui::relative(&path, &project.root);
     ui::data("artifacts", [&shown]);
@@ -434,6 +458,60 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
     };
     ui::next_steps(&[(next.0.as_str(), next.1)]);
     Ok(0)
+}
+
+/// Downloads one of the build's files from `path` on the API to `to`.
+fn download(cloud: &Cloud, id: &str, path: &str, to: &Path, what: &str) -> Result<()> {
+    let mut response = cloud
+        .agent
+        .get(format!("{}{path}", cloud.url))
+        .header("Authorization", &cloud.auth())
+        .call()
+        .map_err(|error| cloud.unreachable(error))?;
+    if !response.status().is_success() {
+        return Err(miette!(
+            code = "cloud::download_failed",
+            help = format!("download it from {}", cloud.build_url(id)),
+            "the build finished, but its {what} couldn't be downloaded ({})",
+            response.status()
+        ));
+    }
+    let mut file = std::fs::File::create(to).into_diagnostic()?;
+    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).into_diagnostic()?;
+    Ok(())
+}
+
+/// A desktop build's installers, each listed in the build's `artifacts`, into `dir`.
+fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value, dir: &Path) -> Result<u8> {
+    std::fs::create_dir_all(dir).into_diagnostic()?;
+    let mut shown = Vec::new();
+    for artifact in build["artifacts"].as_array().into_iter().flatten() {
+        let Some(name) = artifact["name"].as_str().filter(|name| safe_file_name(name)) else { continue };
+        let path = dir.join(name);
+        download(cloud, id, &format!("/v1/builds/{id}/artifacts/{name}"), &path, name)?;
+        shown.push(ui::relative(&path, &project.root));
+    }
+    if shown.is_empty() {
+        return Err(miette!(
+            code = "cloud::download_failed",
+            help = format!("see the build at {}", cloud.build_url(id)),
+            "the build finished without any installers"
+        ));
+    }
+    ui::data("artifacts", &shown);
+    ui::success(format!("Built {} unsigned installers:", shown.len()));
+    for path in &shown {
+        eprintln!("  {}", ui::cyan(path));
+    }
+    ui::info(
+        "They are unsigned, so Windows SmartScreen asks people to choose More info, then Run anyway, the first time.",
+    );
+    Ok(0)
+}
+
+/// A name the cloud gave a file, safe to write into the download folder.
+fn safe_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && name != ".."
 }
 
 /// Statuses worth asking again for: rate limits and a server or gateway that is busy or down.

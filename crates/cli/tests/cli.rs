@@ -1986,7 +1986,75 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
     lairport(&["build", "ios", "--cloud"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("cloud builds are for Android only for now"));
+        .stderr(predicate::str::contains("iOS cloud builds are coming soon"));
+}
+
+#[test]
+fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    let locked = serde_json::json!({ "packages": { "": {
+        "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
+    } } });
+    std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+            "app_id": "com.acme.app", "platform": "desktop", "format": "windows"
+        })))
+        .with_body(r#"{"id":"d1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .create();
+    server.mock("PUT", "/v1/builds/d1/source/1").create();
+    server
+        .mock("POST", "/v1/builds/d1/start")
+        .with_body(r#"{"charged":[{"bucket":"plan:2026-12","credits":1}]}"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/d1/logs?from=0")
+        .with_header("x-build-state", "succeeded")
+        .with_header("x-next-offset", "6")
+        .with_body("Built\n")
+        .create();
+    // A name that would leave the download folder is skipped.
+    server
+        .mock("GET", "/v1/builds/d1")
+        .with_body(
+            r#"{"id":"d1","number":3,"platform":"desktop","artifacts":[
+                {"name":"Acme_1.0.0_x64-setup.exe"},{"name":"Acme_1.0.0_x64_en-US.msi"},{"name":"../escape.exe"}]}"#,
+        )
+        .create();
+    server.mock("GET", "/v1/builds/d1/artifacts/Acme_1.0.0_x64-setup.exe").with_body("EXE").create();
+    server.mock("GET", "/v1/builds/d1/artifacts/Acme_1.0.0_x64_en-US.msi").with_body("MSI").create();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    lairport(&["build", "desktop", "--cloud", "--target", "windows"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("using 1 credit"))
+        .stderr(predicate::str::contains("Built 2 unsigned installers"));
+    create.assert();
+    let dir = root.join("target/mobile-cloud/build-3");
+    assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64-setup.exe")).unwrap(), "EXE");
+    assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64_en-US.msi")).unwrap(), "MSI");
+    assert!(!root.join("target/mobile-cloud/escape.exe").exists());
+
+    lairport(&["build", "desktop", "--cloud", "--target", "macos"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("build::cloud_macos_soon"));
 }
 
 #[test]

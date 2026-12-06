@@ -11,15 +11,38 @@ use miette::{Result, miette};
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{DevState, Project};
-use crate::{BuildArgs, Platform, native, tauri, ui};
+use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
-/// `build android --cloud`: checks what the cloud can't fix for the developer, then builds there.
+/// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
+/// developer, then builds there.
 fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
-    if args.platform != Platform::Android {
+    if args.platform == Platform::Ios {
         return Err(miette!(
-            code = "build::cloud_android_only",
-            help = format!("build on this machine with `lairport build {}`", args.platform.tauri()),
-            "cloud builds are for Android only for now"
+            code = "build::cloud_ios_soon",
+            help = "build on a Mac with `lairport build ios`",
+            "iOS cloud builds are coming soon"
+        ));
+    }
+    if args.platform == Platform::Desktop && args.target.contains(&DesktopTarget::Macos) {
+        return Err(miette!(
+            code = "build::cloud_macos_soon",
+            help = "build on a Mac with `lairport build desktop`, or build the Linux and Windows installers here \
+                    with `lairport build desktop --cloud`",
+            "macOS cloud builds are coming soon"
+        ));
+    }
+    if args.platform == Platform::Android && !args.target.is_empty() {
+        return Err(miette!(
+            code = "build::invalid_flags",
+            help = "drop --target; Android cloud builds make an APK, or an AAB with --aab",
+            "--target is for desktop builds"
+        ));
+    }
+    if args.platform == Platform::Desktop && (args.apk || args.aab) {
+        return Err(miette!(
+            code = "build::invalid_flags",
+            help = "drop the flag; desktop cloud builds make Linux and Windows installers",
+            "--apk and --aab are for Android"
         ));
     }
     if args.apk && (args.aab || args.release) {
@@ -41,8 +64,9 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         return Err(miette!(
             code = "build::local_server_url",
             help = format!("set server.url in {} to your production URL", project.config_file()),
-            "server.url is {}, which a phone cannot reach",
-            config.server.url
+            "server.url is {}, which {} cannot reach",
+            config.server.url,
+            if args.platform.is_phone() { "a phone" } else { "other computers" }
         ));
     }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
@@ -67,9 +91,23 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             Some(_) => {}
         }
     }
-    ui::warn("Cloud builds are in beta, so expect rough edges.");
-    let format = if args.aab || args.release { "aab" } else { "apk" };
-    crate::cloud::build_android(project, config, format, args.build_number, args.environment.as_deref(), !args.no_wait)
+    let kind = if args.platform == Platform::Desktop {
+        let mut targets = vec![DesktopTarget::Linux, DesktopTarget::Windows];
+        if !args.target.is_empty() {
+            targets.retain(|target| args.target.contains(target));
+        }
+        let systems = match targets.as_slice() {
+            [DesktopTarget::Linux] => "Linux installers",
+            [DesktopTarget::Windows] => "Windows installers",
+            _ => "Linux and Windows installers",
+        };
+        ui::info(format!("Lairport Cloud builds the {systems} unsigned."));
+        crate::cloud::Kind::Desktop(targets)
+    } else {
+        ui::warn("Cloud builds are in beta, so expect rough edges.");
+        crate::cloud::Kind::Android(if args.aab || args.release { "aab" } else { "apk" })
+    };
+    crate::cloud::build(project, config, kind, args.build_number, args.environment.as_deref(), !args.no_wait)
 }
 
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
@@ -264,12 +302,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     };
     eprintln!();
     let number = args.build_number.unwrap_or(config.app.build);
-    ui::success(format!(
-        "Built {} {} (build {number}) for {}.",
-        config.app.name,
-        config.app.version,
-        args.platform.name()
-    ));
+    ui::success(format!("Built {} {} (build {number}) for {}.", config.app.name, config.app.version, built_for(&args)));
     ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
@@ -290,6 +323,18 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+/// The system the build is for: the `--target` passed on to Tauri, such as `x86_64-pc-windows-msvc`
+/// for Windows installers built elsewhere, or else the platform.
+fn built_for(args: &BuildArgs) -> &'static str {
+    let target = args.tauri_args.windows(2).find(|pair| pair[0] == "--target" || pair[0] == "-t").map(|pair| &pair[1]);
+    match target {
+        Some(target) if args.platform == Platform::Desktop && target.contains("windows") => "Windows",
+        Some(target) if args.platform == Platform::Desktop && target.contains("apple") => "macOS",
+        Some(target) if args.platform == Platform::Desktop && target.contains("linux") => "Linux",
+        _ => args.platform.name(),
+    }
 }
 
 /// The installers and app bundles `tauri build` writes for each desktop: `.deb`, `.rpm`, and

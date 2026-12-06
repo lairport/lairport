@@ -433,10 +433,16 @@ pub struct BuildArgs {
     #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(u32).range(1..=2_100_000_000))]
     pub build_number: Option<u32>,
 
-    /// Android only (beta): build on Lairport Cloud instead of this machine, then download the
-    /// APK, or the AAB with --aab or --release, to target/mobile-cloud. Needs `lairport login`.
+    /// Build on Lairport Cloud instead of this machine, then download the build to
+    /// target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's
+    /// unsigned Linux and Windows installers (alpha). Needs `lairport login`.
     #[arg(long, conflicts_with_all = ["debug", "simulator", "dry_run", "tauri_args"])]
     pub cloud: bool,
+
+    /// Desktop with --cloud: build installers only for this system, linux or windows. Repeat it
+    /// for both, the default. macOS cloud builds are coming soon.
+    #[arg(long, value_enum, requires = "cloud", value_name = "SYSTEM")]
+    pub target: Vec<DesktopTarget>,
 
     /// With --cloud: build with this environment's variables from the dashboard, such as staging.
     #[arg(long, requires = "cloud", value_name = "NAME")]
@@ -496,6 +502,17 @@ pub enum ConfigCommand {
     Schema,
     /// Print the path-configuration.json generated from lairport.toml.
     PathConfig,
+}
+
+/// A system Lairport Cloud builds desktop installers for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DesktopTarget {
+    /// The .AppImage, .deb, and .rpm.
+    Linux,
+    /// The -setup.exe and .msi.
+    Windows,
+    /// The .dmg, which needs a Mac builder (coming soon).
+    Macos,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
