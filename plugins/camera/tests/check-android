@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the camera check page on a running Android emulator: allows the camera, takes a photo in
-# the emulator's camera app, cancels it, picks two photos and then one in the system photo picker,
+# Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
+# photo in the camera app, cancels it, picks two photos and then one in the system photo picker,
 # and cancels the picker. Takes a screenshot at each screen into out/, and exits non-zero unless
 # every check passes. With tests/visual in the tree, `results.mjs` then compares done.png with its
 # reference for the public screenshot runs.
@@ -15,8 +15,15 @@ log="$out/server.log"
 app=app.lairport.cameracheck
 mkdir -p "$out"
 
-adb logcat -c
-trap 'adb logcat -d > "$out/logcat.txt" 2>/dev/null || true; kill "${server:-}" 2>/dev/null || true' EXIT
+demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
+# Leaves the phone as it was found: its real clock back, and the server stopped.
+finish() {
+    demo exit || true
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+}
+trap finish EXIT
+adb logcat -c || true
 
 # Two photos for the picker, from fixtures/: sideways.jpg is 400x200 with EXIF orientation 6
 # (turn right), as a phone held upright writes, and square.jpg is 300x300. The page checks the
@@ -34,7 +41,6 @@ sleep 3
 # Demo mode, as tests/visual/run.mjs sets it: a fixed clock, full battery and signal, and no
 # notification icons, so done.png matches its reference.
 adb shell settings put global sysui_demo_allowed 1
-demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
 demo enter
 demo clock -e hhmm 0941
 demo battery -e level 100 -e plugged false
@@ -70,36 +76,103 @@ views() {
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml
 }
 
-# Taps the first view whose text, description or id matches $1. Returns non-zero when none does.
+# The middle of match number $2 (from 0) among the views whose text, description or id matches $1,
+# or of the unlabelled buttons in the lower half from the right when $1 is "unlabelled".
+find() {
+    views | python3 -c '
+import re, sys
+pattern, n = sys.argv[1], int(sys.argv[2])
+nodes = re.findall(r"<node [^>]*>", sys.stdin.read())
+bounds = lambda node: tuple(map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups()))
+height = max([bounds(node)[3] for node in nodes] or [0])
+found = []
+for node in nodes:
+    field = lambda name: (re.search(name + r"=\"([^\"]*)\"", node) or [None, ""])[1]
+    x1, y1, x2, y2 = bounds(node)
+    if pattern == "unlabelled":
+        if field("clickable") == "true" and not (field("text") or field("content-desc") or field("resource-id")) and y1 > height // 2:
+            found.append((-x1, (x1 + x2) // 2, (y1 + y2) // 2))
+    elif any(re.search(pattern, field(name), re.I) for name in ("text", "content-desc", "resource-id")):
+        found.append((0, (x1 + x2) // 2, (y1 + y2) // 2))
+found.sort(key=lambda match: match[0])
+if n < len(found):
+    print(found[n][1], found[n][2])
+' "$1" "${2:-0}"
+}
+
+# Taps match $2 (default the first) of $1. Returns non-zero when there is none.
 tap() {
     local xy
-    xy="$(views | python3 -c '
-import re, sys
-pattern = re.compile(sys.argv[1], re.I)
-for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
-    fields = [re.search(name + r"=\"([^\"]*)\"", node) for name in ("text", "content-desc", "resource-id")]
-    if any(field and pattern.search(field.group(1)) for field in fields):
-        x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups())
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
-' "$1")"
+    xy="$(find "$1" "${2:-0}")"
     [[ -n "$xy" ]] && adb shell input tap $xy
 }
 
-# Taps the first match of $1 within 20 seconds.
-tap_soon() {
+# Taps $1 once it holds still in two looks a second apart, so a sheet sliding up isn't missed.
+tap_steady() {
+    local before after
     for _ in $(seq 1 20); do
-        tap "$1" && return 0
+        before="$(find "$1" "${2:-0}")"
         sleep 1
+        after="$(find "$1" "${2:-0}")"
+        [[ -n "$after" && "$after" == "$before" ]] && { adb shell input tap $after; return 0; }
     done
     echo "Couldn't find \"$1\" to tap."
     return 1
 }
 
+# The window in front, such as the check app, the camera app or the photo picker.
+focus() {
+    adb shell dumpsys window | grep -m1 mCurrentFocus
+}
+
+in_app() {
+    focus | grep -q "$app/"
+}
+
+# Waits until another app's screen is in front of the check app and has settled.
+wait_away() {
+    for _ in $(seq 1 30); do
+        in_app || { sleep 2; return 0; }
+        sleep 1
+    done
+    screenshot "stuck-$1"
+    echo "The $1 never opened."
+    return 1
+}
+
+# Presses Back until the check app is in front again.
+back_to_app() {
+    for _ in $(seq 1 5); do
+        adb shell input keyevent KEYCODE_BACK
+        sleep 2
+        in_app && return 0
+    done
+    echo "Back never returned to the check app."
+    return 1
+}
+
+# Waits until the check app is in front again, so no tap lands on the next step's screen.
+wait_back() {
+    for _ in $(seq 1 30); do
+        in_app && return 0
+        sleep 1
+    done
+    screenshot "stuck-$1"
+    echo "The $1 never returned to the check app."
+    return 1
+}
+
 wait_for_step 'take a photo'
-# The permission prompt, then the camera app's shutter and its confirm button.
-tap_soon '^(While using the app|Only this time|Allow)$'
-sleep 3
+# The permission prompt, unless an earlier run allowed the camera, then the camera app.
+for _ in $(seq 1 30); do
+    if focus | grep -q permissioncontroller; then
+        tap '^(While using the app|Only this time|Allow)$' || true
+    elif ! in_app; then
+        break
+    fi
+    sleep 1
+done
+wait_away camera
 screenshot camera
 # The camera app's first launch may ask about saving locations first.
 for _ in $(seq 1 20); do
@@ -109,36 +182,49 @@ for _ in $(seq 1 20); do
 done
 sleep 3
 screenshot camera-review
-tap_soon '^(Done|OK)$|done_button|btn_done'
+# The review screen's confirm button. Some camera apps, such as Motorola's, label none of its
+# buttons, so try the unlabelled ones from the right. One that throws the photo away brings the
+# shutter back, so take another and try the next.
+guess=0
+for _ in $(seq 1 10); do
+    in_app && break
+    if tap '^(Done|OK)$|done_button|btn_done'; then
+        :
+    elif tap 'unlabelled' "$guess"; then
+        guess=$((guess + 1))
+        sleep 3
+        if ! in_app && tap 'shutter'; then sleep 3; fi
+    fi
+    sleep 3
+done
+wait_back camera
 
 wait_for_step 'cancel the camera'
-sleep 4
-adb shell input keyevent KEYCODE_BACK
+wait_away camera
+back_to_app
 
 wait_for_step 'pick two photos'
-sleep 3
+wait_away picker
 screenshot picker
-tap_soon 'Photo taken on'
+tap_steady 'Photo taken on'
 sleep 1
 # The second photo: the next thumbnail along.
-views | python3 -c '
-import re, sys
-nodes = [n for n in re.findall(r"<node [^>]*>", sys.stdin.read()) if re.search(r"content-desc=\"Photo taken on", n)]
-x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", nodes[1]).groups())
-print((x1 + x2) // 2, (y1 + y2) // 2)
-' | xargs adb shell input tap
+tap_steady 'Photo taken on' 1
 sleep 1
 screenshot picker-two-chosen
-tap_soon '^Add'
+tap_steady '^Add'
+wait_back picker
 
 wait_for_step 'pick one at full size'
-sleep 3
 screenshot photos-picked
-tap_soon 'Photo taken on'
+wait_away picker
+# On a phone this picker can be a sheet that slides up to half the screen.
+tap_steady 'Photo taken on'
+wait_back picker
 
 wait_for_step 'cancel the picker'
-sleep 3
-adb shell input keyevent KEYCODE_BACK
+wait_away picker
+back_to_app
 
 for _ in $(seq 1 60); do
     grep -q '^PASS done' "$log" && break
