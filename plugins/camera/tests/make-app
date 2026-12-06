@@ -40,7 +40,9 @@ grep -q '^camera = true' mobile.toml && grep -q '^camera = "' mobile.toml
 REPO="$repo" perl -pi -e 's|^lairport-camera = .*|lairport-camera = { path = "$ENV{REPO}/plugins/camera" }|' apps/mobile/Cargo.toml
 grep -q 'plugins/camera' apps/mobile/Cargo.toml
 
-# The page imports the JS package as it is in this repository.
+# The page imports the JS package as it is in this repository. A fresh checkout has no
+# node_modules there yet, so install them first.
+[[ -d "$repo/packages/mobile/node_modules" ]] || (cd "$repo/packages/mobile" && npm ci --no-audit --no-fund --loglevel=error)
 (cd "$repo/packages/mobile" && npm run -s build)
 cp "$repo/packages/mobile/dist/index.js" "$here/page/core.js"
 echo "Made $dir. Serve the page with: python3 $here/server.py"
