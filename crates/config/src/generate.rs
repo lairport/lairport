@@ -213,6 +213,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var sheet: UINavigationController?
     private var backdrop: UIImageView?
     private var nextBackdrop: (path: String, image: UIImage)?
+    private var onTabPage = false
+    private var keyboardOpen = false
     private var toTop: NSLayoutConstraint?
     private var belowHeader: NSLayoutConstraint?
     private var aboveTabBar: NSLayoutConstraint?
@@ -225,6 +227,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         DispatchQueue.main.async { self.applyTheme() }
 
         refresh.addTarget(self, action: #selector(pulled), for: .valueChanged)
+        // The keyboard covers the tab bar rather than the page sitting above both.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardShown), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
         if hasHeader || !tabs.isEmpty, let parent = webview.superview {
             layOut(webview, in: parent)
         }
@@ -307,6 +314,19 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             tabBar.items = tabs.enumerated().map { index, tab in
                 UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: index)
             }
+            // In the header's colors, which are the splash screen's, in dark mode too.
+            let appearance = UITabBarAppearance()
+            appearance.configureWithOpaqueBackground()
+            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : color("LIGHT_BG") }
+            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : color("LIGHT_FG") }
+            for item in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+                item.selected.iconColor = text
+                item.selected.titleTextAttributes = [.foregroundColor: text]
+                item.normal.iconColor = text.withAlphaComponent(0.6)
+                item.normal.titleTextAttributes = [.foregroundColor: text.withAlphaComponent(0.6)]
+            }
+            tabBar.standardAppearance = appearance
+            tabBar.scrollEdgeAppearance = appearance
             tabBar.delegate = self
             tabBar.translatesAutoresizingMaskIntoConstraints = false
             parent.addSubview(tabBar)
@@ -404,9 +424,28 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if let current = current {
             tabBar.selectedItem = tabBar.items?[current]
         }
-        tabBar.isHidden = current == nil
-        aboveTabBar?.isActive = current != nil
-        toBottom?.isActive = current == nil
+        onTabPage = current != nil
+        showTabBar()
+    }
+
+    // Pages under no tab, such as the login page, show no tab bar, nor does an open keyboard.
+    private func showTabBar() {
+        guard !tabs.isEmpty else { return }
+        let shown = onTabPage && !keyboardOpen
+        tabBar.isHidden = !shown
+        aboveTabBar?.isActive = false
+        toBottom?.isActive = false
+        (shown ? aboveTabBar : toBottom)?.isActive = true
+    }
+
+    @objc private func keyboardShown() {
+        keyboardOpen = true
+        showTabBar()
+    }
+
+    @objc private func keyboardHidden() {
+        keyboardOpen = false
+        showTabBar()
     }
 
     @objc private func pulled() {
