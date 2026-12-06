@@ -10,7 +10,7 @@
   "jobs": [
     {
       "kit": "hybrid",
-      "platform": "ios",
+      "platform": "android",
       "commit": "15e095b271e511c614defa8952f3d07633301af2",
       "screens": [
         {
@@ -21,9 +21,9 @@
           "status": "pass",
           "share": 0,
           "images": {
-            "actual": "hybrid/ios/login.png",
-            "reference": "hybrid/ios/login.reference.png",
-            "diff": "hybrid/ios/login.diff.png"
+            "actual": "hybrid/android/login.png",
+            "reference": "hybrid/android/login.reference.png",
+            "diff": "hybrid/android/login.diff.png"
           }
         },
         {
@@ -34,9 +34,9 @@
           "status": "pass",
           "share": 0,
           "images": {
-            "actual": "hybrid/ios/dashboard.png",
-            "reference": "hybrid/ios/dashboard.reference.png",
-            "diff": "hybrid/ios/dashboard.diff.png"
+            "actual": "hybrid/android/dashboard.png",
+            "reference": "hybrid/android/dashboard.reference.png",
+            "diff": "hybrid/android/dashboard.diff.png"
           }
         },
         {
@@ -47,9 +47,9 @@
           "status": "pass",
           "share": 0,
           "images": {
-            "actual": "hybrid/ios/settings.png",
-            "reference": "hybrid/ios/settings.reference.png",
-            "diff": "hybrid/ios/settings.diff.png"
+            "actual": "hybrid/android/settings.png",
+            "reference": "hybrid/android/settings.reference.png",
+            "diff": "hybrid/android/settings.diff.png"
           }
         },
         {
@@ -58,11 +58,11 @@
           "path": "/dashboard",
           "expected": null,
           "status": "fail",
-          "share": 0.11985344827586207,
+          "share": 0.24028402699662543,
           "images": {
-            "actual": "hybrid/ios/dashboard-dark.png",
-            "reference": "hybrid/ios/dashboard-dark.reference.png",
-            "diff": "hybrid/ios/dashboard-dark.diff.png"
+            "actual": "hybrid/android/dashboard-dark.png",
+            "reference": "hybrid/android/dashboard-dark.reference.png",
+            "diff": "hybrid/android/dashboard-dark.diff.png"
           }
         },
         {
@@ -71,11 +71,11 @@
           "path": "/settings/appearance",
           "expected": null,
           "status": "fail",
-          "share": 0.11897126436781609,
+          "share": 0.23976940382452194,
           "images": {
-            "actual": "hybrid/ios/appearance-dark.png",
-            "reference": "hybrid/ios/appearance-dark.reference.png",
-            "diff": "hybrid/ios/appearance-dark.diff.png"
+            "actual": "hybrid/android/appearance-dark.png",
+            "reference": "hybrid/android/appearance-dark.reference.png",
+            "diff": "hybrid/android/appearance-dark.diff.png"
           }
         }
       ],
