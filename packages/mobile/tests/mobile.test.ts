@@ -874,3 +874,60 @@ describe('mobile.privacyScreen', () => {
         expect(locked).toHaveBeenCalledWith({ enabled: true, lockAfter: 90, locked: true });
     });
 });
+
+describe('mobile.oauth', () => {
+    const auth0 = {
+        authorizeUrl: 'https://acme.us.auth0.com/authorize',
+        tokenUrl: 'https://acme.us.auth0.com/oauth/token',
+        clientId: 'k3Yb',
+        scopes: ['openid', 'offline_access'],
+    };
+
+    it('resolves null outside the app, so the page can sign in on the web', async () => {
+        expect(await mobile.oauth.redirectUri()).toBeNull();
+        expect(await mobile.oauth.signIn(auth0)).toBeNull();
+    });
+
+    it('signs in at the app redirect and passes on the tokens', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => {
+            if (command === 'plugin:oauth|redirect_uri') return 'acme://lairport/oauth';
+            if (command === 'plugin:oauth|sign_in') {
+                return { tokens: { access_token: 'at', token_type: 'bearer', id_token: 'id', refresh_token: 'rt', expires_in: '3600' } };
+            }
+        });
+
+        expect(await mobile.oauth.signIn({ ...auth0, params: { audience: 'https://api.acme.com' } })).toEqual({
+            accessToken: 'at',
+            tokenType: 'bearer',
+            idToken: 'id',
+            refreshToken: 'rt',
+            expiresIn: 3600,
+        });
+        expect(invoke).toHaveBeenCalledWith('plugin:oauth|sign_in', {
+            ...auth0,
+            params: { audience: 'https://api.acme.com' },
+            ephemeral: false,
+            redirectUri: 'acme://lairport/oauth',
+        });
+    });
+
+    it('resolves null when the user closes the sheet', async () => {
+        inApp(undefined, (command) => (command === 'plugin:oauth|redirect_uri' ? 'acme://lairport/oauth' : {}));
+
+        expect(await mobile.oauth.signIn(auth0)).toBeNull();
+    });
+
+    it('refreshes, keeping only what the provider sends', async () => {
+        const invoke = inApp(undefined, () => ({ tokens: { access_token: 'at2', expires_in: 60 } }));
+
+        expect(await mobile.oauth.refresh(auth0, 'rt')).toEqual({ accessToken: 'at2', tokenType: 'Bearer', expiresIn: 60 });
+        expect(invoke).toHaveBeenCalledWith('plugin:oauth|refresh', { tokenUrl: auth0.tokenUrl, clientId: 'k3Yb', refreshToken: 'rt' });
+    });
+
+    it('says how to install it when the app does not have it', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin oauth not found');
+
+        await expect(mobile.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
+    });
+});

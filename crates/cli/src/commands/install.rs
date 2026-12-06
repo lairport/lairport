@@ -32,6 +32,8 @@ pub enum Feature {
     Sqlite,
     /// Paid: hide the app in the app switcher, and lock it after time away.
     PrivacyScreen,
+    /// Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser.
+    Oauth,
 }
 
 impl Feature {

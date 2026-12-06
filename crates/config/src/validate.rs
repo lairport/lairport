@@ -356,6 +356,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
 
     validate_tabs(config, &mut invalid);
     validate_menu(config, &mut invalid);
+    validate_oauth(config, &mut invalid);
 
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
@@ -471,6 +472,17 @@ fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
             None => "use a hostname such as `auth.acme.com`, or `*.acme.com` for every subdomain".into(),
         };
         invalid(at.clone().index(index), format!("`{host}` is not a hostname"), "invalid host", Some(help));
+    }
+}
+
+fn validate_oauth(config: &MobileConfig, invalid: &mut Report<'_>) {
+    if config.plugins.oauth && config.deep_links.schemes.is_empty() {
+        invalid(
+            path("plugins").key("oauth"),
+            "the `oauth` plugin needs `deep_links.schemes`, for the provider to send people back to the app".into(),
+            "no scheme to come back to",
+            Some("add `schemes = [\"acme\"]` under [deep_links], with your app's own scheme".into()),
+        );
     }
 }
 

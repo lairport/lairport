@@ -321,6 +321,12 @@ pub struct Plugins {
     /// `mobile.offline`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub offline: bool,
+    /// Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's
+    /// sign-in sheet, for `mobile.oauth`. The provider sends people back to
+    /// `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the
+    /// `lairport` Cargo registry.
+    #[serde(default)]
+    pub oauth: bool,
     /// Open links and files in other apps.
     #[serde(default)]
     pub opener: bool,

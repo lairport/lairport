@@ -855,6 +855,109 @@ const privacyScreen = {
     },
 };
 
+/** An OAuth provider for `mobile.oauth`, from its dashboard, with the app registered as a native or public client. */
+export interface OAuthProvider {
+    /** The provider's authorization endpoint, such as `https://acme.us.auth0.com/authorize`. */
+    authorizeUrl: string;
+    /** The provider's token endpoint, such as `https://acme.us.auth0.com/oauth/token`. */
+    tokenUrl: string;
+    clientId: string;
+    /** Such as `['openid', 'profile', 'email', 'offline_access']`. */
+    scopes?: string[];
+    /** Extra authorization parameters, such as Auth0's `audience` or `prompt: 'login'`. */
+    params?: Record<string, string>;
+    /** iOS: sign in without the browser's cookies, so the provider always asks. */
+    ephemeral?: boolean;
+}
+
+/** The tokens the provider returns. Send them to your server, or keep them in `mobile.secureStorage`. */
+export interface OAuthTokens {
+    accessToken: string;
+    tokenType: string;
+    idToken?: string;
+    refreshToken?: string;
+    /** Seconds until the access token expires. */
+    expiresIn?: number;
+    scope?: string;
+}
+
+/** The provider's token response, as the plugin passes it on. */
+interface TokenResponse {
+    access_token: string;
+    token_type?: string;
+    id_token?: string;
+    refresh_token?: string;
+    expires_in?: number | string;
+    scope?: string;
+}
+
+function oauthTokens(response: TokenResponse): OAuthTokens {
+    const tokens: OAuthTokens = { accessToken: response.access_token, tokenType: response.token_type ?? 'Bearer' };
+    if (response.id_token) tokens.idToken = response.id_token;
+    if (response.refresh_token) tokens.refreshToken = response.refresh_token;
+    if (response.expires_in !== undefined) tokens.expiresIn = Number(response.expires_in);
+    if (response.scope) tokens.scope = response.scope;
+
+    return tokens;
+}
+
+/**
+ * Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in
+ * sheet (ASWebAuthenticationSession on iOS, Custom Tabs on Android), with PKCE. The provider
+ * sends people back to `mobile.oauth.redirectUri()`, such as `acme://lairport/oauth`, which you
+ * add to its allowed callback URLs.
+ *
+ * ```ts
+ * const tokens = await mobile.oauth.signIn({
+ *     authorizeUrl: 'https://acme.us.auth0.com/authorize',
+ *     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
+ *     clientId: 'k3Yb…',
+ *     scopes: ['openid', 'profile', 'email', 'offline_access'],
+ * });
+ *
+ * if (tokens) {
+ *     router.post('/auth/mobile', { id_token: tokens.idToken });
+ * }
+ * ```
+ *
+ * A paid plugin: enable it with `oauth = true` under [plugins], and a scheme under [deep_links].
+ * Outside the phone app `signIn` resolves `null`, so the page can fall back to signing in on the web.
+ */
+const oauth = {
+    /** The URL the provider sends people back to, for its allowed callback URLs; `null` outside the phone app. */
+    async redirectUri(): Promise<string | null> {
+        return (await callPaid<string>('OAuth sign-in', 'plugin:oauth|redirect_uri')) ?? null;
+    },
+
+    /** Signs in, and resolves the provider's tokens, or `null` when the user closes the sheet. */
+    async signIn(provider: OAuthProvider): Promise<OAuthTokens | null> {
+        const redirectUri = await oauth.redirectUri();
+        if (!redirectUri) {
+            return null;
+        }
+        const result = await callPaid<{ tokens?: TokenResponse }>('OAuth sign-in', 'plugin:oauth|sign_in', {
+            ...provider,
+            scopes: provider.scopes ?? [],
+            params: provider.params ?? {},
+            ephemeral: provider.ephemeral ?? false,
+            redirectUri,
+        });
+
+        return result?.tokens ? oauthTokens(result.tokens) : null;
+    },
+
+    /** Trades a refresh token for new tokens, without showing anything. */
+    async refresh(provider: Pick<OAuthProvider, 'tokenUrl' | 'clientId'>, refreshToken: string): Promise<OAuthTokens | null> {
+        const result = await callPaid<{ tokens: TokenResponse }>('OAuth sign-in', 'plugin:oauth|refresh', {
+            tokenUrl: provider.tokenUrl,
+            clientId: provider.clientId,
+            refreshToken,
+        });
+
+        return result ? oauthTokens(result.tokens) : null;
+    },
+};
+
 /** Values for a query's placeholders: an array for `?`, or an object for named ones such as `:email`. */
 export type Bindings = unknown[] | Record<string, unknown>;
 
@@ -1218,6 +1321,7 @@ export const mobile = {
     secureStorage,
     biometricLogin,
     privacyScreen,
+    oauth,
     db,
     offline,
 

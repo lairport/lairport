@@ -184,6 +184,7 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
+    paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &[]),
     paid("offline", "lairport-offline", "lairport_offline::init()", &["offline:default"], &["root:lairport-outbox"]),
     plugin(
         "opener",
@@ -238,6 +239,7 @@ impl Plugins {
             "haptics" => self.haptics,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
+            "oauth" => self.oauth,
             "offline" => self.offline,
             "opener" => self.opener,
             "os" => self.os,

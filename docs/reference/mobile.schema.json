@@ -76,6 +76,7 @@
         "notification": false,
         "push-notifications": false,
         "offline": false,
+        "oauth": false,
         "opener": false,
         "os": false,
         "privacy-screen": false,
@@ -492,6 +493,11 @@
         "offline": {
           "type": "boolean",
           "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`mobile.offline`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "oauth": {
+          "type": "boolean",
+          "description": "Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's\nsign-in sheet, for `mobile.oauth`. The provider sends people back to\n`<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the\n`lairport` Cargo registry.",
           "default": false
         },
         "opener": {

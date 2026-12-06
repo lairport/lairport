@@ -1840,6 +1840,8 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
     // Anything else, such as a shared `file://` URL, is not a page of the app.
     let path = match (link.scheme(), link.host_str()) {
+        // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
+        (scheme, Some("lairport")) if SCHEMES.contains(&scheme) => return None,
         ("https", Some(host)) if LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) => {
             link.path().to_owned()
         }

@@ -212,6 +212,7 @@ fn every_broken_rule_is_reported_at_once() {
 
         [plugins]
         biometric = true
+        oauth = true
     "#});
 
     assert_eq!(
@@ -252,6 +253,12 @@ fn every_broken_rule_is_reported_at_once() {
                 Some(14),
                 "the `biometric` plugin needs `permissions.biometrics`".into(),
                 Some("add `biometrics = \"Why the app uses this.\"` under [permissions]".into())
+            ),
+            (
+                "plugins.oauth".into(),
+                Some(15),
+                "the `oauth` plugin needs `deep_links.schemes`, for the provider to send people back to the app".into(),
+                Some("add `schemes = [\"acme\"]` under [deep_links], with your app's own scheme".into())
             ),
         ]
     );
