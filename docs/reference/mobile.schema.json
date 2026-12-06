@@ -632,7 +632,7 @@
         },
         "presentation": {
           "$ref": "#/$defs/Presentation",
-          "description": "How matching pages open.",
+          "description": "How matching pages open: `push`, or `modal`, which comes with the native navigation work.\nUntil that lands, `modal` pages open as `push`.",
           "default": "push"
         },
         "pull_to_refresh": {
@@ -665,7 +665,7 @@
         {
           "type": "string",
           "const": "modal",
-          "description": "Open as a modal sheet. Falls back to `push` until v0.2."
+          "description": "Open as a modal sheet. It comes with the native navigation work; until that lands, the page\nopens as `push`."
         }
       ],
       "description": "How a page opens."
