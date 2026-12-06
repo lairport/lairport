@@ -502,6 +502,7 @@ try {
         }
         if (dark && !device.dark) continue;
         if (step.phone && platform.startsWith('desktop')) continue;
+        if (step.debug && platform === 'android-cloud') continue;
         if (step.textSize !== undefined) {
             if (!device.textSize) continue;
             device.textSize(step.textSize);

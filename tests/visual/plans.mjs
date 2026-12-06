@@ -1,7 +1,8 @@
 // The screens each starter kit's check takes, in order. A step can switch the device to dark mode,
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
-// page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps.
+// page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps, and
+// one with `debug: true` only on debug builds, not the cloud's release APK.
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -42,8 +43,10 @@ export const plans = {
         // Native code answers the app's own pages, and nothing on another origin.
         { visit: '/dashboard' },
         { invoke: 'plugin:app|version', allowed: true, label: "The app's own pages can call native code" },
-        { visit: '{other}/__lairport/insets', expect: '^/__lairport/insets$' },
-        { invoke: 'plugin:app|version', allowed: false, label: 'A page on another origin cannot call native code' },
+        // A debug build loads the other origin in the app; a release build sends an http page on
+        // another host to the browser instead, so there's nothing to check in the app.
+        { debug: true, visit: '{other}/__lairport/insets', expect: '^/__lairport/insets$' },
+        { debug: true, invoke: 'plugin:app|version', allowed: false, label: 'A page on another origin cannot call native code' },
         // Safe areas and the keyboard: the page clears the system bars, 100vh is the window, and a
         // focused field at the bottom stays above the keyboard. Back on the app's own origin first,
         // where its session cookie is.
