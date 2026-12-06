@@ -423,12 +423,15 @@ fn native_files_carry_the_config() {
     // is ignored (catalog LNK-06), and a link to an app link host opens here (LNK-04).
     assert!(plugins.contains(r#"const SCHEMES: &[&str] = &["acme"];"#), "{plugins}");
     assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
-    // The app's own `lairport://` scheme serves only the offline page, whatever path a page asks
-    // for, so no path, such as `lairport://localhost/../../databases`, reaches the app's files.
-    assert!(plugins.contains(".register_uri_scheme_protocol(\"lairport\", |context, request| {"), "{plugins}");
+    // The app's own `lairport://` scheme serves only the offline page, or an empty answer to its
+    // check, whatever path a page asks for, so no path, such as
+    // `lairport://localhost/../../databases`, reaches the app's files.
+    assert!(plugins.contains(".register_asynchronous_uri_scheme_protocol(\"lairport\","), "{plugins}");
     assert!(plugins.contains(".body(include_bytes!(\"../offline.html\").to_vec())"), "{plugins}");
     // It returns only to a page of the app, and loads nothing from elsewhere.
-    assert!(plugins.contains("stays_in_app(context.app_handle().config(), &to)"), "{plugins}");
+    assert!(plugins.contains("stays_in_app(config, to)"), "{plugins}");
+    // Behind a proxy, the direct check stops deciding once the WebView has reached the server.
+    assert!(plugins.contains("WEBVIEW_REACHES_SERVER.store(true"), "{plugins}");
     assert!(plugins.contains("\"Content-Security-Policy\""), "{plugins}");
     // Links that leave the app reach the system only as web, mail, and phone links.
     assert!(plugins.contains(r#"if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {"#), "{plugins}");
@@ -1287,4 +1290,23 @@ fn generated_rust_is_already_formatted() {
             }
         }
     }
+}
+
+#[test]
+fn the_desktop_app_names_itself_in_its_user_agent() {
+    let config = Config::parse(&(FULL.to_owned() + "\n[header]\n"), "lairport.toml").unwrap();
+    let files = config.generated_files(&[]);
+    for (os, system) in [("macos", "Macintosh"), ("windows", "Windows NT"), ("linux", "X11; Linux")] {
+        let file = files.iter().find(|file| file.path == format!("tauri.{os}.conf.json")).unwrap();
+        let window: serde_json::Value = serde_json::from_str(&file.contents).unwrap();
+        let window = &window["app"]["windows"][0];
+        let agent = window["userAgent"].as_str().unwrap();
+        assert!(agent.contains(system), "{agent}");
+        // The desktop app draws no header or tabs, even when the phones do.
+        assert!(agent.ends_with(&format!("Lairport/{} ({os}; none)", config.app.version)), "{agent}");
+        // Tauri replaces the window list, so the platform file keeps the whole window.
+        assert_eq!(window["url"], config.tauri_config()["app"]["windows"][0]["url"]);
+        assert_eq!(window["dragDropEnabled"], false);
+    }
+    assert!(config.user_agent_marker("ios").ends_with("(ios; header; tabs)"));
 }

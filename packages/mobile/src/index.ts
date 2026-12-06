@@ -22,7 +22,7 @@ export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'web'
 /** The `native` prop that `lairport::Native` shares with every page. */
 export interface NativeProp {
     is_app: boolean;
-    platform?: 'ios' | 'android' | null;
+    platform?: Exclude<Platform, 'web'> | null;
     version?: string | null;
     /** The chrome the installed app draws natively, from apps that report it. */
     chrome?: Partial<NativeChrome> | null;

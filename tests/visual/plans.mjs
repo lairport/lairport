@@ -2,7 +2,9 @@
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
 // page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps, and
-// one with `debug: true` only on debug builds, not the cloud's release APK.
+// one with `debug: true` only on debug builds, not the cloud's release APK. Against a deployed
+// server (`--upstream`), steps with `upstream: true` run too, SQL is skipped, and a `query` is
+// checked with its `page` instead: a prop on that page, such as the signed-in user's name.
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -16,18 +18,30 @@ export const plans = {
     default: firstPage,
 
     hybrid: [
+        // A deployed server keeps its users: delete one an earlier run left behind, if any.
+        { upstream: true, visit: '/login' },
+        { upstream: true, fill: { email: user.email, password: user.password } },
+        { upstream: true, visit: '/settings/profile' },
+        { upstream: true, click: 'Delete account' },
+        { upstream: true, fill: { password: user.password }, submit: 'Delete account' },
         { visit: '/login', screen: 'login', label: 'Log in', expect: '^/login$' },
         { visit: '/register' },
         // Create: registering makes the user on the server.
         { fill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password } },
-        { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
+        {
+            query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server',
+            page: { visit: '/settings/profile', prop: 'auth.user.email', equals: user.email },
+        },
         // Registering sends a verification link; the check marks the email verified instead.
         { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
         { visit: '/dashboard', screen: 'dashboard', label: 'Dashboard, with the native header and tab bar', expect: '^/dashboard$' },
         { visit: '/settings/profile', screen: 'settings', label: 'Settings', expect: '^/settings/profile$' },
         // Update: the profile form saves to the server.
         { fill: { name: 'Ada King' }, stay: true },
-        { query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server' },
+        {
+            query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server',
+            page: { visit: '/settings/profile', prop: 'auth.user.name', equals: 'Ada King' },
+        },
         // Log out: on phones, Settings has the button the tab bar hides from the sidebar (desktops keep
         // the sidebar's user menu). After it, a signed-in page sends the app back to log in; then
         // sign in again for the rest of the plan.
@@ -72,5 +86,9 @@ export const plans = {
         { click: 'Delete account' },
         { fill: { password: user.password }, submit: 'Delete account' },
         { query: `select count(*) from users where email = '${user.email}'`, equals: '0', label: 'Deleting the account removes the user on the server' },
+        // Against a deployed server: the deleted account can't sign in any more.
+        { upstream: true, visit: '/login' },
+        { upstream: true, fill: { email: user.email, password: user.password } },
+        { upstream: true, visit: '/dashboard', expectPath: '/login', label: 'Deleting the account removes the user on the server' },
     ],
 };

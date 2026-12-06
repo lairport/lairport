@@ -8,12 +8,17 @@
 // android-cloud checks an APK from `lairport build android --cloud`, whose server.url is a public
 // HTTPS address, such as a tunnel's to the proxy; pass that address as --url.
 //
+// --upstream https://<demo> puts a deployed copy of the kit behind the proxy instead of a local
+// server, so the app signs in to and saves on a real server. There's no database to query, so the
+// plan's SQL is skipped and each check on what the server stored reads the page instead.
+//
 // The app must be built and migrated, with DATABASE_URL set. Android needs a running emulator,
 // iOS a booted simulator. Exits 1 when a screen differs from its reference or can't be taken; a
 // screen without a reference yet is reported as new and doesn't fail the run.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -31,6 +36,8 @@ const { values: args } = parseArgs({
         port: { type: 'string', default: '8000' },
         // The public address the app loads, such as a tunnel's, when it isn't the proxy's.
         url: { type: 'string' },
+        // A deployed server to check against instead of the app's own.
+        upstream: { type: 'string' },
     },
 });
 for (const name of ['platform', 'kit', 'app', 'bundle', 'out']) {
@@ -67,8 +74,10 @@ const run = (program, list, options = {}) => {
 // The app's Laravel server, on the port after the proxy's.
 const appUrl = args.url ?? `http://127.0.0.1:${port}`;
 const publicUrl = args.url ? new URL(args.url) : null;
+const upstreamUrl = args.upstream ? new URL(args.upstream) : null;
+const serverUrl = upstreamUrl?.origin ?? `http://127.0.0.1:${port + 1}`;
 const serverLog = createWriteStream(join(out, 'server.log'));
-const server = spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
+const server = upstreamUrl ? null : spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
     cwd: app,
     env: { ...process.env, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port + 1), APP_URL: appUrl },
     detached: process.platform !== 'win32',
@@ -86,8 +95,8 @@ const stopTree = (child) => {
     }
 };
 process.on('exit', () => stopTree(server));
-server.stdout.pipe(serverLog);
-server.stderr.pipe(serverLog);
+server?.stdout.pipe(serverLog);
+server?.stderr.pipe(serverLog);
 
 // The proxy: commands for driver.js, its reports, and every other request passed to the server.
 const driver = readFileSync(join(here, '../../crates/cli/verify/driver.js'), 'utf8');
@@ -98,6 +107,17 @@ let currentPage = null;
 let reportArrived = () => {};
 // The session and CSRF cookies the server hands out, which must never show up in a log.
 const secrets = new Set();
+// With --upstream, the props of the last full page the server sent, such as auth.user.
+let lastProps = null;
+const pageProps = (html) => {
+    const json = /<script[^>]*data-page[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1]
+        ?? /data-page="([^"]*)"/.exec(html)?.[1]?.replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    try {
+        return JSON.parse(json ?? 'null')?.props ?? null;
+    } catch {
+        return null;
+    }
+};
 // Full page loads by address, so a deep link can be shown to open its page exactly once.
 const pageLoads = new Map();
 // Right to left: each page gets dir="rtl", as an app in Arabic or Hebrew would set it.
@@ -160,7 +180,27 @@ const proxy = http.createServer((request, response) => {
     }
     const headers = { ...request.headers };
     delete headers['accept-encoding'];
-    const upstream = http.request({ host: '127.0.0.1', port: port + 1, method: request.method, path: request.url, headers }, (reply) => {
+    // A deployed server sees its own address, as if the app had loaded it directly.
+    if (upstreamUrl) {
+        headers.host = upstreamUrl.host;
+        for (const name of ['origin', 'referer']) {
+            if (headers[name]) headers[name] = headers[name].replace(/^https?:\/\/[^/]+/, upstreamUrl.origin);
+        }
+    }
+    const target = upstreamUrl
+        ? { protocol: 'https:', host: upstreamUrl.hostname, port: upstreamUrl.port || 443, servername: upstreamUrl.hostname }
+        : { host: '127.0.0.1', port: port + 1 };
+    const upstream = (upstreamUrl ? https : http).request({ ...target, method: request.method, path: request.url, headers }, (reply) => {
+        if (upstreamUrl) {
+            // The app talks plain http to the proxy: keep its redirects here, and its cookies too,
+            // which a Secure flag would keep off http.
+            if (reply.headers.location?.startsWith(upstreamUrl.origin)) {
+                reply.headers.location = reply.headers.location.slice(upstreamUrl.origin.length) || '/';
+            }
+            reply.headers['set-cookie'] &&= [reply.headers['set-cookie']].flat()
+                .map((cookie) => cookie.replace(/;\s*secure/gi, '').replace(/;\s*(domain=[^;]*|partitioned)/gi, '').replace(/samesite=none/gi, 'SameSite=Lax'));
+            delete reply.headers['strict-transport-security'];
+        }
         // Behind a tunnel the server sees plain http and doesn't trust its X-Forwarded-Proto (Laravel
         // Cloud is trusted on its own), so it redirects to http://<public host>. A release build
         // won't load that; put back the https the app came in on.
@@ -185,6 +225,10 @@ const proxy = http.createServer((request, response) => {
         reply.on('end', () => {
             const tag = `${rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>`;
             let page = Buffer.concat(chunks).toString('utf8');
+            if (upstreamUrl) {
+                page = page.replaceAll(upstreamUrl.origin, '');
+                if (request.method === 'GET') lastProps = pageProps(page);
+            }
             page = page.includes('</head>') ? page.replace('</head>', `${tag}</head>`) : tag + page;
             const replyHeaders = { ...reply.headers };
             delete replyHeaders['content-length'];
@@ -212,12 +256,13 @@ async function waitFor(what, test, seconds) {
     return false;
 }
 
-const up = await waitFor('the Laravel server', () => fetch(`http://127.0.0.1:${port + 1}/up`).then((r) => r.ok, () => false), 300);
+// A deployed server may be asleep; the first request wakes it.
+const up = await waitFor('the Laravel server', () => fetch(`${serverUrl}/up`).then((r) => r.ok, () => false), 300);
 if (!up) {
-    log('The Laravel server never answered; see server.log.');
+    log(`The Laravel server never answered${server ? '; see server.log' : ` at ${serverUrl}`}.`);
     process.exit(1);
 }
-log(`The Laravel server answers on ${port + 1}, behind the proxy on ${port}.`);
+log(`The Laravel server answers at ${serverUrl}, behind the proxy on ${port}.`);
 
 // Waits for driver.js to report after the given count of reports.
 async function nextReport(after, seconds) {
@@ -293,6 +338,14 @@ const platforms = {
         },
         logs() {
             return androidLog + (adb('logcat', '-d').stdout ?? '');
+        },
+        // Why the app is no longer on screen, from logcat, or null while it is.
+        leftApp() {
+            const resumed = /(?:topResumedActivity|mResumedActivity)[^\n]*/.exec(adb('shell', 'dumpsys', 'activity', 'activities').stdout ?? '')?.[0];
+            if (!resumed || resumed.includes(`${appId}/`)) return null;
+            const id = appId.replace(/\./g, '\\.');
+            const why = new RegExp(`[^\\n]*(?:Killing \\d+:${id}/|Process ${id} \\(pid \\d+\\) has died|FATAL EXCEPTION|ANR in ${id})[^\\n]*`, 'g');
+            return [...(adb('logcat', '-d').stdout ?? '').matchAll(why)].at(-1)?.[0].trim() ?? `${resumed.trim()} is on screen instead`;
         },
         launch() {
             // Keep the log from before a relaunch, so a crash that made one is still in logcat.txt.
@@ -443,7 +496,8 @@ if (!device) {
     process.exit(2);
 }
 
-const results = { kit: args.kit, platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
+// Against a deployed server, the same device's screens are listed apart, as <platform>-server.
+const results = { kit: args.kit, platform: upstreamUrl ? `${platform}-server` : platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
 // The app's own deep link scheme, from lairport.toml, which make-app sets.
 const scheme = /\nschemes = \["([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
 const check = (label, ok, expected, got) => {
@@ -496,21 +550,23 @@ try {
     // Desktop apps follow the computer's appearance, which the check can't switch, so they skip
     // the dark screens.
     let dark = false;
-    for (const step of plan) {
+    // One step of the plan; a step a platform skips returns early.
+    const runStep = async (step) => {
         if (step.dark !== undefined) {
             dark = step.dark;
             device.dark?.(dark);
             await sleep(1500);
-            continue;
+            return;
         }
-        if (dark && !device.dark) continue;
-        if (step.phone && platform.startsWith('desktop')) continue;
-        if (step.debug && platform === 'android-cloud') continue;
+        if (dark && !device.dark) return;
+        if (step.phone && platform.startsWith('desktop')) return;
+        if (step.debug && platform === 'android-cloud') return;
+        if (step.upstream && !upstreamUrl) return;
         if (step.textSize !== undefined) {
-            if (!device.textSize) continue;
+            if (!device.textSize) return;
             device.textSize(step.textSize);
             await sleep(1500);
-            continue;
+            return;
         }
         if (step.rtl !== undefined) {
             // Every page gets dir="rtl" from the proxy; the phones also flip their native views,
@@ -520,10 +576,10 @@ try {
                 device.rtl(rtl);
                 landed = await relaunch();
             }
-            continue;
+            return;
         }
         if (step.link) {
-            if (!device.link || !scheme) continue;
+            if (!device.link || !scheme) return;
             if (step.cold) device.stop();
             await sleep(1000);
             const key = `${step.expectPath}${step.expectSearch}`;
@@ -537,22 +593,22 @@ try {
             const loads = (pageLoads.get(key) ?? 0) - loadsBefore;
             check(step.label, landed?.path === step.expectPath && landed?.search === step.expectSearch && loads === 1,
                 `${key}, loaded once`, `${landed?.path}${landed?.search ?? ''}, loaded ${loads} times`);
-            continue;
+            return;
         }
         if (step.keyboard !== undefined) {
-            if (!device.keyboard) continue;
+            if (!device.keyboard) return;
             device.keyboard(step.keyboard);
             await sleep(2500);
-            continue;
+            return;
         }
         if (step.invoke) {
             const reply = await command({ type: 'invoke', command: step.invoke });
             check(step.label, reply?.type === 'invoked' && reply.ok === step.allowed,
                 step.allowed ? 'the command answers' : 'the command is refused', reply ? `${reply.ok ? 'answered' : 'refused'}: ${reply.message}` : 'no reply');
-            continue;
+            return;
         }
         if (step.measure) {
-            if (step.measure === 'keyboard' && !device.keyboard) continue;
+            if (step.measure === 'keyboard' && !device.keyboard) return;
             const reply = await command({ type: 'measure' });
             const m = reply?.type === 'measured' ? JSON.parse(reply.message) : null;
             const ok = !m ? false : step.measure === 'keyboard'
@@ -560,14 +616,14 @@ try {
                 : m.vh > 0 && m.innerHeight > 0 && Math.abs(m.vh - m.innerHeight) <= m.innerHeight * 0.25;
             check(step.label, ok, step.measure === 'keyboard' ? 'the focused field above the keyboard' : '100vh about the window height', reply?.message ?? 'no reply');
             if (step.screen) await screen(step, landed);
-            continue;
+            return;
         }
         if (step.secrets) {
             const text = device.logs?.() ?? '';
             const found = [...secrets].filter((value) => value.length >= 16 && text.includes(value));
             check(step.label, secrets.size > 0 && found.length === 0, `none of ${secrets.size} cookie values in ${text.length} bytes of log`,
                 found.length ? `${found.length} found` : secrets.size ? 'none found' : 'no cookies were handed out to look for');
-            continue;
+            return;
         }
         if (step.visit) {
             landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl) });
@@ -590,12 +646,20 @@ try {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
-        if (step.sql) {
+        if (step.sql && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
             log(`SQL: ${step.sql} → ${(result.stdout || result.stderr).trim()}`);
         }
+        // A deployed server's database is out of reach: read what it stored from a page's props.
+        if (step.query && upstreamUrl && step.page) {
+            landed = await command({ type: 'visit', path: step.page.visit });
+            const got = step.page.prop.split('.').reduce((value, key) => value?.[key], lastProps) ?? null;
+            const status = got === step.page.equals ? 'pass' : 'fail';
+            results.checks.push({ label: step.label, status, expected: String(step.page.equals), got: String(got) });
+            log(`${step.label}: ${status} (expected ${step.page.equals}, got ${got})`);
+        }
         // A check on what the server stored, such as a saved profile or a deleted account.
-        if (step.query) {
+        if (step.query && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-tAc', step.query], { allowFailure: true });
             const got = (result.stdout || result.stderr).trim();
             const status = got === step.equals ? 'pass' : 'fail';
@@ -603,6 +667,27 @@ try {
             log(`${step.label}: ${status} (expected ${step.equals}, got ${got})`);
         }
         if (step.screen) await screen(step, landed);
+    };
+    for (const step of plan) {
+        const marks = [results.screens.length, results.checks.length];
+        await runStep(step);
+        // An emulator can close the app under a step for reasons of its own, such as Google Play
+        // services restarting, which takes every WebView app with it. Relaunch it and take the
+        // step once more; an app that leaves again fails.
+        const reason = device.leftApp?.();
+        if (!reason) continue;
+        const name = step.label ?? step.screen ?? step.visit ?? Object.keys(step).join(', ');
+        results.screens.length = marks[0];
+        results.checks.length = marks[1];
+        (results.retries ??= []).push({ step: name, reason });
+        log(`The app left the screen during "${name}": ${reason}. Relaunching it to take the step again.`);
+        landed = await relaunch();
+        await runStep(step);
+        const again = device.leftApp?.();
+        if (again) {
+            check(`The app stays open through "${name}"`, false, 'the app on screen', again);
+            landed = await relaunch();
+        }
     }
 } catch (error) {
     log(`The check stopped: ${error.stack ?? error}`);

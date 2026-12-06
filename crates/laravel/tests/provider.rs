@@ -41,6 +41,13 @@ fn the_user_agent_marker_names_the_app() {
     let plain = Native::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; none)");
     assert_eq!(plain.platform, Some(Platform::Android));
     assert_eq!(plain.chrome, Some(Chrome::default()));
+    let desktop = Native::from_user_agent(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Lairport/1.0.0 (macos; none)",
+    );
+    assert!(desktop.is_app, "the desktop app is the app too");
+    assert_eq!(desktop.platform, Some(Platform::Macos));
+    assert!(desktop.platform.unwrap().is_desktop() && !Platform::Ios.is_desktop());
+    assert_eq!(desktop.chrome, Some(Chrome::default()), "the desktop app draws no tabs, so pages keep their own");
     assert_eq!(Native::from_user_agent(BROWSER), Native::default());
     assert_eq!(serde_json::to_value(Native::from_user_agent(ANDROID)).unwrap()["platform"], "android");
 }

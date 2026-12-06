@@ -1,12 +1,22 @@
 use laravel::http::Request;
 use serde::{Deserialize, Serialize};
 
-/// The phone platform an app request came from.
+/// The platform an app request came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Ios,
     Android,
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    /// Whether this is the desktop app, on macOS, Windows, or Linux.
+    pub fn is_desktop(self) -> bool {
+        matches!(self, Self::Macos | Self::Windows | Self::Linux)
+    }
 }
 
 /// What a request says about the app that sent it, read from the `Lairport/<version>
@@ -21,7 +31,7 @@ pub enum Platform {
 pub struct Native {
     /// Whether the request came from the app rather than a browser.
     pub is_app: bool,
-    /// The app's platform, such as `"android"`.
+    /// The app's platform, such as `"android"` or `"macos"`.
     pub platform: Option<Platform>,
     /// The app's `app.version` from `lairport.toml`, such as `"1.2.0"`.
     pub version: Option<String>,
@@ -53,6 +63,9 @@ impl Native {
         let platform = match parts.first() {
             Some(&"ios") => Some(Platform::Ios),
             Some(&"android") => Some(Platform::Android),
+            Some(&"macos") => Some(Platform::Macos),
+            Some(&"windows") => Some(Platform::Windows),
+            Some(&"linux") => Some(Platform::Linux),
             _ => None,
         };
         let chrome =

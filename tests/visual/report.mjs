@@ -29,11 +29,12 @@ const KIT_NAMES = {
     flux: 'Laravel Flux kit',
     shadcn: 'shadcn kit',
 };
-const PLATFORMS = ['ios', 'android', 'android-cloud', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
+const PLATFORMS = ['ios', 'android', 'android-cloud', 'android-server', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
     ios: 'iOS simulator',
     android: 'Android emulator',
     'android-cloud': 'Android · cloud build',
+    'android-server': 'Android · deployed server',
     'desktop-macos': 'macOS desktop',
     'desktop-windows': 'Windows desktop',
     'desktop-linux': 'Linux desktop',
@@ -138,6 +139,9 @@ for (const job of jobs) {
     for (const check of job.checks ?? []) {
         md += `- ${check.status === 'pass' ? '✅' : '❌'} ${check.label}${check.status === 'pass' ? '' : ` (expected \`${check.expected}\`, got \`${check.got}\`)`}\n`;
     }
+    for (const retry of job.retries ?? []) {
+        md += `- 🔁 The app left the screen during "${retry.step}" and was relaunched for a second try: \`${retry.reason}\`\n`;
+    }
     md += '\n</details>\n\n';
 }
 if (totals.new || totals.fail) {
@@ -168,6 +172,9 @@ ${screen.message ? `<p class="message">${escape(screen.message)}</p>` : ''}
         sections += '</div>';
         if (job.checks?.length) {
             sections += `<ul class="checks">${job.checks.map((check) => `<li class="${check.status}">${check.status === 'pass' ? '✓' : '✗'} ${escape(check.label)}${check.status === 'pass' ? '' : ` <code>expected ${escape(check.expected)}, got ${escape(check.got)}</code>`}</li>`).join('')}</ul>`;
+        }
+        for (const retry of job.retries ?? []) {
+            sections += `<p class="message">🔁 The app left the screen during "${escape(retry.step)}" and was relaunched for a second try: <code>${escape(retry.reason)}</code></p>`;
         }
     }
     sections += '</section>';

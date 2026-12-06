@@ -194,6 +194,8 @@ impl Push {
                 // never sent and the device is forgotten, as Apple would answer BadDeviceToken.
                 Platform::Ios if !is_apns_token(&device.token) => Err(SendError::BadToken),
                 Platform::Ios => apple(&settings, &device.token, &message).await,
+                // The desktop app has no push, so a desktop device is never sent one.
+                Platform::Macos | Platform::Windows | Platform::Linux => Err(SendError::BadToken),
             };
             match sent {
                 Ok(()) => {}
