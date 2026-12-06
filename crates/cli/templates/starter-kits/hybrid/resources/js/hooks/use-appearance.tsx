@@ -1,3 +1,4 @@
+import { native } from '@lairport/core';
 import { useSyncExternalStore } from 'react';
 
 export type ResolvedAppearance = 'light' | 'dark';
@@ -82,6 +83,8 @@ export function initializeTheme(): void {
 
     currentAppearance = getStoredAppearance();
     applyTheme(currentAppearance);
+    // In the phone app, the native header, tab bar and status bar follow the setting too.
+    void native.setTheme(currentAppearance);
 
     // Set up system theme change listener
     mediaQuery()?.addEventListener('change', handleSystemThemeChange);
@@ -108,6 +111,7 @@ export function useAppearance(): UseAppearanceReturn {
         setCookie('appearance', mode);
 
         applyTheme(mode);
+        void native.setTheme(mode);
         notify();
     };
 
