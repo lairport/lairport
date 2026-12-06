@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.annotation.ActivityCallback
@@ -88,7 +89,7 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
         // FLAG_MUTABLE lets the chooser add the chosen app to the broadcast.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val callback = PendingIntent.getBroadcast(activity, 0, Intent(action).setPackage(activity.packageName), flags)
-        ContextCompat.registerReceiver(activity, receiver, android.content.IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(activity.applicationContext, receiver, android.content.IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         chosen = false
         busy = true
@@ -108,10 +109,15 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("shared", shared))
     }
 
+    /** Android can recreate the activity behind the sheet, which drops the sheet's result. */
+    override fun onDestroy(activity: AppCompatActivity) {
+        finish()
+    }
+
     private fun finish() {
         busy = false
         try {
-            activity.unregisterReceiver(receiver)
+            activity.applicationContext.unregisterReceiver(receiver)
         } catch (_: IllegalArgumentException) {
             // Never registered.
         }
