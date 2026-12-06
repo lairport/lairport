@@ -433,6 +433,113 @@ const browser = {
     },
 };
 
+export interface AlertOptions {
+    title?: string;
+    /** The icon on desktops: `'info'` (the default), `'warning'`, or `'error'`. */
+    kind?: 'info' | 'warning' | 'error';
+}
+
+export interface ConfirmOptions extends AlertOptions {
+    /** The confirming button's label, such as `'Delete'`. Defaults to OK. */
+    okLabel?: string;
+    /** The other button's label. Defaults to Cancel. */
+    cancelLabel?: string;
+}
+
+/**
+ * The system's own alert and confirm dialogs. Needs `dialog = true` under [plugins]. In a
+ * browser they are `window.alert` and `window.confirm`.
+ */
+const dialog = {
+    /** Shows `message` with an OK button, resolving once the user closes it. */
+    async alert(message: string, options: AlertOptions = {}): Promise<void> {
+        if (internals()) {
+            await call('plugin:dialog|message', { message, title: options.title, kind: options.kind, buttons: 'Ok' });
+
+            return;
+        }
+
+        if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+            window.alert(message);
+        }
+    },
+
+    /** Asks the user to confirm `message`, resolving `true` when they press OK. */
+    async confirm(message: string, options: ConfirmOptions = {}): Promise<boolean> {
+        if (internals()) {
+            const { okLabel, cancelLabel } = options;
+            // Custom labels come back as the pressed button's label.
+            const buttons = okLabel || cancelLabel ? { OkCancelCustom: [okLabel ?? 'OK', cancelLabel ?? 'Cancel'] } : 'OkCancel';
+            const result = await call<string>('plugin:dialog|message', { message, title: options.title, kind: options.kind, buttons });
+
+            return result === 'Ok' || result === 'Yes' || (okLabel !== undefined && result === okLabel);
+        }
+
+        return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(message);
+    },
+};
+
+/** Opens links in the app that handles them, outside your app. Every app has it. */
+const opener = {
+    /**
+     * Opens an `http`, `https`, `mailto:`, or `tel:` link in the browser, mail, or phone app. A
+     * browser opens web pages in a new tab and the others in their app.
+     */
+    async open(url: string): Promise<void> {
+        if (internals()) {
+            await call('plugin:opener|open_url', { url });
+
+            return;
+        }
+
+        if (typeof window === 'undefined') {
+            return;
+        }
+
+        if (/^https?:/i.test(url)) {
+            window.open(url, '_blank', 'noopener');
+        } else {
+            window.location.href = url;
+        }
+    },
+};
+
+interface OsInternals {
+    version?: string;
+    arch?: string;
+}
+
+function osInternals(): OsInternals | undefined {
+    return typeof window === 'undefined'
+        ? undefined
+        : (window as unknown as { __TAURI_OS_PLUGIN_INTERNALS__?: OsInternals }).__TAURI_OS_PLUGIN_INTERNALS__;
+}
+
+/**
+ * The device's operating system. Needs `os = true` under [plugins]; `native.platform()` needs
+ * nothing. Outside the app, `version` and `arch` are `null`.
+ */
+const os = {
+    /** The operating system's version, such as `'18.2'` on iOS or `'14'` on Android. */
+    version(): string | null {
+        return osInternals()?.version || null;
+    },
+
+    /** The processor architecture, such as `'aarch64'` or `'x86_64'`. */
+    arch(): string | null {
+        return osInternals()?.arch || null;
+    },
+
+    /** The user's language and region, such as `'en-US'`. A browser reports its own language. */
+    async locale(): Promise<string | null> {
+        if (internals()) {
+            return (await call<string | null>('plugin:os|locale')) ?? null;
+        }
+
+        return typeof navigator === 'undefined' ? null : navigator.language || null;
+    },
+};
+
 const clipboard = {
     /** Copies `text`, resolving whether it was copied. */
     async copy(text: string): Promise<boolean> {
@@ -1770,6 +1877,9 @@ export const native = {
     push,
     storage,
     clipboard,
+    dialog,
+    opener,
+    os,
     location: geolocation,
     scanner,
     camera,

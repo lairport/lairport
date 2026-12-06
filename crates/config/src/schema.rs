@@ -310,7 +310,7 @@ pub struct Plugins {
     /// Handle deep links. Installed automatically when `[deep_links]` is set.
     #[serde(default)]
     pub deep_link: bool,
-    /// Native alert, confirm, and file dialogs.
+    /// The system's alert and confirm dialogs, for `native.dialog`.
     #[serde(default)]
     pub dialog: bool,
     /// The device's location. Needs `permissions.location`.
@@ -341,10 +341,10 @@ pub struct Plugins {
     /// `lairport` Cargo registry.
     #[serde(default)]
     pub oauth: bool,
-    /// Open links and files in other apps.
+    /// Open links in other apps, for `native.opener`. Every app has it, so you needn't set it.
     #[serde(default)]
     pub opener: bool,
-    /// Information about the device's operating system.
+    /// The operating system's version and architecture, and the user's locale, for `native.os`.
     #[serde(default)]
     pub os: bool,
     /// Hides the app in the app switcher, and on Android in screenshots, and locks it after time
