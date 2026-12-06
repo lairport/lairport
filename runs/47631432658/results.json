@@ -1,0 +1,270 @@
+{
+  "run": "47631432658",
+  "commit": "188f51cebd55796d286d2475904df6ae692b61a6",
+  "totals": {
+    "pass": 12,
+    "fail": 0,
+    "new": 0,
+    "error": 0
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "desktop-macos",
+      "commit": "188f51cebd55796d286d2475904df6ae692b61a6",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/login.png",
+            "reference": "hybrid/desktop-macos/login.reference.png",
+            "diff": "hybrid/desktop-macos/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard.png",
+            "reference": "hybrid/desktop-macos/dashboard.reference.png",
+            "diff": "hybrid/desktop-macos/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/settings.png",
+            "reference": "hybrid/desktop-macos/settings.reference.png",
+            "diff": "hybrid/desktop-macos/settings.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/insets.png",
+            "reference": "hybrid/desktop-macos/insets.reference.png",
+            "diff": "hybrid/desktop-macos/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/settings-large-text.png",
+            "reference": "hybrid/desktop-macos/settings-large-text.reference.png",
+            "diff": "hybrid/desktop-macos/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard-rtl.png",
+            "reference": "hybrid/desktop-macos/dashboard-rtl.reference.png",
+            "diff": "hybrid/desktop-macos/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"1.0.0\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: desktop, permission: allow-version || capability: desktop, permission: allow-version"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":642,\"innerHeight\":642,\"visualHeight\":642,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":642}"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 56 cookie values in 0 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-linux",
+      "commit": "188f51cebd55796d286d2475904df6ae692b61a6",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/login.png",
+            "reference": "hybrid/desktop-linux/login.reference.png",
+            "diff": "hybrid/desktop-linux/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard.png",
+            "reference": "hybrid/desktop-linux/dashboard.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings.png",
+            "reference": "hybrid/desktop-linux/settings.reference.png",
+            "diff": "hybrid/desktop-linux/settings.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/insets.png",
+            "reference": "hybrid/desktop-linux/insets.reference.png",
+            "diff": "hybrid/desktop-linux/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings-large-text.png",
+            "reference": "hybrid/desktop-linux/settings-large-text.reference.png",
+            "diff": "hybrid/desktop-linux/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard-rtl.png",
+            "reference": "hybrid/desktop-linux/dashboard-rtl.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"1.0.0\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: desktop, permission: allow-version || capability: desktop, permission: allow-version"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":800,\"innerHeight\":800,\"visualHeight\":800,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":800}"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 56 cookie values in 346 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    }
+  ]
+}
