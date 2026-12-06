@@ -386,8 +386,8 @@ describe('inside the app', () => {
         const invoke = inApp(undefined, (command) => (command === 'plugin:os|locale' ? 'fr-CA' : undefined));
         expect(native.os.version()).toBeNull();
 
-        (globals.window as Record<string, unknown>).__TAURI_OS_PLUGIN_INTERNALS__ = { version: '18.2', arch: 'aarch64' };
-        expect([native.os.version(), native.os.arch()]).toEqual(['18.2', 'aarch64']);
+        (globals.window as Record<string, unknown>).__TAURI_OS_PLUGIN_INTERNALS__ = { version: '18.2.0', arch: 'aarch64' };
+        expect([native.os.version(), native.os.arch()]).toEqual(['18.2.0', 'aarch64']);
         expect(await native.os.locale()).toBe('fr-CA');
         expect(invoke).toHaveBeenCalledWith('plugin:os|locale', undefined);
     });

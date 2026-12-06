@@ -17,11 +17,12 @@ mkdir -p "$out"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
 show_ime="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
-# Leaves the phone as it was found: its real clock and keyboard setting back, and the server stopped.
+# Leaves the phone as it was found: its real clock and keyboard setting back, the port forward removed, and the server stopped.
 finish() {
     demo exit || true
     [[ "$show_ime" == 1 ]] || adb shell settings put secure show_ime_with_hard_keyboard "${show_ime/null/0}" || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
 }
 trap finish EXIT

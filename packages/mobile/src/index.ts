@@ -520,7 +520,7 @@ function osInternals(): OsInternals | undefined {
  * nothing. Outside the app, `version` and `arch` are `null`.
  */
 const os = {
-    /** The operating system's version, such as `'18.2'` on iOS or `'14'` on Android. */
+    /** The operating system's version in three parts, such as `'18.2.0'` on iOS or `'14.0.0'` on Android. */
     version(): string | null {
         return osInternals()?.version || null;
     },

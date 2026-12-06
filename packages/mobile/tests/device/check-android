@@ -16,11 +16,12 @@ app=app.lairport.corecheck
 mkdir -p "$out"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
-# Leaves the phone as it was found: its real clock back, and the server stopped.
+# Leaves the phone as it was found: its real clock back, the port forward removed, and the server stopped.
 finish() {
     demo exit || true
     adb shell settings put global sysui_demo_allowed 0 || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
 }
 trap finish EXIT
@@ -118,10 +119,13 @@ dialog 'alert' alert '^ok$'
 dialog 'confirm, then cancel' confirm '^cancel$'
 dialog 'confirm with labels' confirm-labels '^delete$'
 
-# The OS version the page reported, against the device's own.
+# The OS version the page reported, against the device's own. The page has three parts, such as
+# 14.0.0, where the device may have one, such as 14, so trailing .0 parts are dropped from both.
 wait_for_step 'open a link'
 release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
-if ! grep -q "^PASS os version=$release " "$log"; then
+reported="$(sed -n 's/^PASS os version=\([^ ]*\) .*/\1/p' "$log" | tail -n 1)"
+short() { sed -E 's/(\.0)+$//' <<< "$1"; }
+if [ -z "$reported" ] || [ "$(short "$reported")" != "$(short "$release")" ]; then
     echo "The page reported a different OS version from the device's $release."
     grep ' os ' "$log" || true
     exit 1
