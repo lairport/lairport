@@ -461,12 +461,10 @@ pub enum Presentation {
     Push,
     /// Open as a modal sheet. Falls back to `push` until v0.2.
     Modal,
-    /// Replace the current page.
-    Replace,
-    /// Open in the system browser.
-    External,
     /// Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
-    /// page's props, instead of the WebView. Opens in the WebView until the native runtime lands.
+    /// page's props, instead of the WebView. Only the native starter kit preview uses it, and the
+    /// page opens in the WebView until the native runtime lands, so the schema leaves it out.
+    #[schemars(skip)]
     Native,
 }
 

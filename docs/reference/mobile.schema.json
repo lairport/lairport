@@ -666,21 +666,6 @@
           "type": "string",
           "const": "modal",
           "description": "Open as a modal sheet. Falls back to `push` until v0.2."
-        },
-        {
-          "type": "string",
-          "const": "replace",
-          "description": "Replace the current page."
-        },
-        {
-          "type": "string",
-          "const": "external",
-          "description": "Open in the system browser."
-        },
-        {
-          "type": "string",
-          "const": "native",
-          "description": "Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the\npage's props, instead of the WebView. Opens in the WebView until the native runtime lands."
         }
       ],
       "description": "How a page opens."

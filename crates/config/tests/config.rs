@@ -95,6 +95,12 @@ fn the_full_example_parses() {
     .unwrap();
     assert_eq!(native.rules[0].presentation, Presentation::Native);
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
+    // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
+    let external = MobileConfig::parse(
+        &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/docs\"]\npresentation = \"external\"\n"),
+        "mobile.toml",
+    );
+    assert!(external.is_err());
     let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
     assert_eq!(plugins, ["biometric", "deep-link", "haptics", "opener"]);
 }
