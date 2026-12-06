@@ -107,8 +107,10 @@ fn ios() -> Vec<Device> {
     let Some(runtimes) = list["devices"].as_object() else { return Vec::new() };
     let mut devices = Vec::new();
     for (runtime, simulators) in runtimes {
-        // com.apple.CoreSimulator.SimRuntime.iOS-26-1 is iOS 26.1; watchOS and tvOS are left out.
-        let Some(version) = runtime.rsplit('.').next().and_then(|name| name.strip_prefix("iOS-")) else { continue };
+        // com.apple.CoreSimulator.SimRuntime.iOS-26-1 is iOS 26.1, and iOS-27-2-iPhone19-4, a runtime
+        // for one model, is iOS 27.2. watchOS and tvOS are left out.
+        let Some(name) = runtime.rsplit('.').next().and_then(|name| name.strip_prefix("iOS-")) else { continue };
+        let version: Vec<&str> = name.split('-').take_while(|part| part.parse::<u32>().is_ok()).collect();
         for simulator in simulators.as_array().into_iter().flatten() {
             let booted = simulator["state"] == "Booted";
             devices.push(Device {
@@ -117,7 +119,7 @@ fn ios() -> Vec<Device> {
                 name: simulator["name"].as_str().unwrap_or_default().to_owned(),
                 kind: "simulator",
                 state: if booted { "booted" } else { "shutdown" },
-                os: Some(format!("iOS {}", version.replace('-', "."))),
+                os: Some(format!("iOS {}", version.join("."))),
             });
         }
     }

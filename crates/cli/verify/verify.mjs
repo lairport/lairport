@@ -216,7 +216,8 @@ const simctl = (...args) => run('xcrun', ['simctl', ...args]);
 const macWindowId = `import CoreGraphics
 let name = CommandLine.arguments[1]
 let windows = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-let mine = windows.filter { ($0[kCGWindowOwnerName as String] as? String) == name && ($0[kCGWindowLayer as String] as? Int) == 0 }
+// By title: in development the window's owner is the app's binary, such as native.
+let mine = windows.filter { ($0[kCGWindowName as String] as? String) == name && ($0[kCGWindowLayer as String] as? Int) == 0 }
 let area = { (w: [String: Any]) -> Double in let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
 if let w = mine.max(by: { area($0) < area($1) }), let id = w[kCGWindowNumber as String] as? Int { print(id) }
 `;
@@ -228,7 +229,7 @@ function desktopScreenshot() {
         writeFileSync(script, macWindowId);
         const id = run('swift', [script, settings.appName]).stdout?.trim();
         rmSync(script, { force: true });
-        if (!id) throw new Error(`No window of ${settings.appName} to capture.`);
+        if (!id) throw new Error(`No window called ${settings.appName} to capture. macOS shows window titles only to apps allowed to record the screen, so allow your terminal under System Settings, Privacy & Security, Screen Recording.`);
         // -l captures that window alone, even behind others; -o leaves out its shadow.
         run('screencapture', ['-x', '-o', `-l${id}`, file]);
     } else if (windows) {
@@ -472,7 +473,7 @@ try {
     }
 
     // The desktop app follows the system's appearance, which verify can't switch yet.
-    if (settings.dark && target === 'desktop') problem('warn', "`--dark` doesn't work on the desktop app yet, so only the system's current appearance was checked. Switch the system to dark mode and run `lairport verify desktop` again to see it.");
+    if (settings.dark && target === 'desktop') problem('warn', "`--dark` doesn't work on the desktop app yet, so only the system's current appearance was checked. Set the system's appearance to the one you want to check, then run `lairport verify desktop` again.");
     for (const dark of settings.dark && target !== 'desktop' ? [false, true] : [false]) {
         if (dark) {
             await opened.dark(true);

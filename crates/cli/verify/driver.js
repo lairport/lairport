@@ -16,7 +16,8 @@
     };
 
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-    const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
+    // A covered window gets no frames on macOS, so a frame waits at most 100 ms.
+    const frame = () => Promise.race([new Promise((done) => requestAnimationFrame(() => done())), sleep(100)]);
 
     // No caret, transitions, or animations: they would make two screenshots of one page differ.
     const style = document.createElement('style');
@@ -87,8 +88,12 @@
                 form ??= input.closest('form');
             }
             const before = location.pathname;
-            const buttons = [...(form ?? document).querySelectorAll('[type="submit"]')];
-            (command.submit ? buttons.find((el) => el.textContent.trim() === command.submit) : buttons[0])?.click();
+            // Inside a form, a <button> without a type submits it too, after any marked as submit.
+            const scope = form ?? document;
+            const buttons = [...scope.querySelectorAll('[type="submit"]'), ...(form ? form.querySelectorAll('button:not([type])') : [])];
+            const button = command.submit ? buttons.find((el) => el.textContent.trim() === command.submit) : buttons[0];
+            if (button) button.click();
+            else form?.requestSubmit();
             // A form that stays on its page, such as a profile save, gets a few seconds to save.
             const wait = command.stay ? 3000 : 20000;
             for (let waited = 0; waited < wait && location.pathname === before; waited += 250) await sleep(250);
