@@ -6,7 +6,7 @@
 use std::io::{Read as _, Seek as _, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -24,9 +24,10 @@ use crate::ui;
 const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
 /// Parts uploaded at once.
 const UPLOAD_THREADS: usize = 4;
-/// Never uploaded, whatever .gitignore says: build output, dependencies, the generated native
-/// projects, and secrets.
-const ALWAYS_SKIP: &[&str] = &["target", "node_modules", "apps/mobile/gen", ".git"];
+/// Never uploaded, whatever .gitignore says: Cargo's build output at the project root,
+/// dependencies and Git's folder anywhere, and the generated native projects.
+const ROOT_SKIP: &[&str] = &["target", "apps/mobile/gen"];
+const ALWAYS_SKIP: &[&str] = &["node_modules", ".git"];
 const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key"];
 /// Where downloaded builds go, relative to the project.
 const OUTPUT_DIR: &str = "target/mobile-cloud";
@@ -72,6 +73,11 @@ impl Cloud {
             "couldn't reach {}: {error}",
             self.url
         )
+    }
+
+    /// The build's page in the dashboard.
+    fn build_url(&self, id: &str) -> String {
+        format!("{}/builds/{id}", self.url)
     }
 
     /// Calls the API and returns its JSON, turning its errors into ones the developer can act on.
@@ -135,8 +141,13 @@ pub fn build_android(
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
-    let resumed = match (pending["sha256"].as_str(), pending["id"].as_str(), pending["format"].as_str()) {
-        (Some(sha), Some(id), Some(was)) if sha == digest && was == format => cloud
+    // A resumed upload keeps the build it was started for, so every setting must match.
+    let same = pending["sha256"] == json!(digest)
+        && pending["format"] == json!(format)
+        && pending["build_number"] == json!(build_number)
+        && pending["environment"] == json!(environment);
+    let resumed = match pending["id"].as_str() {
+        Some(id) if same => cloud
             .call("GET", &format!("/v1/builds/{id}/source"), None)
             .ok()
             .filter(|source| source["state"] == "created")
@@ -164,8 +175,14 @@ pub fn build_android(
                 })),
             )?;
             let id = build["id"].as_str().unwrap_or_default().to_owned();
-            std::fs::write(&pending_file, json!({ "id": id, "sha256": digest, "format": format }).to_string())
-                .into_diagnostic()?;
+            let pending = json!({
+                "id": id,
+                "sha256": digest,
+                "format": format,
+                "build_number": build_number,
+                "environment": environment,
+            });
+            std::fs::write(&pending_file, pending.to_string()).into_diagnostic()?;
             let mut source = build["upload"].clone();
             source["uploaded"] = json!([]);
             (id, source)
@@ -191,10 +208,12 @@ pub fn build_android(
         .collect();
     let using = if charged.is_empty() { String::new() } else { format!(", using {}", charged.join(" and ")) };
     ui::success(format!("Queued the cloud build{using}. Failed builds are refunded."));
+    ui::data("build", json!({ "id": id, "url": cloud.build_url(&id) }));
     if !wait {
-        ui::info(format!("It runs without you. Follow it and download it from your dashboard at {}.", cloud.url));
+        ui::info(format!("It runs without you. Follow it and download it at {}.", cloud.build_url(&id)));
         return Ok(0);
     }
+    ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     ui::step("Following its log...");
     follow(&cloud, project, &id, format)
 }
@@ -243,6 +262,8 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
     ui::step(format!("Uploading {} MB...", left.div_ceil(1_000_000).max(1)));
 
     let next = AtomicUsize::new(0);
+    let sent = AtomicU64::new(0);
+    let shown = AtomicU64::new(0);
     let failure: Mutex<Option<miette::Report>> = Mutex::new(None);
     std::thread::scope(|scope| {
         for _ in 0..UPLOAD_THREADS.min(missing.len()) {
@@ -256,6 +277,11 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
                     if let Err(error) = send_part(cloud, id, tarball, part, offset, length) {
                         failure.lock().unwrap().get_or_insert(error);
                         return;
+                    }
+                    let percent = (sent.fetch_add(length, Ordering::Relaxed) + length) * 100 / left.max(1);
+                    // Every 10%, so a slow connection shows it is moving.
+                    if percent / 10 > shown.fetch_max(percent / 10, Ordering::Relaxed) {
+                        ui::info(format!("Uploaded {}%.", percent.min(100)));
                     }
                 }
             });
@@ -299,21 +325,51 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
 /// Streams the build's log until it finishes, then downloads what it made.
 fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8> {
     let mut offset = 0u64;
-    let mut stdout = std::io::stdout();
+    // With --json, stdout is the JSON document alone, so the log goes to stderr.
+    let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
+    let mut failures = 0u32;
     let state = loop {
-        let mut response = cloud
+        let response = cloud
             .agent
             .get(format!("{}/v1/builds/{id}/logs?from={offset}", cloud.url))
             .header("Authorization", &cloud.auth())
-            .call()
-            .map_err(|error| cloud.unreachable(error))?;
+            .call();
+        // A blip in the connection or a busy server shouldn't stop following a build that runs on.
+        let mut response = match response {
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) if !transient(response.status().as_u16()) => {
+                return Err(miette!(
+                    code = "cloud::log_failed",
+                    help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
+                    "Lairport Cloud answered {} when asked for the build's log",
+                    response.status()
+                ));
+            }
+            failed => {
+                failures += 1;
+                if failures > FOLLOW_RETRIES {
+                    let reason = match failed {
+                        Ok(response) => response.status().to_string(),
+                        Err(error) => error.to_string(),
+                    };
+                    return Err(miette!(
+                        code = "cloud::unreachable",
+                        help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
+                        "lost the build's log: {reason}"
+                    ));
+                }
+                std::thread::sleep(Duration::from_secs(2u64.pow(failures.min(5))));
+                continue;
+            }
+        };
+        failures = 0;
         let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
         let next: u64 = header("x-next-offset").and_then(|value| value.parse().ok()).unwrap_or(offset);
         let state = header("x-build-state").unwrap_or_default();
         let mut bytes = Vec::new();
         response.body_mut().as_reader().read_to_end(&mut bytes).into_diagnostic()?;
-        stdout.write_all(&bytes).into_diagnostic()?;
-        stdout.flush().into_diagnostic()?;
+        log.write_all(&bytes).into_diagnostic()?;
+        log.flush().into_diagnostic()?;
         offset = next;
         if ["succeeded", "failed", "canceled"].contains(&state.as_str()) {
             break state;
@@ -326,7 +382,10 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
         let refund = if state == "failed" { " Its credit was refunded." } else { "" };
         return Err(miette!(
             code = "cloud::build_failed",
-            help = "fix what the log above shows, then run the same command again",
+            help = format!(
+                "fix what the log above shows, then run the same command again; the build is at {}",
+                cloud.build_url(id)
+            ),
             "the cloud build {state}: {}.{refund}",
             build["error"].as_str().unwrap_or("see the log above").trim_end_matches('.')
         ));
@@ -345,7 +404,7 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
     if !response.status().is_success() {
         return Err(miette!(
             code = "cloud::download_failed",
-            help = "download it from the build's page in your dashboard",
+            help = format!("download it from {}", cloud.build_url(id)),
             "the build finished, but its {} couldn't be downloaded ({})",
             format.to_uppercase(),
             response.status()
@@ -355,6 +414,7 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
     std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).into_diagnostic()?;
 
     let shown = ui::relative(&path, &project.root);
+    ui::data("artifacts", [&shown]);
     if !signed {
         ui::warn(format!(
             "Built {shown}, unsigned because Lairport Cloud has no upload key for {}, so phones and Google Play won't take it.",
@@ -375,6 +435,14 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, format: &str) -> Result<u8
     ui::next_steps(&[(next.0.as_str(), next.1)]);
     Ok(0)
 }
+
+/// Statuses worth asking again for: rate limits and a server or gateway that is busy or down.
+fn transient(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
+}
+
+/// Failed log requests in a row before `follow` gives up, about a minute and a half of waiting.
+const FOLLOW_RETRIES: u32 = 6;
 
 fn project_id(from_build: Option<&Value>, project: &Project) -> String {
     from_build
@@ -467,13 +535,16 @@ pub fn create_android_key(config: &MobileConfig) -> Result<u8> {
 /// files always give the same bytes, so an interrupted upload can resume.
 fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
     let mut archive = tar::Builder::new(GzEncoder::new(out, Compression::fast()));
+    let top = root.to_path_buf();
     let walk = ignore::WalkBuilder::new(root)
         .sort_by_file_name(|a, b| a.cmp(b))
         .hidden(false)
         .require_git(false)
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
             let name = entry.file_name().to_string_lossy();
-            !ALWAYS_SKIP.iter().any(|skip| entry.path().ends_with(skip))
+            let relative = entry.path().strip_prefix(&top).unwrap_or(entry.path());
+            !ROOT_SKIP.iter().any(|skip| relative == Path::new(skip))
+                && !ALWAYS_SKIP.iter().any(|skip| name == *skip)
                 && !(name.starts_with(".env") && name != ".env.example")
                 && !SECRET_EXTENSIONS.iter().any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")))
         })
@@ -484,9 +555,29 @@ fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
         if relative.as_os_str().is_empty() || !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
-        archive.append_path_with_name(entry.path(), relative).into_diagnostic()?;
+        // Only the path, size, contents, and whether it runs: a touched file or another user's
+        // checkout packs to the same bytes, so an interrupted upload resumes.
+        let file = std::fs::File::open(entry.path()).into_diagnostic()?;
+        let metadata = file.metadata().into_diagnostic()?;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(metadata.len());
+        header.set_mode(if executable(&metadata) { 0o755 } else { 0o644 });
+        header.set_mtime(0);
+        header.set_uid(0);
+        header.set_gid(0);
+        archive.append_data(&mut header, relative, file).into_diagnostic()?;
     }
     archive.into_inner().into_diagnostic()?.finish().into_diagnostic()
+}
+
+#[cfg(unix)]
+fn executable(metadata: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn executable(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -513,6 +604,8 @@ mod tests {
             "node_modules/vite/index.js",
             "apps/mobile/gen/android/build.gradle.kts",
             "public/build/app.js",
+            "src/target/mod.rs",
+            "resources/js/node_modules/x.js",
         ] {
             std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
             std::fs::write(root.join(file), "x").unwrap();
@@ -531,6 +624,14 @@ mod tests {
             })
             .collect();
         names.sort();
-        assert_eq!(names, [".env.example", ".gitignore", "Cargo.toml", "apps/mobile/src/lib.rs", "src/main.rs"]);
+        assert_eq!(
+            names,
+            [".env.example", ".gitignore", "Cargo.toml", "apps/mobile/src/lib.rs", "src/main.rs", "src/target/mod.rs"]
+        );
+
+        // Touching a file changes nothing in the tarball, so an interrupted upload resumes.
+        let file = std::fs::File::options().write(true).open(root.join("src/main.rs")).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000)).unwrap();
+        assert_eq!(super::pack(root, Vec::new()).unwrap(), tarball);
     }
 }
