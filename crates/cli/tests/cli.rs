@@ -79,16 +79,10 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "crates/shared/src/lib.rs",
         "resources/mobile/icon.png",
         ".agents/skills/building-mobile-apps/SKILL.md",
+        ".claude/skills/building-mobile-apps/SKILL.md",
         "apps/mobile/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
-    }
-    // The skill finds the installed crate's docs as Laravel Rust's own skill does.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let script = root.join(".agents/skills/building-mobile-apps/scripts/docs-path.sh");
-        assert_eq!(std::fs::metadata(script).unwrap().permissions().mode() & 0o111, 0o111, "the script runs");
     }
     let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
     assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
@@ -773,7 +767,7 @@ fn doctor_finds_emulators_hidden_under_xdg_config_home() {
 }
 
 #[test]
-fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
+fn doctor_reports_the_mobile_build_folder_and_fix_never_deletes_it() {
     let app = laravel_app();
     let root = app.path();
     init(root);
@@ -784,7 +778,7 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .args(["doctor", "--platform", "android"])
         .assert()
         .stderr(predicate::str::contains("Mobile build folder  0.0 GB in target/mobile-build"))
-        .stderr(predicate::str::contains("rm -rf target/mobile-build").not());
+        .stderr(predicate::str::contains("delete target/mobile-build").not());
 
     // A sparse file reports its full length without using the disk.
     let big = std::fs::File::create(dir.join("debug/big")).unwrap();
@@ -793,14 +787,12 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .args(["doctor", "--platform", "android"])
         .assert()
         .stderr(predicate::str::contains("Mobile build folder  11.8 GB in target/mobile-build"))
-        .stderr(predicate::str::contains("fix: rm -rf target/mobile-build"));
+        .stderr(predicate::str::contains("delete target/mobile-build to free the space"));
     // Other checks (no Android SDK here) may still fail, so only the folder is asserted.
-    let _fixed = cli(root)
-        .args(["doctor", "--platform", "android", "--fix", "--yes"])
-        .current_dir(root.join("apps/mobile"))
-        .output()
-        .unwrap();
-    assert!(!dir.exists(), "--fix empties the folder at the project root, wherever doctor runs");
+    let fixed = cli(root).args(["doctor", "--platform", "android", "--fix", "--yes", "--json"]).output().unwrap();
+    assert!(dir.join("debug/big").exists(), "--fix never deletes a build");
+    let report: serde_json::Value = serde_json::from_slice(&fixed.stdout).expect("--fix --json prints JSON on stdout");
+    assert!(report["fixes"].is_array(), "--fix runs under --json and reports its fixes: {report}");
 }
 
 #[cfg(unix)]

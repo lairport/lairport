@@ -1,0 +1,166 @@
+//! `lairport devices`: the simulators, emulators, and phones the app can run on, so a coding
+//! agent knows what `dev`, `screenshot`, and `verify` will use before it runs them.
+
+use std::process::Command;
+
+use miette::Result;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::{Platform, android, ui};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Device {
+    /// `ios`, `android`, or `desktop`.
+    pub platform: &'static str,
+    /// What `--device` takes: a simulator's name, an adb serial, or an emulator's AVD name.
+    pub id: String,
+    pub name: String,
+    /// `simulator`, `emulator`, `phone`, or `computer`.
+    pub kind: &'static str,
+    /// Whether the app can run on it now: `booted` and `connected` are running, `shutdown` and
+    /// `available` need starting first.
+    pub state: &'static str,
+    /// Such as `iOS 26.1`, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+}
+
+impl Device {
+    pub fn running(&self) -> bool {
+        matches!(self.state, "booted" | "connected")
+    }
+
+    pub fn platform(&self) -> Platform {
+        match self.platform {
+            "ios" => Platform::Ios,
+            "android" => Platform::Android,
+            _ => Platform::Desktop,
+        }
+    }
+}
+
+pub fn run() -> Result<u8> {
+    let devices = list();
+    ui::data("devices", &devices);
+    if ui::json() {
+        return Ok(0);
+    }
+    let width = devices.iter().map(|device| device.name.len()).max().unwrap_or(0);
+    for device in &devices {
+        let about = device.os.clone().unwrap_or_else(|| device.kind.to_owned());
+        let id = if device.id == device.name { String::new() } else { device.id.clone() };
+        println!("{:<8} {:<width$}  {:<9}  {about:<10}  {id}", device.platform, device.name, device.state);
+    }
+    if !devices.iter().any(|device| device.running() && device.platform != "desktop") {
+        ui::info(
+            "No simulator, emulator, or phone is running. Start one, or check pages without one with `lairport verify browser`.",
+        );
+    }
+    Ok(0)
+}
+
+/// Every device, running ones first within each platform.
+pub fn list() -> Vec<Device> {
+    let mut devices = ios();
+    devices.extend(android_devices());
+    devices.push(Device {
+        platform: "desktop",
+        id: "desktop".into(),
+        name: format!("This {}", if cfg!(target_os = "macos") { "Mac" } else { "computer" }),
+        kind: "computer",
+        state: "available",
+        os: Some(crate::desktop_name().to_owned()),
+    });
+    devices.sort_by_key(|device| (device.platform, !device.running()));
+    devices
+}
+
+/// The device a command should use on `platform`: the one `wanted` names, or the only running
+/// one. With no platform, the only running simulator, emulator, or phone.
+pub fn pick(platform: Option<Platform>, wanted: Option<&str>) -> std::result::Result<Device, Vec<Device>> {
+    let candidates: Vec<Device> = list()
+        .into_iter()
+        .filter(|device| platform.map_or(device.platform != "desktop", |platform| device.platform() == platform))
+        .collect();
+    let matching: Vec<Device> = match wanted {
+        Some(wanted) => {
+            candidates.iter().filter(|device| device.id == wanted || device.name == wanted).cloned().collect()
+        }
+        None => candidates.iter().filter(|device| device.running()).cloned().collect(),
+    };
+    match matching.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err(candidates),
+    }
+}
+
+/// iOS simulators on a Mac, from `simctl`.
+fn ios() -> Vec<Device> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let Ok(output) = Command::new("xcrun").args(["simctl", "list", "devices", "available", "--json"]).output() else {
+        return Vec::new();
+    };
+    let list: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    let Some(runtimes) = list["devices"].as_object() else { return Vec::new() };
+    let mut devices = Vec::new();
+    for (runtime, simulators) in runtimes {
+        // com.apple.CoreSimulator.SimRuntime.iOS-26-1 is iOS 26.1; watchOS and tvOS are left out.
+        let Some(version) = runtime.rsplit('.').next().and_then(|name| name.strip_prefix("iOS-")) else { continue };
+        for simulator in simulators.as_array().into_iter().flatten() {
+            let booted = simulator["state"] == "Booted";
+            devices.push(Device {
+                platform: "ios",
+                id: simulator["udid"].as_str().unwrap_or_default().to_owned(),
+                name: simulator["name"].as_str().unwrap_or_default().to_owned(),
+                kind: "simulator",
+                state: if booted { "booted" } else { "shutdown" },
+                os: Some(format!("iOS {}", version.replace('-', "."))),
+            });
+        }
+    }
+    devices
+}
+
+/// Connected Android phones and emulators from adb, then the emulators that aren't running.
+fn android_devices() -> Vec<Device> {
+    let connected = android::devices();
+    let mut devices: Vec<Device> = connected
+        .iter()
+        .map(|device| {
+            let emulator = device.serial.starts_with("emulator-");
+            Device {
+                platform: "android",
+                id: device.serial.clone(),
+                name: device.name.clone(),
+                kind: if emulator { "emulator" } else { "phone" },
+                state: "connected",
+                os: None,
+            }
+        })
+        .collect();
+    let sdk = android::sdk();
+    let emulator = sdk
+        .as_ref()
+        .map(|sdk| sdk.path.join("emulator").join(if cfg!(windows) { "emulator.exe" } else { "emulator" }))
+        .filter(|path| path.is_file());
+    if let Some(output) = emulator.and_then(|emulator| Command::new(emulator).arg("-list-avds").output().ok()) {
+        for avd in String::from_utf8_lossy(&output.stdout).lines().map(str::trim) {
+            // The emulator prints notices such as "INFO | ..." before the names.
+            if avd.is_empty() || avd.contains(' ') || connected.iter().any(|device| device.name == avd) {
+                continue;
+            }
+            devices.push(Device {
+                platform: "android",
+                id: avd.to_owned(),
+                name: avd.to_owned(),
+                kind: "emulator",
+                state: "available",
+                os: None,
+            });
+        }
+    }
+    devices
+}

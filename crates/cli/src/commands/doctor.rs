@@ -97,7 +97,10 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
             return checks;
         }
         Err(error) => {
-            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("lairport config check"));
+            checks.push(
+                Check::fail(G, "mobile.toml", error.to_string())
+                    .hint("run `lairport config check` to see each problem on its line, and how to fix it"),
+            );
         }
     }
 
@@ -106,10 +109,10 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     if missing.is_empty() && project.mobile_dir().join("Cargo.toml").exists() {
         checks.push(Check::ok(G, "Cargo workspace", format!("{MOBILE_DIR} and {SHARED_DIR} are members")));
     } else if missing.is_empty() {
-        checks.push(
-            Check::fail(G, "Cargo workspace", format!("{MOBILE_DIR}/Cargo.toml is missing"))
-                .fix("lairport init --force"),
-        );
+        // Not `init --force`, which would also replace mobile.toml and crates/shared.
+        checks.push(Check::fail(G, "Cargo workspace", format!("{MOBILE_DIR}/Cargo.toml is missing")).hint(format!(
+            "restore {MOBILE_DIR} from version control, or move mobile.toml aside, run `lairport init`, and move it back"
+        )));
     } else {
         checks.push(
             Check::fail(G, "Cargo workspace", format!("[workspace] members lacks {}", missing.join(" and ")))
@@ -149,10 +152,14 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         );
     }
     if !project.path(".env").exists() {
-        checks.push(
-            Check::fail(G, "APP_KEY", ".env is missing")
-                .fix(format!("cp .env.example .env && {}", crate::project::KEY_GENERATE)),
-        );
+        let copy = if cfg!(windows) { "copy .env.example .env" } else { "cp .env.example .env" };
+        let check = Check::fail(G, "APP_KEY", ".env is missing");
+        checks.push(match project.path(".env.example").exists() {
+            true => check.fix(format!("{copy} && {}", crate::project::KEY_GENERATE)),
+            false => {
+                check.hint(format!("create .env with your app's settings, then run `{}`", crate::project::KEY_GENERATE))
+            }
+        });
     } else if project.app_key_missing() {
         checks.push(
             Check::fail(G, "APP_KEY", "empty, so every page fails with a 500 error").fix(crate::project::KEY_GENERATE),
@@ -171,7 +178,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     checks
 }
 
-/// Above this, the mobile build folder gets a warning with a fix that empties it.
+/// Above this, the mobile build folder gets a warning that says it can be emptied.
 const BUILD_DIR_WARN_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 /// The size of `target/mobile-build`, where Tauri builds each app apart from Laravel Rust's
@@ -184,10 +191,12 @@ fn build_dir_check(project: &Project) -> Option<Check> {
     }
     let bytes = dir_size(&dir);
     let size = format!("{:.1} GB", bytes as f64 / 1e9);
+    // A hint, not a fix: `--fix` never deletes anything.
     let check = if bytes > BUILD_DIR_WARN_BYTES {
-        Check::warn(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR))
-            .fix(format!("rm -rf {}", tauri::BUILD_DIR))
-            .hint("the next mobile build recompiles from scratch, which takes a few minutes")
+        Check::warn(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR)).hint(format!(
+            "delete {} to free the space; the next mobile build recompiles from scratch, which takes a few minutes",
+            tauri::BUILD_DIR
+        ))
     } else {
         Check::ok(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR))
     };
@@ -322,12 +331,16 @@ fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
     checks
 }
 
+/// The oldest Node that Laravel Rust supports.
+const NODE_MINIMUM: (u32, u32) = (22, 18);
+
 fn node_checks() -> Vec<Check> {
     const G: &str = "Node";
     match version("node", &["--version"]) {
         Some(v) => {
-            let major: u32 = v.trim_start_matches('v').split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
-            if major >= 22 {
+            let mut parts = v.trim_start_matches('v').split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+            let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+            if found >= NODE_MINIMUM {
                 vec![Check::ok(G, "node", v)]
             } else {
                 vec![
@@ -423,7 +436,7 @@ fn android_checks() -> Vec<Check> {
         None => {
             let check = Check::fail(G, "Android NDK", "not installed in the SDK");
             checks.push(match sdk_path {
-                Some(sdk) if sdk.join("cmdline-tools/latest/bin/sdkmanager").exists() => {
+                Some(sdk) if crate::android::sdkmanager(sdk).exists() => {
                     check.fix(crate::android::install_ndk_command(sdk))
                 }
                 _ => check.hint("install it in Android Studio's SDK Manager (SDK Tools, then NDK)"),
@@ -626,7 +639,8 @@ fn print(checks: &[Check]) {
 pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
     let mut results = checks(cwd, args.platform, args.release);
 
-    if args.fix && !args.json {
+    if args.fix {
+        let mut ran = Vec::new();
         let mut fixes: Vec<String> = Vec::new();
         for fix in results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()) {
             if !fixes.contains(&fix) {
@@ -643,21 +657,35 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                 }
             }
             ui::step(format!("Running {}...", ui::cyan(&fix)));
-            let status = fix_command(&root, &fix).status();
-            match status {
-                Ok(s) if s.success() => ui::success(format!("Fixed with `{fix}`.")),
-                Ok(_) => ui::warn(format!("`{fix}` failed. Its output above says why.")),
-                Err(error) => ui::warn(format!("Could not run `{fix}`: {error}.")),
+            let mut command = fix_command(&root, &fix);
+            // With --json, stdout is the report alone; the fix's own output goes with the messages.
+            if ui::json() {
+                command.stdout(std::io::stderr());
             }
+            let ok = match command.status() {
+                Ok(s) if s.success() => {
+                    ui::success(format!("Fixed with `{fix}`."));
+                    true
+                }
+                Ok(_) => {
+                    ui::warn(format!("`{fix}` failed. Its output above says why."));
+                    false
+                }
+                Err(error) => {
+                    ui::warn(format!("Could not run `{fix}`: {error}."));
+                    false
+                }
+            };
+            ran.push(serde_json::json!({ "command": fix, "ok": ok }));
         }
+        ui::data("fixes", ran);
         results = checks(cwd, args.platform, args.release);
     }
 
     let failed = results.iter().filter(|c| c.status == Status::Fail).count();
     let warned = results.iter().filter(|c| c.status == Status::Warn).count();
-    if args.json {
-        let out = serde_json::json!({ "ok": failed == 0, "checks": results });
-        println!("{}", serde_json::to_string_pretty(&out).into_diagnostic()?);
+    if ui::json() {
+        ui::data("checks", &results);
     } else {
         print(&results);
         eprintln!();
@@ -691,10 +719,18 @@ fn fix_command(cwd: &Path, fix: &str) -> Command {
             c.args(rest.split_whitespace());
             c
         }
+        #[cfg(windows)]
         None => {
-            let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-            let mut c = Command::new(shell);
-            c.args([flag, fix]);
+            // cmd reads its own quotes, which Rust's argument quoting would escape.
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("cmd");
+            c.arg("/C").raw_arg(fix);
+            c
+        }
+        #[cfg(not(windows))]
+        None => {
+            let mut c = Command::new("sh");
+            c.args(["-c", fix]);
             c
         }
     };

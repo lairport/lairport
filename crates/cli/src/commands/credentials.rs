@@ -203,6 +203,8 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         .into_diagnostic()?;
     restrict(&properties, 0o600)?;
 
+    ui::data("keystore", keystore.display().to_string());
+    ui::data("password_file", properties.display().to_string());
     ui::success(format!("Created the upload key for {} in {}.", config.app.id, shown(&keystore)));
     ui::success(format!("Saved its password in {}, readable only by you.", shown(&properties)));
     ui::warn(format!(

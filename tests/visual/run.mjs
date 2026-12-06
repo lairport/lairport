@@ -89,7 +89,7 @@ server.stdout.pipe(serverLog);
 server.stderr.pipe(serverLog);
 
 // The proxy: commands for driver.js, its reports, and every other request passed to the server.
-const driver = readFileSync(join(here, 'driver.js'), 'utf8');
+const driver = readFileSync(join(here, '../../crates/cli/verify/driver.js'), 'utf8');
 const reports = [];
 const commands = [];
 let waiting = [];

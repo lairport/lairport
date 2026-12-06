@@ -412,10 +412,14 @@ fn implicit_table() -> Item {
 pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let plan = plan(&project, &config)?;
+    let mut plan = plan(&project, &config)?;
+    // The agent skill, refreshed to this version's along with the native files.
+    plan.writes.extend(crate::skill::outdated(&project));
     for warning in &plan.warnings {
         ui::warn(warning);
     }
+    let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect();
+    ui::data(if args.check { "out_of_date" } else { "files" }, &files);
 
     if args.check {
         if plan.writes.is_empty() {
@@ -434,6 +438,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     }
 
     write(&plan)?;
+    crate::skill::remove_old_files(&project);
     if plan.writes.is_empty() {
         ui::success("Native files are already up to date.");
     }

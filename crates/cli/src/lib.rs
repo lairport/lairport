@@ -12,6 +12,7 @@ mod play;
 mod process;
 mod project;
 mod signals;
+mod skill;
 mod source;
 mod tauri;
 mod tunnel;
@@ -36,6 +37,8 @@ Examples:
   lairport credentials ios check   Check the App Store Connect key and app record
   lairport submit android    Upload the latest release build to Google Play
   lairport sync              Regenerate native files after editing mobile.toml
+  lairport verify            Open the app, visit its pages, and screenshot each one
+  lairport docs tabs         Read the docs for this app's version of Lairport
 
 Documentation: https://docs.lairport.app";
 
@@ -49,6 +52,11 @@ pub struct Cli {
     /// Run as if started in this directory.
     #[arg(long, global = true, value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+
+    /// Print the result as one JSON document on stdout, for scripts and coding agents. Messages
+    /// still go to stderr, and nothing prompts.
+    #[arg(long, global = true)]
+    pub json: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -60,10 +68,11 @@ pub enum Command {
     /// pass --yes to accept the defaults.
     Init(InitArgs),
 
-    /// Add an optional feature to the app.
+    /// Add optional features to the app.
     ///
-    /// Updates mobile.toml, adds the feature's files without replacing any you have, and
-    /// regenerates the native files. Paid features are named after their [plugins] key.
+    /// Updates mobile.toml, adds each feature's files without replacing any you have, and
+    /// regenerates the native files. Plugins are named after their [plugins] key, such as
+    /// `lairport install haptics barcode-scanner`.
     Install(InstallArgs),
 
     /// Check that this machine can build and run the app.
@@ -112,6 +121,37 @@ pub enum Command {
     #[command(subcommand)]
     Config(ConfigCommand),
 
+    /// List the simulators, emulators, and phones the app can run on (alpha).
+    ///
+    /// Shows booted and available iOS simulators on a Mac, connected Android phones and
+    /// emulators, Android emulators you can start, and this computer for the desktop app.
+    Devices,
+
+    /// Save a screenshot of the simulator, emulator, or phone the app is running on (alpha).
+    ///
+    /// Captures the screen as it is now, such as while `lairport dev android` runs, and prints
+    /// the file's path.
+    Screenshot(ScreenshotArgs),
+
+    /// Open the app, visit its pages, and check and screenshot each one (alpha).
+    ///
+    /// Starts the Laravel Rust server, opens the app with `lairport dev`, and visits
+    /// server.start_path and every tab's page, or the pages you pass with --path. Each page fails
+    /// when it doesn't load, the server answers with an error, or it throws a JavaScript error.
+    /// The screenshots, server log, and results.json go to target/lairport/verify. With no
+    /// simulator, emulator, or phone, `verify browser` opens the pages in Chrome as a phone instead.
+    Verify(VerifyArgs),
+
+    /// Read the docs for this app's version of Lairport.
+    ///
+    /// With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that
+    /// page as Markdown. The docs come with the lairport crate in Cargo.lock, so they match it.
+    Docs(DocsArgs),
+
+    /// Check your Lairport account on this machine.
+    #[command(subcommand)]
+    Auth(AuthCommand),
+
     /// Create and check the keys the app stores need, on this machine.
     #[command(subcommand)]
     Credentials(CredentialsCommand),
@@ -131,6 +171,15 @@ pub enum Command {
     /// Print the cloud token for Cargo, which runs this to download paid plugins.
     #[command(hide = true)]
     RegistryToken,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCommand {
+    /// Show who is signed in, their plan, and the paid plugins it includes.
+    ///
+    /// Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a
+    /// browser.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -220,9 +269,75 @@ pub struct InitArgs {
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// The feature to add.
+    /// The features to add.
+    #[arg(value_enum, required = true, num_args = 1..)]
+    pub features: Vec<commands::install::Feature>,
+
+    /// Show the changes without writing anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ScreenshotArgs {
+    /// The platform whose screen to capture. Defaults to the only one running.
     #[arg(value_enum)]
-    pub feature: commands::install::Feature,
+    pub platform: Option<Platform>,
+
+    /// The simulator, emulator, or phone: its name or ID from `lairport devices`.
+    #[arg(long)]
+    pub device: Option<String>,
+
+    /// Where to save the PNG. Defaults to a new file in target/lairport/screenshots.
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct VerifyArgs {
+    /// Where to open the app. Defaults to a booted simulator or connected emulator or phone, and
+    /// to the browser when there is none.
+    #[arg(value_enum)]
+    pub target: Option<commands::verify::Target>,
+
+    /// A page to visit, such as /dashboard. Repeat it for more pages. Defaults to
+    /// server.start_path and every tab's path.
+    #[arg(long = "path", value_name = "PATH")]
+    pub paths: Vec<String>,
+
+    /// The simulator, emulator, or phone: its name or ID from `lairport devices`.
+    #[arg(long)]
+    pub device: Option<String>,
+
+    /// Also screenshot every page in dark mode.
+    #[arg(long)]
+    pub dark: bool,
+
+    /// Log in first with this email, on the login page's form.
+    #[arg(long, value_name = "EMAIL", requires = "password")]
+    pub login: Option<String>,
+
+    /// The password for --login.
+    #[arg(long, env = "LAIRPORT_VERIFY_PASSWORD", hide_env_values = true)]
+    pub password: Option<String>,
+
+    /// The port the app loads pages from. The Laravel Rust server runs on the next one.
+    #[arg(long, default_value_t = 8400)]
+    pub port: u16,
+
+    /// Where to write the screenshots and results.json.
+    #[arg(long, value_name = "DIR", default_value = "target/lairport/verify")]
+    pub output: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct DocsArgs {
+    /// The page to print, such as `tabs`, `push-notifications`, or `configuration`.
+    pub topic: Option<String>,
+
+    /// Print the folder the docs are in, for tools that read them as files.
+    #[arg(long, conflicts_with = "topic")]
+    pub path: bool,
 }
 
 #[derive(Debug, Args)]
@@ -243,10 +358,6 @@ pub struct DoctorArgs {
     /// With --fix, run fixes without asking.
     #[arg(long, short)]
     pub yes: bool,
-
-    /// Print the results as JSON.
-    #[arg(long)]
-    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -436,6 +547,10 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
         Command::Build(args) => Some(args.platform),
         Command::Submit(args) => Some(args.platform),
         Command::Credentials(CredentialsCommand::Ios(_)) => Some(Platform::Ios),
+        Command::Screenshot(args) => args.platform,
+        Command::Verify(args) => args.target.and_then(commands::verify::Target::platform),
+        // Commands whose output another program reads, such as Cargo, get no warning.
+        Command::RegistryToken | Command::Config(ConfigCommand::Schema) => return Vec::new(),
         _ => None,
     };
     match platform {
@@ -446,12 +561,20 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     match command {
         Command::Submit(_) => parts.push("store submission".to_owned()),
         Command::Doctor(args) if args.release => parts.push("the store release check".to_owned()),
-        Command::Install(args)
-            if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage | Feature::PrivacyScreen) =>
-        {
-            parts.push(args.feature.name().replace('-', " "))
+        Command::Install(args) => {
+            for feature in &args.features {
+                match feature {
+                    Feature::BiometricLogin | Feature::SecureStorage | Feature::PrivacyScreen => {
+                        parts.push(feature.name().replace('-', " "))
+                    }
+                    Feature::Oauth => parts.push("OAuth sign-in".to_owned()),
+                    _ => {}
+                }
+            }
         }
-        Command::Install(args) if args.feature == Feature::Oauth => parts.push("OAuth sign-in".to_owned()),
+        Command::Devices => parts.push("`lairport devices`".to_owned()),
+        Command::Screenshot(_) => parts.push("`lairport screenshot`".to_owned()),
+        Command::Verify(_) => parts.push("`lairport verify`".to_owned()),
         _ => {}
     }
     // Last, so "the CLI on macOS, iOS" can't read as "the CLI on macOS and on iOS".
@@ -468,7 +591,7 @@ fn alpha_warning(parts: &[String]) -> Option<String> {
     let list = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
     let verb = if rest.is_empty() { "is" } else { "are" };
     let mut sentence = format!("{list} {verb} in alpha, so expect rough edges.");
-    if !sentence.starts_with("iOS") {
+    if !sentence.starts_with("iOS") && !sentence.starts_with('`') {
         sentence[..1].make_ascii_uppercase();
     }
     Some(sentence)
@@ -483,10 +606,16 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
             None => std::env::current_dir()
                 .map_err(|error| miette::miette!("cannot read the current directory: {error}"))?,
         };
-    if let Some(warning) = alpha_warning(&alpha_parts(&cli.command, desktop_name())) {
+    if cli.json {
+        ui::use_json();
+    }
+    // A program reading --json gets the result, not a warning about it.
+    if !cli.json
+        && let Some(warning) = alpha_warning(&alpha_parts(&cli.command, desktop_name()))
+    {
         ui::warn(warning);
     }
-    match cli.command {
+    let result = match cli.command {
         Command::Init(args) => commands::init::run(&cwd, args),
         Command::Install(args) => commands::install::run(&cwd, args),
         Command::Doctor(args) => commands::doctor::run(&cwd, args),
@@ -496,9 +625,73 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
+        Command::Devices => commands::devices::run(),
+        Command::Screenshot(args) => commands::screenshot::run(&cwd, args),
+        Command::Verify(args) => commands::verify::run(&cwd, args),
+        Command::Docs(args) => commands::docs::run(&cwd, args),
+        Command::Auth(AuthCommand::Status) => commands::auth::status(),
         Command::Login => commands::login::login(),
         Command::Logout => commands::login::logout(),
         Command::RegistryToken => paid::registry_token(),
+    };
+    if let Ok(code) = &result
+        && ui::json()
+    {
+        ui::print_json(*code == 0, None);
+    }
+    result
+}
+
+/// Prints an error the way the developer reads it: as a report in a terminal, with `ERROR` first
+/// when redirected, and as the `error` of the JSON document with `--json`. Each mobile.toml
+/// problem shows as its own report instead of nesting them.
+pub fn report_error(report: &miette::Report) {
+    use std::io::IsTerminal;
+
+    use lairport_config::ConfigError;
+    use owo_colors::{OwoColorize, Stream::Stderr};
+
+    let config = report.downcast_ref::<ConfigError>();
+    if ui::json() {
+        let issues: Vec<serde_json::Value> = config
+            .map(|error| {
+                error
+                    .issues()
+                    .iter()
+                    .map(|issue| {
+                        serde_json::json!({
+                            "code": issue.code(),
+                            "path": issue.path(),
+                            "line": issue.line(),
+                            "message": issue.message(),
+                            "help": issue.help_text(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let error = serde_json::json!({
+            "code": report.code().map(|code| code.to_string()),
+            "message": report.to_string(),
+            "help": report.help().map(|help| help.to_string()),
+            "issues": issues,
+        });
+        ui::print_json(false, Some(error));
+    }
+    let marker = if std::io::stderr().is_terminal() {
+        "■".if_supports_color(Stderr, |t| t.red()).to_string()
+    } else {
+        "ERROR".to_owned()
+    };
+    match config {
+        Some(error) => {
+            eprintln!("{marker} {error}.\n");
+            for issue in error.issues() {
+                eprintln!("{:?}", miette::Report::new(issue.clone()));
+            }
+        }
+        None if std::io::stderr().is_terminal() => eprintln!("{report:?}"),
+        None => eprintln!("{marker} {report:?}"),
     }
 }
 

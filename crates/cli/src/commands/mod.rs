@@ -1,11 +1,16 @@
+pub mod auth;
 pub mod build;
 pub mod config;
 pub mod credentials;
 pub mod dev;
+pub mod devices;
+pub mod docs;
 pub mod doctor;
 pub mod init;
 pub mod install;
 pub mod login;
+pub mod screenshot;
 pub mod starter_kit;
 pub mod submit;
 pub mod sync;
+pub mod verify;
