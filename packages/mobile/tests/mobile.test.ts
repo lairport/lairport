@@ -836,3 +836,41 @@ describe('native chrome, from the mobile prop', () => {
         expect(nativeChrome({ is_app: true, chrome: { header: true, tabs: false } })).toEqual({ header: true, tabs: false });
     });
 });
+
+describe('mobile.privacyScreen', () => {
+    it('does nothing outside the app, where nothing is locked', async () => {
+        expect(await mobile.privacyScreen.status()).toEqual({ enabled: false, lockAfter: 0, locked: false });
+        expect(await mobile.privacyScreen.unlock()).toBe(true);
+        await mobile.privacyScreen.enable();
+    });
+
+    it('sends whole seconds to the plugin and hears when the app locks', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            command === 'plugin:privacy-screen|unlock' ? { unlocked: false } : undefined,
+        );
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
+
+        await mobile.privacyScreen.enable();
+        await mobile.privacyScreen.lockAfter(90.4);
+        await mobile.privacyScreen.lockAfter(-5);
+        await mobile.privacyScreen.lockAfter(null);
+        expect(invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|configure').map(([, args]) => args)).toEqual([
+            { enabled: true },
+            { lockAfter: 90 },
+            { lockAfter: 0 },
+            { lockAfter: 0 },
+        ]);
+
+        // A cancelled prompt leaves the app locked.
+        expect(await mobile.privacyScreen.unlock('Unlock Acme')).toBe(false);
+        expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|unlock', { reason: 'Unlock Acme' });
+
+        const locked = vi.fn();
+        await mobile.privacyScreen.onLock(locked);
+        expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|register_listener', { event: 'lock', handler: '__CHANNEL__:0' });
+        callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 0 });
+        expect(locked).toHaveBeenCalledWith({ enabled: true, lockAfter: 90, locked: true });
+    });
+});

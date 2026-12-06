@@ -445,7 +445,9 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     match command {
         Command::Submit(_) => parts.push("store submission".to_owned()),
         Command::Doctor(args) if args.release => parts.push("the store release check".to_owned()),
-        Command::Install(args) if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage) => {
+        Command::Install(args)
+            if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage | Feature::PrivacyScreen) =>
+        {
             parts.push(args.feature.name().replace('-', " "))
         }
         _ => {}

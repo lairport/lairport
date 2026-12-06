@@ -774,6 +774,87 @@ const biometricLogin = {
     },
 };
 
+/** What the privacy screen is doing on this phone. */
+export interface PrivacyScreenState {
+    /** Whether the app is hidden in the app switcher, and on Android in screenshots. */
+    enabled: boolean;
+    /** Seconds away before the app locks, or `0` when it never locks. */
+    lockAfter: number;
+    /** Whether the app is locked now. */
+    locked: boolean;
+}
+
+/**
+ * Keeps what's on screen private. `enable()` hides the app's pages in the app switcher, and on
+ * Android also in screenshots and screen recordings. `lockAfter(seconds)` locks the app when it
+ * comes back after that long away, including after a restart: the app stays covered until the
+ * user unlocks it with Face ID, a fingerprint, or the phone's passcode. Both settings stay on
+ * until you change them, so call them once, such as after login.
+ *
+ * ```ts
+ * await mobile.privacyScreen.enable();
+ * await mobile.privacyScreen.lockAfter(5 * 60);
+ *
+ * // With biometric login, sign back in if the session ended while the app was locked:
+ * mobile.privacyScreen.onUnlock(() => mobile.biometricLogin.login('Log in to Acme'));
+ * ```
+ *
+ * A paid plugin: enable it with `privacy-screen = true` under [plugins]. Outside the phone app
+ * it does nothing.
+ */
+const privacyScreen = {
+    /** Hides the app in the app switcher, and on Android in screenshots. */
+    async enable(): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: true });
+    },
+
+    /** Shows the app in the app switcher again. */
+    async disable(): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: false });
+    },
+
+    /** Locks the app after `seconds` away; `null` or `0` turns the lock off. */
+    async lockAfter(seconds: number | null): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { lockAfter: Math.max(0, Math.round(seconds ?? 0)) });
+    },
+
+    /** Whether the screen is hidden, when the app locks, and whether it is locked now. */
+    async status(): Promise<PrivacyScreenState> {
+        return (
+            (await callPaid<PrivacyScreenState>('Privacy screen', 'plugin:privacy-screen|status')) ?? {
+                enabled: false,
+                lockAfter: 0,
+                locked: false,
+            }
+        );
+    },
+
+    /**
+     * Asks for Face ID, a fingerprint, or the passcode, and unlocks the app. The app asks by itself
+     * when it locks, and again when the user taps the cover, so you rarely need this. Resolves
+     * `true` once the app is unlocked, or when it wasn't locked.
+     */
+    async unlock(reason?: string): Promise<boolean> {
+        const result = await callPaid<{ unlocked: boolean }>('Privacy screen', 'plugin:privacy-screen|unlock', { reason });
+
+        return result?.unlocked ?? true;
+    },
+
+    /** Calls `callback` each time the app locks after time away. */
+    async onLock(callback: (state: PrivacyScreenState) => void): Promise<void> {
+        if (phone()) {
+            await listen<PrivacyScreenState>('privacy-screen', 'lock', callback);
+        }
+    },
+
+    /** Calls `callback` each time the user unlocks the app. */
+    async onUnlock(callback: (state: PrivacyScreenState) => void): Promise<void> {
+        if (phone()) {
+            await listen<PrivacyScreenState>('privacy-screen', 'unlock', callback);
+        }
+    },
+};
+
 /** Values for a query's placeholders: an array for `?`, or an object for named ones such as `:email`. */
 export type Bindings = unknown[] | Record<string, unknown>;
 
@@ -1136,6 +1217,7 @@ export const mobile = {
     network,
     secureStorage,
     biometricLogin,
+    privacyScreen,
     db,
     offline,
 

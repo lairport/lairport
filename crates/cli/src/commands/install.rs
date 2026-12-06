@@ -30,6 +30,8 @@ pub enum Feature {
     Offline,
     /// Paid: a SQLite database on the phone.
     Sqlite,
+    /// Paid: hide the app in the app switcher, and lock it after time away.
+    PrivacyScreen,
 }
 
 impl Feature {

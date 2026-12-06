@@ -78,6 +78,7 @@
         "offline": false,
         "opener": false,
         "os": false,
+        "privacy-screen": false,
         "secure-storage": false,
         "sqlite": false,
         "store": false
@@ -501,6 +502,11 @@
         "os": {
           "type": "boolean",
           "description": "Information about the device's operating system.",
+          "default": false
+        },
+        "privacy-screen": {
+          "type": "boolean",
+          "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`.\nA paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "secure-storage": {

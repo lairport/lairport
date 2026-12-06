@@ -196,6 +196,13 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
     paid(
+        "privacy-screen",
+        "lairport-privacy-screen",
+        "lairport_privacy_screen::init()",
+        &["privacy-screen:default"],
+        &[],
+    ),
+    paid(
         "secure-storage",
         "lairport-secure-storage",
         "lairport_secure_storage::init()",
@@ -230,6 +237,7 @@ impl Plugins {
             "offline" => self.offline,
             "opener" => self.opener,
             "os" => self.os,
+            "privacy-screen" => self.privacy_screen,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
             "sqlite" => self.sqlite,
