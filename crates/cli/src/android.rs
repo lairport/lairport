@@ -47,7 +47,12 @@ pub fn adb(sdk: Option<&Path>) -> PathBuf {
 
 /// The command that installs the NDK version Tauri installs, with the SDK's own command-line tools.
 pub fn install_ndk_command(sdk: &Path) -> String {
-    format!("{} \"ndk;29.0.13846066\"", sdk.join("cmdline-tools/latest/bin/sdkmanager").display())
+    format!("\"{}\" \"ndk;29.0.13846066\"", sdkmanager(sdk).display())
+}
+
+/// The SDK's command-line `sdkmanager`, a batch file on Windows.
+pub fn sdkmanager(sdk: &Path) -> std::path::PathBuf {
+    sdk.join("cmdline-tools/latest/bin").join(if cfg!(windows) { "sdkmanager.bat" } else { "sdkmanager" })
 }
 
 /// A phone or emulator connected over adb and ready to use.

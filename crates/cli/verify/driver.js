@@ -1,9 +1,19 @@
-// Runs inside the app's WebView, added to every page by the check's proxy. It takes one command at
-// a time from the check (visit a page, fill and submit a form) and tells the check when the page
-// has settled, so the screenshot shows the finished page.
+// Runs inside the app's WebView, added to every page by the proxy of `lairport verify` and of the
+// screenshot check in tests/visual. It takes one command at a time (visit a page, fill and submit a
+// form, inspect it) and reports when the page has settled, so the screenshot shows the finished page.
 (() => {
     if (window.__lairportCheck) return;
     window.__lairportCheck = true;
+
+    // The page's JavaScript errors, for `inspect`.
+    const errors = [];
+    addEventListener('error', (event) => errors.push(String(event.error?.stack ?? event.message)));
+    addEventListener('unhandledrejection', (event) => errors.push(`Unhandled rejection: ${event.reason?.stack ?? event.reason}`));
+    const consoleError = console.error;
+    console.error = (...args) => {
+        errors.push(args.map((arg) => (arg instanceof Error ? arg.stack : String(arg))).join(' '));
+        consoleError.apply(console, args);
+    };
 
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
     const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
@@ -112,6 +122,23 @@
             };
             probe.remove();
             return report({ type: 'measured', id: command.id, message: JSON.stringify(measured) });
+        }
+        if (command.type === 'inspect') {
+            // What `lairport verify` checks on each page.
+            const element = document.querySelector('[data-page]');
+            let props = null;
+            try {
+                props = JSON.parse(element?.tagName === 'SCRIPT' ? element.textContent : element?.dataset.page ?? 'null')?.props ?? null;
+            } catch {}
+            const inspected = {
+                errors: errors.slice(0, 20),
+                title: document.title,
+                overflowX: document.documentElement.scrollWidth > innerWidth + 1,
+                inertia: Boolean(element),
+                mobileProp: props && 'mobile' in props ? props.mobile : undefined,
+                nativeBridge: Boolean(window.__TAURI_INTERNALS__),
+            };
+            return report({ type: 'inspected', id: command.id, message: JSON.stringify(inspected) });
         }
         report({ type: 'error', id: command.id, message: `Unknown command ${command.type}.` });
     }

@@ -204,22 +204,21 @@ fn app_commands(src: &Path) -> Vec<String> {
 }
 
 fn handler_commands(text: &str) -> Vec<String> {
+    let code = crate::source::without_comments(text, b"\"");
     let mut commands = Vec::new();
-    for (at, _) in text.match_indices("generate_handler!") {
-        let rest = text[at + "generate_handler!".len()..].trim_start();
-        let Some(close) = rest.chars().next().and_then(|open| match open {
-            '[' => Some(']'),
-            '(' => Some(')'),
-            '{' => Some('}'),
-            _ => None,
-        }) else {
+    for (at, _) in code.match_indices("generate_handler!") {
+        let after = at + "generate_handler!".len();
+        let open = after + (code[after..].len() - code[after..].trim_start().len());
+        if !matches!(code.as_bytes().get(open), Some(b'[' | b'(' | b'{')) {
             continue;
-        };
-        let Some(end) = rest.find(close) else { continue };
+        }
+        let Some(close) = crate::source::closing(&code, open, b"\"") else { continue };
         commands.extend(
-            rest[1..end]
+            code[open + 1..close]
                 .split(',')
-                .map(|item| item.rsplit("::").next().unwrap_or_default().trim())
+                // A command may carry attributes, such as `#[cfg(desktop)] open_window`.
+                .filter_map(|item| item.split_whitespace().last())
+                .map(|item| item.rsplit("::").next().unwrap_or_default())
                 .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
                 .map(str::to_owned),
         );
@@ -371,14 +370,19 @@ const VITE_IGNORE: &str = "'**/apps/mobile/**'";
 /// watcher's `ignored` and Vite+'s `ignorePatterns` for `fmt` and `lint`. Lists that already name
 /// `apps/mobile` are left alone; `None` when nothing changes.
 fn ignore_mobile_in_vite(text: &str) -> Option<String> {
+    const QUOTES: &[u8] = b"'\"`";
+    let code = crate::source::without_comments(text, QUOTES);
     let mut out = String::with_capacity(text.len() + 64);
-    let mut rest = text;
-    while let Some(at) =
-        ["ignored: [", "ignorePatterns: ["].iter().filter_map(|key| rest.find(key).map(|at| at + key.len())).min()
+    let mut from = 0;
+    let mut search = 0;
+    while let Some(open) = ["ignored: [", "ignorePatterns: ["]
+        .iter()
+        .filter_map(|key| code[search..].find(key).map(|at| search + at + key.len() - 1))
+        .min()
     {
-        let Some(close) = rest[at..].find(']').map(|close| at + close) else { break };
-        let list = &rest[at..close];
-        out.push_str(&rest[..at]);
+        let Some(close) = crate::source::closing(&code, open, QUOTES) else { break };
+        let list = &text[open + 1..close];
+        out.push_str(&text[from..=open]);
         if list.contains("apps/mobile") {
             out.push_str(list);
         } else {
@@ -392,9 +396,10 @@ fn ignore_mobile_in_vite(text: &str) -> Option<String> {
             };
             out.push_str(&format!("{items}{entry}{space}"));
         }
-        rest = &rest[close..];
+        from = close;
+        search = close;
     }
-    out.push_str(rest);
+    out.push_str(&text[from..]);
     (out != text).then_some(out)
 }
 
@@ -407,10 +412,14 @@ fn implicit_table() -> Item {
 pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let plan = plan(&project, &config)?;
+    let mut plan = plan(&project, &config)?;
+    // The agent skill, refreshed to this version's along with the native files.
+    plan.writes.extend(crate::skill::outdated(&project));
     for warning in &plan.warnings {
         ui::warn(warning);
     }
+    let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect();
+    ui::data(if args.check { "out_of_date" } else { "files" }, &files);
 
     if args.check {
         if plan.writes.is_empty() {
@@ -429,6 +438,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     }
 
     write(&plan)?;
+    crate::skill::remove_old_files(&project);
     if plan.writes.is_empty() {
         ui::success("Native files are already up to date.");
     }
@@ -453,6 +463,13 @@ mod tests {
         assert_eq!(handler_commands(lib), ["check_amount", "export_csv"]);
         assert_eq!(handler_commands("tauri::generate_handler!(greet)"), ["greet"]);
         assert!(handler_commands("plugins::register(tauri::Builder::default())").is_empty());
+        // Commented-out commands are not registered; attributes don't hide a command.
+        assert_eq!(
+            handler_commands(
+                "generate_handler![\n    // old_command,\n    #[cfg(desktop)] open_window,\n    greet,\n]"
+            ),
+            ["open_window", "greet"]
+        );
     }
 
     #[test]
@@ -508,6 +525,12 @@ mod tests {
         let once = ignore_mobile_in_vite("ignored: ['**/target/**']").unwrap();
         assert_eq!(ignore_mobile_in_vite(&once), None);
         assert_eq!(ignore_mobile_in_vite("server: { host: 'localhost' }"), None);
+        // A list in a comment is left alone, and a RegExp's brackets don't end the list early.
+        assert_eq!(ignore_mobile_in_vite("// ignored: [] is the default\nserver: {}"), None);
+        assert_eq!(
+            ignore_mobile_in_vite("ignored: [/[a-z]+\\.log/]").unwrap(),
+            "ignored: [/[a-z]+\\.log/, '**/apps/mobile/**']"
+        );
     }
 
     #[test]

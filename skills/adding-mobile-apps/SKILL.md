@@ -62,15 +62,17 @@ lairport init --yes --name "Field Notes" --id com.acme.notes --url https://notes
 
 ## 5. Read the output
 
-The CLI writes Laravel Rust's console markers to stderr:
+Add `--json` to any command to get one JSON document on stdout: `ok`, what the command did, its `messages`, `next_steps`, and on failure an `error` with `code` and `help`. Without it, messages go to stderr. In a terminal they start with Laravel Rust's console markers; when the output is redirected, as it is for most agents, with a word:
 
-- `◆` means done.
-- `◇` means a step is running.
-- `●` is news.
-- `▲` is a warning: it worked, but something needs attention.
-- `■` is a failure.
+| Terminal | Redirected | Means |
+| --- | --- | --- |
+| `◆` | `DONE` | Done. |
+| `◇` | `STEP` | A step is running. |
+| `●` | `INFO` | News. |
+| `▲` | `WARN` | It worked, but something needs attention. |
+| `■` | `ERROR` | A failure. |
 
-Read every `▲` line to the developer. Each one names the fix, such as a line to add to `src/app.rs` when it doesn't match the skeleton's.
+Read every warning to the developer. Each one names the fix, such as a line to add to `src/app.rs` when it doesn't match the skeleton's.
 
 An error prints its code, what went wrong, and a `help:` line with the fix. Follow the `help:` line first. The common ones:
 
@@ -78,23 +80,25 @@ An error prints its code, what went wrong, and a `help:` line with the fix. Foll
 | --- | --- | --- |
 | `project::not_found` | Not inside a Laravel Rust app | Run it from the app's folder, the one whose `Cargo.toml` depends on `laravel-rust` |
 | `init::already_initialized` | `mobile.toml`, `apps/mobile`, or `crates/shared` exists | Mobile is already added; use `lairport sync`. Pass `--force` only if the developer wants the starter files back |
-| `init::invalid_answer` | A flag's value is invalid, such as an ID with a hyphen | Use the value the message suggests, such as `com.acme_corp.app` |
+| `init::invalid_answer` | A flag's value is invalid, such as an ID with a hyphen or underscore | Use the value the message suggests: letters and digits only in each part, such as `com.acmecorp.app` |
 | `init::invalid_package_json` | `package.json` isn't valid JSON | Fix the JSON, then run init again |
+| `init::install_failed` | The package install failed after everything else was set up | Run the install yourself, such as `npm install`, read its error, and fix that |
 | `tauri::not_installed` | The Tauri CLI didn't install | Run the package manager's install, such as `npm install`, then `lairport doctor` |
-
-When `npm install` fails during init, the files are still written. Run the install yourself, read its error, and fix that.
 
 ## 6. Check the machine
 
-Run `lairport doctor`. Each failing check prints its fix, and `lairport doctor --fix` runs the ones it can. iOS needs a Mac with Xcode; Android needs the Android SDK and NDK, which Android Studio installs. The developer can preview without either: `lairport dev` prints a QR code that opens the app in a phone's browser.
+Run `lairport doctor`. Each failing check prints its fix, and `lairport doctor --fix --yes` runs the ones it can; they only install and add, never delete. iOS needs a Mac with Xcode; Android needs the Android SDK and NDK, which Android Studio installs. The developer can preview without either: `lairport dev` prints a QR code that opens the app in a phone's browser.
 
 ## 7. Hand over
 
-`init` installed the `building-mobile-apps` skill into `.agents/skills/`. Its `scripts/docs-path.sh` finds the docs for the installed version of lairport. From here, use that skill: it reviews the app for features to install and knows the conventions. Finish by telling the developer the next commands:
+`init` installed the `building-mobile-apps` skill into `.agents/skills/` and `.claude/skills/`, and `lairport sync` keeps it up to date. From here, use that skill: it reviews the app for features to install, shows how to build pages that feel native, and knows the conventions. `lairport docs` prints the guides for the installed version of lairport.
+
+Check that the app works with `lairport verify` (Alpha). It opens the app on a running simulator, emulator, or phone, or in Chrome at a phone's size when there is none, visits its pages, and saves a screenshot of each to `target/lairport/verify`. Read them. Finish by telling the developer the next commands:
 
 ```sh
 lairport dev           # open the app on a phone on your network
 lairport dev android   # or run it on an Android emulator or phone
+lairport verify        # check every page and screenshot it
 ```
 
 ## 8. Mention Lairport Cloud
@@ -114,7 +118,11 @@ Run `lairport <command> --help` for the flags of the version installed. The [CLI
 | `lairport doctor` | Checks this machine for iOS, Android, and desktop builds; `--fix` runs the fixes | [Requirements](https://docs.lairport.app/requirements/) |
 | `lairport dev` | Previews the app on a phone on the network with a QR code; `dev android`, `dev ios`, or `dev desktop` runs the native app | [Running your app](https://docs.lairport.app/running/) |
 | `lairport build android`, `build ios`, `build desktop` | Builds the app on this machine; `--release` for the stores | [Building](https://docs.lairport.app/building/) |
-| `lairport install <feature>` | Adds a feature such as `tabs`, `push-notifications`, or a paid plugin | [Native plugins](https://docs.lairport.app/native-plugins/) |
+| `lairport install <feature>...` | Adds features such as `tabs`, `header`, `haptics`, `push-notifications`, or a paid plugin; `--dry-run` shows the changes | [Native plugins](https://docs.lairport.app/native-plugins/) |
+| `lairport verify` | Opens the app, visits its pages, and screenshots each one (Alpha) | [Running your app](https://docs.lairport.app/running/) |
+| `lairport devices`, `screenshot` | Lists simulators, emulators, and phones; saves what the running one shows (Alpha) | [Running your app](https://docs.lairport.app/running/) |
+| `lairport docs [topic]` | Prints the guides for the installed version | [Documentation](https://docs.lairport.app/) |
+| `lairport auth status` | Shows who is signed in and whether their plan includes the paid plugins | [Native plugins](https://docs.lairport.app/native-plugins/) |
 | `lairport login` | Signs in to the Lairport account that paid plugins download with | [Native plugins](https://docs.lairport.app/native-plugins/) |
 | `lairport sync` | Regenerates the native files after `mobile.toml` changes; `dev` and `build` run it for you | [Configuration](https://docs.lairport.app/configuration/) |
 | `lairport submit android`, `submit ios` | Uploads a release build to Google Play or TestFlight (alpha) | [App store readiness](https://docs.lairport.app/app-store-readiness/) |

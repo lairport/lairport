@@ -18,7 +18,7 @@ Native iOS builds require a Mac with Xcode. If you're on another machine, you ca
 
 > **Caution**
 >
-> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds for iOS, which run without a Mac, are alpha and available on request.
+> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds for iOS, which run without a Mac, are coming soon.
 
 ### Building for the Simulator
 
@@ -75,7 +75,7 @@ lairport build android --aab
 
 > **Note**
 >
-> Building on Lairport Cloud is beta for Android. Cloud builds for iOS are alpha and available on request, so build iOS on a Mac for now.
+> Building on Lairport Cloud is beta for Android. Cloud builds for iOS are coming soon, so build iOS on a Mac for now.
 
 If you don't have the Android SDK, or you would rather not build on your own machine, you may build on Lairport Cloud by providing the `--cloud` option:
 

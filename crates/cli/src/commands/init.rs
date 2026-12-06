@@ -14,11 +14,14 @@ use crate::commands::starter_kit::StarterKit;
 use crate::commands::sync;
 use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
 use crate::tauri::{self, PackageManager};
-use crate::ui;
+use crate::{skill, ui};
 
 const MOBILE_TOML: &str = include_str!("../../templates/mobile.toml");
 const ICON: &[u8] = include_bytes!("../../templates/icon.png");
 const ICON_PATH: &str = "resources/mobile/icon.png";
+/// The CI that checks the native apps, next to the one a `laravel new --rust` app ships with.
+const WORKFLOW: &str = include_str!("../../templates/workflow.yml");
+const WORKFLOW_PATH: &str = ".github/workflows/lairport.yml";
 
 /// The starter files, relative to the project root.
 const TEMPLATES: &[(&str, &[u8])] = &[
@@ -28,8 +31,6 @@ const TEMPLATES: &[(&str, &[u8])] = &[
     ("apps/mobile/.gitignore", include_bytes!("../../templates/mobile/gitignore.txt")),
     ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml.stub")),
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
-    (SKILL_PATH, include_bytes!("../../templates/skill.md")),
-    (DOCS_PATH_SCRIPT, include_bytes!("../../templates/skill-scripts/docs-path.sh")),
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
@@ -39,13 +40,6 @@ const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
 const PROVIDER: &str = "providers.add(lairport::MobileServiceProvider);";
 const MOBILE_PROP: &str = "mobile => lairport::Mobile::from(request),";
-
-/// The agent skill that teaches coding agents this app's mobile conventions, next to the
-/// skills a Laravel Rust app ships with.
-const SKILL_PATH: &str = ".agents/skills/building-mobile-apps/SKILL.md";
-/// Finds the docs for the app's version of lairport, as Laravel Rust's own skill does.
-const DOCS_PATH_SCRIPT: &str = ".agents/skills/building-mobile-apps/scripts/docs-path.sh";
-const SKILL_LINE: &str = "- `building-mobile-apps` — The iOS and Android apps: `mobile.toml`, native plugins and permissions, `apps/mobile`, `crates/shared`, and `lairport` commands.";
 
 #[derive(Debug, Clone)]
 struct Answers {
@@ -133,8 +127,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     let mut writes: Vec<(String, Vec<u8>)> = vec![(FILE_NAME.into(), answers.render().into_bytes())];
     writes.extend(TEMPLATES.iter().map(|(path, contents)| ((*path).to_owned(), contents.to_vec())));
+    writes.extend(skill::files().into_iter().map(|(path, contents)| (path.to_owned(), contents.to_vec())));
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
+    }
+    // Only for an app that already runs GitHub Actions, as a new Laravel Rust app does.
+    if project.path(".github/workflows").is_dir() && !project.path(WORKFLOW_PATH).exists() {
+        let workflow = WORKFLOW.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"));
+        writes.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
     }
     // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
     // like the rest of its tooling.
@@ -181,7 +181,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
                 eprintln!("  run {}", manager.install());
             }
         }
-        if std::fs::read_to_string(project.path("AGENTS.md")).ok().and_then(|agents| list_skill(&agents)).is_some() {
+        if std::fs::read_to_string(project.path("AGENTS.md"))
+            .ok()
+            .and_then(|agents| skill::list_in_agents(&agents))
+            .is_some()
+        {
             eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
         }
         let config = MobileConfig::parse(&answers.render(), FILE_NAME)?;
@@ -200,12 +204,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             std::fs::create_dir_all(parent).into_diagnostic()?;
         }
         std::fs::write(&full, contents).map_err(|error| miette!("cannot write {path}: {error}"))?;
-        #[cfg(unix)]
-        if path.ends_with(".sh") {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o755)).into_diagnostic()?;
-        }
     }
+    ui::data("files", writes.iter().map(|(path, _)| path).collect::<Vec<_>>());
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
     }
@@ -220,7 +220,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     let agents_path = project.path("AGENTS.md");
     if let Ok(agents) = std::fs::read_to_string(&agents_path)
-        && let Some(updated) = list_skill(&agents)
+        && let Some(updated) = skill::list_in_agents(&agents)
     {
         std::fs::write(&agents_path, updated).into_diagnostic()?;
     }
@@ -510,19 +510,6 @@ fn id_segment(package: &str) -> String {
     }
 }
 
-/// Adds the mobile skill to the `## Skills` list in `AGENTS.md`, or `None` when it is already
-/// listed or the file has no such list.
-fn list_skill(agents: &str) -> Option<String> {
-    if agents.contains("`building-mobile-apps`") {
-        return None;
-    }
-    let heading = agents.find("\n## Skills")?;
-    let section_end = agents[heading + 1..].find("\n## ").map_or(agents.len(), |end| heading + 1 + end);
-    let last_item = agents[heading..section_end].rfind("\n- ")? + heading;
-    let insert_at = agents[last_item + 1..].find('\n').map_or(agents.len(), |end| last_item + 1 + end);
-    Some(format!("{}\n{SKILL_LINE}{}", &agents[..insert_at], &agents[insert_at..]))
-}
-
 /// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and the Laravel package to the
 /// server's dependencies, keeping the file's comments and formatting. `shared` is not declared as a
 /// dependency anywhere until a crate uses it, because Cargo warns on every build about a dependency
@@ -581,34 +568,54 @@ fn use_workspace_package(text: &str, dir: &str) -> Result<String> {
 /// Registers `MobileServiceProvider` in the skeleton's `src/app.rs`. `None` when it already is,
 /// or when the file doesn't look like the skeleton's, so `init` says what to add instead.
 fn register_provider(app: &str) -> Option<String> {
-    if app.contains("MobileServiceProvider") {
+    let code = crate::source::without_comments(app, b"\"");
+    if code.contains("MobileServiceProvider") {
         return None;
     }
-    if let Some(at) = app.find(".with_providers(|providers| {") {
-        let line_end = at + app[at..].find('\n')?;
-        let indent = indent_of(app, at) + "    ";
-        return Some(format!("{}\n{indent}{PROVIDER}{}", &app[..line_end], &app[line_end..]));
+    if let Some(at) = code.find(".with_providers(|providers| {") {
+        let after = at + ".with_providers(|providers| {".len();
+        return Some(insert_after(app, after, PROVIDER, &(indent_of(app, at) + "    ")));
     }
-    let at = app.find("Application::configure()")?;
-    let line_end = at + app[at..].find('\n')?;
-    let indent = indent_of(app, line_end + 1);
-    Some(format!(
-        "{}\n{indent}.with_providers(|providers| {{\n{indent}    {PROVIDER}\n{indent}}}){}",
-        &app[..line_end],
-        &app[line_end..]
-    ))
+    let after = code.find("Application::configure()")? + "Application::configure()".len();
+    // On its own line, the chain continues on the next one; otherwise it stays on this one.
+    if app[after..].starts_with('\n') || app[after..].starts_with("\r\n") {
+        let line_end = after + app[after..].find('\n')?;
+        let indent = indent_of(app, line_end + 1);
+        return Some(format!(
+            "{}\n{indent}.with_providers(|providers| {{\n{indent}    {PROVIDER}\n{indent}}}){}",
+            &app[..line_end],
+            &app[line_end..]
+        ));
+    }
+    Some(format!("{}.with_providers(|providers| {{ {PROVIDER} }}){}", &app[..after], &app[after..]))
 }
 
 /// Shares the `mobile` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
 fn share_mobile_prop(middleware: &str) -> Option<String> {
-    if middleware.contains("lairport::Mobile") || !middleware.contains(", request: &Request") {
+    let code = crate::source::without_comments(middleware, b"\"");
+    if code.contains("lairport::Mobile") || !code.contains(", request: &Request") {
         return None;
     }
-    let at = middleware.find("props! {")?;
-    let line_end = at + middleware[at..].find('\n')?;
-    let indent = indent_of(middleware, line_end + 1);
-    Some(format!("{}\n{indent}{MOBILE_PROP}{}", &middleware[..line_end], &middleware[line_end..]))
+    let after = code.find("props! {")? + "props! {".len();
+    let indent = indent_of(middleware, after);
+    let next = middleware[after..].find('\n').map_or(middleware.len(), |end| after + end);
+    // The props' own indent, from the line after `props! {`, when they are on their own lines.
+    let indent =
+        if middleware[after..next].trim().is_empty() { indent_of(middleware, next + 1) } else { indent + "    " };
+    Some(insert_after(middleware, after, MOBILE_PROP, &indent))
+}
+
+/// `text` with `line` added right after byte `at`, the end of an opening `{`: on a line of its
+/// own at `indent` when the `{` ends its line, and inline when the block is on one line.
+fn insert_after(text: &str, at: usize, line: &str, indent: &str) -> String {
+    let rest = &text[at..];
+    let line_end = rest.find('\n').map_or(text.len(), |end| at + end);
+    if text[at..line_end].trim().is_empty() {
+        format!("{}\n{indent}{line}{}", &text[..line_end], &text[line_end..])
+    } else {
+        format!("{} {line}{}", &text[..at], &text[at..])
+    }
 }
 
 /// The whitespace that starts the line containing byte `at`.
@@ -652,18 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn the_skill_is_listed_after_the_last_skill_once() {
-        let agents = "# App\n\n## Skills\n\nLoad these:\n\n- `a` — A.\n- `b` — B.\n\n## Other\n";
-        let listed = list_skill(agents).unwrap();
-        assert_eq!(
-            listed,
-            format!("# App\n\n## Skills\n\nLoad these:\n\n- `a` — A.\n- `b` — B.\n{SKILL_LINE}\n\n## Other\n")
-        );
-        assert_eq!(list_skill(&listed), None);
-        assert_eq!(list_skill("# App without skills\n"), None);
-    }
-
-    #[test]
     fn the_workspace_edit_is_idempotent_and_keeps_comments() {
         let original = "# My app\n[package]\nname = \"acme\"\n\n[dependencies]\nlaravel-rust = \"0.1\" # pinned\n";
         let once = add_to_workspace(original).unwrap();
@@ -701,5 +696,19 @@ mod tests {
         );
         assert_eq!(share_mobile_prop(&shared), None);
         assert_eq!(share_mobile_prop(&middleware.replace("request: &Request", "_request: &Request")), None);
+
+        // On one line, the edits stay on that line instead of breaking it.
+        assert_eq!(
+            register_provider("fn app() -> Application { Application::configure().create() }\n").unwrap(),
+            "fn app() -> Application { Application::configure().with_providers(|providers| { providers.add(lairport::MobileServiceProvider); }).create() }\n"
+        );
+        assert_eq!(
+            share_mobile_prop("fn share(&self, request: &Request) -> Props { props! { name => n } }\n").unwrap(),
+            "fn share(&self, request: &Request) -> Props { props! { mobile => lairport::Mobile::from(request), name => n } }\n"
+        );
+        // A name in a comment is not a registration.
+        assert!(
+            register_provider("// TODO: MobileServiceProvider\nApplication::configure()\n    .create()\n").is_some()
+        );
     }
 }

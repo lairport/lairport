@@ -30,18 +30,25 @@ lairport credentials android create  # Create the key Google Play builds are sig
 lairport credentials ios check       # Check the App Store Connect key and app record
 lairport submit android              # Upload the latest release build to Google Play
 lairport sync                        # Regenerate native files after editing mobile.toml
+lairport verify                      # Open the app, visit its pages, and screenshot each one
+lairport docs tabs                   # Read the docs for this app's version of Lairport
 ```
 
 ### Subcommands
 
 * `init` — Add a mobile app to a Laravel Rust project
-* `install` — Add an optional feature to the app
+* `install` — Add optional features to the app
 * `doctor` — Check that this machine can build and run the app
 * `dev` — Run the app on a phone, simulator, or emulator with live reload
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/mobile from mobile.toml
 * `config` — Validate mobile.toml and print its schema or generated config
+* `devices` — List the simulators, emulators, and phones the app can run on (alpha)
+* `screenshot` — Save a screenshot of the simulator, emulator, or phone the app is running on (alpha)
+* `verify` — Open the app, visit its pages, and check and screenshot each one (alpha)
+* `docs` — Read the docs for this app's version of Lairport
+* `auth` — Check your Lairport account on this machine
 * `credentials` — Create and check the keys the app stores need, on this machine
 * `login` — Sign in to your Lairport account on this machine
 * `logout` — Sign out of your Lairport account on this machine
@@ -49,6 +56,7 @@ lairport sync                        # Regenerate native files after editing mob
 ### Options
 
 * `--cwd <DIR>` — Run as if started in this directory
+* `--json` — Print the result as one JSON document on stdout, for scripts and coding agents. Messages still go to stderr, and nothing prompts
 
 ## `lairport init`
 
@@ -72,10 +80,32 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
   Possible values:
   - `tabs`:
     A native tab bar with Home and Settings tabs
+  - `header`:
+    A native header with each page's title and a back button
   - `offline-page`:
     Your own copy of the offline page, at resources/mobile/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `mobile.push`
+  - `haptics`:
+    Vibration and haptic feedback, with `mobile.haptics`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `mobile.scanner`
+  - `geolocation`:
+    The device's location, with `mobile.location`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `mobile.clipboard`
+  - `store`:
+    A key-value store on the device, with `mobile.storage`
+  - `notification`:
+    Local notifications scheduled on the device, with `mobile.notifications`
+  - `dialog`:
+    Native alert, confirm, and file dialogs
+  - `opener`:
+    Open links and files in other apps
+  - `os`:
+    Information about the device's operating system
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:
@@ -97,23 +127,45 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 
 ## `lairport install`
 
-Add an optional feature to the app.
+Add optional features to the app.
 
-Updates mobile.toml, adds the feature's files without replacing any you have, and regenerates the native files. Paid features are named after their [plugins] key.
+Updates mobile.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`.
 
-**Usage:** `lairport install <FEATURE>`
+**Usage:** `lairport install [OPTIONS] <FEATURES>...`
 
 ### Arguments
 
-* `<FEATURE>` — The feature to add
+* `<FEATURES>` — The features to add
 
   Possible values:
   - `tabs`:
     A native tab bar with Home and Settings tabs
+  - `header`:
+    A native header with each page's title and a back button
   - `offline-page`:
     Your own copy of the offline page, at resources/mobile/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `mobile.push`
+  - `haptics`:
+    Vibration and haptic feedback, with `mobile.haptics`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `mobile.scanner`
+  - `geolocation`:
+    The device's location, with `mobile.location`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `mobile.clipboard`
+  - `store`:
+    A key-value store on the device, with `mobile.storage`
+  - `notification`:
+    Local notifications scheduled on the device, with `mobile.notifications`
+  - `dialog`:
+    Native alert, confirm, and file dialogs
+  - `opener`:
+    Open links and files in other apps
+  - `os`:
+    Information about the device's operating system
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:
@@ -126,6 +178,10 @@ Updates mobile.toml, adds the feature's files without replacing any you have, an
     Paid: hide the app in the app switcher, and lock it after time away
   - `oauth`:
     Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+
+### Options
+
+* `--dry-run` — Show the changes without writing anything
 
 ## `lairport doctor`
 
@@ -148,7 +204,6 @@ Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Andro
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
 * `--fix` — Run the fix for every failed check that has one, then check again
 * `-y`, `--yes` — With --fix, run fixes without asking
-* `--json` — Print the results as JSON
 
 ## `lairport dev`
 
@@ -285,6 +340,105 @@ Print the JSON Schema of mobile.toml, for editor completion
 Print the path-configuration.json generated from mobile.toml
 
 **Usage:** `lairport config path-config`
+
+## `lairport devices`
+
+List the simulators, emulators, and phones the app can run on (alpha).
+
+Shows booted and available iOS simulators on a Mac, connected Android phones and emulators, Android emulators you can start, and this computer for the desktop app.
+
+**Usage:** `lairport devices`
+
+## `lairport screenshot`
+
+Save a screenshot of the simulator, emulator, or phone the app is running on (alpha).
+
+Captures the screen as it is now, such as while `lairport dev android` runs, and prints the file's path.
+
+**Usage:** `lairport screenshot [OPTIONS] [PLATFORM]`
+
+### Arguments
+
+* `<PLATFORM>` — The platform whose screen to capture. Defaults to the only one running
+
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
+
+### Options
+
+* `--device <DEVICE>` — The simulator, emulator, or phone: its name or ID from `lairport devices`
+* `--output <FILE>` — Where to save the PNG. Defaults to a new file in target/lairport/screenshots
+
+## `lairport verify`
+
+Open the app, visit its pages, and check and screenshot each one (alpha).
+
+Starts the Laravel Rust server, opens the app with `lairport dev`, and visits server.start_path and every tab's page, or the pages you pass with --path. Each page fails when it doesn't load, the server answers with an error, or it throws a JavaScript error. The screenshots, server log, and results.json go to target/lairport/verify. With no simulator, emulator, or phone, `verify browser` opens the pages in Chrome as a phone instead.
+
+**Usage:** `lairport verify [OPTIONS] [TARGET]`
+
+### Arguments
+
+* `<TARGET>` — Where to open the app. Defaults to a booted simulator or connected emulator or phone, and to the browser when there is none
+
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app on this computer
+  - `browser`:
+    Chrome at a phone's size, with the app's user agent, for machines without a simulator or emulator. Native chrome and plugins aren't there
+
+### Options
+
+* `--path <PATH>` — A page to visit, such as /dashboard. Repeat it for more pages. Defaults to server.start_path and every tab's path
+* `--device <DEVICE>` — The simulator, emulator, or phone: its name or ID from `lairport devices`
+* `--dark` — Also screenshot every page in dark mode
+* `--login <EMAIL>` — Log in first with this email, on the login page's form
+* `--password <PASSWORD>` — The password for --login
+* `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one
+
+  Default value: `8400`
+* `--output <DIR>` — Where to write the screenshots and results.json
+
+  Default value: `target/lairport/verify`
+
+## `lairport docs`
+
+Read the docs for this app's version of Lairport.
+
+With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that page as Markdown. The docs come with the lairport crate in Cargo.lock, so they match it.
+
+**Usage:** `lairport docs [OPTIONS] [TOPIC]`
+
+### Arguments
+
+* `<TOPIC>` — The page to print, such as `tabs`, `push-notifications`, or `configuration`
+
+### Options
+
+* `--path` — Print the folder the docs are in, for tools that read them as files
+
+## `lairport auth`
+
+Check your Lairport account on this machine
+
+**Usage:** `lairport auth <COMMAND>`
+
+### Subcommands
+
+* `status` — Show who is signed in, their plan, and the paid plugins it includes
+
+## `lairport auth status`
+
+Show who is signed in, their plan, and the paid plugins it includes.
+
+Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a browser.
+
+**Usage:** `lairport auth status`
 
 ## `lairport credentials`
 

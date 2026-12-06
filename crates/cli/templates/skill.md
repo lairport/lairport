@@ -1,6 +1,6 @@
 ---
 name: building-mobile-apps
-description: Builds and configures this app's native iOS, Android, and desktop apps with lairport, the Laravel way. Use when changing mobile.toml, adding native plugins, permissions, tab bars, deep links, Info.plist or manifest entries, or secure storage, writing code in apps/mobile or crates/shared, or running lairport commands.
+description: Builds and configures this app's native iOS, Android, and desktop apps with lairport, the Laravel way. Use when building pages that should feel native, changing mobile.toml, adding native plugins, permissions, tab bars, headers, deep links, Info.plist or manifest entries, or secure storage, writing code in apps/mobile or crates/shared, running lairport commands, or checking the app works with lairport verify.
 ---
 
 # Building mobile apps
@@ -9,13 +9,16 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 
 ## Consult the installed docs
 
-The `lairport` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `mobile.toml`, native plugins, or builds, rather than guessing from Capacitor, Expo, or plain Tauri. Find the docs:
+The `lairport` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `mobile.toml`, native plugins, or builds, rather than guessing from other mobile frameworks or plain Tauri:
 
 ```sh
-.agents/skills/building-mobile-apps/scripts/docs-path.sh
+lairport docs                     # list the guides
+lairport docs configuration       # print one guide
+lairport docs tabs                # print every section about a topic
+lairport docs --path              # the folder, to read the files yourself
 ```
 
-Start with `<docs>/documentation.md`, or open the guide you need:
+The guides:
 
 | Topic | Guide |
 | --- | --- |
@@ -30,7 +33,7 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 | Shared Rust | `shared-rust.md` |
 | Fixing problems | `troubleshooting.md` |
 
-`lairport <command> --help` describes the installed CLI, which may be newer than the docs.
+`lairport <command> --help` describes the installed CLI, which may be newer than the docs. `sync` keeps this skill in step with the installed CLI, in both `.agents/skills` and `.claude/skills`, so don't edit it: your changes are replaced.
 
 ## Where things go
 
@@ -46,15 +49,19 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 - `lairport dev` serves the app on your network and prints a QR code; `lairport dev ios`, `dev android`, or `dev desktop` runs the native app with live reload. `dev --tunnel` reaches a phone on another network (see `running.md`).
 - `lairport build ios --simulator`, `build ios`, or `build android` builds on this machine. `build desktop` builds this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, and `.deb`, `.rpm`, `.AppImage`, and an Arch `PKGBUILD` on Linux. Linux menus show `app.description` under the name and file the app under `app.category`, and packages list `app.license`. The installers are unsigned: the macOS app is signed ad-hoc, so people allow it once in Privacy & Security, and Windows SmartScreen asks once too; `APPLE_SIGNING_IDENTITY` signs it with a Developer ID. Share those yourself; `submit` uploads to the phone stores only.
 - `lairport build android --cloud` (beta) builds on Lairport Cloud instead, with the account `lairport login` signed in to, and downloads the APK, or the AAB with `--aab` or `--release`, to `target/mobile-cloud`. It needs no Android SDK on this machine and uses the account's build credits, so ask the user before you run it. `credentials android create --cloud` or `credentials android push` stores the upload key that signs these builds. iOS cloud builds and cloud submission are not available yet.
-- `lairport doctor` checks the toolchain and prints each fix; `--fix` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it.
-- `lairport sync --check` fails when generated files are stale. Run it in CI.
+- `lairport doctor` checks the toolchain and prints each fix; `--fix --yes` runs them, including `rustup component add llvm-tools` when Xcode 27 needs it. Its fixes only install and add; it never deletes your files.
+- `lairport devices` lists the simulators, emulators, and phones the app can run on, and which are running. `lairport screenshot` saves what the running one shows, such as while `lairport dev android` runs.
+- `lairport verify` (Alpha) opens the app and checks its pages. See "Checking your work" below.
+- `lairport auth status` says who is signed in to Lairport Cloud and whether their plan includes the paid plugins. It never prompts. `lairport login` waits for a person to approve it in a browser, so ask the user to run it.
+- `lairport sync --check` fails when generated files are stale. `init` adds `.github/workflows/lairport.yml` to an app that uses GitHub Actions, which runs it with `cargo test -p shared` and `cargo check -p mobile` on every push; keep those passing.
 - To release: `lairport doctor --release` checks the keys and store credentials, `credentials android create` makes the Android upload key, `credentials ios check` checks the App Store Connect key, team, and app record, `build ios --release` or `build android --release` builds for the stores, and `submit ios` or `submit android` uploads the build. Google Play requires `[android] target_sdk = 36` or higher for a new upload; set it in `mobile.toml` and run `lairport sync`.
+- Every command takes `--json`: it prints one JSON document on stdout with `ok`, the command's data, its `messages`, `next_steps`, and on failure an `error` with a stable `code`, `help`, and every `mobile.toml` problem in `issues`, with its line. Nothing prompts under `--json`. Without it, messages go to stderr; when stderr isn't a terminal, each starts with `DONE`, `STEP`, `INFO`, `WARN`, or `ERROR`. Read every `WARN` line: each names its fix.
 - Android built with the CLI on Linux is the beta. iOS, desktop, the CLI on macOS and Windows, biometric login, secure storage, and everything after the build (`submit`, `credentials ios`, `doctor --release`) are alpha, and the CLI prints one warning line when a command uses them. When you suggest an alpha feature, say it is in alpha.
 
 ## Conventions
 
-- Optional features come from `lairport install <feature>`, never by hand: `tabs`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, and the paid `biometric-login`, `secure-storage`, `offline`, and `sqlite`. It updates `mobile.toml` without touching your comments, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start. On a new `laravel new --rust` app only, `init --starter-kit` (Alpha) also adds login, registration, settings, and shadcn's interface, with the native tab bar in place of its sidebar and the native `[header]` in place of its web header (turned off on the login and registration pages); it refuses an app that has pages of its own. A native starter kit, with SwiftUI and Compose screens, is coming soon; init refuses `--starter-kit=native` until apps can open native screens.
-- Push notifications: `lairport install push-notifications`, then `mobile.push.register()` on the phone and the `lairport::push::Push` notification channel (`#[via(Push)]`) on the server. Add a `#[listener]` for `lairport::push::DeviceGone` that deletes the device, and delete the phone's device on logout. Read `push-notifications.md` in the docs for the Firebase and APNs setup, the `.env` keys, and the notification icon.
+- Optional features come from `lairport install <feature>...`, never by hand. It takes several at once, such as `lairport install header haptics barcode-scanner`, and `--dry-run` shows the changes first. The features: `tabs`, `header`, `offline-page` (your own `resources/mobile/offline.html`), `push-notifications`, the free plugins `haptics`, `biometric`, `barcode-scanner`, `geolocation`, `clipboard-manager`, `store`, `notification`, `dialog`, `opener`, and `os`, and the paid `biometric-login`, `secure-storage`, `offline`, `sqlite`, `privacy-screen`, and `oauth`. It updates `mobile.toml` without touching your comments, adds the permission a plugin needs with a reason to reword, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start. On a new `laravel new --rust` app only, `init --starter-kit` (Alpha) also adds login, registration, settings, and shadcn's interface, with the native tab bar in place of its sidebar and the native `[header]` in place of its web header (turned off on the login and registration pages); it refuses an app that has pages of its own. A native starter kit, with SwiftUI and Compose screens, is coming soon; init refuses `--starter-kit=native` until apps can open native screens.
+- Push notifications: `lairport install push-notifications`, then `mobile.push.register()` on the phone after login, sending its token to your server, and the `lairport::push::Push` notification channel (`#[via(Push)]`) on the server, whose `PushMessage` can set `.url(...)` and `.badge(n)`. `mobile.push.onTap(callback)` runs when the user taps a notification and `onReceive(callback)` when one arrives while the app is open; both return a function that stops listening. Add a `#[listener]` for `lairport::push::DeviceGone` that deletes the device, and call `mobile.push.unregister()` and delete the phone's device on logout. Read `lairport docs push-notifications` for the Firebase and APNs setup, the `.env` keys, and the notification icon.
 
 - Configure, don't code. A permission, plugin, tab, or deep link is a `mobile.toml` change, not Swift, Kotlin, or JSON. For example, the camera:
 
@@ -66,16 +73,19 @@ Start with `<docs>/documentation.md`, or open the guide you need:
   barcode-scanner = true
   ```
 
+- To take a photo, a plain file input opens the camera on both phones and needs no plugin, only `[permissions] camera`: `<input type="file" accept="image/*" capture="environment">`. Submit it with an ordinary Inertia form.
+
 - Scan barcodes with `mobile.scanner.scan()`, on a page with a transparent background and a Cancel button that calls `mobile.scanner.cancel()`. It scans behind the page, because the full-screen scanner covers it and the Back button does not close it, so a scan that finds no code would trap the user.
 - On Android the page shrinks when the keyboard opens, so it stays above it, and `100vh` and `100dvh` shrink with it. Use `100lvh` for a section that should keep the full screen height.
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
 - A setting that `mobile.toml` has no key for goes in `[ios.info_plist]` or `[android.meta_data]`, never in the generated plist or manifest. `[ios.info_plist]` takes any TOML value, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]`. A key that `mobile.toml` already sets, such as `CFBundleVersion`, is rejected with the key to use instead. `[android.meta_data]` values may read `${NAME}` from the environment or `.env`, so an API key stays out of `mobile.toml`; `sync` stops when the variable is not set. `[android] target_sdk` and `compile_sdk` override Tauri's SDK levels; Google Play needs `target_sdk` 36 or higher.
 - Native setup that comes with a plugin, such as a receiver or service with its own `<meta-data>`, belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
-- The native tab bar from `[[tabs]]` shows only on pages under a tab's path, so a login page under no tab hides it. Tapping the current tab reloads it. Pull to refresh is on for every page; set `pull_to_refresh = false` in the `[[rules]]` entry that matches a page where a reload would lose input.
+- The native tab bar from `[[tabs]]` shows only on pages under a tab's path, so a login page under no tab hides it. Tapping the current tab reloads it. Pull to refresh is on for every page; set `pull_to_refresh = false` in a `[[rules]]` entry that matches a page where a reload would lose input. Rules apply in order and a later match overrides an earlier one, so put broad patterns first and exceptions after.
 - `[header]` adds a native header with the page's `<Head title>`, a back button below a tab's own page, and the links in `[[menu]]`. Hide it on pages with their own branding, such as the login page, with `header = false` in `[[rules]]`. When the app draws a header or tabs, `mobile.chrome.header` and `mobile.chrome.tabs` are `true`, so hide the web layout's own header and navigation then, never on `mobile.is_app` alone.
 - When the server cannot be reached, the app shows its offline page and checks the server every two seconds, returning as soon as it answers.
-- `secure-storage`, `biometric-login`, `sqlite`, `offline`, and the Alpha `privacy-screen` and `oauth` are paid plugins from the `lairport` Cargo registry, which needs `lairport login` with a paid cloud account. Tell the user before you enable one, with `lairport install <plugin>`. `mobile.secureStorage` keeps secrets such as API tokens in the Keychain or the Android Keystore. `mobile.biometricLogin` keeps a remember-me login behind Face ID or a fingerprint, and needs `permissions.biometrics`; its `available()` is `false` on a phone with only a PIN, so offer it only when that is `true`. `mobile.db` is a local SQLite database, and `mobile.offline` queues form requests while the phone is offline. `privacy-screen` needs `permissions.biometrics`, which `install` adds. `mobile.privacyScreen.enable()` hides the app's pages in the app switcher (and in screenshots on Android), and `lockAfter(seconds)` locks the app after that long away until the user unlocks it with Face ID, a fingerprint, or the passcode; call both once, such as after login, and pair `onUnlock` with `mobile.biometricLogin.login` when the session may have ended. `mobile.oauth.signIn({ authorizeUrl, tokenUrl, clientId, scopes })` signs in with a provider such as Auth0 or Entra ID in the system's sign-in sheet, with PKCE, and resolves the tokens, or `null` outside the phone app, so keep the web sign-in as the fallback. It needs a scheme in `deep_links.schemes`, and the provider must list `<scheme>://lairport/oauth` (`mobile.oauth.redirectUri()`) in its allowed callback URLs; tell the user to add it. Send the `idToken` to your server to log the user in, never trust it in the page.
-- Keep one Inertia frontend. Call device APIs through `@lairport/core`: `mobile.haptics`, `mobile.biometrics`, `mobile.storage`, `mobile.clipboard`, `mobile.location`, `mobile.scanner`, `mobile.network`, `mobile.notifications`, `mobile.share`, and, with their paid plugins, `mobile.secureStorage` and `mobile.biometricLogin` (`useMobile()` in React or Vue). In a browser they use the matching web API or do nothing, and during server-side rendering they do nothing, so the same page works everywhere. Use `mobile.invoke` only for your own commands in `apps/mobile/src/lib.rs`; `sync` allows every command you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest. Branch on `mobile.isNative()` only when the experience must differ.
+- `secure-storage`, `biometric-login`, `sqlite`, `offline`, and the Alpha `privacy-screen` and `oauth` are paid plugins from the `lairport` Cargo registry, which needs `lairport login` with a Starter or Pro plan. Run `lairport auth status --json` first: `paid_plugins` says whether this machine can download them. Tell the user before you enable one, with `lairport install <plugin>`. `mobile.secureStorage` keeps secrets such as API tokens in the Keychain or the Android Keystore. `mobile.biometricLogin` keeps a remember-me login behind Face ID or a fingerprint, and needs `permissions.biometrics`; its `available()` is `false` on a phone with only a PIN, so offer it only when that is `true`. `mobile.db` is a local SQLite database, and `mobile.offline` queues form requests while the phone is offline. `privacy-screen` needs `permissions.biometrics`, which `install` adds. `mobile.privacyScreen.enable()` hides the app's pages in the app switcher (and in screenshots on Android), and `lockAfter(seconds)` locks the app after that long away until the user unlocks it with Face ID, a fingerprint, or the passcode; call both once, such as after login, and pair `onUnlock` with `mobile.biometricLogin.login` when the session may have ended. `mobile.oauth.signIn({ authorizeUrl, tokenUrl, clientId, scopes })` signs in with a provider such as Auth0 or Entra ID in the system's sign-in sheet, with PKCE, and resolves the tokens, or `null` outside the phone app, so keep the web sign-in as the fallback. It needs a scheme in `deep_links.schemes`, which `lairport install oauth` adds as the app ID when the app has none, and the provider must list `<scheme>://lairport/oauth` (`mobile.oauth.redirectUri()`) in its allowed callback URLs; tell the user to add it. Send the `idToken` to your server to log the user in, never trust it in the page.
+- Keep one Inertia frontend. Call device APIs through `@lairport/core` (`useMobile()` in React or Vue); "Device APIs" below lists them all. In a browser they use the matching web API or do nothing, and during server-side rendering they do nothing, so the same page works everywhere. Use `mobile.invoke` only for your own commands in `apps/mobile/src/lib.rs`; `sync` allows every command you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest. Branch on `mobile.isNative()` only when the experience must differ.
+- On the server, `lairport::Mobile::from(request)` is the `mobile` prop `init` shares from `HandleInertiaRequests`, and `use lairport::MobileRequest as _;` adds `request.is_mobile_app()`, `mobile_platform()`, and `mobile_app_version()`. Add `.middleware(lairport::mobile)` to a route only the app should reach; a browser gets a 404. With the `offline` plugin, add `lairport::idempotent` to the web middleware so a resent form runs once.
 - Requests from the phone app end their user agent with `Lairport/<app.version> (ios; …)` or `(android; …)`, followed by `header` and `tabs` when the app draws them, or `none`, so the server can tell the app from a browser. Read it through the `mobile` prop (`is_app`, `platform`, `chrome`), never by parsing the user agent yourself. The desktop app sends no marker, so the server gives it what a browser gets, such as a sidebar instead of the native tab bar.
 - The desktop app runs the same pages in a resizable window. Phone-only features do nothing there, as in a browser: `mobile.haptics`, `mobile.biometrics` (`available()` is `false`, so fall back to `confirm()`), and `mobile.scanner`. `mobile.isDesktop()` and `mobile.platform()` (`'macos'`, `'windows'`, or `'linux'`) tell it apart. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
 - When a link opens in the browser during `lairport dev`, the output says so; add the host to `server.allowed_hosts` if it should stay in the app.
@@ -87,7 +97,8 @@ Start with `<docs>/documentation.md`, or open the guide you need:
 
 When asked to review the app for mobile, read its routes, layouts, and pages, then suggest features as a short list: what each gives this app, and the command that adds it. Run a command only once the developer agrees, and never add a feature by hand.
 
-- Tabs: when the app has a main navigation, such as a sidebar, suggest `lairport install tabs`, then set `[[tabs]]` to its top destinations (2 to 5) and hide the web navigation in the app. In React, `useNativeChrome()` from `@lairport/core/react` says whether the app draws the tab bar (`tabs`) and header (`header`), and `<AppOnly>` and `<WebOnly>` show their children in one place only, all read from the `mobile` prop so nothing flashes.
+- Tabs: when the app has a main navigation, such as a sidebar, suggest `lairport install tabs`, then set `[[tabs]]` to its top destinations (2 to 5) and hide the web navigation when the app draws the tab bar. Move anything only that navigation reached, such as Log out, onto a page a tab opens.
+- Header: suggest `lairport install header` for a native title bar and back button, with `header = false` in `[[rules]]` for the login and registration pages. In React, `useNativeChrome()` from `@lairport/core/react` says whether the app draws the tab bar (`tabs`) and header (`header`), and `<AppOnly>` and `<WebOnly>` show their children in one place only, all read from the `mobile` prop so nothing flashes.
 - Offline page: suggest `lairport install offline-page`, then restyle `resources/mobile/offline.html` with the app's name, colors, and dark mode. It shows when the server cannot be reached, so it cannot be an Inertia page: keep it one HTML file with inline styles, no server assets, and keep its script that returns to the app.
 - Push notifications: when the app sends notifications (`#[notification]` impls), suggest `lairport install push-notifications` and a `#[via(Push)]` method on the notifications people should get on their phone.
 - Biometric login (paid): when the app has a login, suggest `biometric-login` to sign people back in with Face ID or a fingerprint.
@@ -95,7 +106,7 @@ When asked to review the app for mobile, read its routes, layouts, and pages, th
 - Offline forms and SQLite (paid): when people fill in forms where the network is poor, such as in the field, suggest `offline`; for data that must live on the phone, `sqlite`.
 - Permissions: for each device API a page calls, check `[permissions]` has a reason that says what this app uses it for.
 
-Say which suggestions are paid. Finish by running `lairport doctor` and `lairport sync --check`. `lairport install --help` lists every feature, and which are paid.
+Say which suggestions are paid. Finish by running `lairport doctor`, `lairport sync --check`, and `lairport verify`. `lairport install --help` lists every feature, and which are paid.
 
 ### Suggestions only
 
@@ -112,7 +123,7 @@ When asked for suggestions only, such as by a dashboard that shows them to the d
       "command": "lairport install tabs",
       "paid": false,
       "recommended": true,
-      "follow_up": ["Set [[tabs]] to /dashboard, /notes, and /settings/profile", "Hide the Flux sidebar when mobile.is_app is true"]
+      "follow_up": ["Set [[tabs]] to /dashboard, /notes, and /settings/profile", "Hide the sidebar when useNativeChrome().tabs is true, and keep a Log out button on the Settings page"]
     }
   ]
 }
@@ -126,7 +137,7 @@ When asked for suggestions only, such as by a dashboard that shows them to the d
 
 ### Applying chosen suggestions
 
-When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits. Run nothing that wasn't chosen. Finish with `lairport doctor` and `lairport sync --check`. Then write what happened next to the suggestions, as `mobile-applied.json`:
+When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits. Run nothing that wasn't chosen. Finish with `lairport doctor`, `lairport sync --check`, and `lairport verify`. Then write what happened next to the suggestions, as `mobile-applied.json`:
 
 ```json
 {
@@ -138,6 +149,61 @@ When asked to apply chosen suggestions by `id`, such as "apply mobile suggestion
 ```
 
 `status` is `applied`, `failed` (its command or a check failed; say why in `reason` and undo its edits), or `skipped` (say why). `files` lists every file the suggestion changed.
+
+## Building pages that feel native
+
+The app shows your Inertia pages, so a page feels native when it follows these rules. Check each new page against them.
+
+- **Chrome.** When the app draws a header or tab bar, hide the page's own. In React, `useNativeChrome()` from `@lairport/core/react` returns `{ header, tabs }`, and `<AppOnly>` and `<WebOnly>` show their children in one place only; all three read the `mobile` prop, so nothing flashes. In Vue, read `usePage().props.mobile` with `nativeChrome()` from `@lairport/core`. Never hide chrome on `mobile.is_app` alone: an app without `[header]` still needs the page's title.
+- **Titles.** The native header shows each page's `<Head title>`, so give every page a short one.
+- **Touch targets.** Make buttons and fields at least 44 points tall in the app. A Tailwind variant scoped to the app does it without changing the web: set `document.documentElement.dataset.app = ''` before the first paint when `mobile.platform()` is `'ios'` or `'android'`, add `@custom-variant app (&:where([data-app], [data-app] *));` to `app.css`, and use `app:h-11` next to `h-9`.
+- **Safe areas and the keyboard.** The app keeps the page clear of the status bar, notch, and home indicator, and on Android shrinks it above the keyboard. If you add `viewport-fit=cover` to the viewport meta tag, pad fixed headers and footers with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`. Use `100lvh`, not `100vh`, for a section that must keep the full screen height while the keyboard is open.
+- **Dark mode.** Pages follow the phone's appearance like the browser's. Set `[splash] background` and `dark_background` to the pages' own background colors, so the launch screen and, on Android, the tab bar and the strips behind the system bars match them.
+- **Feedback.** Call `mobile.haptics.impact('light')` on a tap that changes something, `success()` when a form saves, and `error()` when it fails. They do nothing in a browser.
+- **Lists and forms.** Keep one column, full-width fields, and the primary action at the end of the form. Use `type="email"`, `inputmode="numeric"`, and `autocomplete` so the right keyboard opens.
+- **Links.** Links to `server.url` and `server.allowed_hosts` stay in the app; other hosts open in the browser, and only `http`, `https`, `mailto`, and `tel` links leave the app. Use ordinary `<Link>`s: Inertia visits keep the native header and tabs in step.
+- **Traps in a WebView.** Keep Log out reachable from a page a tab opens, since the sidebar that held it is hidden. An email verification link opens in the phone's browser unless `deep_links.hosts` lists the server's host, so the verify-email page needs a button that reloads it to see the change. When the app returns from the background, reload stale data with `document.addEventListener('visibilitychange', ...)` and `router.reload({ only: [...] })`, since the page was never closed. `window.open` and `target="_blank"` open the browser.
+
+## Checking your work
+
+Check every change in the app itself before you call it done:
+
+```sh
+lairport config check --json      # mobile.toml is valid
+lairport sync --check             # generated files are up to date
+lairport verify                   # open the app and check its pages
+```
+
+`lairport verify` (Alpha) builds the assets, starts the server, opens the app on the running simulator, emulator, or phone, and visits `server.start_path` and every tab and menu page, or the pages you pass with `--path /receipts --path /receipts/new`. A page fails when the server answers with a 5xx or a 404, it throws a JavaScript error, or the server panics; it warns when a page redirects, scrolls sideways, or lacks the `mobile` prop. `--login <email> --password <password>` (or `LAIRPORT_VERIFY_PASSWORD`) logs in on `/login` first, and `--dark` checks every page in dark mode too. Screenshots, the server log, the device log, and `results.json` go to `target/lairport/verify/<target>`; read the screenshots to see the page as the user would. With `--json`, the pages and their problems come back on stdout. `verify desktop` screenshots the app's window alone. On Linux it brings that window to the front for each screenshot and takes none when it can't confirm the window is in front, so tell the user it will take focus while it runs, and that a notification shown at that moment can appear in a screenshot.
+
+With no simulator, emulator, or phone, which is common in CI and containers, `lairport verify browser` checks the same pages in Chrome at a phone's size with the app's user agent, so the server renders the app's version of each page. It can't show native chrome or call plugins; for those, ask the user to run `lairport verify` with a device, or use `lairport screenshot` while `lairport dev android` runs. Server code is checked as usual with `cargo test`; send `User-Agent: Lairport/1.0.0 (android; header; tabs)` in a feature test to get the app's version of a page. `cargo check --manifest-path apps/mobile/Cargo.toml` checks the app's own Rust without a phone toolchain.
+
+## Device APIs
+
+Every API is on `mobile` from `@lairport/core`. In a browser each uses the matching web API or does nothing, and during server-side rendering it does nothing. Enable the plugin in brackets first, with `lairport install`.
+
+| API | What it does | Plugin |
+| --- | --- | --- |
+| `mobile.isNative()`, `platform()`, `isDesktop()` | Where the page runs: `'ios'`, `'android'`, `'macos'`, `'windows'`, `'linux'`, or `'web'` | none |
+| `mobile.share({ title, text, url })` | The system share sheet; `false` when there is none | none |
+| `mobile.invoke(command, args)` | Your own commands in `apps/mobile/src/lib.rs` | none |
+| `mobile.haptics.impact(style)`, `success()`, `warning()`, `error()`, `selection()`, `vibrate(ms)` | Haptic feedback | `haptics` |
+| `mobile.biometrics.available()`, `method()`, `authenticate(reason)` | Face ID, Touch ID, or a fingerprint | `biometric` |
+| `mobile.storage.get(key)`, `put()`, `has()`, `forget()` | A key-value store on the device | `store` |
+| `mobile.clipboard.copy(text)`, `read()` | The clipboard | `clipboard-manager` |
+| `mobile.location.current()` | Where the device is | `geolocation` |
+| `mobile.scanner.scan()`, `cancel()` | Barcodes and QR codes | `barcode-scanner` |
+| `mobile.network.online()`, `onChange(callback)` | Whether the device is online | none |
+| `mobile.notifications.granted()`, `requestPermission()`, `send(title, options)` | Local notifications | `notification` |
+| `mobile.push.register()`, `unregister()`, `onTap(callback)`, `onReceive(callback)` | Push notifications | `push-notifications` |
+| `mobile.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid) |
+| `mobile.biometricLogin.available()`, `enabled()`, `enable(reason)`, `login(reason)`, `disable()` | Sign back in with Face ID or a fingerprint | `biometric-login` (paid) |
+| `mobile.privacyScreen.enable()`, `disable()`, `lockAfter(seconds)`, `status()`, `unlock()`, `onLock()`, `onUnlock()` | Hide the app in the switcher and lock it after time away | `privacy-screen` (paid, Alpha) |
+| `mobile.oauth.signIn(provider)`, `refresh()`, `redirectUri()` | OAuth sign-in in the system's sheet | `oauth` (paid, Alpha) |
+| `mobile.db.select()`, `selectOne()`, `insert()`, `update()`, `delete()`, `statement()`, `transaction()`, `migrate()` | A SQLite database on the phone | `sqlite` (paid) |
+| `mobile.offline.post()`, `put()`, `patch()`, `delete()`, `queued()`, `sync()`, `onSync()`, `forget()` | Requests that wait for a connection | `offline` (paid) |
+
+Every `on...` function returns a function that stops listening. `dialog`, `opener`, and `os` are Tauri's own plugins; call them with `@tauri-apps/plugin-dialog`, `-opener`, and `-os`. `lairport docs js-adapter` has every option and return value.
 
 ## Calling the device from a page
 

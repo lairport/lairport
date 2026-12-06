@@ -266,6 +266,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         config.app.version,
         args.platform.name()
     ));
+    ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
     }

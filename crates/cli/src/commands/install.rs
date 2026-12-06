@@ -1,11 +1,12 @@
-//! `lairport install`: adds an optional feature to the app. `init` offers the same list.
+//! `lairport install`: adds optional features to the app. `init` offers the same list.
 
 use std::path::Path;
 
 use clap::ValueEnum;
 use lairport_config::{FILE_NAME, MobileConfig, OFFLINE_PAGE_PATH};
 use miette::{IntoDiagnostic, Result};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+use serde::Serialize;
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::InstallArgs;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
@@ -13,15 +14,37 @@ use crate::paid;
 use crate::project::Project;
 use crate::ui;
 
-/// A feature `install` adds. Paid features are named after their `[plugins]` key.
+/// A feature `install` adds. Plugins are named after their `[plugins]` key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Feature {
     /// A native tab bar with Home and Settings tabs.
     Tabs,
+    /// A native header with each page's title and a back button.
+    Header,
     /// Your own copy of the offline page, at resources/mobile/offline.html, to edit.
     OfflinePage,
     /// Push notifications through Firebase and APNs, with `mobile.push`.
     PushNotifications,
+    /// Vibration and haptic feedback, with `mobile.haptics`.
+    Haptics,
+    /// Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`.
+    Biometric,
+    /// QR and barcode scanning with the camera, with `mobile.scanner`.
+    BarcodeScanner,
+    /// The device's location, with `mobile.location`.
+    Geolocation,
+    /// Read and write the clipboard, with `mobile.clipboard`.
+    ClipboardManager,
+    /// A key-value store on the device, with `mobile.storage`.
+    Store,
+    /// Local notifications scheduled on the device, with `mobile.notifications`.
+    Notification,
+    /// Native alert, confirm, and file dialogs.
+    Dialog,
+    /// Open links and files in other apps.
+    Opener,
+    /// Information about the device's operating system.
+    Os,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: keep tokens in the iOS Keychain and Android Keystore.
@@ -47,104 +70,164 @@ impl Feature {
         self.to_possible_value().and_then(|value| value.get_help().map(|help| help.to_string())).unwrap_or_default()
     }
 
-    /// Whether the feature is a paid plugin, whose `[plugins]` key is its name.
-    fn paid(self) -> bool {
-        !matches!(self, Feature::Tabs | Feature::OfflinePage | Feature::PushNotifications)
+    /// The `[permissions]` entry the feature's plugin needs, when `mobile.toml` has none.
+    fn permission(self) -> Option<(&'static str, Item)> {
+        match self {
+            Feature::BiometricLogin => Some(("biometrics", value("Sign you back in with Face ID."))),
+            Feature::PrivacyScreen => Some(("biometrics", value("Unlock the app with Face ID."))),
+            Feature::Biometric => Some(("biometrics", value("Confirm it's you with Face ID."))),
+            Feature::BarcodeScanner => Some(("camera", value("Scan barcodes and QR codes."))),
+            Feature::Geolocation => Some(("location", value("Show where you are."))),
+            Feature::PushNotifications | Feature::Notification => Some(("notifications", value(true))),
+            _ => None,
+        }
     }
 }
 
-/// The reason iOS shows before Face ID unlocks a login, when `[permissions] biometrics` has none.
-const BIOMETRICS_REASON: &str = "Sign you back in with Face ID.";
-
-/// The reason iOS shows before Face ID unlocks a locked app, when `[permissions] biometrics` has none.
-const UNLOCK_REASON: &str = "Unlock the app with Face ID.";
-
-/// Files a feature adds, relative to the project root. A file the app already has is kept.
-const STUBS: &[(Feature, &str, &[u8])] = &[];
+/// What installing one feature changed, for `--json`.
+#[derive(Debug, Serialize)]
+struct Installed {
+    feature: String,
+    /// False when the app already had it.
+    added: bool,
+    /// The `mobile.toml` changes, such as `[plugins] haptics = true`.
+    changes: Vec<String>,
+    /// Files created, relative to the project root.
+    files: Vec<String>,
+}
 
 pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    add(&project, args.feature)?;
+    let mut features = args.features;
+    features.dedup();
+    install(&project, &features, args.dry_run)?;
     Ok(0)
 }
 
 /// Adds `feature` to the project's `mobile.toml` and files, then regenerates the native files.
 pub fn add(project: &Project, feature: Feature) -> Result<()> {
+    install(project, &[feature], false)
+}
+
+/// Adds every feature to `mobile.toml` and its files, checks the result once, then regenerates
+/// the native files once. With `dry_run`, only says what would change.
+fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()> {
     let source = project.config_source()?;
-    // Check mobile.toml first, so its own problems aren't blamed on the feature.
+    // Check mobile.toml first, so its own problems aren't blamed on a feature.
     let config = MobileConfig::parse(&source, FILE_NAME)?;
     let mut document: DocumentMut = source.parse().into_diagnostic()?;
-    let name = feature.name();
 
-    let added = match feature {
-        Feature::Tabs => add_tabs(&mut document),
-        Feature::OfflinePage => {
-            let path = project.path(OWN_OFFLINE_PAGE);
-            if path.exists() {
-                false
-            } else {
-                let page = config
-                    .generated_files(&[])
-                    .into_iter()
-                    .find(|file| file.path == OFFLINE_PAGE_PATH)
-                    .expect("sync generates the offline page");
-                std::fs::create_dir_all(path.parent().expect("a folder")).into_diagnostic()?;
-                std::fs::write(&path, page.contents).into_diagnostic()?;
-                true
+    let mut results = Vec::new();
+    let mut files: Vec<(&str, String)> = Vec::new();
+    for &feature in features {
+        let name = feature.name();
+        let mut changes = Vec::new();
+        let mut created = Vec::new();
+        match feature {
+            Feature::Tabs => {
+                if add_tabs(&mut document) {
+                    changes.push("[[tabs]] Home /dashboard and Settings /settings".to_owned());
+                }
+            }
+            Feature::Header => {
+                if !document.contains_key("header") {
+                    document.insert("header", Item::Table(Table::new()));
+                    changes.push("[header]".to_owned());
+                }
+            }
+            Feature::OfflinePage => {
+                if !project.path(OWN_OFFLINE_PAGE).exists() {
+                    let page = config
+                        .generated_files(&[])
+                        .into_iter()
+                        .find(|file| file.path == OFFLINE_PAGE_PATH)
+                        .expect("sync generates the offline page");
+                    files.push((OWN_OFFLINE_PAGE, page.contents));
+                    created.push(OWN_OFFLINE_PAGE.to_owned());
+                }
+            }
+            _ => changes.extend(add_plugin(&mut document, &name, feature.permission())),
+        }
+        if feature == Feature::Oauth {
+            changes.extend(add_scheme(&mut document, &config.app.id));
+        }
+        let added = !changes.is_empty() || !created.is_empty();
+        results.push((feature, Installed { feature: name, added, changes, files: created }));
+    }
+
+    let updated = document.to_string();
+    // Every problem the features leave in mobile.toml, before anything is written.
+    MobileConfig::parse(&updated, FILE_NAME)?;
+    ui::data("features", results.iter().map(|(_, installed)| installed).collect::<Vec<_>>());
+    ui::data("dry_run", dry_run);
+
+    if dry_run {
+        for (_, installed) in &results {
+            if !installed.added {
+                eprintln!("  skip {}: this app already has it", installed.feature);
+            }
+            for change in &installed.changes {
+                eprintln!("  update {FILE_NAME}: {change}");
+            }
+            for file in &installed.files {
+                eprintln!("  create {file}");
             }
         }
-        Feature::BiometricLogin => add_plugin(&mut document, &name, Some(("biometrics", value(BIOMETRICS_REASON)))),
-        Feature::PrivacyScreen => add_plugin(&mut document, &name, Some(("biometrics", value(UNLOCK_REASON)))),
-        Feature::PushNotifications => add_plugin(&mut document, &name, Some(("notifications", value(true)))),
-        _ => add_plugin(&mut document, &name, None),
-    };
-    let mut stubs = Vec::new();
-    for (_, path, contents) in STUBS.iter().filter(|(owner, ..)| *owner == feature) {
-        let full = project.path(path);
-        if !full.exists() {
-            std::fs::create_dir_all(full.parent().expect("a folder")).into_diagnostic()?;
-            std::fs::write(&full, contents).into_diagnostic()?;
-            stubs.push(*path);
+        if results.iter().any(|(_, installed)| installed.added) {
+            eprintln!("  run lairport sync");
         }
-    }
-
-    if !added && stubs.is_empty() {
-        ui::info(format!("This app already has {name}."));
         return Ok(());
     }
-    let updated = document.to_string();
+
+    for (path, contents) in &files {
+        let full = project.path(path);
+        std::fs::create_dir_all(full.parent().expect("a folder")).into_diagnostic()?;
+        std::fs::write(&full, contents).into_diagnostic()?;
+    }
     if updated != source {
-        MobileConfig::parse(&updated, FILE_NAME)?;
         std::fs::write(project.path(FILE_NAME), &updated).into_diagnostic()?;
     }
-    let config = project.config()?;
-    sync::write(&sync::plan(project, &config)?)?;
+    if results.iter().any(|(_, installed)| installed.added) {
+        let config = project.config()?;
+        sync::write(&sync::plan(project, &config)?)?;
+    }
 
-    match feature {
-        Feature::Tabs => ui::success(format!(
-            "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
-        )),
-        Feature::OfflinePage => ui::success(format!(
-            "Copied the offline page to {OWN_OFFLINE_PAGE}. Edit it there; `sync` bundles it in the app."
-        )),
-        _ => ui::success(format!("Added `{name} = true` to [plugins] in {FILE_NAME}.")),
-    }
-    if feature == Feature::PushNotifications && !project.path(sync::GOOGLE_SERVICES).exists() {
-        ui::info(format!(
-            "Download google-services.json from your Firebase project's Android app and save it as {}, then call `mobile.push.register()` after login.",
-            sync::GOOGLE_SERVICES
-        ));
-    }
-    if feature == Feature::Offline {
-        ui::info(
-            "So a resent form never runs twice, add `middleware.web(|web| { web.append(lairport::idempotent); })` to src/app.rs.",
-        );
-    }
-    for path in stubs {
-        ui::success(format!("Created {path}."));
-    }
-    if feature.paid() {
-        paid::notice(&name);
+    for (feature, installed) in &results {
+        let name = &installed.feature;
+        if !installed.added {
+            ui::info(format!("This app already has {name}."));
+            continue;
+        }
+        match feature {
+            Feature::Tabs => ui::success(format!(
+                "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
+            )),
+            Feature::Header => ui::success(format!(
+                "Added [header] to {FILE_NAME}. It shows each page's <title> and a back button; add [[menu]] items for its menu."
+            )),
+            Feature::OfflinePage => ui::success(format!(
+                "Copied the offline page to {OWN_OFFLINE_PAGE}. Edit it there; `sync` bundles it in the app."
+            )),
+            _ => ui::success(format!("Added `{name} = true` to [plugins] in {FILE_NAME}.")),
+        }
+        for change in installed.changes.iter().filter(|change| change.starts_with("[deep_links]")) {
+            ui::success(format!(
+                "Added {change} to {FILE_NAME}. Register `{}://lairport/oauth` as the redirect URL with your provider.",
+                config.app.id.to_lowercase()
+            ));
+        }
+        if *feature == Feature::PushNotifications && !project.path(sync::GOOGLE_SERVICES).exists() {
+            ui::info(format!(
+                "Download google-services.json from your Firebase project's Android app and save it as {}, then call `mobile.push.register()` after login.",
+                sync::GOOGLE_SERVICES
+            ));
+        }
+        if *feature == Feature::Offline {
+            ui::info(
+                "So a resent form never runs twice, add `middleware.web(|web| { web.append(lairport::idempotent); })` to src/app.rs.",
+            );
+        }
+        paid::notice(name);
     }
     Ok(())
 }
@@ -167,17 +250,53 @@ fn add_tabs(document: &mut DocumentMut) -> bool {
 }
 
 /// `[plugins] key = true`, and the `[permissions]` entry the plugin needs when there is none.
-fn add_plugin(document: &mut DocumentMut, key: &str, permission: Option<(&str, Item)>) -> bool {
+/// Returns the changes made.
+fn add_plugin(document: &mut DocumentMut, key: &str, permission: Option<(&str, Item)>) -> Vec<String> {
     let plugins = document.entry("plugins").or_insert(Item::Table(Table::new()));
     if plugins.get(key).and_then(Item::as_bool) == Some(true) {
-        return false;
+        return Vec::new();
     }
     plugins[key] = value(true);
+    let mut changes = vec![format!("[plugins] {key} = true")];
     if let Some((name, item)) = permission {
         let permissions = document.entry("permissions").or_insert(Item::Table(Table::new()));
         if permissions.get(name).is_none() {
+            changes.push(format!("[permissions] {name} = {}", item.to_string().trim()));
             permissions[name] = item;
         }
     }
-    true
+    changes
+}
+
+/// `[deep_links] schemes = ["<app id>"]` when the app has no scheme, so an OAuth provider can send
+/// people back to `<app id>://lairport/oauth`. A reverse-DNS scheme is the one RFC 8252 asks
+/// native apps to use, and no other app has it.
+fn add_scheme(document: &mut DocumentMut, app_id: &str) -> Option<String> {
+    let links = document.entry("deep_links").or_insert(Item::Table(Table::new()));
+    let has_scheme = links.get("schemes").and_then(Item::as_array).is_some_and(|schemes| !schemes.is_empty());
+    if has_scheme {
+        return None;
+    }
+    let scheme = app_id.to_lowercase();
+    links["schemes"] = value(Array::from_iter([scheme.as_str()]));
+    Some(format!("[deep_links] schemes = [\"{scheme}\"]"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_gets_the_app_id_as_its_scheme_unless_the_app_has_one() {
+        let mut document: DocumentMut = "[app]\nid = \"com.AcmeCorp.app\"\n".parse().unwrap();
+        assert_eq!(
+            add_scheme(&mut document, "com.AcmeCorp.app").as_deref(),
+            Some("[deep_links] schemes = [\"com.acmecorp.app\"]")
+        );
+        assert_eq!(add_scheme(&mut document, "com.AcmeCorp.app"), None);
+
+        let mut document: DocumentMut = "[deep_links]\nschemes = [\"acme\"]\n".parse().unwrap();
+        assert_eq!(add_scheme(&mut document, "com.acmecorp.app"), None);
+        assert!(document.to_string().contains("[\"acme\"]"));
+    }
 }

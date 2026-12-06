@@ -656,7 +656,7 @@
         },
         "presentation": {
           "$ref": "#/$defs/Presentation",
-          "description": "How matching pages open.",
+          "description": "How matching pages open: `push`, or `modal`, which comes with the native navigation work.\nUntil that lands, `modal` pages open as `push`.",
           "default": "push"
         },
         "pull_to_refresh": {
@@ -689,22 +689,7 @@
         {
           "type": "string",
           "const": "modal",
-          "description": "Open as a modal sheet. Falls back to `push` until v0.2."
-        },
-        {
-          "type": "string",
-          "const": "replace",
-          "description": "Replace the current page."
-        },
-        {
-          "type": "string",
-          "const": "external",
-          "description": "Open in the system browser."
-        },
-        {
-          "type": "string",
-          "const": "native",
-          "description": "Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the\npage's props, instead of the WebView. Opens in the WebView until the native runtime lands."
+          "description": "Open as a modal sheet. It comes with the native navigation work; until that lands, the page\nopens as `push`."
         }
       ],
       "description": "How a page opens."

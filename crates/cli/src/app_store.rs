@@ -108,12 +108,84 @@ impl AppStore {
             .map(|item| item["attributes"]["name"].as_str().unwrap_or(identifier).to_owned()))
     }
 
+    /// The App Store Connect ID of the app for this bundle ID, if one has been created.
+    pub fn app_id(&self, identifier: &str) -> Result<Option<String>> {
+        let body = self.get(&format!("/v1/apps?filter[bundleId]={identifier}"), "read apps")?;
+        Ok(data(&body)
+            .find(|item| item["attributes"]["bundleId"] == identifier)
+            .and_then(|item| item["id"].as_str().map(str::to_owned)))
+    }
+
+    /// The IDs of the app's TestFlight groups with these names, in order. A name the app has no
+    /// group for fails, listing the groups it has.
+    pub fn beta_groups(&self, app: &str, names: &[String]) -> Result<Vec<String>> {
+        let body = self.get(&format!("/v1/betaGroups?filter[app]={app}&limit=200"), "read TestFlight groups")?;
+        let groups: Vec<(&str, &str)> = data(&body)
+            .filter_map(|group| Some((group["attributes"]["name"].as_str()?, group["id"].as_str()?)))
+            .collect();
+        names
+            .iter()
+            .map(|name| {
+                groups.iter().find(|(group, _)| group == name).map(|(_, id)| (*id).to_owned()).ok_or_else(|| {
+                    let known: Vec<&str> = groups.iter().map(|(group, _)| *group).collect();
+                    miette!(
+                        code = "submit::unknown_testflight_group",
+                        help = match known.is_empty() {
+                            true => "create it in App Store Connect under TestFlight".to_owned(),
+                            false => format!("use one of the app's groups: {}", known.join(", ")),
+                        },
+                        "the app has no TestFlight group called `{name}`, which release.testflight_groups names"
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// The ID of build `build` of version `version` once Apple has processed it; `None` while
+    /// it hasn't appeared or is still processing.
+    pub fn processed_build(&self, app: &str, version: &str, build: u32) -> Result<Option<String>> {
+        let body = self.get(
+            &format!(
+                "/v1/builds?filter[app]={app}&filter[version]={build}&filter[preReleaseVersion.version]={version}"
+            ),
+            "read builds",
+        )?;
+        let Some(found) = data(&body).next() else { return Ok(None) };
+        match found["attributes"]["processingState"].as_str() {
+            Some("VALID") => Ok(found["id"].as_str().map(str::to_owned)),
+            Some(state @ ("FAILED" | "INVALID")) => Err(miette!(
+                code = "submit::build_rejected",
+                help = "App Store Connect's email about this build says why",
+                "Apple could not process build {build} ({state})"
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    /// Gives these TestFlight groups the build.
+    pub fn add_to_groups(&self, build: &str, groups: &[String]) -> Result<()> {
+        let data: Vec<Value> = groups.iter().map(|id| json!({ "type": "betaGroups", "id": id })).collect();
+        self.send(
+            "POST",
+            &format!("/v1/builds/{build}/relationships/betaGroups"),
+            Some(json!({ "data": data })),
+            "add the build to its TestFlight groups",
+        )
+        .map(|_| ())
+    }
+
     fn get(&self, path: &str, action: &str) -> Result<Value> {
-        let response = self
-            .agent
-            .get(&format!("{}{path}", self.base))
-            .header("Authorization", &format!("Bearer {}", self.token))
-            .call();
+        self.send("GET", path, None, action)
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<Value>, action: &str) -> Result<Value> {
+        let url = format!("{}{path}", self.base);
+        let authorization = format!("Bearer {}", self.token);
+        let response = match body {
+            Some(body) => self.agent.post(&url).header("Authorization", &authorization).send_json(body),
+            None if method == "GET" => self.agent.get(&url).header("Authorization", &authorization).call(),
+            None => self.agent.post(&url).header("Authorization", &authorization).send_empty(),
+        };
         let mut response = response.map_err(|error| {
             miette!(code = "app_store::network", help = "check your internet connection", "cannot {action}: {error}")
         })?;
@@ -136,4 +208,57 @@ impl AppStore {
 
 fn data(body: &Value) -> impl Iterator<Item = &Value> {
     body["data"].as_array().into_iter().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(server: &mockito::Server) -> AppStore {
+        let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+        AppStore { agent, token: "token".into(), base: server.url() }
+    }
+
+    #[test]
+    fn testflight_groups_are_found_by_name_and_get_the_processed_build() {
+        let mut server = mockito::Server::new();
+        server
+            .mock("GET", "/v1/betaGroups")
+            .match_query(mockito::Matcher::UrlEncoded("filter[app]".into(), "app-1".into()))
+            .with_body(
+                r#"{"data":[{"id":"g-1","attributes":{"name":"Team"}},{"id":"g-2","attributes":{"name":"Beta"}}]}"#,
+            )
+            .create();
+        let store = store(&server);
+
+        assert_eq!(store.beta_groups("app-1", &["Beta".into(), "Team".into()]).unwrap(), ["g-2", "g-1"]);
+        let missing = store.beta_groups("app-1", &["QA".into()]).unwrap_err();
+        assert!(format!("{missing:?}").contains("use one of the app's groups: Team, Beta"), "{missing:?}");
+
+        let builds = |state: &str| {
+            format!(r#"{{"data":[{{"id":"b-7","attributes":{{"version":"7","processingState":"{state}"}}}}]}}"#)
+        };
+        let processing = server
+            .mock("GET", "/v1/builds")
+            .match_query(mockito::Matcher::Any)
+            .with_body(builds("PROCESSING"))
+            .create();
+        assert_eq!(store.processed_build("app-1", "1.2.0", 7).unwrap(), None);
+        processing.remove();
+        let valid =
+            server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_body(builds("VALID")).create();
+        assert_eq!(store.processed_build("app-1", "1.2.0", 7).unwrap().as_deref(), Some("b-7"));
+        valid.remove();
+        server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_body(builds("INVALID")).create();
+        assert!(store.processed_build("app-1", "1.2.0", 7).is_err());
+
+        let added = server
+            .mock("POST", "/v1/builds/b-7/relationships/betaGroups")
+            .match_header("authorization", "Bearer token")
+            .match_body(mockito::Matcher::Json(json!({ "data": [{ "type": "betaGroups", "id": "g-2" }] })))
+            .with_status(204)
+            .create();
+        store.add_to_groups("b-7", &["g-2".into()]).unwrap();
+        added.assert();
+    }
 }

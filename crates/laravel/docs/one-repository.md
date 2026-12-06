@@ -1,0 +1,142 @@
+# Working in One Repository
+
+## Introduction
+
+Your web app and your phone app live in one repository. The server, the Inertia frontend, and the shared Rust are the same code for every platform, and Lairport adds one more directory for the native shell. This guide shows you how that repository is laid out, which files you change to add Lairport to an existing app, and how to decide when a page should work on every platform and when it should split.
+
+Most of your app needs no change at all. Routes, controllers, models, sessions, CSRF protection, and Inertia pages work in the phone app the same way they work in the browser, because the app loads your server's own address. You only write platform code where a screen should look or behave differently.
+
+## The Repository Layout
+
+When you run `lairport init` in an application that `laravel new --rust` created, it adds a few things and moves nothing. Here is the repository with Lairport added:
+
+```text
+my-app/
+├── Cargo.toml                  # The server crate, and the workspace members
+├── mobile.toml                 # One config file for iOS, Android, and desktop
+├── package.json                # Adds @lairport/core and @tauri-apps/cli
+├── src/                        # The Laravel Rust server, for every platform
+├── resources/
+│   ├── js/                     # The Inertia frontend, for every platform
+│   ├── css/app.css             # Styles, including the phone's touch sizing
+│   └── mobile/                 # Your app's icon, offline page, and Google config
+├── crates/
+│   └── shared/                 # Rust that the server and the app both compile
+└── apps/
+    └── mobile/                 # The Tauri shell for the phone and desktop apps
+```
+
+The directories fall into three groups. The server and the frontend are the parts you already had, and they serve every platform. The `crates/shared` directory holds Rust that both sides need, such as validation rules. The `apps/mobile` directory is the native shell, which loads your pages in the phone's own WebView and in the desktop window.
+
+Most of `apps/mobile` is generated. You edit `src/lib.rs` to add your own Tauri commands, and you change everything else through `mobile.toml`. Run `lairport sync` after you change `mobile.toml`, as [Directory Structure](/structure/) explains.
+
+## Building Only the Server
+
+The root `Cargo.toml` is both a package and a workspace, and it does not set `default-members`. Cargo therefore builds only the root package when you run a command from the root, so `cargo build` and `cargo test` compile your Laravel Rust server and nothing else. Your backend developers need neither Xcode nor the Android SDK to work on features, and they never build the native shell by accident.
+
+To build or test the native shell, name it explicitly:
+
+```sh
+cargo test -p mobile
+```
+
+## Adding Lairport to an Existing App
+
+Adding Lairport to an app that already works in the browser changes four existing files and `mobile.toml`. Each change is short, and none of them moves code.
+
+First, register the service provider in `src/app.rs`. The provider serves the files that connect your app to the phone, such as the links for universal links, and it adds the `mobile:*` Artisan commands:
+
+```rust
+.with_providers(|providers| {
+    providers.add(lairport::MobileServiceProvider);
+})
+```
+
+Second, share the device's details with every page. Add a `mobile` prop in `src/http/middleware/handle_inertia_requests.rs`, next to your existing props. The prop reads the app's user agent, so a page can tell whether it runs in the app, and on which platform, without a flash of the wrong layout:
+
+```rust
+Ok(props! {
+    mobile => lairport::Mobile::from(request),
+    // ...your existing props, such as auth and status
+})
+```
+
+Third, mark the phone in your frontend. In `resources/js/app.tsx`, set `data-app` on the `<html>` element when the page runs on a phone, and add a variant to `resources/css/app.css` that styles that attribute:
+
+```ts
+if (typeof document !== 'undefined' && ['ios', 'android'].includes(mobile.platform())) {
+    document.documentElement.dataset.app = '';
+}
+```
+
+```css
+@custom-variant app (&:where([data-app], [data-app] *));
+```
+
+With this variant in place, a class such as `app:h-11` gives a control a 44-point touch target on a phone and leaves it alone on the web.
+
+Fourth, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, read the native chrome with `useNativeChrome()`. When the native shell draws tabs, the layout leaves out the sidebar. When it draws a header too, the layout leaves out its own header:
+
+```tsx
+const chrome = useNativeChrome();
+
+if (chrome.tabs) {
+    return (
+        <div className="flex min-h-svh flex-col bg-background">
+            {!chrome.header && <AppMobileHeader breadcrumbs={breadcrumbs} />}
+            <main className="flex flex-1 flex-col">{children}</main>
+        </div>
+    );
+}
+
+// The web and desktop layout, unchanged.
+```
+
+Last, describe the native shell in `mobile.toml`. Add a `[plugins]` section for the device features you use, and `[[tabs]]` if the app has a tab bar. The [configuration](/configuration/) reference lists every key.
+
+The hybrid starter kit already has all four changes, so you can read them working together. See [Starting from a Starter Kit](/installation/#starting-from-a-starter-kit).
+
+## Desktop Apps Use the Sidebar
+
+The desktop app doesn't send the phone's user-agent marker, so `useNativeChrome()` reports no tabs there. Your layout therefore shows the same sidebar as the web, with no extra code. The desktop app still reaches your Tauri commands and the device APIs that work on a computer, as [Desktop Apps](/desktop-apps/) describes.
+
+## What Works Without Changes
+
+Much of an existing app works on every platform with no changes at all:
+
+- Routes, handlers, models, validation, and sessions work as they do in the browser. The app loads your server's own address, so session cookies and CSRF tokens behave the same way.
+- An `<input type="file" accept="image/*" capture="environment" />` can open the camera on a phone. The Android manifest declares the camera intents for it, and the file picker opens on the web and the desktop.
+- Links to other websites open in the browser. `mailto:` links open the mail app, and `tel:` links open the phone app.
+- When a page can't load, because the phone is offline or the server can't be reached, the app shows its offline page instead of the system's error page. The page tries again on its own when the server answers.
+- Push notifications that your server sends with the `Push` channel reach the phones that registered for them, whether the send comes from a web request or a queued job.
+
+Test these on a phone before you rely on them, since some depend on the device's own browser features.
+
+## Choosing Between One Page and Two
+
+Every screen falls into one of four levels. The further down the list you go, the more the platforms differ, and the more code you write for each.
+
+| Level | Where the code lives | Use it when |
+| --- | --- | --- |
+| 1. One page, with small conditions | Your existing pages and layouts | The screen is the same on every platform, and you only hide a header or make a button larger on a phone. |
+| 2. One route, with a server-side branch | Your handlers and routes | A route should behave differently in the app, such as skipping a landing page, or existing only in the app. |
+| 3. Native shell settings and Rust commands | `mobile.toml`, `apps/mobile/src/lib.rs`, and `crates/shared` | The app needs a tab bar, a native header, local storage, or a device feature that `@lairport/core` doesn't provide. |
+| 4. Native SwiftUI and Compose screens | `apps/mobile/ios/Screens` and `apps/mobile/android/screens` | Not yet available. See the note below. |
+
+Keep one page whenever the information on it is the same on every platform, such as a form, a list, or a settings page. Use `useNativeChrome()`, the `app:` variant, and the `@lairport/core` calls, which fall back to web APIs in a browser.
+
+Split a screen into a second Inertia page only when its layout is fundamentally different on a phone, such as a dense web table that becomes a card list on a phone. Both pages still share the same handler, validation, models, and TypeScript components. In your handler, choose the page with `request.is_mobile_app()`:
+
+```rust
+inertia::render(if request.is_mobile_app() { "Mobile/Feed" } else { "Feed" }, props)
+```
+
+Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/mobile/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `mobile.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
+
+> **Caution**
+>
+> The fourth level, SwiftUI and Compose screens, is not wired up. Setting `presentation = "native"` in a `[[rules]]` entry doesn't open a native screen, because the generated native code doesn't read the setting. The [status](/status/) page lists when it arrives. Until then, use the first three levels.
+
+## Next Steps
+
+Read [Directory Structure](/structure/) for each generated file and what it is for, and [Navigation and Native Chrome](/navigation/) for the tab bar, header, and menu that the layout reads. The [Laravel Server Integration](/laravel-server/) guide covers the middleware and routes that the server provides.

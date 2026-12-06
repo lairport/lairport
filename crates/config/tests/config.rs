@@ -95,6 +95,12 @@ fn the_full_example_parses() {
     .unwrap();
     assert_eq!(native.rules[0].presentation, Presentation::Native);
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
+    // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
+    let external = MobileConfig::parse(
+        &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/docs\"]\npresentation = \"external\"\n"),
+        "mobile.toml",
+    );
+    assert!(external.is_err());
     let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
     assert_eq!(plugins, ["biometric", "deep-link", "haptics", "opener"]);
 }
@@ -378,7 +384,8 @@ fn native_files_carry_the_config() {
     // OAuth host in allowed_hosts.
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
-    assert_eq!(capability["local"], json!(false), "pages bundled in the app get no native access");
+    // Tauri counts the server, the window's start URL, as local, so `local` must stay on.
+    assert!(capability.get("local").is_none(), "{capability}");
     assert_eq!(
         capability["permissions"],
         json!([
@@ -614,6 +621,16 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     assert!(!patched.contains("RECORD_AUDIO"));
     assert_eq!(patched.matches("android.permission.INTERNET").count(), 1, "Tauri's own permissions stay");
     assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    // An <application> tag on one line gets the attributes inside it, once.
+    let one_line = "<manifest>\n    <application android:label=\"Acme\">\n    </application>\n</manifest>\n";
+    let patched_line = config.patch_android_manifest(one_line);
+    assert!(
+        patched_line
+            .contains(r#"<application android:label="Acme" android:fullBackupContent="@xml/lairport_backup_rules""#),
+        "{patched_line}"
+    );
+    assert!(patched_line.contains(r#"android:supportsRtl="true">"#), "{patched_line}");
+    assert_eq!(config.patch_android_manifest(&patched_line), patched_line);
     // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
     assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
 
@@ -893,7 +910,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     // A changed app ID replaces the block rather than adding a second one.
     let renamed = MobileConfig::parse(&MINIMAL.replace("com.acme.app", "com.acme.mobile"), "mobile.toml").unwrap();
     let repatched = renamed.patch_android_gradle(&patched);
-    assert_eq!(repatched.matches("laravelMobileSigning = ").count(), 1);
+    assert_eq!(repatched.matches("lairportSigning = ").count(), 1);
     assert!(repatched.contains("com.acme.mobile.properties") && !repatched.contains("com.acme.app.properties"));
 }
 
@@ -1243,4 +1260,35 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
         .map(|plugins| plugins.keys().cloned().collect())
         .unwrap_or_default();
     assert_eq!(configured, ["deep-link"]);
+}
+
+/// Apps run `cargo fmt --check` beside `lairport sync --check`, so the Rust that `sync` writes
+/// must already be formatted, at rustfmt's default width and at the 120 the starter kits use.
+#[test]
+fn generated_rust_is_already_formatted() {
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned()];
+    for app in apps {
+        let config = MobileConfig::parse(&app, "mobile.toml").unwrap();
+        let files = config.generated_files(&["greet".to_owned()]);
+        for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
+            for width in [100, 120] {
+                let mut rustfmt = std::process::Command::new("rustfmt")
+                    .args(["--edition", "2024", "--check", "--config", &format!("max_width={width}")])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("rustfmt is installed");
+                use std::io::Write as _;
+                rustfmt.stdin.take().unwrap().write_all(file.contents.as_bytes()).unwrap();
+                let output = rustfmt.wait_with_output().unwrap();
+                // With stdin, `--check` prints the diff but still exits 0.
+                assert!(
+                    output.status.success() && output.stdout.is_empty(),
+                    "{} at max_width = {width}:\n{}",
+                    file.path,
+                    String::from_utf8_lossy(&output.stdout)
+                );
+            }
+        }
+    }
 }

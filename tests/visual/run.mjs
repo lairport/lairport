@@ -66,6 +66,7 @@ const run = (program, list, options = {}) => {
 
 // The app's Laravel server, on the port after the proxy's.
 const appUrl = args.url ?? `http://127.0.0.1:${port}`;
+const publicUrl = args.url ? new URL(args.url) : null;
 const serverLog = createWriteStream(join(out, 'server.log'));
 const server = spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
     cwd: app,
@@ -89,7 +90,7 @@ server.stdout.pipe(serverLog);
 server.stderr.pipe(serverLog);
 
 // The proxy: commands for driver.js, its reports, and every other request passed to the server.
-const driver = readFileSync(join(here, 'driver.js'), 'utf8');
+const driver = readFileSync(join(here, '../../crates/cli/verify/driver.js'), 'utf8');
 const reports = [];
 const commands = [];
 let waiting = [];
@@ -160,6 +161,12 @@ const proxy = http.createServer((request, response) => {
     const headers = { ...request.headers };
     delete headers['accept-encoding'];
     const upstream = http.request({ host: '127.0.0.1', port: port + 1, method: request.method, path: request.url, headers }, (reply) => {
+        // Behind a tunnel the server sees plain http and doesn't trust its X-Forwarded-Proto (Laravel
+        // Cloud is trusted on its own), so it redirects to http://<public host>. A release build
+        // won't load that; put back the https the app came in on.
+        if (publicUrl && reply.headers.location?.startsWith(`http://${publicUrl.host}`)) {
+            reply.headers.location = `https://${reply.headers.location.slice('http://'.length)}`;
+        }
         for (const cookie of [reply.headers['set-cookie'] ?? []].flat()) {
             const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie) ?? [];
             if (value && /session|xsrf/i.test(name)) {
@@ -448,6 +455,7 @@ async function relaunch() {
     return nextReport(after, 240);
 }
 const plan = plans[args.kit] ?? plans.default;
+let clickError = null;
 
 async function screen(step, landed) {
     const entry = { name: step.screen, label: step.label, path: landed?.path ?? null, expected: step.path ?? null };
@@ -493,6 +501,8 @@ try {
             continue;
         }
         if (dark && !device.dark) continue;
+        if (step.phone && platform.startsWith('desktop')) continue;
+        if (step.debug && platform === 'android-cloud') continue;
         if (step.textSize !== undefined) {
             if (!device.textSize) continue;
             device.textSize(step.textSize);
@@ -568,8 +578,14 @@ try {
                 landed = { ...landed, wrongMode: true };
             }
         }
-        if (step.click) landed = await command({ type: 'click', text: step.click });
-        if (step.visit && step.expectPath) check(step.label, landed?.path === step.expectPath, step.expectPath, landed?.path ?? 'no page');
+        if (step.click) {
+            landed = await command({ type: 'click', text: step.click });
+            clickError = landed?.type === 'error' ? landed.message : null;
+        }
+        // A page the app must reach after the last click, which must itself have worked.
+        if (step.visit && step.expectPath) {
+            check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
+        }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });

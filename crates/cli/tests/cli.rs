@@ -23,6 +23,8 @@ fn laravel_app() -> TempDir {
     )
     .unwrap();
     std::fs::write(root.join("AGENTS.md"), "# App\n\n## Skills\n\n- `inertia-frontend` — Pages.\n").unwrap();
+    std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    std::fs::write(root.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
     std::fs::write(root.join(".env"), "APP_NAME=Acme\nAPP_URL=http://localhost:8000\nSERVER_PORT=8080\n").unwrap();
     dir
 }
@@ -79,16 +81,11 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "crates/shared/src/lib.rs",
         "resources/mobile/icon.png",
         ".agents/skills/building-mobile-apps/SKILL.md",
+        ".claude/skills/building-mobile-apps/SKILL.md",
+        ".github/workflows/lairport.yml",
         "apps/mobile/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
-    }
-    // The skill finds the installed crate's docs as Laravel Rust's own skill does.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let script = root.join(".agents/skills/building-mobile-apps/scripts/docs-path.sh");
-        assert_eq!(std::fs::metadata(script).unwrap().permissions().mode() & 0o111, 0o111, "the script runs");
     }
     let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
     assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
@@ -426,11 +423,8 @@ fn dev_runs_the_apps_own_package_manager_and_an_optional_queue() {
     init(root);
     std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
     // An app without queued jobs may drop dev:queue.
-    std::fs::write(
-        root.join("package.json"),
-        r#"{ "scripts": { "dev:server": "cargo run", "dev:vite": "vp dev" } }"#,
-    )
-    .unwrap();
+    std::fs::write(root.join("package.json"), r#"{ "scripts": { "dev:server": "cargo run", "dev:vite": "vp dev" } }"#)
+        .unwrap();
 
     cli(root)
         .args(["dev", "--dry-run", "--host", "192.168.1.20"])
@@ -776,7 +770,7 @@ fn doctor_finds_emulators_hidden_under_xdg_config_home() {
 }
 
 #[test]
-fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
+fn doctor_reports_the_mobile_build_folder_and_fix_never_deletes_it() {
     let app = laravel_app();
     let root = app.path();
     init(root);
@@ -787,7 +781,7 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .args(["doctor", "--platform", "android"])
         .assert()
         .stderr(predicate::str::contains("Mobile build folder  0.0 GB in target/mobile-build"))
-        .stderr(predicate::str::contains("rm -rf target/mobile-build").not());
+        .stderr(predicate::str::contains("delete target/mobile-build").not());
 
     // A sparse file reports its full length without using the disk.
     let big = std::fs::File::create(dir.join("debug/big")).unwrap();
@@ -796,14 +790,12 @@ fn doctor_reports_the_mobile_build_folder_and_fix_empties_it() {
         .args(["doctor", "--platform", "android"])
         .assert()
         .stderr(predicate::str::contains("Mobile build folder  11.8 GB in target/mobile-build"))
-        .stderr(predicate::str::contains("fix: rm -rf target/mobile-build"));
+        .stderr(predicate::str::contains("delete target/mobile-build to free the space"));
     // Other checks (no Android SDK here) may still fail, so only the folder is asserted.
-    let _fixed = cli(root)
-        .args(["doctor", "--platform", "android", "--fix", "--yes"])
-        .current_dir(root.join("apps/mobile"))
-        .output()
-        .unwrap();
-    assert!(!dir.exists(), "--fix empties the folder at the project root, wherever doctor runs");
+    let fixed = cli(root).args(["doctor", "--platform", "android", "--fix", "--yes", "--json"]).output().unwrap();
+    assert!(dir.join("debug/big").exists(), "--fix never deletes a build");
+    let report: serde_json::Value = serde_json::from_slice(&fixed.stdout).expect("--fix --json prints JSON on stdout");
+    assert!(report["fixes"].is_array(), "--fix runs under --json and reports its fixes: {report}");
 }
 
 #[cfg(unix)]
@@ -2126,6 +2118,7 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
     assert!(mobile.contains("\n[header]\n"), "the native header replaces the kit's own in the app: {mobile}");
+    assert!(mobile.contains("start_path = \"/dashboard\""), "the app opens on the dashboard: {mobile}");
     assert!(
         mobile.contains("dark_background = \"#0A0A0A\""),
         "the header and tab bar follow the kit's dark mode: {mobile}"

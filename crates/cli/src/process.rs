@@ -73,6 +73,9 @@ impl Process {
         let mut command = self.command(project);
         if self.quiet {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        } else if crate::ui::json() {
+            // With --json, stdout is the JSON document alone.
+            command.stdout(std::io::stderr());
         }
         // In a terminal, Ctrl+C reaches the whole process group. A CI runner that cancels by
         // signalling only this process would orphan the build (Tauri, then Gradle or Xcode),

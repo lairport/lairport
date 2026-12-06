@@ -249,17 +249,14 @@ Navigation rules, applied in order; later matches override earlier ones.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`. |
-| `presentation` | `push`, `modal`, `replace`, `external`, `native` | `"push"` | How matching pages open. |
+| `presentation` | `push`, `modal` | `"push"` | How matching pages open: `push`, or `modal`, which comes with the native navigation work. Until that lands, `modal` pages open as `push`. |
 | `pull_to_refresh` | boolean | `true` | Whether pulling down reloads matching pages. |
 | `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. Set `false` for pages with their own branding, such as the login page. |
 | `large_title` | boolean | `false` | iOS only: show matching pages' titles large, as the top page of an iOS app does. |
 
 - `push`: Push onto the navigation stack.
-- `modal`: Open as a modal sheet. Falls back to `push` until v0.2.
-- `replace`: Replace the current page.
-- `external`: Open in the system browser.
-- `native`: Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
-page's props, instead of the WebView. Opens in the WebView until the native runtime lands.
+- `modal`: Open as a modal sheet. It comes with the native navigation work; until that lands, the page
+opens as `push`.
 
 ## `[release]`
 

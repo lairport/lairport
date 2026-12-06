@@ -11,14 +11,19 @@ use crate::ui;
 
 pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
     match command {
+        ConfigCommand::Schema if ui::json() => ui::data("schema", lairport_config::json_schema()),
         ConfigCommand::Schema => println!("{}", pretty(&lairport_config::json_schema())),
         ConfigCommand::PathConfig => {
             let config = Project::find(cwd)?.config()?;
-            println!("{}", pretty(&config.path_configuration()));
+            match ui::json() {
+                true => ui::data("path_configuration", config.path_configuration()),
+                false => println!("{}", pretty(&config.path_configuration())),
+            }
         }
         ConfigCommand::Check => {
             let config = Project::find(cwd)?.config()?;
             ui::success(format!("{FILE_NAME} is valid."));
+            ui::data("config", &config);
             let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
             let rows = [
                 (

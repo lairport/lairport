@@ -12,8 +12,9 @@ declare module '@inertiajs/core' {
         sharedPageProps: {
             name: string;
             auth: Auth;
-            sidebarOpen: boolean;
             mobile?: MobileProp;
+            /** The message a handler flashed with `.with("status", ...)`, shown once. */
+            status?: string | null;
             [key: string]: unknown;
         };
     }
