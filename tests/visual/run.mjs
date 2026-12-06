@@ -218,6 +218,7 @@ const platforms = {
         },
         launch() {
             adb('logcat', '-c');
+            if (!adb('shell', 'pm', 'path', appId).stdout?.includes('package:')) throw new Error(`${appId} isn't installed on the emulator.`);
             adb('shell', 'monkey', '-p', appId, '-c', 'android.intent.category.LAUNCHER', '1');
         },
         dark(on) {
@@ -233,6 +234,7 @@ const platforms = {
     },
     ios: {
         prepare() {
+            if (!existsSync(args.bundle)) throw new Error(`No app at ${args.bundle}.`);
             simctl('status_bar', 'booted', 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
                 '--cellularMode', 'active', '--cellularBars', '4', '--batteryState', 'charged', '--batteryLevel', '100');
             simctl('ui', 'booted', 'appearance', 'light');
@@ -349,7 +351,8 @@ try {
     let after = reports.length;
     device.launch();
     let landed = await nextReport(after, 240);
-    log(landed ? `The app opened ${landed.path}.` : 'The app never loaded a page.');
+    if (!landed) throw new Error('The app never loaded a page; see the platform log in the artifact.');
+    log(`The app opened ${landed.path}.`);
     // Desktop apps follow the computer's appearance, which the check can't switch, so they skip
     // the dark screens.
     let dark = false;

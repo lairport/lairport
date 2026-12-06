@@ -19,7 +19,7 @@ case "$(uname -s)" in
         ;;
     MINGW* | MSYS* | CYGWIN*)
         # The runner's PostgreSQL service; its bin folder is in PGBIN.
-        pwsh -NoProfile -Command 'Set-Service postgresql-x64-* -StartupType Manual; Start-Service postgresql-x64-*'
+        pwsh -NoProfile -Command '$service = Get-Service postgresql*; Set-Service -Name $service.Name -StartupType Manual; Start-Service -Name $service.Name'
         echo "$PGBIN" >> "${GITHUB_PATH:-/dev/null}"
         export PATH="$(cygpath -u "$PGBIN"):$PATH"
         PGPASSWORD=root psql -q -h 127.0.0.1 -U postgres -c "ALTER USER postgres PASSWORD 'password';"

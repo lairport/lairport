@@ -148,14 +148,14 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64
-          echo "BUNDLE=$(find apps/mobile/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
+          echo "BUNDLE=$PWD/$(find apps/mobile/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
 
       - name: Build for the iOS simulator
         if: matrix.platform == 'ios'
         working-directory: ${{ env.APP }}
         run: |
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --debug --simulator
-          echo "BUNDLE=$(find apps/mobile/gen/apple -name '*.app' -type d -path '*imulator*' | head -1)" >> "$GITHUB_ENV"
+          echo "BUNDLE=$PWD/$(find apps/mobile/gen/apple/build -maxdepth 2 -name '*.app' -type d | head -1)" >> "$GITHUB_ENV"
 
       - name: Boot the iOS simulator
         if: matrix.platform == 'ios'

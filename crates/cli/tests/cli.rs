@@ -362,6 +362,8 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
     let root = app.path();
     init(root);
 
+    // The build dir is the app's resolved path: on macOS the temp folder /var is /private/var.
+    let resolved = if cfg!(target_os = "macos") { root.canonicalize().unwrap() } else { root.to_path_buf() };
     cli(root)
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
@@ -370,7 +372,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         // build script for the second app on a machine, so TauriActivity.kt goes missing.
         .stderr(predicate::str::contains(format!(
             "cd apps/mobile && CARGO_BUILD_BUILD_DIR={}/target/mobile-build ../../node_modules/.bin/tauri android init --ci",
-            root.display()
+            resolved.display()
         )))
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
         .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android build --aab"));
@@ -898,6 +900,8 @@ fn doctor_finds_rustup_when_cargo_bin_is_not_on_path() {
         .stderr(predicate::str::contains("rustup.rs").not());
 }
 
+// Its stand-in rustc and rustup are shell scripts.
+#[cfg(unix)]
 #[test]
 fn doctor_catches_a_system_rustc_ahead_of_rustup() {
     use std::os::unix::fs::PermissionsExt;
