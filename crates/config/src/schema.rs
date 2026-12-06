@@ -342,6 +342,10 @@ pub struct Plugins {
     /// `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub secure_storage: bool,
+    /// The system share sheet for text, links, and files, for `mobile.share`. Without it,
+    /// `mobile.share` still shares text and links. Alpha.
+    #[serde(default)]
+    pub share: bool,
     /// A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.
     /// A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]

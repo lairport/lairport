@@ -214,6 +214,11 @@ pub const PLUGINS: &[Plugin] = &[
         &["secure-storage:default"],
         &["sharedpref:lairport_secure_storage.xml"],
     ),
+    // Free and source-available, from crates.io. Pages use `mobile.share`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
+    },
     paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[]),
     plugin(
         "store",
@@ -246,6 +251,7 @@ impl Plugins {
             "privacy-screen" => self.privacy_screen,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
+            "share" => self.share,
             "sqlite" => self.sqlite,
             _ => false,
         }

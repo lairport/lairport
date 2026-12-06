@@ -1,0 +1,2 @@
+app.lairport.camera
+xml lairport_camera_paths

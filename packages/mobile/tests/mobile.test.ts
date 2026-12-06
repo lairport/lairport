@@ -156,8 +156,47 @@ describe('inside the app', () => {
             url: 'https://acme.com/receipts/42',
         });
 
-        invoke.mockRejectedValueOnce('lairport.share not allowed');
+        // An app without the share plugin, whose own share command is refused too.
+        invoke.mockRejectedValueOnce('share.share not allowed').mockRejectedValueOnce('lairport.share not allowed');
         expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
+    });
+
+    it('shares text and files through the share plugin, resolving whether the user shared', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) =>
+            command === 'plugin:share|share' ? { shared: true } : undefined,
+        );
+        const receipt = new File([new Uint8Array([0, 255, 37, 80])], 'Receipt 42.pdf', { type: 'application/pdf' });
+
+        expect(await mobile.share({ title: 'Receipt', url: 'https://acme.com/receipts/42', files: [receipt] })).toBe(true);
+        expect(invoke).toHaveBeenCalledWith('plugin:share|share', {
+            share: {
+                title: 'Receipt',
+                text: undefined,
+                url: 'https://acme.com/receipts/42',
+                files: [{ name: 'Receipt 42.pdf', type: 'application/pdf', data: 'AP8lUA==' }],
+            },
+        });
+        expect(invoke).not.toHaveBeenCalledWith('plugin:lairport|share', expect.anything());
+    });
+
+    it('resolves false when the user closes the sheet without sharing', async () => {
+        inApp(undefined, () => ({ shared: false }));
+
+        expect(await mobile.share({ text: 'Hello' })).toBe(false);
+    });
+
+    it('shares links as before in apps without the share plugin, and says how to share files', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) => {
+            if (command === 'plugin:share|share') {
+                throw new Error('plugin share not found');
+            }
+        });
+
+        expect(await mobile.share({ url: 'https://acme.com' })).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|share', { url: 'https://acme.com' });
+
+        const photo = new File(['x'], 'photo.jpg', { type: 'image/jpeg' });
+        await expect(mobile.share({ files: [photo] })).rejects.toThrow('`share = true` under [plugins] in mobile.toml');
     });
 
     it('explains how to allow a plugin command the app was not granted', async () => {
@@ -724,6 +763,19 @@ describe('web APIs the app and browsers share', () => {
             url: 'https://acme.com',
         });
         expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
+    });
+
+    it('shares files only where the browser can, so the whole share is not refused', async () => {
+        const share = vi.fn().mockResolvedValue(undefined);
+        const photo = new File(['x'], 'photo.jpg', { type: 'image/jpeg' });
+        globals.navigator = { userAgent: '', share, canShare: () => false };
+
+        expect(await mobile.share({ files: [photo] })).toBe(false);
+        expect(share).not.toHaveBeenCalled();
+
+        globals.navigator = { userAgent: '', share, canShare: () => true };
+        expect(await mobile.share({ files: [photo] })).toBe(true);
+        expect(share).toHaveBeenCalledWith({ files: [photo] });
     });
 
     it('sends notifications only once the user allows them', async () => {

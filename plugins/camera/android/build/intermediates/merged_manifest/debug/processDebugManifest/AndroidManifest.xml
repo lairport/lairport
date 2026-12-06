@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.lairport.camera" >
+
+    <uses-sdk android:minSdkVersion="24" />
+    <!-- Android 11 and later hide the camera app from apps that don't name these intents. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
+
+    <application>
+
+        <!-- The camera app saves the photo or video here, in the app's cache. -->
+        <provider
+            android:name="app.lairport.camera.CameraFileProvider"
+            android:authorities="${applicationId}.lairport.camera"
+            android:exported="false"
+            android:grantUriPermissions="true" >
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lairport_camera_paths" />
+        </provider>
+    </application>
+
+</manifest>

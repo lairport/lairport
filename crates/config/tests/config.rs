@@ -764,6 +764,18 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
 }
 
 #[test]
+fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "mobile.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "0.1.0-alpha.1"));
+    assert!(!plugin.desktop);
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("share:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_share::init());"));
+}
+
+#[test]
 fn biometric_login_needs_the_biometrics_reason() {
     let without = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "mobile.toml");
     let error = format!("{:?}", without.unwrap_err());

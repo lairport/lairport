@@ -1,0 +1,1 @@
+int xml lairport_camera_paths 0x0

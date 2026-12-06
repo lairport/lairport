@@ -1,0 +1,48 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="app.lairport.camera" >
+4
+5    <uses-sdk android:minSdkVersion="24" />
+5-->INJECTED
+5-->INJECTED
+6    <!-- Android 11 and later hide the camera app from apps that don't name these intents. -->
+7    <queries>
+7-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:4:5-11:15
+8        <intent>
+8-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:5:9-7:18
+9            <action android:name="android.media.action.IMAGE_CAPTURE" />
+9-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:6:13-73
+9-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:6:21-70
+10        </intent>
+11        <intent>
+11-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:8:9-10:18
+12            <action android:name="android.media.action.VIDEO_CAPTURE" />
+12-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:9:13-73
+12-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:9:21-70
+13        </intent>
+14    </queries>
+15
+16    <application>
+16-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:13:5-24:19
+17
+18        <!-- The camera app saves the photo or video here, in the app's cache. -->
+19        <provider
+19-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:15:9-23:20
+20            android:name="app.lairport.camera.CameraFileProvider"
+20-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:16:13-66
+21            android:authorities="${applicationId}.lairport.camera"
+21-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:17:13-67
+22            android:exported="false"
+22-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:18:13-37
+23            android:grantUriPermissions="true" >
+23-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:19:13-47
+24            <meta-data
+24-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:20:13-22:65
+25                android:name="android.support.FILE_PROVIDER_PATHS"
+25-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:21:17-67
+26                android:resource="@xml/lairport_camera_paths" />
+26-->/home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:22:17-62
+27        </provider>
+28    </application>
+29
+30</manifest>

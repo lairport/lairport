@@ -1,0 +1,48 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:2:1-25:12
+INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:2:1-25:12
+	package
+		INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:2:11-69
+queries
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:4:5-11:15
+intent#action:name:android.media.action.IMAGE_CAPTURE
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:5:9-7:18
+action#android.media.action.IMAGE_CAPTURE
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:6:13-73
+	android:name
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:6:21-70
+intent#action:name:android.media.action.VIDEO_CAPTURE
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:8:9-10:18
+action#android.media.action.VIDEO_CAPTURE
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:9:13-73
+	android:name
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:9:21-70
+application
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:13:5-24:19
+provider#app.lairport.camera.CameraFileProvider
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:15:9-23:20
+	android:grantUriPermissions
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:19:13-47
+	android:authorities
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:17:13-67
+	android:exported
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:18:13-37
+	android:name
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:16:13-66
+meta-data#android.support.FILE_PROVIDER_PATHS
+ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:20:13-22:65
+	android:resource
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:22:17-62
+	android:name
+		ADDED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml:21:17-67
+uses-sdk
+INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml
+INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /home/user/workspace/repo/plugins/camera/android/src/main/AndroidManifest.xml

@@ -54,6 +54,53 @@ export interface ShareData {
     title?: string;
     text?: string;
     url?: string;
+    /** Files to share, such as a photo from `mobile.camera` or a PDF. On a phone, needs `share = true` under [plugins]. */
+    files?: File[];
+}
+
+/** A file's bytes in base64, read in chunks so a large file doesn't overflow the call stack. */
+async function base64(file: Blob): Promise<string> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    }
+
+    return btoa(binary);
+}
+
+/**
+ * Shares through the share plugin, resolving whether the user shared, or `undefined` when the
+ * app doesn't have the plugin.
+ */
+async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
+    const files = await Promise.all(
+        (data.files ?? []).map(async (file) => ({ name: file.name, type: file.type, data: await base64(file) })),
+    );
+
+    try {
+        const result = await internals()?.invoke<{ shared: boolean }>('plugin:share|share', {
+            share: { title: data.title, text: data.text, url: data.url, files },
+        });
+
+        // The plugin always answers; anything else isn't the share plugin.
+        return typeof result?.shared === 'boolean' ? result.shared : undefined;
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (!/not allowed|plugin .* not found/i.test(message)) {
+            throw error;
+        }
+
+        if (files.length) {
+            throw new Error(
+                `${message}. Sharing files needs \`share = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
+            );
+        }
+
+        return undefined;
+    }
 }
 
 export interface NotificationOptions {
@@ -1326,12 +1373,22 @@ export const mobile = {
     offline,
 
     /**
-     * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the
-     * sheet opens), and `false` when they cancel or there is no share sheet, as in most desktop
-     * browsers and the desktop app on Linux, so you can fall back to copying a link.
+     * Opens the system share sheet. Resolves `true` once the user shares, and `false` when they
+     * cancel or there is no share sheet, as in most desktop browsers and the desktop app on Linux,
+     * so you can fall back to copying a link. With `share = true` under [plugins], it shares
+     * files too; without it, on Android it resolves `true` once the sheet opens.
      */
     async share(data: ShareData): Promise<boolean> {
-        // Android's WebView has no Web Share API, so the app's own plugin opens the system sheet.
+        if (phone()) {
+            const shared = await shareOnPhone(data);
+
+            if (shared !== undefined) {
+                return shared;
+            }
+        }
+
+        // Without the share plugin, Android's WebView has no Web Share API, so the app's own
+        // plugin opens the system sheet for text and links.
         if (mobile.platform() === 'android') {
             try {
                 await call('plugin:lairport|share', { ...data });
@@ -1343,6 +1400,11 @@ export const mobile = {
         }
 
         if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+            return false;
+        }
+
+        // A browser that can't share these files would refuse the whole share.
+        if (data.files?.length && navigator.canShare?.({ files: data.files }) === false) {
             return false;
         }
 

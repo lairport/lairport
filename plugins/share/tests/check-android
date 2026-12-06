@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Runs the share check page on a running Android emulator: cancels a link's share sheet, shares a
+# PDF to an app in the sheet, and cancels a sheet with two files. Takes a screenshot of each sheet
+# into out/, and exits non-zero unless every check passes.
+#
+#   plugins/share/tests/check-android out/share.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.sharecheck
+mkdir -p "$out"
+
+adb logcat -c
+trap 'adb logcat -d > "$out/logcat.txt" 2>/dev/null || true; kill "${server:-}" 2>/dev/null || true' EXIT
+
+# Demo mode, as tests/visual/run.mjs sets it, so screenshots keep the same status bar.
+adb shell settings put global sysui_demo_allowed 1
+demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
+demo enter
+demo clock -e hhmm 0941
+demo notifications -e visible false
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+sleep 1
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+screenshot() {
+    adb exec-out screencap -p > "$out/$1.png"
+}
+
+wait_for_step() {
+    for _ in $(seq 1 90); do
+        grep -q "step $1" "$log" && return 0
+        sleep 1
+    done
+    screenshot "stuck-$(tr ' ' - <<< "$1")"
+    echo "The page never started \"$1\"."
+    cat "$log"
+    return 1
+}
+
+views() {
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml
+}
+
+# Taps the first view whose text, description or id matches $1. Returns non-zero when none does.
+tap() {
+    local xy
+    xy="$(views | python3 -c '
+import re, sys
+pattern = re.compile(sys.argv[1], re.I)
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    fields = [re.search(name + r"=\"([^\"]*)\"", node) for name in ("text", "content-desc", "resource-id")]
+    if any(field and pattern.search(field.group(1)) for field in fields):
+        x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$1")"
+    [[ -n "$xy" ]] && adb shell input tap $xy
+}
+
+wait_for_step 'cancel a link'
+sleep 4
+screenshot sheet-link
+adb shell input keyevent KEYCODE_BACK
+
+wait_for_step 'share a file'
+sleep 4
+screenshot sheet-file
+# Any app target in the sheet, such as Files' "Save to" or Drive. Sharing to it counts as shared.
+shared=false
+for _ in $(seq 1 15); do
+    if tap 'chooser_row_text_option|^(Files|Drive|Save to|Bluetooth|Messages|Gmail|Chrome)'; then
+        shared=true
+        break
+    fi
+    sleep 1
+done
+$shared || { screenshot no-target; echo "No app to share to in the sheet."; }
+sleep 4
+screenshot shared-to
+# Back out of whichever app opened, to the check page.
+for _ in 1 2 3; do
+    [[ "$(adb shell dumpsys activity activities | grep -m1 mResumedActivity)" == *"$app"* ]] && break
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
+done
+
+wait_for_step 'cancel two files'
+sleep 4
+screenshot sheet-two-files
+adb shell input keyevent KEYCODE_BACK
+
+for _ in $(seq 1 60); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+screenshot done
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"
