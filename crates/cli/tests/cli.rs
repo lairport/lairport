@@ -1911,9 +1911,44 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     );
     lairport(&["registry-token"]).assert().success().stdout("lp_live_123\n");
 
-    lairport(&["logout"]).assert().success().stderr(predicate::str::contains("Signed out"));
+    let revoke = server
+        .mock("DELETE", "/v1/tokens/current")
+        .match_header("authorization", "Bearer lp_live_123")
+        .with_status(204)
+        .expect(1)
+        .create();
+    lairport(&["logout"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Signed out"))
+        .stderr(predicate::str::contains("stays valid").not());
+    revoke.assert();
     assert!(!saved.exists());
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
+}
+
+#[test]
+fn logout_signs_out_when_the_cloud_cannot_revoke_the_token() {
+    let home = TempDir::new().unwrap();
+    let saved = home.path().join(".lairport/cloud.json");
+    let mut server = mockito::Server::new();
+    // An older cloud without the endpoint, and then no cloud at all.
+    server.mock("DELETE", "/v1/tokens/current").with_status(404).create();
+    for url in [server.url(), "http://127.0.0.1:9".to_owned()] {
+        std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        std::fs::write(&saved, serde_json::json!({ "url": url, "token": "lp_live_123" }).to_string()).unwrap();
+        Command::cargo_bin("lairport")
+            .unwrap()
+            .arg("logout")
+            .env("HOME", home.path())
+            .env_remove("LAIRPORT_CLOUD_URL")
+            .env_remove("LAIRPORT_CLOUD_TOKEN")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("Signed out"))
+            .stderr(predicate::str::contains("stays valid until you revoke it in the dashboard"));
+        assert!(!saved.exists());
+    }
 }
 
 #[test]

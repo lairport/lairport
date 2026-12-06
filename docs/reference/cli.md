@@ -417,7 +417,7 @@ Prints a code to approve in your dashboard, then saves an API token in ~/.lairpo
 
 Sign out of your Lairport account on this machine.
 
-Deletes the token that `login` saved in ~/.lairport/cloud.json.
+Revokes the token that `login` saved, then deletes ~/.lairport/cloud.json.
 
 **Usage:** `lairport logout`
 

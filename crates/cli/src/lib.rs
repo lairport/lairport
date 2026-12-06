@@ -124,7 +124,7 @@ pub enum Command {
 
     /// Sign out of your Lairport account on this machine.
     ///
-    /// Deletes the token that `login` saved in ~/.lairport/cloud.json.
+    /// Revokes the token that `login` saved, then deletes ~/.lairport/cloud.json.
     Logout,
 
     /// Print the cloud token for Cargo, which runs this to download paid plugins.

@@ -95,6 +95,13 @@ pub fn logout() -> Result<u8> {
     let file = settings_file();
     match file.as_deref().filter(|file| file.exists()) {
         Some(file) => {
+            let saved: Value = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or(Value::Null);
+            if let Some(token) = saved["token"].as_str().filter(|token| !token.is_empty()) {
+                revoke(&saved, token);
+            }
             std::fs::remove_file(file).into_diagnostic()?;
             ui::success("Signed out. This machine no longer starts cloud builds or downloads paid plugins.");
         }
@@ -104,6 +111,23 @@ pub fn logout() -> Result<u8> {
         ui::warn("LAIRPORT_CLOUD_TOKEN is still set, so Cargo keeps using it. Unset it to sign out fully.");
     }
     Ok(0)
+}
+
+/// Revokes `token` in the cloud, so a copy of cloud.json stops working too. Signing out still
+/// goes ahead when the cloud can't be reached, with a warning that the token stays valid.
+fn revoke(saved: &Value, token: &str) {
+    let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+    let revoked = api_url(saved).ok().and_then(|url| {
+        let response =
+            agent.delete(format!("{url}/v1/tokens/current")).header("Authorization", &format!("Bearer {token}")).call();
+        // 401: the token was already revoked, or has expired.
+        response.ok().map(|response| response.status().is_success() || response.status() == 401)
+    });
+    if revoked != Some(true) {
+        ui::warn(
+            "Couldn't revoke the token in Lairport Cloud, so it stays valid until you revoke it in the dashboard.",
+        );
+    }
 }
 
 /// The API URL: LAIRPORT_CLOUD_URL, then the one saved at the last sign-in, then the default.
