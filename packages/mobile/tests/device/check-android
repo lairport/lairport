@@ -2,8 +2,9 @@
 # Runs @lairport/core's check page for native.dialog, native.opener and native.os on a running
 # Android emulator or phone: presses OK on an alert, Cancel on a confirm, and Delete on one with
 # custom labels, checks the reported OS version against the device's, and backs out of the
-# browser native.opener opens. Takes a screenshot of each dialog into out/, and exits non-zero
-# unless every check passes.
+# browser native.opener opens. Then grants the location for native.location.watch, and sends the
+# app a corecheck:// link, which native.deepLink.onOpen hears before the app opens its page.
+# Takes a screenshot of each dialog into out/, and exits non-zero unless every check passes.
 #
 #   packages/mobile/tests/device/check-android out/core.apk
 set -euo pipefail
@@ -43,6 +44,11 @@ for _ in $(seq 1 100); do
 done
 adb reverse tcp:8000 tcp:8000
 adb install -r "$apk" > /dev/null
+# The page's location watch asks nothing once the app may read the location. An emulator needs a
+# position too; a phone uses its own.
+adb shell pm grant "$app" android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant "$app" android.permission.ACCESS_COARSE_LOCATION
+adb emu geo fix -0.12 51.5 > /dev/null 2>&1 || true
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 
 screenshot() {
@@ -150,6 +156,19 @@ for _ in 1 2 3 4; do
     sleep 2
 done
 
+wait_for_step 'watch location'
+for _ in $(seq 1 65); do
+    logged 'watch location' && break
+    sleep 1
+done
+
+# The link, once the page listens for it. The app is open, so the link reaches the same page.
+wait_for_step 'deep link'
+sleep 3
+adb shell am start -W -a android.intent.action.VIEW -d 'corecheck://linked/page?from=adb' "$app" > /dev/null
+sleep 3
+screenshot linked
+
 for _ in $(seq 1 60); do
     grep -q '^PASS done' "$log" && break
     sleep 1
@@ -157,4 +176,8 @@ done
 sleep 1
 screenshot done
 cat "$log"
-grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"
+# The linked page ends the run even if onOpen never heard the link, so each step must have passed.
+for passed in 'watch location' 'deep link corecheck://linked/page?from=adb' 'link opens its page' 'done 0 failed'; do
+    grep -qF "PASS $passed" "$log" || { echo "Missing: PASS $passed"; exit 1; }
+done
+! grep -q '^FAIL' "$log"

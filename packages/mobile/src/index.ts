@@ -588,24 +588,12 @@ const geolocation = {
     async current(): Promise<Coordinates | null> {
         if (phone()) {
             try {
-                const status = await call<{ location: string }>('plugin:geolocation|check_permissions');
-
-                if (status?.location !== 'granted') {
-                    const asked = await call<{ location: string }>('plugin:geolocation|request_permissions', {
-                        permissions: ['location'],
-                    });
-
-                    if (asked?.location !== 'granted') {
-                        return null;
-                    }
+                if (!(await locationAllowed())) {
+                    return null;
                 }
 
                 const position = await call<{ coords: Coordinates }>('plugin:geolocation|get_current_position', {
-                    options: {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0,
-                    },
+                    options: LOCATION_OPTIONS,
                 });
 
                 return position ? pick(position.coords) : null;
@@ -630,7 +618,86 @@ const geolocation = {
             );
         });
     },
+
+    /**
+     * Calls `callback` with the device's location each time it moves, asking the user first if
+     * needed. Returns a function that stops watching. When the user says no, or there is no
+     * location, it never calls back.
+     *
+     *     onMounted(() => (stop = native.location.watch((here) => (position.value = here))));
+     *     onUnmounted(() => stop());
+     */
+    watch(callback: (coordinates: Coordinates) => void): () => void {
+        let watching = true;
+        let stop = () => {};
+
+        if (phone()) {
+            watchOnPhone(
+                (coordinates) => watching && callback(coordinates),
+                (clear) => (watching ? (stop = clear) : clear()),
+            ).catch((error) => {
+                if (error instanceof Error && error.message.includes('lairport.toml')) {
+                    console.error(error.message);
+                }
+            });
+        } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+            const id = navigator.geolocation.watchPosition(
+                (position) => watching && callback(pick(position.coords)),
+                () => {},
+                { enableHighAccuracy: true },
+            );
+            stop = () => navigator.geolocation.clearWatch(id);
+        }
+
+        return () => {
+            watching = false;
+            stop();
+        };
+    },
 };
+
+const LOCATION_OPTIONS = { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 };
+
+/** Whether the app may read the location, asking the user if they haven't said yet. */
+async function locationAllowed(): Promise<boolean> {
+    const status = await call<{ location: string }>('plugin:geolocation|check_permissions');
+
+    if (status?.location === 'granted') {
+        return true;
+    }
+
+    const asked = await call<{ location: string }>('plugin:geolocation|request_permissions', {
+        permissions: ['location'],
+    });
+
+    return asked?.location === 'granted';
+}
+
+/**
+ * Starts the geolocation plugin's watch, which sends each position down a channel, and hands
+ * `started` the function that clears it. Errors the plugin sends down the channel are skipped.
+ */
+async function watchOnPhone(callback: (coordinates: Coordinates) => void, started: (clear: () => void) => void): Promise<void> {
+    const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+
+    if (!tauri?.transformCallback || !(await locationAllowed())) {
+        return;
+    }
+
+    const channel = tauri.transformCallback((raw) => {
+        const message = raw as ChannelMessage;
+        const position = (message && typeof message === 'object' && 'index' in message ? message.message : raw) as
+            | { coords?: Coordinates }
+            | undefined;
+
+        if (position && typeof position === 'object' && position.coords) {
+            callback(pick(position.coords));
+        }
+    });
+
+    await call('plugin:geolocation|watch_position', { options: LOCATION_OPTIONS, channel: `__CHANNEL__:${channel}` });
+    started(() => void call('plugin:geolocation|clear_watch', { channelId: channel }).catch(() => {}));
+}
 
 function pick({ latitude, longitude, accuracy }: Coordinates): Coordinates {
     return { latitude, longitude, accuracy };
@@ -802,6 +869,53 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
     });
     await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
+
+/**
+ * Links that open the app, such as `acme://receipts/42`. The app opens each link's page itself;
+ * `onOpen` tells the page that is open when one arrives. Needs `[deep_links]` in lairport.toml.
+ * Alpha.
+ */
+const deepLink = {
+    /**
+     * Calls `callback` with each link that opens the app while this page is open, before the
+     * app opens the link's page. Links to `<scheme>://lairport/`, which the app's own plugins
+     * use, are left out. Returns a function that stops calling it. In a browser, it never calls
+     * back.
+     */
+    onOpen(callback: (url: string) => void): () => void {
+        const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+        let listening = true;
+        let stop = () => {};
+
+        if (tauri?.transformCallback) {
+            const event = 'deep-link://new-url';
+            const handler = tauri.transformCallback((raw) => {
+                const urls = (raw as { payload?: unknown } | undefined)?.payload;
+
+                for (const url of Array.isArray(urls) ? urls : []) {
+                    if (listening && typeof url === 'string' && !/^[a-z][a-z0-9+.-]*:\/\/lairport(\/|$)/i.test(url)) {
+                        callback(url);
+                    }
+                }
+            });
+            tauri
+                .invoke<number>('plugin:event|listen', { event, target: { kind: 'Any' }, handler })
+                .then((eventId) => {
+                    stop = () => void tauri.invoke('plugin:event|unlisten', { event, eventId }).catch(() => {});
+
+                    if (!listening) {
+                        stop();
+                    }
+                })
+                .catch(() => {});
+        }
+
+        return () => {
+            listening = false;
+            stop();
+        };
+    },
+};
 
 /** The on-screen keyboard, as `native.keyboard.onChange` reports it. */
 export interface KeyboardState {
@@ -1884,6 +1998,7 @@ export const native = {
     haptics,
     biometrics,
     browser,
+    deepLink,
     keyboard,
     notifications,
     push,

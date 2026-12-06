@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes a test app with the dialog and os plugins in <dir>, for the check page of @lairport/core's
-# native.dialog, native.opener and native.os, loaded from http://127.0.0.1:8000 (serve it with
+# Makes a test app with the dialog, os and geolocation plugins and the corecheck:// link scheme in
+# <dir>, for the check page of @lairport/core's native.dialog, native.opener, native.os,
+# native.location.watch and native.deepLink.onOpen, loaded from http://127.0.0.1:8000 (serve it with
 # server.py; on a phone, `adb reverse tcp:8000 tcp:8000`).
 #
 #   packages/mobile/tests/device/make-app /tmp/core-app
@@ -42,8 +43,16 @@ for (const deps of [app.dependencies, app.devDependencies]) {
 fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 '
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\ndialog = true\nos = true/' lairport.toml
-grep -q '^dialog = true' lairport.toml
+perl -pi -e 's/^\[plugins\]$/[plugins]\ndialog = true\nos = true\ngeolocation = true/' lairport.toml
+grep -q '^geolocation = true' lairport.toml
+cat >> lairport.toml <<'TOML'
+
+[permissions]
+location = "Checks native.location.watch."
+
+[deep_links]
+schemes = ["corecheck"]
+TOML
 "$lairport" sync
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no

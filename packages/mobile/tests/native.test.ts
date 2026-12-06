@@ -44,6 +44,8 @@ describe('outside the app, including server-side rendering', () => {
         expect(await native.storage.get('tab', 'home')).toBe('home');
         expect(native.network.online()).toBe(true);
         expect(native.network.onChange(() => {})).toBeTypeOf('function');
+        expect(native.deepLink.onOpen(() => {})).toBeTypeOf('function');
+        expect(native.location.watch(() => {})).toBeTypeOf('function');
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
@@ -281,6 +283,70 @@ describe('inside the app', () => {
             longitude: -0.12,
             accuracy: 8,
         });
+    });
+
+    it('hands each link that opens the app to onOpen, except the plugins\' own, until stopped', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => (command === 'plugin:event|listen' ? 3 : undefined));
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
+        const links: string[] = [];
+
+        const stop = native.deepLink.onOpen((url) => links.push(url));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(invoke).toHaveBeenCalledWith('plugin:event|listen', { event: 'deep-link://new-url', target: { kind: 'Any' }, handler: 0 });
+
+        const open = callbacks[0];
+        open({ event: 'deep-link://new-url', id: 3, payload: ['acme://receipts/42'] });
+        open({ event: 'deep-link://new-url', id: 3, payload: ['acme://lairport/oauth?code=secret', 'https://acme.com/receipts/43'] });
+        open({ event: 'deep-link://new-url', id: 3, payload: ['acme://lairportal/1'] });
+        expect(links).toEqual(['acme://receipts/42', 'https://acme.com/receipts/43', 'acme://lairportal/1']);
+
+        stop();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:event|unlisten', { event: 'deep-link://new-url', eventId: 3 });
+        open({ event: 'deep-link://new-url', id: 3, payload: ['acme://receipts/44'] });
+        expect(links).toHaveLength(3);
+    });
+
+    it('watches the location until stopped, skipping errors, and clears the same watch', async () => {
+        let granted = 'prompt';
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            command.endsWith('permissions') ? { location: granted } : undefined,
+        );
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) + 6;
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        // Refused: it never starts the plugin's watch.
+        native.location.watch(() => {});
+        await tick();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:geolocation|watch_position', expect.anything());
+
+        granted = 'granted';
+        const seen: unknown[] = [];
+        const stop = native.location.watch((here) => seen.push(here));
+        await tick();
+        expect(invoke).toHaveBeenCalledWith('plugin:geolocation|watch_position', expect.objectContaining({ channel: '__CHANNEL__:7' }));
+
+        const send = callbacks[0];
+        send({ message: { timestamp: 1, coords: { latitude: 51.5, longitude: -0.12, accuracy: 8, altitude: 11 } }, index: 0 });
+        send({ message: 'Location is off', index: 1 });
+        send({ message: { timestamp: 2, coords: { latitude: 51.6, longitude: -0.13, accuracy: 5, altitude: null } }, index: 2 });
+        expect(seen).toEqual([
+            { latitude: 51.5, longitude: -0.12, accuracy: 8 },
+            { latitude: 51.6, longitude: -0.13, accuracy: 5 },
+        ]);
+
+        stop();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:geolocation|clear_watch', { channelId: 7 });
+        send({ message: { timestamp: 3, coords: { latitude: 0, longitude: 0, accuracy: 1 } }, index: 3 });
+        expect(seen).toHaveLength(2);
+
+        // Stopped before the plugin's watch started: it's cleared as soon as it starts.
+        native.location.watch(() => {})();
+        await tick();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:geolocation|clear_watch', { channelId: 8 });
     });
 
     it('scans in a window behind the page by default, and resolves null when cancelled', async () => {
@@ -875,6 +941,24 @@ describe('inside the desktop app', () => {
         await native.scanner.cancel();
 
         expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('watches the location with the WebView until stopped', () => {
+        onDesktop('linux');
+        const clearWatch = vi.fn();
+        let moved: (position: unknown) => void = () => {};
+        (globals.navigator as Record<string, unknown>).geolocation = {
+            watchPosition: (found: (position: unknown) => void) => ((moved = found), 4),
+            clearWatch,
+        };
+        const seen: unknown[] = [];
+
+        const stop = native.location.watch((here) => seen.push(here));
+        moved({ coords: { latitude: 51.5, longitude: -0.12, accuracy: 20, altitude: null } });
+        stop();
+
+        expect(seen).toEqual([{ latitude: 51.5, longitude: -0.12, accuracy: 20 }]);
+        expect(clearWatch).toHaveBeenCalledWith(4);
     });
 
     it('finds the location with the WebView, and keeps storage in the native store', async () => {
