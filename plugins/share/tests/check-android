@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the share check page on a running Android emulator: cancels a link's share sheet, shares a
-# PDF to an app in the sheet, and cancels a sheet with two files. Takes a screenshot of each sheet
+# PDF to Messages, and cancels a sheet with two files. Takes a screenshot of each sheet
 # into out/, and exits non-zero unless every check passes.
 #
 #   plugins/share/tests/check-android out/share.apk
@@ -71,19 +71,24 @@ screenshot sheet-link
 adb shell input keyevent KEYCODE_BACK
 
 wait_for_step 'share a file'
-sleep 4
+# The sheet opens once the PDF is written, and lists its apps a moment later.
+for _ in $(seq 1 30); do
+    views | grep -q 'Sharing 1 file' && break
+    sleep 1
+done
+sleep 3
 screenshot sheet-file
-# Any app target in the sheet, such as Files' "Save to" or Drive. Sharing to it counts as shared.
+# Messages, an app the emulator image has. Sharing to it counts as shared; retry until the sheet closes.
 shared=false
-for _ in $(seq 1 15); do
-    if tap 'chooser_row_text_option|^(Files|Drive|Save to|Bluetooth|Messages|Gmail|Chrome)'; then
+for _ in $(seq 1 10); do
+    tap '^Messages$' || true
+    sleep 3
+    if ! views | grep -q 'Sharing 1 file'; then
         shared=true
         break
     fi
-    sleep 1
 done
-$shared || { screenshot no-target; echo "No app to share to in the sheet."; }
-sleep 4
+$shared || echo "The sheet never closed after tapping Messages."
 screenshot shared-to
 # Back out of whichever app opened, to the check page.
 for _ in 1 2 3; do
