@@ -82,6 +82,7 @@
         "os": false,
         "privacy-screen": false,
         "secure-storage": false,
+        "share": false,
         "sqlite": false,
         "store": false
       }
@@ -524,6 +525,11 @@
         "secure-storage": {
           "type": "boolean",
           "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "share": {
+          "type": "boolean",
+          "description": "The system share sheet for text, links, and files, for `mobile.share`. Without it,\n`mobile.share` still shares text and links. Alpha.",
           "default": false
         },
         "sqlite": {
