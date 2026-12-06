@@ -184,10 +184,10 @@ fn report(results: &Value, root: &Path) {
         ));
         for problem in page["problems"].as_array().unwrap_or(&empty) {
             let message = problem["message"].as_str().unwrap_or_default();
-            if problem["level"] == "fail" {
-                ui::error(message);
-            } else {
-                ui::warn(message);
+            match problem["level"].as_str() {
+                Some("fail") => ui::error(message),
+                Some("info") => ui::info(message),
+                _ => ui::warn(message),
             }
         }
         if let Some(file) = page["screenshot"].as_str() {
@@ -210,6 +210,14 @@ fn report(results: &Value, root: &Path) {
         ));
     } else if pages.is_empty() {
         ui::error(format!("Verify couldn't check any page. The logs in {out} say why."));
+    } else if failed == 0 {
+        // Every page passed, so the failure is one of the run's own, such as logging in.
+        let problem = results["problems"]
+            .as_array()
+            .and_then(|problems| problems.iter().find(|p| p["level"] == "fail"))
+            .and_then(|p| p["message"].as_str())
+            .unwrap_or("a step before the pages failed");
+        ui::error(format!("Verify failed: {problem} Screenshots and logs are in {out}."));
     } else {
         ui::error(format!(
             "{} of {} failed on {}. Screenshots and logs are in {out}.",

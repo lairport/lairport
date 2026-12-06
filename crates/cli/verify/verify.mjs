@@ -110,7 +110,7 @@ const proxy = http.createServer((request, response) => {
     delete headers['accept-encoding'];
     const upstream = http.request({ host: '127.0.0.1', port: serverPort, method: request.method, path: request.url, headers }, (reply) => {
         const html = (reply.headers['content-type'] ?? '').includes('text/html');
-        if (html || request.headers['x-inertia']) {
+        if (request.method === 'GET' || html || request.headers['x-inertia']) {
             responses.push({ method: request.method, path: request.url, status: reply.statusCode, location: reply.headers.location ?? null });
         }
         if (!html) {
@@ -204,6 +204,7 @@ async function browser() {
 
 // Each target's way to open the app, take a screenshot, switch to dark mode, and read its log.
 const adb = (...args) => run(settings.adb, ['-s', device.id, ...args]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const simctl = (...args) => run('xcrun', ['simctl', ...args]);
 function desktopScreenshot() {
     const file = join(out, 'screen.png');
@@ -213,14 +214,41 @@ function desktopScreenshot() {
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
 [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
 $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]::Png)`]);
+    } else if (process.env.WAYLAND_DISPLAY) {
+        const box = waylandWindow();
+        if (!box) throw new Error(`No window called ${settings.appName} on screen; verify finds it with hyprctl or swaymsg.`);
+        const grim = run('grim', ['-g', `${box.x},${box.y} ${box.width}x${box.height}`, file]);
+        if (grim.error) throw new Error('Capturing a window on Wayland needs grim.');
     } else {
         const window = run('xdotool', ['search', '--onlyvisible', '--name', settings.appName]).stdout?.trim().split('\n').filter(Boolean).at(-1);
-        run('import', ['-window', window || 'root', file]);
+        if (!window) throw new Error(`No window called ${settings.appName} on screen; verify finds it with xdotool.`);
+        run('import', ['-window', window, file]);
     }
     if (!existsSync(file)) throw new Error('Could not capture the screen.');
     const png = readFileSync(file);
     rmSync(file);
     return png;
+}
+// The app window's position and size on Hyprland or Sway, from its title.
+function waylandWindow() {
+    const named = (title) => typeof title === 'string' && title.includes(settings.appName);
+    const clients = run('hyprctl', ['clients', '-j']);
+    if (!clients.error && clients.status === 0) {
+        try {
+            const found = JSON.parse(clients.stdout).find((client) => named(client.title));
+            if (found) return { x: found.at[0], y: found.at[1], width: found.size[0], height: found.size[1] };
+        } catch {}
+    }
+    const tree = run('swaymsg', ['-t', 'get_tree']);
+    if (!tree.error && tree.status === 0) {
+        const nodes = [JSON.parse(tree.stdout)];
+        while (nodes.length) {
+            const node = nodes.pop();
+            if (named(node.name) && node.pid) return node.rect;
+            nodes.push(...(node.nodes ?? []), ...(node.floating_nodes ?? []));
+        }
+    }
+    return null;
 }
 async function app() {
     if (target === 'browser') return browser();
@@ -233,7 +261,8 @@ async function app() {
         launch() {},
         process: dev,
         screenshot() {
-            if (target === 'android') return adb('exec-out', 'screencap', '-p').stdout;
+            // As bytes: decoded as text, every byte above 0x7F would be lost.
+            if (target === 'android') return run(settings.adb, ['-s', device.id, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
             if (target === 'ios') {
                 const file = join(out, 'screen.png');
                 simctl('io', device.id, 'screenshot', '--type=png', file);
@@ -257,7 +286,9 @@ async function screenshot(opened, name) {
     await sleep(1500);
     const file = join(out, `${String(++screenshots).padStart(2, '0')}-${name}.png`);
     try {
-        writeFileSync(file, await opened.screenshot());
+        const png = await opened.screenshot();
+        if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG)) throw new Error('the capture is not a PNG');
+        writeFileSync(file, png);
         return file;
     } catch (error) {
         problem('warn', `Couldn't take a screenshot of ${name}: ${error.message ?? error}`);
@@ -276,13 +307,18 @@ async function check(opened, path, landed, since, dark) {
     }
     const pathname = new URL(path, appUrl).pathname;
     const response = responses.slice(since).find((entry) => new URL(entry.path, appUrl).pathname === pathname);
-    page.status = response?.status ?? null;
+    // The status the page itself got, after any redirect.
+    const final = responses.slice(since).filter((entry) => new URL(entry.path, appUrl).pathname === landed.path).at(-1);
+    page.status = final?.status ?? response?.status ?? null;
+    page.redirect = response && response.status >= 300 && response.status < 400 ? response.status : null;
     page.screenshot = await screenshot(opened, `${slug(path)}${dark ? '-dark' : ''}`);
-    if (page.status >= 500) say('fail', `The server answered ${page.status} for ${path}. server.log in the output folder says why.`);
+    if (response?.status >= 500) say('fail', `The server answered ${response.status} for ${path}. server.log in the output folder says why.`);
+    else if (page.status >= 500) say('fail', `The server answered ${page.status} for ${path}. server.log in the output folder says why.`);
     else if (page.status === 404) say('fail', `The server has no page at ${path} (404).`);
     if (landed.path !== pathname) {
-        const login = /login|sign-?in/.test(landed.path) && !settings.login;
-        say('warn', `${path} redirected to ${landed.path}.${login ? ' Pass --login with an account to check pages behind it.' : ''}`);
+        const login = /login|sign-?in/.test(landed.path);
+        if (login) say('warn', `${path} redirected to ${landed.path}.${settings.login ? '' : ' Pass --login with an account to check pages behind it.'}`);
+        else say('info', `${path} redirected to ${landed.path}.`);
     }
     const inspected = await command({ type: 'inspect' });
     const facts = inspected?.type === 'inspected' ? JSON.parse(inspected.message) : null;
@@ -291,11 +327,11 @@ async function check(opened, path, landed, since, dark) {
         if (facts.errors.length) say('fail', `${facts.errors.length} JavaScript error${facts.errors.length === 1 ? '' : 's'}, the first: ${facts.errors[0].split('\n')[0]}`);
         if (facts.overflowX) say('warn', 'The page is wider than the screen and scrolls sideways.');
         if (facts.inertia && !('mobileProp' in facts)) say('warn', 'The page has no `mobile` prop. Share `mobile => lairport::Mobile::from(request)` from HandleInertiaRequests, so pages know they run in the app.');
-        else if (facts.mobileProp && !facts.mobileProp.is_app) say('warn', "The `mobile` prop says is_app is false, so the server didn't recognize the app's user agent.");
+        else if (target !== 'desktop' && facts.mobileProp && !facts.mobileProp.is_app) say('warn', "The `mobile` prop says is_app is false, so the server didn't recognize the app's user agent.");
         if (target !== 'browser' && !facts.nativeBridge) say('warn', "The page can't call native code: Tauri's bridge isn't on it.");
     }
     results.pages.push(page);
-    const worst = page.problems.some((entry) => entry.level === 'fail') ? 'fail' : page.problems.length ? 'warn' : 'pass';
+    const worst = page.problems.some((entry) => entry.level === 'fail') ? 'fail' : page.problems.some((entry) => entry.level === 'warn') ? 'warn' : 'pass';
     emit('page', `${path}${dark ? ' in dark mode' : ''}`, { status: worst });
 }
 
@@ -334,10 +370,16 @@ try {
 
     if (settings.login) {
         emit('step', `Logging in as ${settings.login.email}...`);
-        await command({ type: 'visit', path: settings.loginPath });
-        const landed = await command({ type: 'fill', fields: { email: settings.login.email, password: settings.login.password } });
-        if (!landed || landed.type !== 'ready' || landed.path === settings.loginPath) {
-            problem('fail', `Logging in as ${settings.login.email} on ${settings.loginPath} didn't leave the login page. Check the email and password.`);
+        const login = await command({ type: 'visit', path: settings.loginPath });
+        if (login?.type === 'ready' && login.path !== settings.loginPath) {
+            emit('info', `The app is already logged in: ${settings.loginPath} sent it to ${login.path}.`);
+        } else {
+            const landed = await command({ type: 'fill', fields: { email: settings.login.email, password: settings.login.password } });
+            if (!landed || landed.type !== 'ready') {
+                problem('fail', `The login page at ${settings.loginPath} never finished submitting${landed?.message ? `: ${landed.message}` : ''}.`);
+            } else if (landed.path === settings.loginPath) {
+                problem('fail', `Logging in as ${settings.login.email} on ${settings.loginPath} didn't leave the login page. Check the email and password.`);
+            }
         }
     }
 
