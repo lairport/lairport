@@ -31,7 +31,7 @@ The `icon` is one of these built-in names: `bell`, `bookmark`, `calendar`, `came
 
 A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport config check` reports either problem with the line to fix.
 
-The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping another tab returns to the page it last showed, and tapping the selected tab returns to its own page, or reloads it when already there. When your layout imports from `@lairport/core/react` or `@lairport/core/vue`, each tap is an Inertia visit, so your layout keeps its state. On Android, the tab bar hides while the keyboard is open.
+The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping another tab returns to the page it last showed, and tapping the selected tab returns to its own page, or reloads it when already there. When your layout imports from `@lairport/core/react` or `@lairport/core/vue`, each tap is an Inertia visit, so your layout keeps its state. Each tab keeps its own history, so Back goes to the previous page in the same tab. On Android, Back on another tab's own page goes to the first tab, and on the first tab's own page it leaves the app. On Android, the tab bar hides while the keyboard is open.
 
 If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Beta on Android and Alpha on iOS.
 

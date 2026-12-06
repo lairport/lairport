@@ -204,9 +204,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: URL?
     private var tabTapped = false
-    // The tab the page is under, and the last page each tab showed, which tapping it opens again.
+    // The tab the page is under, and each tab's stack of pages. Tapping a tab opens the top of its
+    // stack again.
     private var currentTab: Int?
-    private var lastPage: [Int: URL] = [:]
+    private var stacks: [Int: [URL]] = [:]
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
     // before it, taken as `@lairport/core` starts the visit.
     private var sheet: UINavigationController?
@@ -373,6 +374,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let current = tabs.indices
             .filter { page == tabs[$0].path || page.hasPrefix(tabs[$0].path.hasSuffix("/") ? tabs[$0].path : tabs[$0].path + "/") }
             .max { tabs[$0].path.count < tabs[$1].path.count }
+        // Until the tab's page finishes loading, its last address is where the tap landed.
+        if tabTapped {
+            tabLanding = webview.url
+            // An Inertia visit lands at once; a full load lands when it finishes.
+            if !webview.isLoading {
+                tabTapped = false
+            }
+        }
+        currentTab = current
+        if let current = current, let url = webview.url {
+            stacks[current] = stacked(url, on: stacks[current] ?? [], root: trimmed(page) == trimmed(tabs[current].path) || url == tabLanding)
+        }
         if hasHeader {
             let shown = rule?.header ?? true
             header.isHidden = !shown
@@ -381,24 +394,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             (shown ? belowHeader : toTop)?.isActive = true
             header.prefersLargeTitles = rule?.largeTitle ?? false
             headerItem.title = webview.title
-            // A tab's own page is the top of its stack, so it has no Back, as the tab bar is the way out.
-            // Until the tab's page finishes loading, its last address is where the tap landed.
-            if tabTapped {
-                tabLanding = webview.url
-                // An Inertia visit lands at once; a full load lands when it finishes.
-                if !webview.isLoading {
-                    tabTapped = false
-                }
-            }
-            let tabRoot = current.map { trimmed(page) == trimmed(tabs[$0].path) } ?? false || webview.url == tabLanding
-            headerItem.leftBarButtonItem = webview.canGoBack && !tabRoot
+            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
+            let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 } ?? webview.canGoBack
+            headerItem.leftBarButtonItem = canGoBack
                 ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
                 : nil
         }
         guard !tabs.isEmpty else { return }
-        currentTab = current
         if let current = current {
-            lastPage[current] = webview.url
             tabBar.selectedItem = tabBar.items?[current]
         }
         tabBar.isHidden = current == nil
@@ -508,8 +511,33 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         webview?.window?.overrideUserInterfaceStyle = style
     }
 
+    // Each tab keeps its own stack of pages: a tab's own page starts it, a visit pushes, and Back
+    // pops, so Back never leaves the tab the page is under.
+    private func stacked(_ url: URL, on stack: [URL], root: Bool) -> [URL] {
+        if root {
+            return [url]
+        }
+        if stack.count >= 2 && stack[stack.count - 2] == url {
+            return Array(stack.dropLast())
+        }
+        return stack.last == url ? stack : stack + [url]
+    }
+
+    // Back goes down the tab's stack, the way the WebView's history does when it agrees, so the
+    // page keeps its scroll position.
     @objc private func back() {
-        webview?.goBack()
+        guard let webview = webview else { return }
+        guard let tab = currentTab, var stack = stacks[tab], stack.count > 1 else {
+            webview.goBack()
+            return
+        }
+        stack.removeLast()
+        stacks[tab] = stack
+        if webview.backForwardList.backItem?.url == stack.last {
+            webview.goBack()
+        } else if let page = stack.last {
+            visit(page.absoluteString, fromTab: false)
+        }
     }
 
     private func trimmed(_ path: String) -> String {
@@ -519,7 +547,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // Another tab opens the page it last showed, as in other iOS apps. Tapping the current tab
     // again goes back to its page, or reloads it when already there.
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        if item.tag != currentTab, let last = lastPage[item.tag] {
+        if item.tag != currentTab, let last = stacks[item.tag]?.last {
             visit(last.absoluteString, fromTab: true)
         } else {
             open(tabs[item.tag].path, fromTab: true)
@@ -647,8 +675,10 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: String? = null
     private var tabTapped = false
-    // The last page each tab showed, which tapping it opens again.
-    private val lastPage = mutableMapOf<Int, String>()
+    // The tab the page is under, and each tab's stack of pages. Tapping a tab opens the top of
+    // its stack again.
+    private var currentTab: Int? = null
+    private val stacks = mutableMapOf<Int, List<String>>()
     private var header: MaterialToolbar? = null
     private var backIcon: android.graphics.drawable.Drawable? = null
     private var tabBar: BottomNavigationView? = null
@@ -711,7 +741,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                     tabs.forEachIndexed { index, tab -> menu.add(Menu.NONE, index, index, tab.title).setIcon(tab.icon) }
                     // Another tab opens the page it last showed, as in other Android apps.
                     setOnItemSelectedListener { item ->
-                        val last = lastPage[item.itemId]
+                        val last = stacks[item.itemId]?.lastOrNull()
                         if (last != null) visit(webView, last, true) else open(webView, tabs[item.itemId])
                         true
                     }
@@ -815,21 +845,25 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val current = tabs.indices
             .filter { path == tabs[it].path || path.startsWith(tabs[it].path.trimEnd('/') + "/") }
             .maxByOrNull { tabs[it].path.length }
+        if (tabTapped) {
+            tabLanding = webView.url
+            tabTapped = false
+        }
+        currentTab = current
+        val url = webView.url
+        if (current != null && url != null) {
+            val root = path.trimEnd('/') == tabs[current].path.trimEnd('/') || url == tabLanding
+            stacks[current] = stacked(url, stacks[current].orEmpty(), root)
+        }
         header?.let { header ->
             header.visibility = if (rule.header) View.VISIBLE else View.GONE
             webView.title?.let { header.title = it }
-            // A tab's own page is the top of its stack, so it has no Back, as the tab bar is the way out.
-            if (tabTapped) {
-                tabLanding = webView.url
-                tabTapped = false
-            }
-            val tabRoot = (current != null && path.trimEnd('/') == tabs[current].path.trimEnd('/')) || webView.url == tabLanding
-            val back = webView.canGoBack() && !tabRoot
+            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
+            val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.canGoBack()
             header.navigationIcon = if (back) backIcon else null
             header.navigationContentDescription = if (back) "Back" else null
         }
         val tabBar = tabBar ?: return
-        if (current != null) webView.url?.let { lastPage[current] = it }
         if (current != null && tabBar.selectedItemId != current) {
             tabBar.menu.findItem(current).isChecked = true
         }
@@ -963,12 +997,41 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 previous != null && previous == page.getQueryParameter("to")
             val steps = if (failedVisitBehind) -2 else -1
             when {
+                sheet == null && page.host != "lairport.localhost" && backInTab(webView, previous) -> Unit
+                currentTab == 0 && sheet == null && page.host != "lairport.localhost" -> leave()
                 webView.canGoBackOrForward(steps) -> webView.goBackOrForward(steps)
                 // The app opened on the sheet's page, from a link, so there is no page under it.
                 sheet != null -> visit(webView, page.buildUpon().encodedPath(tabs.firstOrNull()?.path ?: "/").encodedQuery(null).fragment(null).build().toString(), false)
                 else -> leave()
             }
         }
+    }
+
+    // Each tab keeps its own stack of pages: a tab's own page starts it, a visit pushes, and Back
+    // pops, so Back never leaves the tab the page is under.
+    private fun stacked(url: String, stack: List<String>, root: Boolean): List<String> = when {
+        root -> listOf(url)
+        stack.size >= 2 && stack[stack.size - 2] == url -> stack.dropLast(1)
+        stack.lastOrNull() == url -> stack
+        else -> stack + url
+    }
+
+    // Back on a tab's page goes down that tab's stack, then from another tab's own page to the
+    // first tab, as Material apps do, and from the first tab's own page out of the app.
+    private fun backInTab(webView: WebView, previous: String?): Boolean {
+        val tab = currentTab ?: return false
+        val stack = stacks[tab].orEmpty()
+        if (stack.size > 1) {
+            stacks[tab] = stack.dropLast(1)
+            val page = stack[stack.size - 2]
+            // The WebView's own history keeps the page's scroll position, so it goes back when it agrees.
+            if (previous == page) webView.goBack() else visit(webView, page, false)
+            return true
+        }
+        if (tab == 0) return false
+        val first = stacks[0]?.lastOrNull()
+        if (first != null) visit(webView, first, true) else open(webView, tabs[0])
+        return true
     }
 
     // What Back does on an app's first page since Android 12: the app goes to the background.
