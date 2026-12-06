@@ -13,6 +13,4 @@ lairport dev         # serves the app on your network and prints a QR code
 lairport build android
 ```
 
-Before 0.6, this CLI was the `lairport-cli` crate, and `lairport` was the library your app depends on. That library is now [`lairport-laravel`](https://crates.io/crates/lairport-laravel); run `lairport upgrade` in your app to switch to it.
-
 Read the [documentation](https://docs.lairport.app) or visit [lairport.app](https://lairport.app).
