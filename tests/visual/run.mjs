@@ -323,6 +323,12 @@ const platforms = {
         },
         link(url) {
             simctl('openurl', 'booted', url);
+            // iOS asks "Open in “App”?" before a link from outside any app opens one with a custom
+            // scheme. Tap Open, as a person would; AXe works the simulator's accessibility tree.
+            const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
+            const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
+            const tapped = run('axe', ['tap', '--label', 'Open', '--wait-timeout', '8', '--udid', udid], { allowFailure: true });
+            if (tapped.status !== 0) log(`No "Open in" alert to tap: ${(tapped.stderr || tapped.stdout || tapped.error?.message || '').trim()}`);
         },
         textSize(large) {
             simctl('ui', 'booted', 'content_size', large ? 'extra-extra-large' : 'large');

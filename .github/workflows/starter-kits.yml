@@ -121,9 +121,10 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
 
-      - name: Install XcodeGen
+      # AXe taps the system's "Open in" alert that a deep link from outside the app shows.
+      - name: Install XcodeGen and AXe
         if: matrix.platform == 'ios'
-        run: brew install -q xcodegen
+        run: brew install -q xcodegen cameroncooke/axe/axe
 
       - run: tests/starter-kits/start-postgres
       - run: cargo build -p lairport-cli
@@ -210,9 +211,10 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/visual/run.mjs --platform desktop-linux --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
 
       # The store builds: a release build can fail where a debug one passes, so build each the way
-      # a store upload would, with a production server.url, and check what goes to the store.
+      # a store upload would, with a production server.url, and check what goes to the store. They
+      # run even when a screen differs.
       - name: Release build for iOS, unsigned
-        if: matrix.platform == 'ios'
+        if: "!cancelled() && matrix.platform == 'ios'"
         working-directory: ${{ env.APP }}
         run: |
           perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
@@ -227,7 +229,7 @@ jobs:
           echo "The release build works, and its App Store icon has no alpha channel."
 
       - name: Release build for Android, signed with a password full of special characters
-        if: matrix.platform == 'android'
+        if: "!cancelled() && matrix.platform == 'android'"
         working-directory: ${{ env.APP }}
         env:
           # A Java properties file and Gradle must keep #, quotes, $, and spaces as they are.
