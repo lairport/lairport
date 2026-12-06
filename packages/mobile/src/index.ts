@@ -1846,6 +1846,17 @@ const offline = {
     },
 };
 
+/**
+ * Lets the app's tab bar open pages as Inertia visits, so a tab tap keeps the page's layout and
+ * state the way a `<Link>` does. `@lairport/core/react` and `@lairport/core/vue` call it with
+ * Inertia's router; without it, a tab tap loads the page in full.
+ */
+export function visitWith(visit: (url: string) => void): void {
+    if (typeof window !== 'undefined') {
+        (window as unknown as { __lairportVisit?: (url: string) => void }).__lairportVisit = visit;
+    }
+}
+
 export const native = {
     /** Whether this page is running inside the native app, on a phone or the desktop. */
     isNative(): boolean {

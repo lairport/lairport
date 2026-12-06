@@ -4,7 +4,10 @@
     "description": "Native device APIs for Laravel Rust + Inertia apps running in lairport. Safe no-ops in a browser.",
     "license": "SEE LICENSE IN LICENSE",
     "type": "module",
-    "sideEffects": false,
+    "sideEffects": [
+        "./dist/react.js",
+        "./dist/vue.js"
+    ],
     "files": [
         "dist"
     ],
@@ -29,9 +32,10 @@
         "prepack": "npm run build"
     },
     "peerDependencies": {
+        "@inertiajs/react": ">=2",
+        "@inertiajs/vue3": ">=2",
         "react": ">=18",
-        "vue": ">=3.3",
-        "@inertiajs/react": ">=2"
+        "vue": ">=3.3"
     },
     "peerDependenciesMeta": {
         "react": {
@@ -42,10 +46,14 @@
         },
         "@inertiajs/react": {
             "optional": true
+        },
+        "@inertiajs/vue3": {
+            "optional": true
         }
     },
     "devDependencies": {
         "@inertiajs/react": "^3.11.0",
+        "@inertiajs/vue3": "^3.11.0",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "react": "^19.3.1",

@@ -199,6 +199,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: URL?
     private var tabTapped = false
+    // The tab the page is under, and the last page each tab showed, which tapping it opens again.
+    private var currentTab: Int?
+    private var lastPage: [Int: URL] = [:]
     private var toTop: NSLayoutConstraint?
     private var belowHeader: NSLayoutConstraint?
     private var aboveTabBar: NSLayoutConstraint?
@@ -341,6 +344,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
             // Until the tab's page finishes loading, its last address is where the tap landed.
             if tabTapped {
                 tabLanding = webview.url
+                // An Inertia visit lands at once; a full load lands when it finishes.
+                if !webview.isLoading {
+                    tabTapped = false
+                }
             }
             let tabRoot = current.map { trimmed(page) == trimmed(tabs[$0].path) } ?? false || webview.url == tabLanding
             headerItem.leftBarButtonItem = webview.canGoBack && !tabRoot
@@ -348,7 +355,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
                 : nil
         }
         guard !tabs.isEmpty else { return }
+        currentTab = current
         if let current = current {
+            lastPage[current] = webview.url
             tabBar.selectedItem = tabBar.items?[current]
         }
         tabBar.isHidden = current == nil
@@ -387,25 +396,37 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
         path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
-    // Tapping the current tab again goes back to its page, or reloads it when already there.
+    // Another tab opens the page it last showed, as in other iOS apps. Tapping the current tab
+    // again goes back to its page, or reloads it when already there.
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        open(tabs[item.tag].path, fromTab: true)
+        if item.tag != currentTab, let last = lastPage[item.tag] {
+            visit(last.absoluteString, fromTab: true)
+        } else {
+            open(tabs[item.tag].path, fromTab: true)
+        }
     }
 
     // A tab or menu link opens its page on the server the page came from, which is this machine
     // under `dev`, and reloads it when it is already open.
     private func open(_ path: String, fromTab: Bool = false) {
         guard let webview = webview, let url = webview.url,
-            var target = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
-        target.percentEncodedPath = path
-        target.query = nil
-        target.fragment = nil
-        if target.url == url {
+            let target = URL(string: path, relativeTo: url)?.absoluteURL else { return }
+        if (target.path == url.path && url.query == nil) || (fromTab && url == tabLanding) {
             webview.reload()
-        } else if let page = target.url {
-            tabTapped = fromTab
-            webview.load(URLRequest(url: page))
+        } else {
+            visit(target.absoluteString, fromTab: fromTab)
         }
+    }
+
+    // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state
+    // stay, as with a `<Link>`; a full load otherwise.
+    private func visit(_ url: String, fromTab: Bool) {
+        guard let webview = webview,
+            let data = try? JSONSerialization.data(withJSONObject: [url]),
+            let literal = String(data: data, encoding: .utf8) else { return }
+        tabTapped = fromTab
+        webview.evaluateJavaScript(
+            "(u => window.__lairportVisit ? window.__lairportVisit(u) : location.assign(u))(\(literal)[0])")
     }
 }
 
@@ -496,6 +517,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: String? = null
     private var tabTapped = false
+    // The last page each tab showed, which tapping it opens again.
+    private val lastPage = mutableMapOf<Int, String>()
     private var header: MaterialToolbar? = null
     private var backIcon: android.graphics.drawable.Drawable? = null
     private var tabBar: BottomNavigationView? = null
@@ -547,7 +570,12 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 val tabBar = BottomNavigationView(activity).apply {
                     labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
                     tabs.forEachIndexed { index, tab -> menu.add(Menu.NONE, index, index, tab.title).setIcon(tab.icon) }
-                    setOnItemSelectedListener { item -> open(webView, tabs[item.itemId]); true }
+                    // Another tab opens the page it last showed, as in other Android apps.
+                    setOnItemSelectedListener { item ->
+                        val last = lastPage[item.itemId]
+                        if (last != null) visit(webView, last, true) else open(webView, tabs[item.itemId])
+                        true
+                    }
                     // Tapping the current tab again goes back to its page, or reloads it when already there.
                     setOnItemReselectedListener { item -> open(webView, tabs[item.itemId]) }
                 }
@@ -653,6 +681,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             header.navigationContentDescription = if (back) "Back" else null
         }
         val tabBar = tabBar ?: return
+        if (current != null) webView.url?.let { lastPage[current] = it }
         if (current != null && tabBar.selectedItemId != current) {
             tabBar.menu.findItem(current).isChecked = true
         }
@@ -691,9 +720,17 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private fun open(webView: WebView, tab: Tab) {
         val current = Uri.parse(webView.url ?: return)
         val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
-        if (target.toString() == webView.url) return webView.reload()
-        tabTapped = tabs.contains(tab)
-        webView.loadUrl(target.toString())
+        val fromTab = tabs.contains(tab)
+        if (target.toString() == webView.url || (fromTab && webView.url == tabLanding)) return webView.reload()
+        visit(webView, target.toString(), fromTab)
+    }
+
+    // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state
+    // stay, as with a `<Link>`; a full load otherwise.
+    private fun visit(webView: WebView, url: String, fromTab: Boolean) {
+        tabTapped = fromTab
+        val script = "(u => window.__lairportVisit ? window.__lairportVisit(u) : location.assign(u))"
+        webView.evaluateJavascript("$script(${org.json.JSONObject.quote(url)})", null)
     }
 
     private companion object {

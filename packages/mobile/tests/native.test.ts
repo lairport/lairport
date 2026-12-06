@@ -1421,3 +1421,22 @@ describe('setTheme', () => {
         await expect(native.setTheme('system')).resolves.toBeUndefined();
     });
 });
+
+describe('tab taps', () => {
+    it('visit through the Inertia router once the React or Vue entry is loaded', async () => {
+        for (const [entry, inertia] of [
+            ['../src/react', '@inertiajs/react'],
+            ['../src/vue', '@inertiajs/vue3'],
+        ] as const) {
+            inApp();
+            vi.resetModules();
+            const visit = vi.fn();
+            vi.doMock(inertia, () => ({ router: { visit }, usePage: vi.fn() }));
+            await import(entry);
+
+            (globals.window as { __lairportVisit: (url: string) => void }).__lairportVisit('http://localhost/receipts?page=2');
+            expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2');
+            vi.doUnmock(inertia);
+        }
+    });
+});
