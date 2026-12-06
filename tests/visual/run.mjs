@@ -456,7 +456,7 @@ async function screen(step, landed) {
         await sleep(1500);
         const raw = device.screenshot();
         writeFileSync(join(out, `${step.screen}.full.png`), raw);
-        Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen));
+        Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen, step.tolerance));
         if (!landed) {
             entry.status = 'error';
             entry.message = 'The page never reported it had loaded, so this screenshot may show it part drawn.';

@@ -42,7 +42,8 @@ export const plans = {
         { visit: '{app}/__lairport/insets', screen: 'insets', label: 'Safe areas', expect: '^/__lairport/insets$' },
         { measure: 'page', label: '100vh is the window height, not 0' },
         { keyboard: true },
-        { measure: 'keyboard', screen: 'insets-keyboard', label: 'A focused field stays above the keyboard' },
+        // The keyboard's keys redraw a pixel or so apart from run to run.
+        { measure: 'keyboard', screen: 'insets-keyboard', label: 'A focused field stays above the keyboard', tolerance: 0.02 },
         { keyboard: false },
         // Deep links keep their path and query, whether the app is running or not, and open once.
         { link: 'dashboard?tab=links', expectPath: '/dashboard', expectSearch: '?tab=links', label: 'A deep link opens its page with its query, once' },

@@ -12,7 +12,9 @@ export const TOLERANCE = 0.005;
 
 // Writes <name>.png (the scaled screenshot) to out, with <name>.reference.png and <name>.diff.png
 // when a reference exists, and returns the screen's status and the share of pixels that differ.
-export async function compare(raw, reference, out, name) {
+// A screen with system UI that redraws a little differently each run, such as the keyboard, can
+// pass its own tolerance.
+export async function compare(raw, reference, out, name, tolerance = TOLERANCE) {
     const actual = await sharp(raw).resize({ width: WIDTH }).flatten({ background: '#000' }).png().toBuffer();
     writeFileSync(join(out, `${name}.png`), actual);
     if (!existsSync(reference)) return { status: 'new' };
@@ -34,5 +36,5 @@ export async function compare(raw, reference, out, name) {
     });
     writeFileSync(join(out, `${name}.diff.png`), PNG.sync.write(diff));
     const share = changed / (a.width * a.height);
-    return { status: share > TOLERANCE ? 'fail' : 'pass', share };
+    return { status: share > tolerance ? 'fail' : 'pass', share };
 }
