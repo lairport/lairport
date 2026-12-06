@@ -1,0 +1,11 @@
+{
+    "name": "lairport-visual-check",
+    "private": true,
+    "type": "module",
+    "description": "Screenshots made apps at their key screens and compares them with reference images.",
+    "dependencies": {
+        "pixelmatch": "^7.1.0",
+        "pngjs": "^7.0.0",
+        "sharp": "^0.34.0"
+    }
+}

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Runs a made app's own checks, as its CI would: type checking, the Vite build, and `cargo test`.
+# Needs DATABASE_URL to point at an empty PostgreSQL database.
+#
+#   tests/starter-kits/check /tmp/existing-app
+set -euo pipefail
+
+dir="${1:?usage: check <dir>}"
+cd "$dir"
+
+echo "== types:check"
+npm run -s types:check
+echo "== build"
+npm run -s build > /dev/null
+echo "== cargo test"
+cargo test --quiet
+echo "Every check passed in $dir."

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Unpacks an app made by ./make-app and packed by ./pack-app, pointed at this checkout's lairport
+# crate, and installs its JavaScript packages.
+#
+#   tests/starter-kits/unpack-app hybrid-app.tar.gz /tmp/hybrid-app
+set -euo pipefail
+
+archive="${1:?usage: unpack-app <archive> <dir>}"
+dir="${2:?usage: unpack-app <archive> <dir>}"
+repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+# Cargo reads forward slashes on Windows too.
+[[ "${OS:-}" == "Windows_NT" ]] && repo="$(cygpath -m "$repo")"
+
+rm -rf "$dir"
+mkdir -p "$dir"
+tar -xzf "$archive" -C "$dir"
+cd "$dir"
+REPO="$repo" perl -pi -e 's/\@\@REPO\@\@/$ENV{REPO}/g' Cargo.toml
+npm ci --silent
+echo "Unpacked the app into $dir."

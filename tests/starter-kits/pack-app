@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Packs a made app so another job can unpack it on another OS: without node_modules and build
+# folders, and with this checkout's path replaced by @@REPO@@ for ./unpack-app.
+#
+#   tests/starter-kits/pack-app /tmp/hybrid-app hybrid-app.tar.gz
+set -euo pipefail
+
+dir="${1:?usage: pack-app <dir> <archive>}"
+archive="$(cd "$(dirname "${2:?usage: pack-app <dir> <archive>}")" && pwd)/$(basename "$2")"
+repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+
+cd "$dir"
+# The tarball install of @lairport/core: point at the copy inside the app.
+perl -pi -e 's|"file:[^"]*/(lairport-core-[^"/]*\.tgz)"|"file:$1"|g' package.json package-lock.json
+REPO="$repo" perl -pi -e 's/\Q$ENV{REPO}\E/\@\@REPO\@\@/g' Cargo.toml
+tar -czf "$archive" --exclude=./node_modules --exclude=./target --exclude=./apps/mobile/gen .
+echo "Packed $dir into $archive."

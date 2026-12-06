@@ -1,0 +1,239 @@
+// Gathers every job's results.json into one report: the run's job summary in Markdown, a gallery
+// page in Lairport's Night theme, and the README badge's JSON. Copies the images into the site
+// folder, which the workflow pushes to the visual-checks branch that GitHub Pages serves.
+//
+//   node tests/visual/report.mjs --results artifacts --site site --run 123 --images https://.../runs/123 \
+//       --gallery https://lairport.github.io/lairport/runs/123/ --summary "$GITHUB_STEP_SUMMARY"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const { values: args } = parseArgs({
+    options: {
+        results: { type: 'string' },
+        site: { type: 'string' },
+        run: { type: 'string', default: 'local' },
+        images: { type: 'string', default: '' },
+        gallery: { type: 'string', default: '' },
+        summary: { type: 'string' },
+        'run-url': { type: 'string', default: '' },
+        commit: { type: 'string', default: '' },
+    },
+});
+
+const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn'];
+const KIT_NAMES = {
+    hybrid: 'Hybrid starter kit',
+    native: 'Native starter kit (preview)',
+    existing: 'Existing app (`laravel new --rust`)',
+    flux: 'Laravel Flux kit',
+    shadcn: 'shadcn kit',
+};
+const PLATFORMS = ['ios', 'android', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
+const PLATFORM_NAMES = {
+    ios: 'iOS simulator',
+    android: 'Android emulator',
+    'desktop-macos': 'macOS desktop',
+    'desktop-windows': 'Windows desktop',
+    'desktop-linux': 'Linux desktop',
+};
+const STATUS = {
+    pass: { icon: '✅', word: 'Matches' },
+    fail: { icon: '❌', word: 'Differs' },
+    new: { icon: '🆕', word: 'New, no reference yet' },
+    error: { icon: '⚠️', word: 'Error' },
+    missing: { icon: '⛔', word: "The job didn't finish" },
+};
+
+// Every results.json under --results, one per kit and platform.
+function findResults(dir) {
+    const found = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) found.push(...findResults(path));
+        else if (entry.name === 'results.json') found.push({ dir, ...JSON.parse(readFileSync(path, 'utf8')) });
+    }
+    return found;
+}
+
+const jobs = findResults(args.results).sort(
+    (a, b) => KITS.indexOf(a.kit) - KITS.indexOf(b.kit) || PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform),
+);
+const runDir = join(args.site, 'runs', args.run);
+for (const job of jobs) {
+    const target = join(runDir, job.kit, job.platform);
+    mkdirSync(target, { recursive: true });
+    for (const screen of job.screens) {
+        for (const suffix of ['', '.reference', '.diff']) {
+            const file = join(job.dir, `${screen.name}${suffix}.png`);
+            if (existsSync(file)) {
+                copyFileSync(file, join(target, `${screen.name}${suffix}.png`));
+                (screen.images ??= {})[suffix ? suffix.slice(1) : 'actual'] = `${job.kit}/${job.platform}/${screen.name}${suffix}.png`;
+            }
+        }
+    }
+    if (job.error && !job.screens.length) job.screens.push({ name: 'run', label: 'The check', status: 'error', message: job.error });
+}
+
+const screens = jobs.flatMap((job) => job.screens);
+const count = (status) => screens.filter((screen) => screen.status === status).length;
+const totals = { pass: count('pass'), fail: count('fail'), new: count('new'), error: count('error') };
+const failed = totals.fail + totals.error;
+const headline = failed
+    ? `${failed} of ${screens.length} screens need a look`
+    : totals.new
+      ? `${totals.pass} of ${screens.length} screens match, ${totals.new} new`
+      : `All ${screens.length} screens match`;
+
+// The badge: shields.io draws it from this JSON, in the Night colours.
+mkdirSync(args.site, { recursive: true });
+writeFileSync(
+    join(args.site, 'badge.json'),
+    JSON.stringify({
+        schemaVersion: 1,
+        label: 'screenshots',
+        message: failed ? `${failed} differ` : `${totals.pass + totals.new} of ${screens.length} match`,
+        color: failed ? 'ff6b4a' : '5fd3a0',
+        labelColor: '0b1020',
+        style: 'flat',
+    }),
+);
+
+// The job summary. GitHub shows images in it only from public URLs, so they point at the branch.
+const image = (path, alt) => (path && args.images ? `<img src="${args.images}/${path}" width="150" alt="${alt}">` : path ? '(in the artifact)' : '—');
+let md = `## 🛫 Screenshots: ${headline}\n\n`;
+md += `✅ ${totals.pass} match · ❌ ${totals.fail} differ · 🆕 ${totals.new} new · ⚠️ ${totals.error} errors`;
+if (args.gallery) md += ` · **[Open the gallery](${args.gallery})**`;
+md += '\n\n';
+md += `| Kit | ${PLATFORMS.filter((p) => jobs.some((j) => j.platform === p)).map((p) => PLATFORM_NAMES[p]).join(' | ')} |\n`;
+md += `| --- | ${PLATFORMS.filter((p) => jobs.some((j) => j.platform === p)).map(() => '---').join(' | ')} |\n`;
+for (const kit of KITS.filter((k) => jobs.some((j) => j.kit === k))) {
+    const cells = PLATFORMS.filter((p) => jobs.some((j) => j.platform === p)).map((platform) => {
+        const job = jobs.find((j) => j.kit === kit && j.platform === platform);
+        if (!job) return '—';
+        return job.screens.map((screen) => STATUS[screen.status].icon).join(' ');
+    });
+    md += `| ${KIT_NAMES[kit]} | ${cells.join(' | ')} |\n`;
+}
+md += '\n';
+for (const job of jobs) {
+    const bad = job.screens.some((screen) => screen.status !== 'pass');
+    md += `<details${bad ? ' open' : ''}><summary><b>${KIT_NAMES[job.kit].replace(/`/g, '')} · ${PLATFORM_NAMES[job.platform]}</b> ${job.screens.map((s) => STATUS[s.status].icon).join(' ')}</summary>\n\n`;
+    md += '<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>\n';
+    for (const screen of job.screens) {
+        const note = screen.message ? `<br><sub>${screen.message}</sub>` : '';
+        const share = screen.share !== undefined ? `<br><sub>${(screen.share * 100).toFixed(2)}% of pixels differ</sub>` : '';
+        md += `<tr><td><b>${screen.label}</b><br>${STATUS[screen.status].icon} ${STATUS[screen.status].word}${share}${note}</td>`;
+        md += `<td>${image(screen.images?.reference, 'Reference')}</td><td>${image(screen.images?.actual, 'This run')}</td><td>${image(screen.images?.diff, 'Difference')}</td></tr>\n`;
+    }
+    md += '</table>\n\n</details>\n\n';
+}
+if (totals.new || totals.fail) {
+    md += `To make this run's screenshots the new references, run \`tests/visual/accept ${args.run}\` and commit the images.\n`;
+}
+if (args.summary) appendFileSync(args.summary, md);
+writeFileSync(join(runDir, 'summary.md'), md);
+
+// The gallery page.
+const escape = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const figure = (path, caption) =>
+    path
+        ? `<figure><a href="${path}"><img src="${path}" alt="${caption}" loading="lazy"></a><figcaption>${caption}</figcaption></figure>`
+        : `<figure class="empty"><div>No screenshot</div><figcaption>${caption}</figcaption></figure>`;
+let sections = '';
+for (const kit of KITS.filter((k) => jobs.some((j) => j.kit === k))) {
+    sections += `<section><h2>${escape(KIT_NAMES[kit].replace(/`/g, ''))}</h2>`;
+    for (const job of jobs.filter((j) => j.kit === kit)) {
+        sections += `<h3>${PLATFORM_NAMES[job.platform]}</h3><div class="screens">`;
+        for (const screen of job.screens) {
+            const share = screen.share !== undefined ? `<span class="share">${(screen.share * 100).toFixed(2)}% differs</span>` : '';
+            sections += `<article class="screen ${screen.status}" data-status="${screen.status}">
+<header><h4>${escape(screen.label)}</h4><span class="chip ${screen.status}">${STATUS[screen.status].word}</span>${share}</header>
+${screen.message ? `<p class="message">${escape(screen.message)}</p>` : ''}
+<div class="trio">${['fail', 'error'].includes(screen.status) && screen.images?.reference ? figure(screen.images.reference, 'Reference') : ''}${figure(screen.images?.actual, { pass: 'Matches the reference', new: 'Saved as the reference once accepted' }[screen.status] ?? 'This run')}${['fail', 'error'].includes(screen.status) && screen.images?.diff ? figure(screen.images.diff, 'Difference') : ''}</div>
+</article>`;
+        }
+        sections += '</div>';
+    }
+    sections += '</section>';
+}
+const commit = args.commit ? args.commit.slice(0, 7) : '';
+writeFileSync(
+    join(runDir, 'index.html'),
+    `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lairport screenshots · ${escape(headline)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root { --midnight: #0b1020; --cabin: #121a30; --line: #232d4a; --paper: #eef1f8; --haze: #8f9ab3; --runway: #ffb547; --signal: #ff6b4a; --beta: #5fd3a0; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--midnight); color: var(--paper); font: 15px/1.5 Inter, system-ui, sans-serif; }
+a { color: var(--runway); }
+.top { padding: 40px max(24px, calc(50% - 640px)) 28px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #10172d, var(--midnight)); }
+.brand { display: flex; align-items: center; gap: 12px; font: 700 22px/1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+.brand .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--cabin); border: 1px solid var(--line); color: var(--runway); font: 700 16px 'JetBrains Mono', monospace; }
+h1 { margin: 24px 0 6px; font: 700 40px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+h1 em { font-style: normal; color: ${failed ? 'var(--signal)' : 'var(--runway)'}; }
+.meta { color: var(--haze); font-family: 'JetBrains Mono', monospace; font-size: 13px; }
+.totals { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.filters button { cursor: pointer; }
+.totals button { font: 500 14px Inter, sans-serif; color: var(--paper); background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+.totals button[aria-pressed="true"] { border-color: var(--runway); color: var(--runway); }
+main { padding: 8px max(24px, calc(50% - 640px)) 64px; }
+h2 { margin: 40px 0 0; font: 700 26px 'Space Grotesk', sans-serif; letter-spacing: -0.02em; }
+h3 { margin: 22px 0 12px; color: var(--haze); font: 500 13px 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; }
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.screen { background: var(--cabin); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.screen.fail, .screen.error { grid-column: span 3; border-color: rgba(255, 107, 74, 0.5); }
+.screen header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+h4 { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 100%; }
+.chip { font: 600 12px Inter, sans-serif; padding: 2px 10px; border-radius: 999px; color: var(--midnight); }
+.chip.pass { background: var(--beta); } .chip.fail, .chip.error { background: var(--signal); } .chip.new { background: var(--runway); }
+.share { color: var(--haze); font: 12px 'JetBrains Mono', monospace; }
+.message { color: var(--signal); font-size: 13px; margin: 0 0 10px; }
+.trio { display: flex; gap: 12px; }
+figure { margin: 0; flex: 1 1 0; min-width: 0; }
+figure img { display: block; width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #000; }
+figure.empty div { display: grid; place-items: center; aspect-ratio: 9 / 19; border: 1px dashed var(--line); border-radius: 10px; color: var(--haze); font-size: 13px; }
+figcaption { margin-top: 6px; color: var(--haze); font-size: 12px; text-align: center; }
+footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
+@media (max-width: 860px) { .screen.fail, .screen.error { grid-column: auto; } }
+</style>
+</head>
+<body>
+<div class="top">
+<div class="brand"><span class="mark">&gt;_</span>Lairport</div>
+<h1>Screenshots: <em>${escape(headline)}</em></h1>
+<div class="meta">${args['run-url'] ? `<a href="${args['run-url']}">Run ${escape(args.run)}</a>` : `Run ${escape(args.run)}`}${commit ? ` · commit ${commit}` : ''} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC</div>
+<div class="totals filters">
+<button data-filter="all" aria-pressed="true">All ${screens.length}</button>
+<button data-filter="pass">✅ ${totals.pass} match</button>
+<button data-filter="fail">❌ ${totals.fail} differ</button>
+<button data-filter="new">🆕 ${totals.new} new</button>
+<button data-filter="error">⚠️ ${totals.error} errors</button>
+</div>
+</div>
+<main>
+${sections}
+<footer>Each screen is the app made from a starter kit with the lairport CLI, run on GitHub's iOS simulator, Android emulator, and desktop runners, and compared with its reference in <code>tests/visual/references</code>. A screen fails when more than 0.5% of its pixels differ; the difference shows changed pixels in red and green over a faded copy.</footer>
+</main>
+<script>
+for (const button of document.querySelectorAll('[data-filter]')) {
+    button.addEventListener('click', () => {
+        for (const other of document.querySelectorAll('[data-filter]')) other.setAttribute('aria-pressed', other === button);
+        for (const screen of document.querySelectorAll('.screen')) {
+            screen.hidden = button.dataset.filter !== 'all' && screen.dataset.status !== button.dataset.filter;
+        }
+    });
+}
+</script>
+</body>
+</html>
+`,
+);
+writeFileSync(join(runDir, 'results.json'), JSON.stringify({ run: args.run, commit: args.commit, totals, jobs: jobs.map(({ dir, ...job }) => job) }, null, 2));
+console.log(`Screenshots: ${headline}.`);

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Makes a new app the way a developer would for one supported starter kit, then runs
+# `lairport init` on it, with this repository's lairport crate and @lairport/core in place of the
+# published ones. The app loads http://127.0.0.1:8000, where tests/visual/run.mjs serves it.
+#
+#   tests/starter-kits/make-app existing /tmp/existing-app
+#
+# Kits:
+#   existing  laravel new --rust, an app with no starter kit (use case 1)
+#   flux      Laravel's Flux for React kit, upgraded to laravel-rust 0.2 (use case 2)
+#   shadcn    laravel new --rust, then shadcn's UI SDK kit (use case 2)
+#   hybrid    laravel new --rust, then lairport init --starter-kit=hybrid (use case 4)
+#   native    laravel new --rust, then lairport init --starter-kit=native (use case 3)
+set -euo pipefail
+
+kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native> <dir>}"
+dir="${2:?usage: make-app <kit> <dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+laravel="${LARAVEL:-$(command -v laravel || echo "$HOME/.laravel/bin/laravel")}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport-cli)
+
+rm -rf "$dir"
+mkdir -p "$(dirname "$dir")"
+
+new_rust_app() {
+    (cd "$(dirname "$dir")" && "$laravel" new "$(basename "$dir")" --rust)
+}
+
+starter_kit=()
+case "$kit" in
+    existing)
+        new_rust_app
+        ;;
+    flux)
+        git clone -q --depth 1 https://github.com/laravel/laravel-rust-flux-react "$dir"
+        cp "$dir/.env.example" "$dir/.env"
+        # The kit is still on laravel-rust 0.1. These are the upgrade steps from our docs, so the
+        # rest of the run checks lairport on the kit as a developer would have it after upgrading.
+        if grep -q 'laravel-rust = { version = "0.1"' "$dir/Cargo.toml"; then
+            echo "The Flux kit still requires laravel-rust 0.1; applying the 0.2 upgrade."
+            perl -pi -e 's/laravel-rust = \{ version = "0\.1"/laravel-rust = { version = "0.2"/' "$dir/Cargo.toml"
+            perl -0pi -e 's/\.with_migrations\(laravel::db::migrations!\("database\/migrations"\)\)/.with_migrations(migrations())/; s/(pub fn configure)/laravel::db::migrations!(fn migrations = "database\/migrations");\n\n$1/' "$dir/src/app.rs"
+            (cd "$dir" && cargo update -q -p laravel-rust)
+        fi
+        (cd "$dir" && cargo run -q -- key:generate)
+        ;;
+    shadcn)
+        new_rust_app
+        (cd "$dir" && npx -y shadcn@latest add -y --overwrite shadcn/laravel-starter-kits/rust-react)
+        ;;
+    hybrid | native)
+        new_rust_app
+        starter_kit=(--starter-kit="$kit")
+        export LAIRPORT_PREVIEW_NATIVE_KIT=1
+        ;;
+    *)
+        echo "Unknown kit: $kit" >&2
+        exit 2
+        ;;
+esac
+
+cd "$dir"
+printf '\n[patch.crates-io]\nlairport = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
+# macOS ships bash 3.2, which calls an empty array unbound.
+"$lairport" init --yes --no-install --url http://127.0.0.1:8000 ${starter_kit[@]+"${starter_kit[@]}"}
+# A packed tarball installs as the published package does. A `file:` link would load the
+# package's own development copies of React and Inertia, and React refuses to run twice.
+(cd "$repo/packages/mobile" && { [[ -d node_modules ]] || npm ci --silent; } && npm pack --silent --pack-destination "$dir" > /dev/null)
+tarball="$(ls "$dir"/lairport-core-*.tgz)"
+TARBALL="$tarball" perl -pi -e 's|"\@lairport/core": ".*?"|"\@lairport/core": "file:$ENV{TARBALL}"|' package.json
+grep -q "file:$tarball" package.json
+npm install --silent
+echo "Made the $kit app in $dir."
