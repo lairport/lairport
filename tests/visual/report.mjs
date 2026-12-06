@@ -56,7 +56,11 @@ function findResults(dir) {
     return found;
 }
 
-const jobs = findResults(args.results).sort(
+const found = findResults(args.results);
+// Plugin checks and other suites name their own groups; list them after the kits.
+for (const job of found) if (!KITS.includes(job.kit)) KITS.push(job.kit);
+for (const job of found) KIT_NAMES[job.kit] ??= job.title ?? job.kit;
+const jobs = found.sort(
     (a, b) => KITS.indexOf(a.kit) - KITS.indexOf(b.kit) || PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform),
 );
 const runDir = join(args.site, 'runs', args.run);
