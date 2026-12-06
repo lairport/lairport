@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Starts the PostgreSQL that GitHub's runners ship with, or Homebrew's on macOS, and makes an
+# empty `laravel` database with the password `password`, the one DATABASE_URL in the workflow uses.
+set -euo pipefail
+
+case "$(uname -s)" in
+    Linux)
+        sudo systemctl start postgresql.service
+        sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'password';"
+        ;;
+    Darwin)
+        brew install -q postgresql@17
+        brew services start postgresql@17
+        bin="$(brew --prefix postgresql@17)/bin"
+        echo "$bin" >> "${GITHUB_PATH:-/dev/null}"
+        export PATH="$bin:$PATH"
+        for _ in $(seq 1 30); do pg_isready -q -h 127.0.0.1 && break; sleep 1; done
+        psql -q -h 127.0.0.1 -d postgres -c "CREATE ROLE postgres WITH LOGIN SUPERUSER PASSWORD 'password';" || true
+        ;;
+    MINGW* | MSYS* | CYGWIN*)
+        # The runner's PostgreSQL service; its bin folder is in PGBIN.
+        pwsh -NoProfile -Command 'Set-Service postgresql-x64-* -StartupType Manual; Start-Service postgresql-x64-*'
+        echo "$PGBIN" >> "${GITHUB_PATH:-/dev/null}"
+        export PATH="$(cygpath -u "$PGBIN"):$PATH"
+        PGPASSWORD=root psql -q -h 127.0.0.1 -U postgres -c "ALTER USER postgres PASSWORD 'password';"
+        ;;
+esac
+PGPASSWORD=password psql -q -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE laravel;"
+echo "PostgreSQL is ready, with an empty laravel database."

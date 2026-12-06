@@ -78,9 +78,11 @@ for (const job of jobs) {
 const screens = jobs.flatMap((job) => job.screens);
 const count = (status) => screens.filter((screen) => screen.status === status).length;
 const totals = { pass: count('pass'), fail: count('fail'), new: count('new'), error: count('error') };
-const failed = totals.fail + totals.error;
+const checks = jobs.flatMap((job) => job.checks ?? []);
+const failedChecks = checks.filter((check) => check.status !== 'pass').length;
+const failed = totals.fail + totals.error + failedChecks;
 const headline = failed
-    ? `${failed} of ${screens.length} screens need a look`
+    ? `${totals.fail + totals.error ? `${totals.fail + totals.error} of ${screens.length} screens` : ''}${totals.fail + totals.error && failedChecks ? ' and ' : ''}${failedChecks ? `${failedChecks} server checks` : ''} need a look`
     : totals.new
       ? `${totals.pass} of ${screens.length} screens match, ${totals.new} new`
       : `All ${screens.length} screens match`;
@@ -103,6 +105,7 @@ writeFileSync(
 const image = (path, alt) => (path && args.images ? `<img src="${args.images}/${path}" width="150" alt="${alt}">` : path ? '(in the artifact)' : '—');
 let md = `## 🛫 Screenshots: ${headline}\n\n`;
 md += `✅ ${totals.pass} match · ❌ ${totals.fail} differ · 🆕 ${totals.new} new · ⚠️ ${totals.error} errors`;
+if (checks.length) md += ` · 🗄️ ${checks.length - failedChecks} of ${checks.length} server checks pass`;
 if (args.gallery) md += ` · **[Open the gallery](${args.gallery})**`;
 md += '\n\n';
 md += `| Kit | ${PLATFORMS.filter((p) => jobs.some((j) => j.platform === p)).map((p) => PLATFORM_NAMES[p]).join(' | ')} |\n`;
@@ -126,7 +129,11 @@ for (const job of jobs) {
         md += `<tr><td><b>${screen.label}</b><br>${STATUS[screen.status].icon} ${STATUS[screen.status].word}${share}${note}</td>`;
         md += `<td>${image(screen.images?.reference, 'Reference')}</td><td>${image(screen.images?.actual, 'This run')}</td><td>${image(screen.images?.diff, 'Difference')}</td></tr>\n`;
     }
-    md += '</table>\n\n</details>\n\n';
+    md += '</table>\n\n';
+    for (const check of job.checks ?? []) {
+        md += `- ${check.status === 'pass' ? '✅' : '❌'} ${check.label}${check.status === 'pass' ? '' : ` (expected \`${check.expected}\`, got \`${check.got}\`)`}\n`;
+    }
+    md += '\n</details>\n\n';
 }
 if (totals.new || totals.fail) {
     md += `To make this run's screenshots the new references, run \`tests/visual/accept ${args.run}\` and commit the images.\n`;
@@ -154,6 +161,9 @@ ${screen.message ? `<p class="message">${escape(screen.message)}</p>` : ''}
 </article>`;
         }
         sections += '</div>';
+        if (job.checks?.length) {
+            sections += `<ul class="checks">${job.checks.map((check) => `<li class="${check.status}">${check.status === 'pass' ? '✓' : '✗'} ${escape(check.label)}${check.status === 'pass' ? '' : ` <code>expected ${escape(check.expected)}, got ${escape(check.got)}</code>`}</li>`).join('')}</ul>`;
+        }
     }
     sections += '</section>';
 }
@@ -200,6 +210,9 @@ figure { margin: 0; flex: 1 1 0; min-width: 0; }
 figure img { display: block; width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #000; }
 figure.empty div { display: grid; place-items: center; aspect-ratio: 9 / 19; border: 1px dashed var(--line); border-radius: 10px; color: var(--haze); font-size: 13px; }
 figcaption { margin-top: 6px; color: var(--haze); font-size: 12px; text-align: center; }
+.checks { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.checks li { background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.checks li.pass { color: var(--beta); } .checks li.fail { color: var(--signal); border-color: rgba(255, 107, 74, 0.5); }
 footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 @media (max-width: 860px) { .screen.fail, .screen.error { grid-column: auto; } }
 </style>

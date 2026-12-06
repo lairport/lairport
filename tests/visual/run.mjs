@@ -64,7 +64,21 @@ const serverLog = createWriteStream(join(out, 'server.log'));
 const server = spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
     cwd: app,
     env: { ...process.env, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port + 1), APP_URL: appUrl },
+    detached: process.platform !== 'win32',
 });
+// `cargo run` starts the server as its child, so stop the whole tree.
+const stopTree = (child) => {
+    if (!child?.pid) return;
+    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)]);
+    else {
+        try {
+            process.kill(-child.pid, 'SIGTERM');
+        } catch {
+            child.kill();
+        }
+    }
+};
+process.on('exit', () => stopTree(server));
 server.stdout.pipe(serverLog);
 server.stderr.pipe(serverLog);
 
@@ -82,7 +96,7 @@ function deliver() {
     if (commands.length && index >= 0) {
         const [{ response }] = waiting.splice(index, 1);
         const next = commands.shift();
-        log(`Sending ${next.type} ${next.path ?? Object.keys(next.fields ?? {}).join(', ')}.`);
+        log(`Sending ${next.type} ${next.path ?? next.text ?? Object.keys(next.fields ?? {}).join(', ')}.`);
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(next));
     }
 }
@@ -241,7 +255,8 @@ const platforms = {
         },
     },
 };
-// Desktop: the app's own binary, built by `lairport build desktop --debug`. The screenshot is the
+// Desktop: the app's own binary, built by `lairport build desktop --debug`. Copy it out of
+// target/ first: the Laravel server's binary has the same name and `cargo run` rebuilds it there. The screenshot is the
 // app's window alone, so the rest of the screen (clock, dock, wallpaper) can't make it differ.
 const windowShot = {
     'desktop-linux'(pid) {
@@ -284,7 +299,7 @@ for (const name of Object.keys(windowShot)) {
     platforms[name] = {
         prepare() {},
         launch() {
-            desktopApp = spawn(args.bundle, [], { cwd: app, stdio: ['ignore', 'pipe', 'pipe'] });
+            desktopApp = spawn(args.bundle, [], { cwd: app, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
             const appLog = createWriteStream(join(out, 'app.log'));
             desktopApp.stdout.pipe(appLog);
             desktopApp.stderr.pipe(appLog);
@@ -303,7 +318,7 @@ if (!device) {
     process.exit(2);
 }
 
-const results = { kit: args.kit, platform, commit: process.env.GITHUB_SHA ?? '', screens: [] };
+const results = { kit: args.kit, platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
 const plan = plans[args.kit] ?? plans.default;
 
 async function screen(step, landed) {
@@ -347,10 +362,19 @@ try {
         }
         if (dark && !device.dark) continue;
         if (step.visit) landed = await command({ type: 'visit', path: step.visit });
-        if (step.fill) landed = await command({ type: 'fill', fields: step.fill });
+        if (step.click) landed = await command({ type: 'click', text: step.click });
+        if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
             log(`SQL: ${step.sql} → ${(result.stdout || result.stderr).trim()}`);
+        }
+        // A check on what the server stored, such as a saved profile or a deleted account.
+        if (step.query) {
+            const result = run('psql', [process.env.DATABASE_URL, '-tAc', step.query], { allowFailure: true });
+            const got = (result.stdout || result.stderr).trim();
+            const status = got === step.equals ? 'pass' : 'fail';
+            results.checks.push({ label: step.label, status, expected: step.equals, got });
+            log(`${step.label}: ${status} (expected ${step.equals}, got ${got})`);
         }
         if (step.screen) await screen(step, landed);
     }
@@ -359,14 +383,14 @@ try {
     results.error = String(error.message ?? error);
 } finally {
     device.finish?.();
-    desktopApp?.kill();
-    server.kill();
+    stopTree(desktopApp);
+    stopTree(server);
     proxy.close();
     proxy.closeAllConnections?.();
 }
 
 writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
-const failed = results.error || results.screens.some((entry) => ['fail', 'error'].includes(entry.status));
+const failed = results.error || [...results.screens, ...results.checks].some((entry) => ['fail', 'error'].includes(entry.status));
 log(failed ? 'Some screens failed.' : 'Every screen matches or is new.');
 logFile.end();
 process.exit(failed ? 1 : 0);

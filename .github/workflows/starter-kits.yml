@@ -1,0 +1,264 @@
+# Makes a new app from each starter kit the way a developer would, runs its own checks, then
+# builds it and screenshots its key screens on the iOS simulator, the Android emulator, and the
+# macOS, Windows, and Linux desktops. Each screenshot is compared with its reference in
+# tests/visual/references, and the run's gallery is published to GitHub Pages from the
+# visual-checks branch. Runs on every push to main and every night, since laravel/rust and the
+# kits change daily.
+name: Starter kits
+
+on:
+  push:
+    branches-ignore: [visual-checks]
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: starter-kits-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+
+jobs:
+  make:
+    name: Make · ${{ matrix.kit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: [existing, flux, shadcn, hybrid, native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Laravel CLI
+        run: |
+          curl -fsSL https://laravel.com/install.sh | sh
+          echo "$HOME/.laravel/bin" >> "$GITHUB_PATH"
+
+      - run: tests/starter-kits/start-postgres
+      - run: cargo build -p lairport-cli
+
+      - name: Make the app
+        run: tests/starter-kits/make-app ${{ matrix.kit }} "$RUNNER_TEMP/app"
+
+      - name: Run the app's checks
+        run: tests/starter-kits/check "$RUNNER_TEMP/app"
+
+      - name: Pack the app for the other jobs
+        run: tests/starter-kits/pack-app "$RUNNER_TEMP/app" "$RUNNER_TEMP/${{ matrix.kit }}-app.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.kit }}
+          path: ${{ runner.temp }}/${{ matrix.kit }}-app.tar.gz
+          retention-days: 3
+
+  screens:
+    name: ${{ matrix.kit }} · ${{ matrix.name }}
+    needs: make
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kit: hybrid, platform: android, name: Android emulator, os: ubuntu-latest }
+          - { kit: hybrid, platform: ios, name: iOS simulator, os: macos-latest }
+          - { kit: hybrid, platform: desktop-macos, name: macOS desktop, os: macos-latest }
+          - { kit: hybrid, platform: desktop-windows, name: Windows desktop, os: windows-latest }
+          - { kit: hybrid, platform: desktop-linux, name: Linux desktop, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP: ${{ github.workspace }}/../app
+      OUT: ${{ github.workspace }}/screens/${{ matrix.kit }}/${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'android' && 'x86_64-linux-android' || matrix.platform == 'ios' && 'aarch64-apple-ios-sim' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../app -> target
+          key: ${{ matrix.platform }}
+
+      - name: Make room for the emulator, and enable KVM
+        if: matrix.platform == 'android'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Linux desktop prerequisites
+        if: matrix.platform == 'desktop-linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
+
+      - name: Install XcodeGen
+        if: matrix.platform == 'ios'
+        run: brew install -q xcodegen
+
+      - run: tests/starter-kits/start-postgres
+      - run: cargo build -p lairport-cli
+      - run: npm ci --silent
+        working-directory: tests/visual
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ matrix.kit }}
+          path: ${{ runner.temp }}
+
+      - name: Unpack the app
+        run: tests/starter-kits/unpack-app "$RUNNER_TEMP/${{ matrix.kit }}-app.tar.gz" "$APP"
+
+      - name: Build the Laravel app
+        working-directory: ${{ env.APP }}
+        run: |
+          npm run -s build
+          cargo build -q
+          cargo run -q -- migrate --force
+
+      - name: Build for Android
+        if: matrix.platform == 'android'
+        working-directory: ${{ env.APP }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64
+          echo "BUNDLE=$(find apps/mobile/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
+
+      - name: Build for the iOS simulator
+        if: matrix.platform == 'ios'
+        working-directory: ${{ env.APP }}
+        run: |
+          "$GITHUB_WORKSPACE/target/debug/lairport" build ios --debug --simulator
+          echo "BUNDLE=$(find apps/mobile/gen/apple -name '*.app' -type d -path '*imulator*' | head -1)" >> "$GITHUB_ENV"
+
+      - name: Boot the iOS simulator
+        if: matrix.platform == 'ios'
+        run: |
+          device="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone 1[6-9] Pro$|^iPhone 1[6-9]$"))][0].udid')"
+          echo "Simulator: $device"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+
+      - name: Build for the desktop
+        if: startsWith(matrix.platform, 'desktop')
+        working-directory: ${{ env.APP }}
+        run: |
+          "$GITHUB_WORKSPACE/target/debug/lairport" build desktop --debug
+          # The Laravel server's binary has the same name, and `cargo run` rebuilds it, so copy
+          # the desktop app out of target/ first.
+          name="$(node -p "require('./apps/mobile/tauri.conf.json').mainBinaryName")"
+          case "$RUNNER_OS" in
+            macOS) src="$(find target/debug/bundle/macos -name '*.app' -maxdepth 1 | head -1)"; cp -R "$src" "$RUNNER_TEMP/desktop.app"; bin="$RUNNER_TEMP/desktop.app/Contents/MacOS/$name" ;;
+            Windows) cp "target/debug/$name.exe" "$RUNNER_TEMP/desktop.exe"; bin="$RUNNER_TEMP/desktop.exe" ;;
+            *) cp "target/debug/$name" "$RUNNER_TEMP/desktop"; bin="$RUNNER_TEMP/desktop" ;;
+          esac
+          echo "BUNDLE=$bin" >> "$GITHUB_ENV"
+          cargo build -q
+
+      - name: Screenshots on the Android emulator
+        if: matrix.platform == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: node tests/visual/run.mjs --platform android --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
+
+      - name: Screenshots
+        if: matrix.platform == 'ios' || matrix.platform == 'desktop-macos' || matrix.platform == 'desktop-windows'
+        run: node tests/visual/run.mjs --platform ${{ matrix.platform }} --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
+
+      - name: Screenshots
+        if: matrix.platform == 'desktop-linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/visual/run.mjs --platform desktop-linux --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.kit }}-${{ matrix.platform }}
+          path: screens
+          if-no-files-found: warn
+
+  report:
+    name: Gallery
+    needs: screens
+    if: always() && needs.screens.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: screens-*
+          path: results
+          merge-multiple: true
+
+      - name: Check out the gallery branch
+        run: |
+          if git ls-remote --exit-code --heads origin visual-checks > /dev/null; then
+            git fetch -q --depth 1 origin visual-checks
+            git worktree add site origin/visual-checks
+          else
+            git worktree add --detach site
+            (cd site && git checkout -q --orphan visual-checks && git rm -rqf . && touch .nojekyll)
+          fi
+
+      - name: Build the gallery and the job summary
+        run: |
+          node tests/visual/report.mjs --results results --site site --run "$GITHUB_RUN_ID" \
+            --images "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/visual-checks/runs/$GITHUB_RUN_ID" \
+            --gallery "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/runs/$GITHUB_RUN_ID/" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --commit "$GITHUB_SHA" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the gallery
+        if: github.event_name != 'pull_request'
+        working-directory: site
+        run: |
+          # Main's runs move the README badge and the latest link; other branches only add a run.
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            printf '<!doctype html><meta http-equiv="refresh" content="0; url=runs/%s/">\n' "$GITHUB_RUN_ID" > index.html
+          else
+            git checkout -q -- badge.json 2>/dev/null || rm -f badge.json
+          fi
+          # Keep the 30 newest runs.
+          ls -1 runs | sort -n | head -n -30 | xargs -r -I{} git rm -rq "runs/{}"
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Screenshots from run $GITHUB_RUN_ID"
+          for _ in 1 2 3; do git push -q origin HEAD:visual-checks && break; git pull -q --rebase origin visual-checks; done
+
+      - name: Fail when a screen differs
+        run: |
+          node -e "const r = require('./site/runs/$GITHUB_RUN_ID/results.json'); const bad = r.totals.fail + r.totals.error + r.jobs.flatMap(j => j.checks ?? []).filter(c => c.status !== 'pass').length; if (bad) { console.error(bad + ' screens or server checks need a look; see the summary.'); process.exit(1); }"

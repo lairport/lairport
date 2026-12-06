@@ -53,15 +53,27 @@
             location.assign(command.path);
             return 'leaving';
         }
+        if (command.type === 'click') {
+            const target = [...document.querySelectorAll('button, a, [role="button"]')].find((el) => el.textContent.trim() === command.text);
+            if (!target) return report({ type: 'error', id: command.id, message: `No button named ${command.text} on ${location.pathname}.` });
+            target.click();
+            return ready(command.id);
+        }
         if (command.type === 'fill') {
+            let form = null;
             for (const [name, value] of Object.entries(command.fields)) {
-                const input = document.querySelector(`[name="${name}"]`);
+                // The last match, so a field in an open dialog wins over one in the page behind it.
+                const input = [...document.querySelectorAll(`[name="${name}"]`)].at(-1);
                 if (!input) return report({ type: 'error', id: command.id, message: `No field named ${name} on ${location.pathname}.` });
                 setValue(input, value);
+                form ??= input.closest('form');
             }
             const before = location.pathname;
-            document.querySelector('form button[type="submit"], form [type="submit"]')?.click();
-            for (let waited = 0; waited < 20000 && location.pathname === before; waited += 250) await sleep(250);
+            const buttons = [...(form ?? document).querySelectorAll('[type="submit"]')];
+            (command.submit ? buttons.find((el) => el.textContent.trim() === command.submit) : buttons[0])?.click();
+            // A form that stays on its page, such as a profile save, gets a few seconds to save.
+            const wait = command.stay ? 3000 : 20000;
+            for (let waited = 0; waited < wait && location.pathname === before; waited += 250) await sleep(250);
             return ready(command.id);
         }
         report({ type: 'error', id: command.id, message: `Unknown command ${command.type}.` });
