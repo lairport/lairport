@@ -143,9 +143,14 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         std::fs::remove_dir_all(&generated).ok();
         ui::info(format!("Removed {NATIVE_DIR}/gen; the next `lairport dev` or `lairport build` creates it again."));
     }
-    ui::info(
-        "Pages still get the `mobile` prop, which works until Lairport 0.7. To rename it, share `native => lairport::Native::from(request)` instead, then read `props.native` and import `native` from @lairport/core.",
-    );
+    let middleware = project.server_path("src/http/middleware/handle_inertia_requests.rs");
+    if std::fs::read_to_string(project.path(&middleware))
+        .is_ok_and(|text| crate::source::without_comments(&text, b"\"").contains("Mobile::from"))
+    {
+        ui::info(format!(
+            "Pages still get the `mobile` prop, which works until Lairport 0.7. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
+        ));
+    }
     ui::next_steps(&[("lairport sync", "regenerate the native files and the agent skill under the new names")]);
     Ok(0)
 }
