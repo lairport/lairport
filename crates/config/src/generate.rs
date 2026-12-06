@@ -1977,29 +1977,44 @@ const OFFLINE_RS: &str = r#"
 fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("lairport-offline")
         .js_init_script(OFFLINE_SCRIPT.replace("OFFLINE_PAGE", offline_page()))
-        .register_uri_scheme_protocol("lairport", |context, request| {
+        .register_asynchronous_uri_scheme_protocol("lairport", |context, request, responder| {
+            let empty = |status| tauri::http::Response::builder().status(status).body(Vec::new());
             // The page returns to `?to=`, so only a page of the app may be named there.
-            let returns_to_app = tauri::Url::parse(&request.uri().to_string()).is_ok_and(|page| {
-                page.query_pairs().filter(|(key, _)| key == "to").all(|(_, to)| {
-                    tauri::Url::parse(&to).is_ok_and(|to| {
-                        matches!(to.scheme(), "http" | "https") && stays_in_app(context.app_handle().config(), &to)
-                    })
-                })
-            });
+            let page = tauri::Url::parse(&request.uri().to_string()).ok();
+            let to: Vec<tauri::Url> = page
+                .iter()
+                .flat_map(|page| page.query_pairs().filter(|(key, _)| key == "to").map(|(_, to)| to.into_owned()))
+                .filter_map(|to| tauri::Url::parse(&to).ok())
+                .collect();
+            let config = context.app_handle().config();
+            let returns_to_app = page.is_some()
+                && to.iter().all(|to| matches!(to.scheme(), "http" | "https") && stays_in_app(config, to));
             if !returns_to_app {
-                return tauri::http::Response::builder().status(404).body(Vec::new()).expect("a static response");
+                return responder.respond(empty(404).expect("a static response"));
             }
-            tauri::http::Response::builder()
+            // The offline page reached the server through the WebView. When a direct connection
+            // still can't, as behind a proxy, the direct check stops deciding for this session.
+            if request.uri().path() == "/reachable" {
+                std::thread::spawn(move || {
+                    if to.iter().any(|to| !reachable(to)) {
+                        WEBVIEW_REACHES_SERVER.store(true, Ordering::Relaxed);
+                    }
+                    responder.respond(empty(204).expect("a static response"));
+                });
+                return;
+            }
+            let page = tauri::http::Response::builder()
                 .header("Content-Type", "text/html; charset=utf-8")
                 // The page is bundled and shown offline, so it loads nothing from elsewhere; it
                 // only checks whether the server answers.
                 .header(
                     "Content-Security-Policy",
                     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; \
-                     font-src data:; connect-src http: https:; base-uri 'none'; form-action 'none'",
+                     font-src data:; connect-src 'self' http: https:; base-uri 'none'; form-action 'none'",
                 )
                 .body(include_bytes!("../offline.html").to_vec())
-                .expect("a static response")
+                .expect("a static response");
+            responder.respond(page);
         })
         .on_page_load(|webview, payload| {
             let url = payload.url().clone();
@@ -2008,6 +2023,11 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 || !matches!(url.scheme(), "http" | "https")
                 || host.ends_with(".localhost")
             {
+                return;
+            }
+            // Behind a proxy, the WebView reaches the server where a direct connection can't, so
+            // once the offline page has seen it answer, the WebView's own error handling decides.
+            if WEBVIEW_REACHES_SERVER.load(Ordering::Relaxed) {
                 return;
             }
             // Checking waits on the network, so it happens off the main thread.
@@ -2024,6 +2044,12 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         })
         .build()
 }
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the offline page reached the server through the WebView while a direct connection
+/// couldn't, as on a network that only allows its HTTP proxy.
+static WEBVIEW_REACHES_SERVER: AtomicBool = AtomicBool::new(false);
 
 /// Where the app serves `offline.html`.
 fn offline_page() -> &'static str {
@@ -2106,6 +2132,9 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
     const check = async () => {
         try {
             await fetch(to, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) });
+            // Tells the app the server answers, so a proxy that blocks its direct check can't
+            // send the page straight back here.
+            await fetch('reachable?to=' + encodeURIComponent(to), { cache: 'no-store' }).catch(() => {});
             retry();
         } catch {
             setTimeout(check, 2000);
