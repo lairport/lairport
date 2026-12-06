@@ -1,5 +1,5 @@
-# Runs the camera plugin's Swift tests on macOS, and builds its Swift for the iOS simulator against
-# the iOS SDK and Tauri's own iOS API. plugins/camera/tests/export pushes it.
+# Builds the camera plugin's Swift for the iOS simulator, against the iOS SDK and Tauri's own iOS
+# API, and runs its tests there. plugins/camera/tests/export pushes it.
 name: Camera plugin on iOS
 
 on:
@@ -23,10 +23,8 @@ jobs:
           mkdir -p camera/.tauri
           cp -R "$tauri/mobile/ios-api" camera/.tauri/tauri-api
 
-      - name: Test the photo resizing
+      - name: Build the plugin, and test the photo resizing, on the iOS simulator
         working-directory: plugins/camera/ios
-        run: swift test
-
-      - name: Build the plugin for the iOS simulator
-        working-directory: plugins/camera/ios
-        run: xcodebuild -scheme lairport-camera -destination 'generic/platform=iOS Simulator' -quiet build
+        run: |
+          phone="$(xcrun simctl list devices available | grep -m1 -o 'iPhone [^(]*' | sed 's/ *$//')"
+          xcodebuild -scheme lairport-camera-Package -destination "platform=iOS Simulator,name=$phone" -quiet test
