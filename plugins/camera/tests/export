@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Pushes the camera plugin's Android check to a branch of a GitHub repository, whose Actions build
+# the check app and run it on an emulator: the CLI, the JS package, and plugins/ from HEAD. Each
+# run replaces the branch with one commit.
+#
+#     plugins/camera/tests/export https://github.com/meirdick/laravel-mobile-receipts.git camera-check
+set -euo pipefail
+
+remote="${1:?usage: plugins/camera/tests/export <git remote URL> <branch>}"
+branch="${2:?usage: plugins/camera/tests/export <git remote URL> <branch>}"
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+tree="$(mktemp -d)"
+trap 'rm -rf "$tree"' EXIT
+
+head="$(git -C "$root" rev-parse --short HEAD)"
+git -C "$root" archive HEAD Cargo.toml Cargo.lock rustfmt.toml crates/cli crates/config crates/laravel packages/mobile plugins \
+    | tar -x -C "$tree"
+mkdir -p "$tree/.github/workflows"
+cp "$root/plugins/camera/tests/android.yml" "$tree/.github/workflows/android.yml"
+printf '%s\n' "# Camera plugin on Android" "" "lairport at $head, exported by plugins/camera/tests/export. Do not edit here." > "$tree/README.md"
+printf '%s\n' "target/" "node_modules/" > "$tree/.gitignore"
+
+cd "$tree"
+git init -q -b "$branch"
+git add -A
+git -c user.name="Amp" -c user.email="amp@ampcode.com" commit -q -m "Camera plugin Android check at $head"
+git push -q --force "$remote" "$branch"
+echo "Pushed the Android check at $head to $branch of $remote."

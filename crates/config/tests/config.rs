@@ -747,6 +747,20 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
 }
 
 #[test]
+fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
+    // Picking from the photo library goes through the system picker, so no [permissions] key.
+    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "mobile.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.1"));
+    assert!(!plugin.desktop);
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("camera:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
+    assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
+}
+
+#[test]
 fn biometric_login_needs_the_biometrics_reason() {
     let without = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "mobile.toml");
     let error = format!("{:?}", without.unwrap_err());

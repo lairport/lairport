@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Runs the camera check page on a running Android emulator: allows the camera, takes a photo in
+# the emulator's camera app, cancels it, picks two photos and then one in the system photo picker,
+# and cancels the picker. Takes a screenshot at each screen into out/, and exits non-zero unless
+# every check passes.
+#
+#   plugins/camera/tests/check-android out/camera.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.cameracheck
+mkdir -p "$out"
+
+adb logcat -c
+trap 'adb logcat -d > "$out/logcat.txt" 2>/dev/null || true; kill "${server:-}" 2>/dev/null || true' EXIT
+
+# Two photos for the picker: one 400x200 with EXIF orientation 6 (turn right), as a phone held
+# upright writes, and one square. The page checks the first comes back 50x100 at maxSize 100.
+# ImageMagick 7 is `magick`; the Ubuntu runners have ImageMagick 6's `convert`.
+magick() { if command -v magick > /dev/null; then command magick "$@"; else convert "$@"; fi; }
+magick -size 400x200 gradient:red-blue -orient RightTop "$out/sideways.jpg"
+magick -size 300x300 xc:green "$out/square.jpg"
+adb shell rm -rf /sdcard/Pictures/check
+adb shell mkdir -p /sdcard/Pictures/check
+adb push "$out/sideways.jpg" "$out/square.jpg" /sdcard/Pictures/check/ > /dev/null
+adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
+sleep 3
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+sleep 1
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+screenshot() {
+    adb exec-out screencap -p > "$out/$1.png"
+}
+
+# Waits for the page to start step $1.
+wait_for_step() {
+    for _ in $(seq 1 90); do
+        grep -q "step $1" "$log" && return 0
+        sleep 1
+    done
+    screenshot "stuck-$(tr ' ' - <<< "$1")"
+    echo "The page never started \"$1\"."
+    cat "$log"
+    return 1
+}
+
+# The screen's views, as uiautomator sees them.
+views() {
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml
+}
+
+# Taps the first view whose text, description or id matches $1. Returns non-zero when none does.
+tap() {
+    local xy
+    xy="$(views | python3 -c '
+import re, sys
+pattern = re.compile(sys.argv[1], re.I)
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    fields = [re.search(name + r"=\"([^\"]*)\"", node) for name in ("text", "content-desc", "resource-id")]
+    if any(field and pattern.search(field.group(1)) for field in fields):
+        x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$1")"
+    [[ -n "$xy" ]] && adb shell input tap $xy
+}
+
+# Taps the first match of $1 within 20 seconds.
+tap_soon() {
+    for _ in $(seq 1 20); do
+        tap "$1" && return 0
+        sleep 1
+    done
+    echo "Couldn't find \"$1\" to tap."
+    return 1
+}
+
+wait_for_step 'take a photo'
+# The permission prompt, then the camera app's shutter and its confirm button.
+tap_soon '^(While using the app|Only this time|Allow)$'
+sleep 3
+screenshot camera
+tap_soon 'shutter'
+sleep 3
+screenshot camera-review
+tap_soon '^(Done|OK)$|done_button|btn_done'
+
+wait_for_step 'cancel the camera'
+sleep 4
+adb shell input keyevent KEYCODE_BACK
+
+wait_for_step 'pick two photos'
+sleep 3
+screenshot picker
+tap_soon 'Photo taken on'
+sleep 1
+# The second photo: the next thumbnail along.
+views | python3 -c '
+import re, sys
+nodes = [n for n in re.findall(r"<node [^>]*>", sys.stdin.read()) if re.search(r"content-desc=\"Photo taken on", n)]
+x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", nodes[1]).groups())
+print((x1 + x2) // 2, (y1 + y2) // 2)
+' | xargs adb shell input tap
+sleep 1
+screenshot picker-two-chosen
+tap_soon '^Add'
+
+wait_for_step 'pick one at full size'
+sleep 3
+screenshot photos-picked
+tap_soon 'Photo taken on'
+
+wait_for_step 'cancel the picker'
+sleep 3
+adb shell input keyevent KEYCODE_BACK
+
+for _ in $(seq 1 60); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+screenshot done
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

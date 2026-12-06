@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Makes a test app with the camera plugin from this repository in <dir>, loading the check page
+# from http://127.0.0.1:8000 (serve it with server.py; on a phone, `adb reverse tcp:8000 tcp:8000`).
+#
+#   plugins/camera/tests/make-app /tmp/camera-app
+#   cd /tmp/camera-app && lairport build android --debug --apk
+set -euo pipefail
+
+dir="${1:?usage: make-app <dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport-cli)
+
+mkdir -p "$dir/src"
+cd "$dir"
+cat > Cargo.toml <<'TOML'
+[package]
+name = "camera-check"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = "0.2"
+TOML
+touch src/lib.rs
+echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
+"$lairport" init --yes --name "Camera Check" --id app.lairport.cameracheck --url http://127.0.0.1:8000 --no-install
+# The page is static, so the server-side crate isn't needed.
+perl -ni -e 'print unless /^lairport/' Cargo.toml
+npm install --no-audit --no-fund --loglevel=error
+perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true/' mobile.toml
+printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\n' >> mobile.toml
+grep -q '^camera = true' mobile.toml && grep -q '^camera = "' mobile.toml
+"$lairport" sync
+# Build the plugin from this repository rather than crates.io.
+REPO="$repo" perl -pi -e 's|^lairport-camera = .*|lairport-camera = { path = "$ENV{REPO}/plugins/camera" }|' apps/mobile/Cargo.toml
+grep -q 'plugins/camera' apps/mobile/Cargo.toml
+
+# The page imports the JS package as it is in this repository.
+(cd "$repo/packages/mobile" && npm run -s build)
+cp "$repo/packages/mobile/dist/index.js" "$here/page/core.js"
+echo "Made $dir. Serve the page with: python3 $here/server.py"

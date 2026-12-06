@@ -1035,6 +1035,146 @@ async function flush(): Promise<SyncSummary> {
     return summary;
 }
 
+export interface PhotoOptions {
+    /** Which camera opens first. Defaults to `'back'`. */
+    camera?: 'back' | 'front';
+    /** The longest side in pixels; larger photos are scaled down and saved as JPEG. Full size by default. */
+    maxSize?: number;
+    /** The JPEG quality from 0 to 1 when the photo is scaled down. Defaults to `0.8`. */
+    quality?: number;
+}
+
+export interface VideoOptions {
+    /** Which camera opens first. Defaults to `'back'`. */
+    camera?: 'back' | 'front';
+    /** The longest the recording may run, in seconds. */
+    maxDuration?: number;
+}
+
+export interface PickOptions {
+    /** What the picker shows: `'image'` (the default), `'video'`, or `'any'`. */
+    type?: 'image' | 'video' | 'any';
+    /** The largest number of items the user may pick. Unlimited by default. */
+    limit?: number;
+    /** The longest side of each photo in pixels; larger photos are scaled down and saved as JPEG. */
+    maxSize?: number;
+    /** The JPEG quality from 0 to 1 when a photo is scaled down. Defaults to `0.8`. */
+    quality?: number;
+}
+
+/** A photo or video the plugin saved for the page, read once with `plugin:camera|read`. */
+interface SavedMedia {
+    id: string;
+    name: string;
+    type: string;
+}
+
+/**
+ * Runs a camera plugin command, then reads each file it saved as a `File`. Outside the phone app,
+ * opens the browser's file chooser instead, with the camera when `capture` is set.
+ */
+async function media(
+    command: string,
+    options: object,
+    browser: { accept: string; capture?: string; multiple?: boolean; limit?: number },
+): Promise<File[]> {
+    if (!phone()) {
+        const files = await chooseFiles(browser.accept, browser.capture, browser.multiple ?? false);
+
+        return browser.limit ? files.slice(0, browser.limit) : files;
+    }
+
+    const saved = (await call<SavedMedia[]>(`plugin:camera|${command}`, { options })) ?? [];
+
+    return Promise.all(
+        saved.map(async (file) => {
+            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+            const bytes = await call<ArrayBuffer | number[]>('plugin:camera|read', { id: file.id });
+
+            return new File([new Uint8Array(bytes ?? [])], file.name, { type: file.type });
+        }),
+    );
+}
+
+/** Opens the browser's file chooser, resolving the chosen files, or none when the user cancels. */
+function chooseFiles(accept: string, capture: string | undefined, multiple: boolean): Promise<File[]> {
+    if (typeof document === 'undefined') {
+        return Promise.resolve([]);
+    }
+
+    return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = accept;
+        input.multiple = multiple;
+
+        if (capture) {
+            input.setAttribute('capture', capture);
+        }
+
+        input.addEventListener('change', () => resolve(Array.from(input.files ?? [])));
+        input.addEventListener('cancel', () => resolve([]));
+        input.click();
+    });
+}
+
+/**
+ * The phone's camera. Each method resolves a `File` you may upload with an Inertia form, or `null`
+ * when the user cancels or doesn't allow the camera. In a browser and the desktop app, it opens
+ * the file chooser instead, which on a phone's browser offers the camera. Call it from a tap, as
+ * browsers only open the chooser for one.
+ *
+ * Enable it with `camera = true` under [plugins], and say why in `[permissions] camera`.
+ */
+const camera = {
+    /** Opens the camera to take a photo. */
+    async takePhoto(options: PhotoOptions = {}): Promise<File | null> {
+        const facing = options.camera === 'front' ? 'user' : 'environment';
+        const [photo] = await media('take_photo', options, { accept: 'image/*', capture: facing });
+
+        return photo ?? null;
+    },
+
+    /** Opens the camera to record a video. On iOS, also needs `[permissions] microphone`. */
+    async recordVideo(options: VideoOptions = {}): Promise<File | null> {
+        const facing = options.camera === 'front' ? 'user' : 'environment';
+        const [video] = await media('record_video', options, { accept: 'video/*', capture: facing });
+
+        return video ?? null;
+    },
+};
+
+/** The `accept` attribute for a picker type. */
+const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as const;
+
+/**
+ * The phone's photo library, through the system picker, which needs no permission because the
+ * app only sees what the user picks. In a browser and the desktop app, it opens the file chooser.
+ *
+ * Enable it with `camera = true` under [plugins].
+ */
+const gallery = {
+    /** Lets the user pick one photo or video. Resolves `null` when they cancel. */
+    async pickOne(options: Omit<PickOptions, 'limit'> = {}): Promise<File | null> {
+        const [file] = await media(
+            'pick',
+            { ...options, multiple: false },
+            { accept: ACCEPT[options.type ?? 'image'] },
+        );
+
+        return file ?? null;
+    },
+
+    /** Lets the user pick several photos or videos, in the order they picked them. Resolves `[]` when they cancel. */
+    async pick(options: PickOptions = {}): Promise<File[]> {
+        return media(
+            'pick',
+            { ...options, multiple: true },
+            { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit },
+        );
+    },
+};
+
 /**
  * Requests that keep working offline. `post`, `put`, `patch`, and `delete` send a JSON request
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
@@ -1133,6 +1273,8 @@ export const mobile = {
     clipboard,
     location: geolocation,
     scanner,
+    camera,
+    gallery,
     network,
     secureStorage,
     biometricLogin,
