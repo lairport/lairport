@@ -199,9 +199,18 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             continue;
         }
         match feature {
-            Feature::Tabs => ui::success(format!(
-                "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
-            )),
+            Feature::Tabs => {
+                // A starter kit's routes already have both pages; only other apps need to point the tabs.
+                let routes = std::fs::read_to_string(project.server_path("src/routes/web.rs")).unwrap_or_default();
+                let has_pages = ["\"/dashboard\"", "\"/settings\""].iter().all(|path| routes.contains(path));
+                ui::success(if has_pages {
+                    format!("Added a Home tab for /dashboard and a Settings tab for /settings to {FILE_NAME}.")
+                } else {
+                    format!(
+                        "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
+                    )
+                })
+            }
             Feature::Header => ui::success(format!(
                 "Added [header] to {FILE_NAME}. It shows each page's <title> and a back button; add [[menu]] items for its menu."
             )),

@@ -2107,7 +2107,9 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         .args(["init", "--yes", "--no-install", "--starter-kit"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Added the hybrid starter kit's"));
+        .stderr(predicate::str::contains("Added the hybrid starter kit's"))
+        .stderr(predicate::str::contains("Added a Home tab for /dashboard"))
+        .stderr(predicate::str::contains("Point each tab").not());
     let routes = std::fs::read_to_string(root.join("src/routes/web.rs")).unwrap();
     assert!(routes.contains("route.get(\"/login\", sessions::create);"), "{routes}");
     assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
