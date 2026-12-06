@@ -309,7 +309,7 @@ fn dev_leaves_every_file_as_it_found_it() {
         .args(["dev", "--host", "192.168.1.20"])
         .timeout(std::time::Duration::from_secs(60))
         .assert()
-        .stderr(predicate::str::contains("exited. Stopping the others"));
+        .stderr(predicate::str::contains("Stopping the others"));
     assert!(snapshot(root, &files) == before, "dev changed a file");
 }
 
@@ -417,6 +417,36 @@ fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("cannot be used with"));
+}
+
+#[test]
+fn dev_runs_the_apps_own_package_manager_and_an_optional_queue() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    // An app without queued jobs may drop dev:queue.
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "scripts": { "dev:server": "cargo run", "dev:vite": "vp dev" } }"#,
+    )
+    .unwrap();
+
+    cli(root)
+        .args(["dev", "--dry-run", "--host", "192.168.1.20"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=http://192.168.1.20:8080 pnpm run dev:server"))
+        // pnpm passes on what follows the script; npm's `--` would reach Vite as an argument.
+        .stderr(predicate::str::contains("pnpm run dev:vite --host 192.168.1.20 --port 5173 --strictPort"))
+        .stderr(predicate::str::contains(" npm run").not())
+        .stderr(predicate::str::contains("dev:queue").not());
+
+    // A tunnel and a named device go together: pages come through the tunnel.
+    cli(root)
+        .args(["dev", "android", "--dry-run", "--tunnel", "--device", "Pixel 9"])
+        .assert()
+        .stderr(predicate::str::contains("cannot be used with").not());
 }
 
 #[test]

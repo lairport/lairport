@@ -18,6 +18,7 @@ use crate::android::{self, Device};
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project};
+use crate::tauri::PackageManager;
 use crate::{DevArgs, Platform, ui};
 
 /// Where phones reach this machine.
@@ -73,9 +74,10 @@ pub fn plan(
     public_url: Option<&str>,
 ) -> Result<(Endpoints, Vec<Process>)> {
     let env = project.env();
-    // A connected Android phone or emulator is reached over USB unless --host or --tunnel says otherwise.
+    // A connected Android phone or emulator is reached over USB unless --host says otherwise. With
+    // --tunnel, pages come through the tunnel, and USB still carries Reverb.
     let devices = match args.platform {
-        Some(Platform::Android) if public_url.is_none() => android::devices(),
+        Some(Platform::Android) => android::devices(),
         _ => Vec::new(),
     };
     let device = android::pick(&devices, args.device.as_deref());
@@ -138,6 +140,13 @@ pub fn plan(
         (Some(_), _) => (LOOPBACK.to_owned(), None),
         (None, _) if public_url.is_some() => (LOOPBACK.to_owned(), None),
         (None, _) if desktop => (LOOPBACK.to_owned(), None),
+        // The iOS simulator shares this machine's network, and 127.0.0.1 keeps pages a secure
+        // context, which camera and clipboard APIs need, and working without Wi-Fi.
+        (None, _)
+            if args.platform == Some(Platform::Ios) && args.host.is_none() && ios_simulator(args.device.as_deref()) =>
+        {
+            (LOOPBACK.to_owned(), None)
+        }
         (None, "auto") => {
             let (interface, address) = lan_address()?;
             (address.to_string(), Some(interface))
@@ -163,39 +172,36 @@ pub fn plan(
     let mut processes = Vec::new();
     if !args.no_server {
         let scripts = project.npm_scripts();
-        for script in ["dev:server", "dev:queue", "dev:vite"] {
+        // dev:queue is optional: an app without queued jobs may have removed it.
+        for script in ["dev:server", "dev:vite"] {
             if !scripts.iter().any(|s| s == script) {
                 return Err(miette!(
                     code = "dev::missing_script",
-                    help = "lairport dev runs the dev:server, dev:queue, and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST=0.0.0.0",
+                    help = "lairport dev runs the dev:server and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST=0.0.0.0",
                     "package.json has no `{script}` script"
                 ));
             }
         }
+        let manager = PackageManager::detect(&project.root);
         let server_env = vec![
             ("SERVER_HOST".to_owned(), "0.0.0.0".to_owned()),
             ("SERVER_PORT".to_owned(), port.to_string()),
             ("APP_URL".to_owned(), url.clone()),
         ];
-        let npm = |name, script: &str, extra: Vec<String>, env: Vec<(String, String)>, color| {
-            let mut args = vec!["run".to_owned(), script.to_owned()];
-            if !extra.is_empty() {
-                args.push("--".to_owned());
-                args.extend(extra);
-            }
-            Process {
-                name,
-                program: "npm".into(),
-                args,
-                env,
-                unset: Vec::new(),
-                dir: String::new(),
-                color,
-                quiet: false,
-            }
+        let npm = |name, script: &str, extra: Vec<String>, env: Vec<(String, String)>, color| Process {
+            name,
+            program: manager.name().into(),
+            args: manager.run_args(script, &extra),
+            env,
+            unset: Vec::new(),
+            dir: String::new(),
+            color,
+            quiet: false,
         };
         processes.push(npm("server", "dev:server", vec![], server_env.clone(), AnsiColors::Blue));
-        processes.push(npm("queue", "dev:queue", vec![], server_env.clone(), AnsiColors::Green));
+        if scripts.iter().any(|s| s == "dev:queue") {
+            processes.push(npm("queue", "dev:queue", vec![], server_env.clone(), AnsiColors::Green));
+        }
         // Whatever else the app's own `npm run dev` starts, such as a scheduler, runs here too.
         let reverb_started = endpoints.reverb.as_ref().is_some_and(|reverb| reverb.started);
         let ours = |script: &str| {
@@ -219,6 +225,11 @@ pub fn plan(
             };
             process.color = AnsiColors::Cyan;
             processes.push(process);
+            if endpoints.public_url.is_some() && endpoints.usb.is_none() {
+                ui::warn(
+                    "Reverb runs on this machine, which a phone reaches through the tunnel only for pages. Connect it over USB for live updates.",
+                );
+            }
             // Vite lets variables already in its environment win over `.env`, so Echo connects to
             // this machine at the address the phone uses rather than `localhost`, which is the phone.
             vite_env.push(("VITE_REVERB_HOST".to_owned(), endpoints.host.clone()));
@@ -377,6 +388,41 @@ fn lan_address() -> Result<(String, IpAddr)> {
             "cannot find this machine's LAN address"
         )
     })
+}
+
+/// Whether `dev ios` opens a simulator rather than a connected iPhone or iPad: the simulator
+/// named with `--device`, or with no name, any simulator when no device is connected, as Tauri
+/// picks a connected device first.
+fn ios_simulator(device: Option<&str>) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let listing = std::process::Command::new("xcrun")
+        .args(["xctrace", "list", "devices"])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    let connected = connected_ios_devices(&listing);
+    match device {
+        Some(name) => !connected.iter().any(|line| line.contains(name)),
+        None => connected.is_empty(),
+    }
+}
+
+/// The iPhones and iPads in `xcrun xctrace list devices`: lines under `== Devices ==` with an
+/// OS version, such as `Jane's iPhone (18.1) (00008110-001234)`. This Mac is listed there too,
+/// without one.
+fn connected_ios_devices(listing: &str) -> Vec<&str> {
+    let mut section = "";
+    let mut devices = Vec::new();
+    for line in listing.lines().map(str::trim) {
+        if line.starts_with("==") {
+            section = line;
+        } else if section == "== Devices ==" && line.matches(" (").count() >= 2 {
+            devices.push(line);
+        }
+    }
+    devices
 }
 
 /// The best IPv4 address for phones: a private address on a physical interface (Wi-Fi or
@@ -689,6 +735,7 @@ fn supervise(
     })?;
 
     let mut code = 0;
+    let mut last_exit_check = std::time::Instant::now();
     loop {
         if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
             eprintln!();
@@ -715,20 +762,24 @@ fn supervise(
                 ui::info("Stopping...");
                 break;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Some((name, status)) =
-                    children.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
-                {
-                    if !status.success() {
-                        ui::warn(format!("{name} exited with {status}. Stopping the others..."));
-                        code = 1;
-                    } else {
-                        ui::info(format!("{name} exited. Stopping the others..."));
-                    }
-                    break;
-                }
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        // Checked on a timer rather than only when output pauses, so a process that crashes
+        // while another keeps logging, such as Vite, still stops the run.
+        if last_exit_check.elapsed() >= std::time::Duration::from_millis(250) {
+            last_exit_check = std::time::Instant::now();
+            if let Some((name, status)) =
+                children.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
+            {
+                if !status.success() {
+                    ui::warn(format!("{name} exited with {status}. Stopping the others..."));
+                    code = 1;
+                } else {
+                    ui::info(format!("{name} exited. Stopping the others..."));
+                }
+                break;
+            }
         }
     }
     stop(&mut children);
@@ -797,7 +848,18 @@ fn stop(children: &mut [(&'static str, Child)]) {
 mod tests {
     use std::net::IpAddr;
 
-    use super::pick_lan_address;
+    use super::{connected_ios_devices, pick_lan_address};
+
+    #[test]
+    fn connected_iphones_are_told_apart_from_this_mac_and_simulators() {
+        let listing = "== Devices ==\nMeir's MacBook Pro (00006000-001A)\nMeir's iPhone (18.1) (00008110-001234)\n\n\
+                       == Devices Offline ==\nOld iPad (17.0) (00008020-00FF)\n\n\
+                       == Simulators ==\niPhone 17 Pro Simulator (26.0) (5D1C-AA)\n";
+        assert_eq!(connected_ios_devices(listing), ["Meir's iPhone (18.1) (00008110-001234)"]);
+        assert!(
+            connected_ios_devices("== Devices ==\nMac (0000)\n== Simulators ==\niPhone 17 (26.0) (AB)\n").is_empty()
+        );
+    }
 
     fn interfaces(list: &[(&str, &str)]) -> Vec<(String, IpAddr)> {
         list.iter().map(|(name, address)| ((*name).to_owned(), address.parse().unwrap())).collect()

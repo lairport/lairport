@@ -204,6 +204,17 @@ impl PackageManager {
         }
     }
 
+    /// The arguments that run `script` from `package.json` with `extra` passed on to it. npm
+    /// needs `--` before them; pnpm, Yarn, and Bun pass on whatever follows the script's name.
+    pub fn run_args(self, script: &str, extra: &[String]) -> Vec<String> {
+        let mut args = vec!["run".to_owned(), script.to_owned()];
+        if !extra.is_empty() && self == Self::Npm {
+            args.push("--".to_owned());
+        }
+        args.extend(extra.iter().cloned());
+        args
+    }
+
     /// `install` as a command run in `root`.
     pub fn install_command(self, root: &Path) -> Command {
         let mut command = Command::new(crate::process::executable(self.name()));

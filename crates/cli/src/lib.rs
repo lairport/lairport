@@ -274,7 +274,7 @@ pub struct DevArgs {
 
     /// Reach the app at a public HTTPS address, for a phone that isn't on this network. Uses
     /// cloudflared or Expose, whichever is installed; name one to choose it.
-    #[arg(long, value_enum, value_name = "PROVIDER", conflicts_with_all = ["host", "device"])]
+    #[arg(long, value_enum, value_name = "PROVIDER", conflicts_with = "host")]
     #[allow(clippy::option_option)]
     pub tunnel: Option<Option<crate::tunnel::Provider>>,
 
