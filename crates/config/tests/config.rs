@@ -516,9 +516,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     let android = config.android_plugin();
     assert!(android.contains("private val hasHeader = true"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
-    assert!(android.contains(
-        "override fun onConfigurationChanged(newConfig: Configuration) {\n        webView?.post { paint(newConfig) }"
-    ));
+    assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
     assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false, false),"#), "{android}");
     assert!(

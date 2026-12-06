@@ -379,6 +379,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let rule = rule(for: page)
         webview.scrollView.refreshControl = rule?.pullToRefresh ?? true ? refresh : nil
         if rule?.modal ?? false {
+            // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
+            tabTapped = false
             return present(webview, page: page)
         }
         if let sheet = sheet {
@@ -598,7 +600,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func open(_ path: String, fromTab: Bool = false) {
         guard let webview = webview, let url = webview.url,
             let target = URL(string: path, relativeTo: url)?.absoluteURL else { return }
-        if (target.path == url.path && url.query == nil) || (fromTab && url == tabLanding) {
+        let landedHere = fromTab && url == tabLanding && tabs.firstIndex { $0.path == path } == currentTab
+        if (target.path == url.path && url.query == nil) || landedHere {
             webview.reload()
         } else {
             visit(target.absoluteString, fromTab: fromTab)
@@ -821,6 +824,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // The activity handles dark mode itself rather than restarting, so the colors follow it here.
     override fun onConfigurationChanged(newConfig: Configuration) {
+        // A picture taken in the other orientation would stretch, so the backdrop keeps its color.
+        backdrop?.setImageDrawable(null)
         webView?.post { paint(newConfig) }
     }
 
@@ -876,7 +881,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val rule = rule(path)
         refresh?.isRefreshing = false
         refresh?.isEnabled = rule.pullToRefresh
-        if (rule.modal) return present(webView, path)
+        if (rule.modal) {
+            // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
+            tabTapped = false
+            return present(webView, path)
+        }
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         closeSheet()
@@ -1083,7 +1092,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val current = Uri.parse(webView.url ?: return)
         val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
         val fromTab = tabs.contains(tab)
-        if (target.toString() == webView.url || (fromTab && webView.url == tabLanding)) return webView.reload()
+        val landedHere = fromTab && webView.url == tabLanding && tabs.indexOf(tab) == currentTab
+        if (target.toString() == webView.url || landedHere) return webView.reload()
         visit(webView, target.toString(), fromTab)
     }
 
