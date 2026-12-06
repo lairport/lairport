@@ -2544,7 +2544,15 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     let to = serde_json::Value::from(page.as_str());
                     // Android WebView's error page is the only page served as `chrome-error:`.
                     let script = format!("if (location.protocol === 'chrome-error:') location.replace({to});");
-                    let _ = webview.eval(script);
+                    // A script sent as the error page finishes is often dropped, so it goes again;
+                    // once the offline page shows, the later ones do nothing.
+                    let webview = webview.clone();
+                    std::thread::spawn(move || {
+                        for wait in [0, 250, 750] {
+                            std::thread::sleep(std::time::Duration::from_millis(wait));
+                            let _ = webview.eval(&script);
+                        }
+                    });
                 }
                 return;
             }
