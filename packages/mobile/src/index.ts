@@ -1869,6 +1869,18 @@ export const native = {
         return platform === 'ios' || platform === 'android';
     },
 
+    /**
+     * Makes the app's native header, tab bar, and status bar follow your app's own Appearance
+     * setting instead of the phone's: `'light'`, `'dark'`, or `'system'` to follow the phone
+     * again. The app remembers it for the next launch. Call it whenever the setting changes and
+     * as each page loads. Does nothing in a browser or the desktop app.
+     */
+    async setTheme(theme: 'light' | 'dark' | 'system'): Promise<void> {
+        if (native.isMobile()) {
+            await call('plugin:lairport|set_theme', { theme });
+        }
+    },
+
     haptics,
     biometrics,
     browser,

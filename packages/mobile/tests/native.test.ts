@@ -1405,3 +1405,19 @@ it('tells phones from the desktop app', () => {
     expect(native.isMobile()).toBe(true);
     expect(native.isDesktop()).toBe(false);
 });
+
+describe('setTheme', () => {
+    it('hands the app the Appearance setting on phones, and does nothing on the desktop or the web', async () => {
+        const invoke = inApp();
+        await native.setTheme('dark');
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport|set_theme', { theme: 'dark' });
+
+        const desktop = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform: 'macos' };
+        await native.setTheme('light');
+        expect(desktop).not.toHaveBeenCalled();
+
+        delete globals.window;
+        await expect(native.setTheme('system')).resolves.toBeUndefined();
+    });
+});
