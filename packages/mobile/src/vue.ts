@@ -1,8 +1,8 @@
 import { router } from '@inertiajs/vue3';
 
-import { native, visitWith, warnRenamed, type Native } from './index';
+import { connectRouter, native, warnRenamed, type Native } from './index';
 
-visitWith((url) => router.visit(url));
+connectRouter(router);
 
 export * from './index';
 

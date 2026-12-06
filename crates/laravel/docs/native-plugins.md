@@ -30,13 +30,13 @@ The following official plugins are available today:
 | `camera` | Photos and videos from the camera and the photo library. See [Camera and Photos](/camera/). Alpha |
 | `clipboard-manager` | Reading and writing the clipboard. |
 | `deep-link` | Handling deep links. |
-| `dialog` | Native alert, confirm, and file dialogs. |
+| `dialog` | The system's alert and confirm dialogs, for `native.dialog`. |
 | `geolocation` | The device's location. |
 | `haptics` | Vibration and haptic feedback. |
 | `keyboard` | Hearing the keyboard open and close, and hiding it. See [The Keyboard](/keyboard/). Alpha |
 | `notification` | Local notifications. For remote push through APNs or Firebase, see [Push Notifications](/push-notifications/). |
-| `opener` | Opening links and files in other apps. |
-| `os` | Information about the device's operating system. |
+| `opener` | Opening links in other apps, for `native.opener`. Every app has it. |
+| `os` | The operating system's version, architecture, and locale, for `native.os`. |
 | `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
 

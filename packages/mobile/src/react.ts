@@ -1,9 +1,9 @@
 import { router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { native, nativeChrome, visitWith, warnRenamed, type Native, type NativeChrome, type NativeProp } from './index';
+import { connectRouter, native, nativeChrome, warnRenamed, type Native, type NativeChrome, type NativeProp } from './index';
 
-visitWith((url) => router.visit(url));
+connectRouter(router);
 
 export * from './index';
 

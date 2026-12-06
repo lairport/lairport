@@ -31,7 +31,7 @@ The `icon` is one of these built-in names: `bell`, `bookmark`, `calendar`, `came
 
 A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport config check` reports either problem with the line to fix.
 
-The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping the selected tab reloads its page. On Android, the tab bar hides while the keyboard is open.
+The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping another tab returns to the page it last showed, and tapping the selected tab returns to its own page, or reloads it when already there. When your layout imports from `@lairport/core/react` or `@lairport/core/vue`, each tap is an Inertia visit, so your layout keeps its state. On Android, the tab bar hides while the keyboard is open.
 
 If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Beta on Android and Alpha on iOS.
 
@@ -83,13 +83,15 @@ The native header and menu are Beta on Android and Alpha on iOS. Your server nee
 
 ## Setting Rules for Pages
 
-A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, written in Rust's syntax, matched against the URL path. A rule can then set three keys:
+A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, written in Rust's syntax, matched against the URL path. A rule can then set four keys:
 
 The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed.
 
 The `header` key decides whether a page shows the native header. It defaults to `true`, so set it to `false` on a page with its own branding, such as the login page.
 
 The `large_title` key shows a page's title large, as the top page of an iOS app does. It defaults to `false`, and it has no effect on Android.
+
+The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it.
 
 Rules apply in order, and the last rule that matches a page wins. Every page starts with a rule that matches all of them, so you only write rules for the pages that differ. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
 
@@ -102,9 +104,13 @@ pull_to_refresh = false
 [[rules]]
 patterns = ["^/dashboard$"]
 large_title = true
+
+[[rules]]
+patterns = ["/create$", "/edit$"]
+presentation = "modal"
 ```
 
-A rule also has a `presentation` key for opening pages as native screens. Native screens are planned, and until they ship, every page opens in the WebView, so leave `presentation` at its default of `push`. The [status](/status/) page lists what is available today.
+A sheet slides up over a picture of the page it leaves when your layout imports from `@lairport/core/react` or `@lairport/core/vue`, which connects the app to Inertia's router. Without that import, the page behind the sheet shows the app's background color instead.
 
 ## Reading the Chrome in Your Pages
 
