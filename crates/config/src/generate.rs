@@ -1762,9 +1762,22 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     use tauri::Manager as _;
     use tauri_plugin_deep_link::DeepLinkExt as _;
 
+    // A link that launches the app arrives both as an event and through `get_current`, in either
+    // order around the start page's first load. One state decides who opens it, so it opens once.
+    #[derive(Default)]
+    struct Launch {
+        // The start page has loaded, so links open as they arrive.
+        loaded: bool,
+        // A link that arrived before then, which the first load opens.
+        pending: Option<tauri::Url>,
+        // The link the first load opened, so its own event, arriving late, opens nothing.
+        opened: Option<tauri::Url>,
+    }
+    let launch = std::sync::Arc::new(std::sync::Mutex::new(Launch::default()));
     let first_load = std::sync::atomic::AtomicBool::new(true);
+    let on_load = launch.clone();
     tauri::plugin::Builder::new("lairport-deep-links")
-        .setup(|app, _api| {
+        .setup(move |app, _api| {
             // Desktop installers register `deep_links.schemes` with the system, except an AppImage,
             // which is not installed. While you develop, the app registers them itself.
             #[cfg(any(target_os = "linux", windows))]
@@ -1775,15 +1788,26 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
             let handle = app.clone();
             app.deep_link().on_open_url(move |event| {
-                let page = event.urls().first().and_then(|link| page_for(handle.config(), link));
-                if let (Some(page), Some(webview)) = (page, handle.get_webview_window("main")) {
+                let Some(link) = event.urls().first().cloned() else { return };
+                {
+                    let mut launch = launch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if !launch.loaded {
+                        launch.pending = Some(link);
+                        return;
+                    }
+                    if launch.opened.as_ref() == Some(&link) {
+                        launch.opened = None;
+                        return;
+                    }
+                }
+                if let (Some(page), Some(webview)) = (page_for(handle.config(), &link), handle.get_webview_window("main")) {
                     let _ = webview.navigate(page);
                 }
             });
             Ok(())
         })
-        // A link that launches the app arrives while the start page is still loading, which then
-        // replaces it. Once that first page has loaded, open the link the app was launched with.
+        // A link that arrives while the start page is still loading would be replaced by it, so
+        // the first load opens it, or the link the app was launched with.
         .on_page_load(move |webview, payload| {
             if payload.event() != tauri::webview::PageLoadEvent::Finished
                 || !first_load.swap(false, std::sync::atomic::Ordering::SeqCst)
@@ -1791,12 +1815,18 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 return;
             }
             let webview = webview.clone();
+            let launch = on_load.clone();
             // Asking the plugin waits on the native side, which runs on this thread.
             std::thread::spawn(move || {
-                let launched = webview.deep_link().get_current().ok().flatten().unwrap_or_default();
-                let Some(page) = launched.first().and_then(|link| page_for(webview.config(), link)) else {
-                    return;
+                let current = webview.deep_link().get_current().ok().flatten().unwrap_or_default();
+                let link = {
+                    let mut launch = launch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    launch.loaded = true;
+                    let link = launch.pending.take().or_else(|| current.first().cloned());
+                    launch.opened = link.clone();
+                    link
                 };
+                let Some(page) = link.and_then(|link| page_for(webview.config(), &link)) else { return };
                 if webview.url().ok().as_ref() != Some(&page) {
                     let _ = webview.navigate(page);
                 }
