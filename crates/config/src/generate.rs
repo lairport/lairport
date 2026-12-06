@@ -183,6 +183,39 @@ class ThemeArgs: Decodable {
     let theme: String
 }
 
+/// Hears the WebView's failed loads alongside Tauri's own navigation handling, which it passes
+/// everything else to. A page that can't reach its server never starts, so this is where it fails.
+final class LoadFailures: NSObject, WKNavigationDelegate {
+    private let tauri: WKNavigationDelegate?
+    private let failed: (URL) -> Void
+
+    init(tauri: WKNavigationDelegate?, failed: @escaping (URL) -> Void) {
+        self.tauri = tauri
+        self.failed = failed
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || (tauri?.responds(to: selector) ?? false)
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        tauri?.responds(to: selector) == true ? tauri : nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        tauri?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+        let error = error as NSError
+        let offline = [
+            NSURLErrorNotConnectedToInternet, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
+            NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
+        ]
+        guard error.domain == NSURLErrorDomain, offline.contains(error.code),
+            let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+            ["http", "https"].contains(url.scheme ?? "") else { return }
+        failed(url)
+    }
+}
+
 class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdaptivePresentationControllerDelegate {
     private let tabs: [Tab] = [
         TABS
@@ -213,6 +246,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var sheet: UINavigationController?
     private var backdrop: UIImageView?
     private var nextBackdrop: (path: String, image: UIImage)?
+    private var loadFailures: LoadFailures?
     private var onTabPage = false
     private var keyboardOpen = false
     private var toTop: NSLayoutConstraint?
@@ -222,6 +256,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     override func load(webview: WKWebView) {
         self.webview = webview
+        // A page that can't reach the server shows the offline page, which returns once it answers.
+        loadFailures = LoadFailures(tauri: webview.navigationDelegate) { [weak webview] url in
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            let to = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            if let page = URL(string: "lairport://localhost/?to=\(to)") {
+                webview?.load(URLRequest(url: page))
+            }
+        }
+        webview.navigationDelegate = loadFailures
         markUserAgent(webview)
         // The window exists once the WebView is in it, on the next turn of the main loop.
         DispatchQueue.main.async { self.applyTheme() }
@@ -2477,7 +2521,9 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .on_page_load(|webview, payload| {
             let url = payload.url().clone();
             let host = url.host_str().unwrap_or_default();
-            if payload.event() != tauri::webview::PageLoadEvent::Started
+            // On iOS a page that can't reach the server never starts; the app's own plugin hears it fail.
+            if cfg!(target_os = "ios")
+                || payload.event() != tauri::webview::PageLoadEvent::Started
                 || !matches!(url.scheme(), "http" | "https")
                 || host.ends_with(".localhost")
             {
@@ -2584,12 +2630,12 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
     const retry = () => {
         if (to && /^https?:/.test(to)) location.href = to;
     };
-    // Checks the server every two seconds and goes back as soon as it answers, such as once
+    // Asks the server for headers only, every two seconds, and goes back as soon as it answers, such as once
     // `dev` has finished compiling it or the phone is back online. A failed connection is the
     // only thing that rejects, so any answer counts, even an error page.
     const check = async () => {
         try {
-            await fetch(to, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) });
+            await fetch(to, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) });
             // Tells the app the server answers, so a proxy that blocks its direct check can't
             // send the page straight back here.
             await fetch('reachable?to=' + encodeURIComponent(to), { cache: 'no-store' }).catch(() => {});
