@@ -316,7 +316,7 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub device: Option<String>,
 
-    /// Also screenshot every page in dark mode.
+    /// Also screenshot every page in dark mode, on a phone or in Chrome.
     #[arg(long)]
     pub dark: bool,
 

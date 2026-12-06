@@ -13,7 +13,7 @@ lairport supports Laravel Rust applications only. Read the root `Cargo.toml`. It
 
 - A PHP Laravel app (`composer.json` and `artisan`, no `Cargo.toml`) isn't supported. Say so plainly, and stop.
 - No app yet: the developer can create one with `laravel new my-app --rust`, then come back.
-- `mobile.toml` already exists: mobile is already added. Use the app's `building-mobile-apps` skill instead.
+- `lairport.toml` already exists: the apps are already added. Use the app's `building-native-apps` skill instead. An app from before Lairport 0.5 has `mobile.toml` instead; `lairport upgrade` moves it to the new names.
 
 ## 2. Review the app and explain what mobile adds
 
@@ -79,7 +79,7 @@ An error prints its code, what went wrong, and a `help:` line with the fix. Foll
 | Code | Means | Fix |
 | --- | --- | --- |
 | `project::not_found` | Not inside a Laravel Rust app | Run it from the app's folder, the one whose `Cargo.toml` depends on `laravel-rust` |
-| `init::already_initialized` | `mobile.toml`, `apps/mobile`, or `crates/shared` exists | Mobile is already added; use `lairport sync`. Pass `--force` only if the developer wants the starter files back |
+| `init::already_initialized` | `lairport.toml`, `apps/native`, or `crates/shared` exists | The apps are already added; use `lairport sync`. Pass `--force` only if the developer wants the starter files back |
 | `init::invalid_answer` | A flag's value is invalid, such as an ID with a hyphen or underscore | Use the value the message suggests: letters and digits only in each part, such as `com.acmecorp.app` |
 | `init::invalid_package_json` | `package.json` isn't valid JSON | Fix the JSON, then run init again |
 | `init::install_failed` | The package install failed after everything else was set up | Run the install yourself, such as `npm install`, read its error, and fix that |
@@ -91,7 +91,7 @@ Run `lairport doctor`. Each failing check prints its fix, and `lairport doctor -
 
 ## 7. Hand over
 
-`init` installed the `building-mobile-apps` skill into `.agents/skills/` and `.claude/skills/`, and `lairport sync` keeps it up to date. From here, use that skill: it reviews the app for features to install, shows how to build pages that feel native, and knows the conventions. `lairport docs` prints the guides for the installed version of lairport.
+`init` installed the `building-native-apps` skill into `.agents/skills/` and `.claude/skills/`, and `lairport sync` keeps it up to date. From here, use that skill: it reviews the app for features to install, shows how to build pages that feel native, and knows the conventions. `lairport docs` prints the guides for the installed version of lairport.
 
 Check that the app works with `lairport verify` (Alpha). It opens the app on a running simulator, emulator, or phone, or in Chrome at a phone's size when there is none, visits its pages, and saves a screenshot of each to `target/lairport/verify`. Read them. Finish by telling the developer the next commands:
 
@@ -114,7 +114,7 @@ Run `lairport <command> --help` for the flags of the version installed. The [CLI
 | Command | What it does | Docs |
 | --- | --- | --- |
 | `cargo install lairport-cli` | Installs the `lairport` command | [Installation](https://docs.lairport.app/installation/) |
-| `lairport init` | Adds `mobile.toml`, the native shell in `apps/mobile`, and `crates/shared` to the app | [Installation](https://docs.lairport.app/installation/) |
+| `lairport init` | Adds `lairport.toml`, the native shell in `apps/native`, and `crates/shared` to the app | [Installation](https://docs.lairport.app/installation/) |
 | `lairport doctor` | Checks this machine for iOS, Android, and desktop builds; `--fix` runs the fixes | [Requirements](https://docs.lairport.app/requirements/) |
 | `lairport dev` | Previews the app on a phone on the network with a QR code; `dev android`, `dev ios`, or `dev desktop` runs the native app | [Running your app](https://docs.lairport.app/running/) |
 | `lairport build android`, `build ios`, `build desktop` | Builds the app on this machine; `--release` for the stores | [Building](https://docs.lairport.app/building/) |
@@ -124,7 +124,7 @@ Run `lairport <command> --help` for the flags of the version installed. The [CLI
 | `lairport docs [topic]` | Prints the guides for the installed version | [Documentation](https://docs.lairport.app/) |
 | `lairport auth status` | Shows who is signed in and whether their plan includes the paid plugins | [Native plugins](https://docs.lairport.app/native-plugins/) |
 | `lairport login` | Signs in to the Lairport account that paid plugins download with | [Native plugins](https://docs.lairport.app/native-plugins/) |
-| `lairport sync` | Regenerates the native files after `mobile.toml` changes; `dev` and `build` run it for you | [Configuration](https://docs.lairport.app/configuration/) |
+| `lairport sync` | Regenerates the native files after `lairport.toml` changes; `dev` and `build` run it for you | [Configuration](https://docs.lairport.app/configuration/) |
 | `lairport submit android`, `submit ios` | Uploads a release build to Google Play or TestFlight (alpha) | [App store readiness](https://docs.lairport.app/app-store-readiness/) |
 
-Every `mobile.toml` key is in [Configuration](https://docs.lairport.app/configuration/). When something fails, read [Troubleshooting](https://docs.lairport.app/troubleshooting/), and check [Status](https://docs.lairport.app/status/) for what is in beta and what is in alpha.
+Every `lairport.toml` key is in [Configuration](https://docs.lairport.app/configuration/). When something fails, read [Troubleshooting](https://docs.lairport.app/troubleshooting/), and check [Status](https://docs.lairport.app/status/) for what is in beta and what is in alpha.

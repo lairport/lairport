@@ -255,6 +255,8 @@ $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]:
     } else {
         const window = run('xdotool', ['search', '--onlyvisible', '--name', `^${settings.appName}$`]).stdout?.trim().split('\n').filter(Boolean).at(-1);
         if (!window) throw new Error(`No window called ${settings.appName} on screen; verify finds it with xdotool.`);
+        const before = run('xdotool', ['getactivewindow']).stdout?.trim();
+        userWindow ??= () => before && run('xdotool', ['windowactivate', before]);
         run('xdotool', ['windowactivate', '--sync', window]);
         if (run('xdotool', ['getactivewindow']).stdout?.trim() !== window) {
             throw new Error(`${settings.appName}'s window couldn't be brought to the front, so no screenshot was taken.`);
@@ -265,6 +267,18 @@ $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]:
     const png = readFileSync(file);
     rmSync(file);
     return png;
+}
+
+// Gives focus back to the window the user had before verify brought the app to the front, so they
+// end up on the workspace they were on.
+let userWindow = null;
+
+// Focuses a Hyprland window: with the dispatcher of a Lua config first, which Omarchy uses, then
+// the classic one.
+function hyprlandFocus(address) {
+    if (!address) return;
+    const lua = run('hyprctl', ['dispatch', `hl.dsp.focus({ window = "address:${address}" })`]);
+    if (lua.status !== 0 || !lua.stdout?.trim().startsWith('ok')) run('hyprctl', ['dispatch', 'focuswindow', `address:${address}`]);
 }
 
 // Brings the app's window to the front on Hyprland or Sway and returns where it is, once the
@@ -284,7 +298,8 @@ function frontWaylandWindow() {
     if (clients) {
         const client = clients.find((entry) => entry.title === settings.appName);
         if (!client) throw new Error(`No window called ${settings.appName}; verify finds it with hyprctl.`);
-        run('hyprctl', ['dispatch', 'focuswindow', `address:${client.address}`]);
+        userWindow ??= hyprlandFocus.bind(null, json('hyprctl', ['activewindow', '-j'])?.address);
+        hyprlandFocus(client.address);
         spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)']);
         const active = json('hyprctl', ['activewindow', '-j']);
         const monitors = json('hyprctl', ['monitors', '-j']) ?? [];
@@ -306,6 +321,17 @@ function frontWaylandWindow() {
     if (!tree) throw new Error('Capturing a window on Wayland needs Hyprland or Sway.');
     const node = find(tree);
     if (!node) throw new Error(`No window called ${settings.appName}; verify finds it with swaymsg.`);
+    const focused = (tree) => {
+        const nodes = [tree];
+        while (nodes.length) {
+            const node = nodes.pop();
+            if (node.focused) return node;
+            nodes.push(...(node.nodes ?? []), ...(node.floating_nodes ?? []));
+        }
+        return null;
+    };
+    const before = focused(tree)?.id;
+    userWindow ??= () => before && run('swaymsg', [`[con_id=${before}]`, 'focus']);
     run('swaymsg', [`[con_id=${node.id}]`, 'focus']);
     spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)']);
     const now = find(json('swaymsg', ['-t', 'get_tree']) ?? {});
@@ -388,8 +414,8 @@ async function check(opened, path, landed, since, dark) {
         page.title = facts.title;
         if (facts.errors.length) say('fail', `${facts.errors.length} JavaScript error${facts.errors.length === 1 ? '' : 's'}, the first: ${facts.errors[0].split('\n')[0]}`);
         if (facts.overflowX) say('warn', 'The page is wider than the screen and scrolls sideways.');
-        if (facts.inertia && !('mobileProp' in facts)) say('warn', 'The page has no `mobile` prop. Share `mobile => lairport::Mobile::from(request)` from HandleInertiaRequests, so pages know they run in the app.');
-        else if (target !== 'desktop' && facts.mobileProp && !facts.mobileProp.is_app) say('warn', "The `mobile` prop says is_app is false, so the server didn't recognize the app's user agent.");
+        if (facts.inertia && !('nativeProp' in facts)) say('warn', 'The page has no `native` prop. Share `native => lairport::Native::from(request)` from HandleInertiaRequests, so pages know they run in the app.');
+        else if (target !== 'desktop' && facts.nativeProp && !facts.nativeProp.is_app) say('warn', "The `native` prop says is_app is false, so the server didn't recognize the app's user agent.");
         if (target !== 'browser' && !facts.nativeBridge) say('warn', "The page can't call native code: Tauri's bridge isn't on it.");
     }
     results.pages.push(page);
@@ -445,7 +471,9 @@ try {
         }
     }
 
-    for (const dark of settings.dark ? [false, true] : [false]) {
+    // The desktop app follows the system's appearance, which verify can't switch yet.
+    if (settings.dark && target === 'desktop') problem('warn', "`--dark` doesn't work on the desktop app yet, so only the system's current appearance was checked. Switch the system to dark mode and run `lairport verify desktop` again to see it.");
+    for (const dark of settings.dark && target !== 'desktop' ? [false, true] : [false]) {
         if (dark) {
             await opened.dark(true);
             await sleep(1500);
@@ -462,6 +490,7 @@ try {
 } finally {
     if (target === 'android' && device) writeFileSync(join(out, 'device.log'), adb('logcat', '-d', '-t', '3000').stdout ?? '');
     for (const child of children.reverse()) await stop(child);
+    userWindow?.();
     proxy.close();
     proxy.closeAllConnections?.();
     rmSync(join(out, 'chrome-profile'), { recursive: true, force: true });

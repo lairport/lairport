@@ -1,5 +1,5 @@
 # Checks the iOS, Android, and desktop apps on every push and pull request, without a phone
-# toolchain: the native files match mobile.toml, crates/shared passes its tests, and the app's
+# toolchain: the native files match lairport.toml, crates/shared passes its tests, and the app's
 # Rust compiles. Written by `lairport init`; change it as you like.
 name: Lairport
 
@@ -16,7 +16,7 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    mobile:
+    native:
         name: Lairport
         runs-on: ubuntu-latest
         env:
@@ -43,11 +43,11 @@ jobs:
             - name: Install lairport
               run: cargo install lairport-cli --version {{CLI_VERSION}} --locked
 
-            - name: Native files match mobile.toml
+            - name: Native files match lairport.toml
               run: lairport sync --check
 
             - name: Test crates/shared
               run: cargo test -p shared
 
             - name: Check the app's Rust
-              run: cargo check -p mobile
+              run: cargo check -p native
