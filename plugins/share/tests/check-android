@@ -34,6 +34,21 @@ screenshot() {
     adb exec-out screencap -p > "$out/$1.png"
 }
 
+# Waits for the share sheet to list its apps.
+wait_for_sheet() {
+    for _ in $(seq 1 30); do
+        views | grep -q 'Nearby Share\|chooser' && { sleep 2; return 0; }
+        sleep 1
+    done
+    echo "The share sheet never opened."
+    return 1
+}
+
+# Whether the check app's window has focus, rather than the sheet or another app.
+in_app() {
+    adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q "$app/"
+}
+
 wait_for_step() {
     for _ in $(seq 1 90); do
         grep -q "step $1" "$log" && return 0
@@ -66,7 +81,7 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 }
 
 wait_for_step 'cancel a link'
-sleep 4
+wait_for_sheet
 screenshot sheet-link
 adb shell input keyevent KEYCODE_BACK
 
@@ -91,14 +106,14 @@ done
 $shared || echo "The sheet never closed after tapping Messages."
 screenshot shared-to
 # Back out of whichever app opened, to the check page.
-for _ in 1 2 3; do
-    [[ "$(adb shell dumpsys activity activities | grep -m1 mResumedActivity)" == *"$app"* ]] && break
+for _ in 1 2 3 4; do
+    in_app && break
     adb shell input keyevent KEYCODE_BACK
     sleep 2
 done
 
 wait_for_step 'cancel two files'
-sleep 4
+wait_for_sheet
 screenshot sheet-two-files
 adb shell input keyevent KEYCODE_BACK
 
