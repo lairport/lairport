@@ -2,10 +2,10 @@
   "run": "47705359455",
   "commit": "222f7c5603308189a580b6383702d8bd5be18360",
   "totals": {
-    "pass": 29,
+    "pass": 35,
     "fail": 0,
     "new": 0,
-    "error": 6
+    "error": 0
   },
   "jobs": [
     {
@@ -29,11 +29,10 @@
         {
           "name": "dashboard",
           "label": "Dashboard, with the native header and tab bar",
-          "path": "/login",
+          "path": "/dashboard",
           "expected": null,
-          "status": "error",
-          "share": 0.10942241379310345,
-          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.001043103448275862,
           "images": {
             "actual": "hybrid/ios/dashboard.png",
             "reference": "hybrid/ios/dashboard.reference.png",
@@ -43,11 +42,10 @@
         {
           "name": "settings",
           "label": "Settings",
-          "path": "/login",
+          "path": "/settings/profile",
           "expected": null,
-          "status": "error",
-          "share": 0.08483333333333333,
-          "message": "Expected ^/settings/profile$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.0014051724137931034,
           "images": {
             "actual": "hybrid/ios/settings.png",
             "reference": "hybrid/ios/settings.reference.png",
@@ -57,11 +55,10 @@
         {
           "name": "dashboard-dark",
           "label": "Dashboard in dark mode",
-          "path": "/login",
+          "path": "/dashboard",
           "expected": null,
-          "status": "error",
-          "share": 0.1617212643678161,
-          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.0010804597701149425,
           "images": {
             "actual": "hybrid/ios/dashboard-dark.png",
             "reference": "hybrid/ios/dashboard-dark.reference.png",
@@ -71,11 +68,10 @@
         {
           "name": "appearance-dark",
           "label": "Appearance settings in dark mode",
-          "path": "/login",
+          "path": "/settings/appearance",
           "expected": null,
-          "status": "error",
-          "share": 0.15638218390804598,
-          "message": "Expected ^/settings/appearance$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.0012471264367816092,
           "images": {
             "actual": "hybrid/ios/appearance-dark.png",
             "reference": "hybrid/ios/appearance-dark.reference.png",
@@ -98,11 +94,10 @@
         {
           "name": "settings-large-text",
           "label": "Settings with a larger text size",
-          "path": "/login",
+          "path": "/settings/profile",
           "expected": null,
-          "status": "error",
-          "share": 0.08530747126436782,
-          "message": "Expected ^/settings/profile$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.0011982758620689654,
           "images": {
             "actual": "hybrid/ios/settings-large-text.png",
             "reference": "hybrid/ios/settings-large-text.reference.png",
@@ -112,11 +107,10 @@
         {
           "name": "dashboard-rtl",
           "label": "Dashboard, right to left",
-          "path": "/login",
+          "path": "/dashboard",
           "expected": null,
-          "status": "error",
-          "share": 0.10967816091954023,
-          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "status": "pass",
+          "share": 0.0010689655172413793,
           "images": {
             "actual": "hybrid/ios/dashboard-rtl.png",
             "reference": "hybrid/ios/dashboard-rtl.reference.png",
@@ -127,21 +121,21 @@
       "checks": [
         {
           "label": "Registering creates the user on the server",
-          "status": "fail",
+          "status": "pass",
           "expected": "1",
-          "got": "0"
+          "got": "1"
         },
         {
           "label": "Saving the profile updates the user on the server",
-          "status": "fail",
+          "status": "pass",
           "expected": "Ada King",
-          "got": ""
+          "got": "Ada King"
         },
         {
           "label": "Settings' Log out signs the app out",
-          "status": "fail",
+          "status": "pass",
           "expected": "/login",
-          "got": "No button named Log out on /login."
+          "got": "/login"
         },
         {
           "label": "The app's own pages can call native code",
@@ -163,20 +157,20 @@
         },
         {
           "label": "A deep link opens its page with its query, once",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard?tab=links, loaded once",
-          "got": "/login, loaded 0 times"
+          "got": "/dashboard?tab=links, loaded 1 times"
         },
         {
           "label": "A deep link that starts the app opens its page with its query, once",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile?from=link, loaded once",
-          "got": "/login, loaded 0 times"
+          "got": "/settings/profile?from=link, loaded 1 times"
         },
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 144 cookie values in 1200936 bytes of log",
+          "expected": "none of 120 cookie values in 1136730 bytes of log",
           "got": "none found"
         },
         {

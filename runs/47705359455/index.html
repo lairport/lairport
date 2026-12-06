@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lairport screenshots · 6 of 35 screens and 5 server checks need a look</title>
+<title>Lairport screenshots · All 35 screens match</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
 <style>
@@ -15,7 +15,7 @@ a { color: var(--runway); }
 .brand { display: flex; align-items: center; gap: 12px; font: 700 22px/1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
 .brand .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--cabin); border: 1px solid var(--line); color: var(--runway); font: 700 16px 'JetBrains Mono', monospace; }
 h1 { margin: 24px 0 6px; font: 700 40px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
-h1 em { font-style: normal; color: var(--signal); }
+h1 em { font-style: normal; color: var(--runway); }
 .meta { color: var(--haze); font-family: 'JetBrains Mono', monospace; font-size: 13px; }
 .totals { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .filters button { cursor: pointer; }
@@ -48,14 +48,14 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <body>
 <div class="top">
 <div class="brand"><span class="mark">&gt;_</span>Lairport</div>
-<h1>Screenshots: <em>6 of 35 screens and 5 server checks need a look</em></h1>
-<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/47705359455">Run 47705359455</a> · commit 222f7c5 · 2026-12-06 22:08 UTC</div>
+<h1>Screenshots: <em>All 35 screens match</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/47705359455">Run 47705359455</a> · commit 222f7c5 · 2026-12-06 22:45 UTC</div>
 <div class="totals filters">
 <button data-filter="all" aria-pressed="true">All 35</button>
-<button data-filter="pass">✅ 29 match</button>
+<button data-filter="pass">✅ 35 match</button>
 <button data-filter="fail">❌ 0 differ</button>
 <button data-filter="new">🆕 0 new</button>
-<button data-filter="error">⚠️ 6 errors</button>
+<button data-filter="error">⚠️ 0 errors</button>
 </div>
 </div>
 <main>
@@ -63,35 +63,35 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/ios/login.png"><img src="hybrid/ios/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip error">Error</span><span class="share">10.94% differs</span></header>
-<p class="message">Expected ^/dashboard$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/dashboard.reference.png"><img src="hybrid/ios/dashboard.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/dashboard.png"><img src="hybrid/ios/dashboard.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/dashboard.diff.png"><img src="hybrid/ios/dashboard.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Settings</h4><span class="chip error">Error</span><span class="share">8.48% differs</span></header>
-<p class="message">Expected ^/settings/profile$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/settings.reference.png"><img src="hybrid/ios/settings.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/settings.png"><img src="hybrid/ios/settings.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/settings.diff.png"><img src="hybrid/ios/settings.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Dashboard in dark mode</h4><span class="chip error">Error</span><span class="share">16.17% differs</span></header>
-<p class="message">Expected ^/dashboard$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/dashboard-dark.reference.png"><img src="hybrid/ios/dashboard-dark.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/dashboard-dark.png"><img src="hybrid/ios/dashboard-dark.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/dashboard-dark.diff.png"><img src="hybrid/ios/dashboard-dark.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Appearance settings in dark mode</h4><span class="chip error">Error</span><span class="share">15.64% differs</span></header>
-<p class="message">Expected ^/settings/appearance$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/appearance-dark.reference.png"><img src="hybrid/ios/appearance-dark.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/appearance-dark.png"><img src="hybrid/ios/appearance-dark.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/appearance-dark.diff.png"><img src="hybrid/ios/appearance-dark.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.10% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard.png"><img src="hybrid/ios/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.14% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings.png"><img src="hybrid/ios/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-dark.png"><img src="hybrid/ios/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/appearance-dark.png"><img src="hybrid/ios/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
 </article><article class="screen pass" data-status="pass">
 <header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/ios/insets.png"><img src="hybrid/ios/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Settings with a larger text size</h4><span class="chip error">Error</span><span class="share">8.53% differs</span></header>
-<p class="message">Expected ^/settings/profile$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/settings-large-text.reference.png"><img src="hybrid/ios/settings-large-text.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/settings-large-text.png"><img src="hybrid/ios/settings-large-text.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/settings-large-text.diff.png"><img src="hybrid/ios/settings-large-text.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
-</article><article class="screen error" data-status="error">
-<header><h4>Dashboard, right to left</h4><span class="chip error">Error</span><span class="share">10.97% differs</span></header>
-<p class="message">Expected ^/dashboard$, but the app showed /login.</p>
-<div class="trio"><figure><a href="hybrid/ios/dashboard-rtl.reference.png"><img src="hybrid/ios/dashboard-rtl.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/dashboard-rtl.png"><img src="hybrid/ios/dashboard-rtl.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/dashboard-rtl.diff.png"><img src="hybrid/ios/dashboard-rtl.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
-</article></div><ul class="checks"><li class="fail">✗ Registering creates the user on the server <code>expected 1, got 0</code></li><li class="fail">✗ Saving the profile updates the user on the server <code>expected Ada King, got </code></li><li class="fail">✗ Settings' Log out signs the app out <code>expected /login, got No button named Log out on /login.</code></li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="fail">✗ A deep link opens its page with its query, once <code>expected /dashboard?tab=links, loaded once, got /login, loaded 0 times</code></li><li class="fail">✗ A deep link that starts the app opens its page with its query, once <code>expected /settings/profile?from=link, loaded once, got /login, loaded 0 times</code></li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings-large-text.png"><img src="hybrid/ios/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-rtl.png"><img src="hybrid/ios/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
 <header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.08% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/android/login.png"><img src="hybrid/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
