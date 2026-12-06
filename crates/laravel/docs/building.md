@@ -10,7 +10,7 @@ lairport build ios --simulator
 lairport build android
 ```
 
-The first time you build for a platform, the `build` command creates the Xcode or Gradle project in `apps/mobile/gen`, generates every icon size from `resources/mobile/icon.png`, and applies your `mobile.toml`. Then it runs `tauri ios build` or `tauri android build` for you, using the Tauri CLI in your project's `node_modules`. You never need to open Xcode or Android Studio to get there.
+The first time you build for a platform, the `build` command creates the Xcode or Gradle project in `apps/native/gen`, generates every icon size from `resources/native/icon.png`, and applies your `lairport.toml`. Then it runs `tauri ios build` or `tauri android build` for you, using the Tauri CLI in your project's `node_modules`. You never need to open Xcode or Android Studio to get there.
 
 ## Building for iOS
 
@@ -32,15 +32,15 @@ Once the build finishes, the command tells you where to find your app:
 
 ```text
 ◆ Built Acme 1.0.0 (build 1) for iOS.
-  apps/mobile/gen/apple/build/…/Acme.app
+  apps/native/gen/apple/build/…/Acme.app
   Drag the .app onto a running simulator, or run `lairport dev ios` for live reload.
 ```
 
 ### Building for Devices and the App Store
 
-To build for a physical device or for the App Store, your app needs to be signed with your Apple Developer team. First, add your team ID to the `ios` section of your `mobile.toml` file:
+To build for a physical device or for the App Store, your app needs to be signed with your Apple Developer team. First, add your team ID to the `ios` section of your `lairport.toml` file:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [ios]
 team_id = "ABCDE12345"
 ```
@@ -83,7 +83,7 @@ If you don't have the Android SDK, or you would rather not build on your own mac
 lairport build android --cloud
 ```
 
-The command packs your app, uploads it, builds it on our servers, streams the build log, and downloads the APK to `target/mobile-cloud`. Packing leaves out `target`, `node_modules`, `apps/mobile/gen`, and `.git`, along with your `.env` files, except `.env.example`, and any key file, such as a `.jks`, `.keystore`, `.p12`, `.p8`, or `.pem` file. Sign in first with `lairport login`, because the build uses your Lairport account. In CI, you may set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead. Each build uses one of your plan's bonus Android builds, or a credit once those run out, and a build that fails is refunded.
+The command packs your app, uploads it, builds it on our servers, streams the build log, and downloads the APK to `target/mobile-cloud`. Packing leaves out `target`, `node_modules`, `apps/native/gen`, and `.git`, along with your `.env` files, except `.env.example`, and any key file, such as a `.jks`, `.keystore`, `.p12`, `.p8`, or `.pem` file. Sign in first with `lairport login`, because the build uses your Lairport account. In CI, you may set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead. Each build uses one of your plan's bonus Android builds, or a credit once those run out, and a build that fails is refunded.
 
 If you would like an AAB for Google Play, you may provide the `--aab` option. The `--release` option also produces an AAB, for the stores:
 
@@ -118,20 +118,20 @@ The command names the fix for each problem it finds. These are the ones you are 
 | Too large for your plan | Remove what the build doesn't need. The free plan uploads up to 500 MB. |
 | The app uses laravel-rust 0.1 | Upgrade to `laravel-rust` 0.2 first, as [Installation](/installation/) explains. |
 | Cloud builds are for Android only for now | Build iOS on a Mac for now. |
-| `server.url` is `localhost` | Set `server.url` in `mobile.toml` to your production URL. |
+| `server.url` is `localhost` | Set `server.url` in `lairport.toml` to your production URL. |
 | The app already has a key in the cloud | Replace it on the Signing page of your dashboard. |
 
 ## Build Numbers
 
-The App Store and Google Play reject a build number they have already seen, so every upload needs a new one. Usually, you raise `app.build` in your `mobile.toml` file before each upload:
+The App Store and Google Play reject a build number they have already seen, so every upload needs a new one. Usually, you raise `app.build` in your `lairport.toml` file before each upload:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [app]
 version = "1.2.0"
 build = 8
 ```
 
-In CI, it's often easier to derive the number from your pipeline. The `--build-number` option overrides `app.build` for a single build, without changing your `mobile.toml` file:
+In CI, it's often easier to derive the number from your pipeline. The `--build-number` option overrides `app.build` for a single build, without changing your `lairport.toml` file:
 
 ```sh
 lairport build android --release --build-number 42

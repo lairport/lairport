@@ -13,24 +13,24 @@ If you would like to add push notifications to an existing app, run the `install
 lairport install push-notifications
 ```
 
-The command sets `push-notifications = true` under `[plugins]` and `notifications = true` under `[permissions]` in your `mobile.toml`, then runs `sync`. If you are setting up a new app, you may pass the same feature to `init` with `--with push-notifications` instead.
+The command sets `push-notifications = true` under `[plugins]` and `notifications = true` under `[permissions]` in your `lairport.toml`, then runs `sync`. If you are setting up a new app, you may pass the same feature to `init` with `--with push-notifications` instead.
 
 ## Adding Firebase for Android
 
-Android phones receive push through Firebase. In the Firebase console, open your project's Android app, download its `google-services.json` file, and save it as `resources/mobile/google-services.json`. The app builds without this file, but Android phones can't receive push notifications until it exists.
+Android phones receive push through Firebase. In the Firebase console, open your project's Android app, download its `google-services.json` file, and save it as `resources/native/google-services.json`. The app builds without this file, but Android phones can't receive push notifications until it exists.
 
 iOS doesn't use Firebase, so the APNs settings below are all it needs.
 
 ### The Notification Icon
 
-Android shows only the shape of a notification's small icon, in one colour. `lairport sync` draws it for you from your app icon: whatever differs from the icon's background colour becomes the white shape. If your icon is a photo or a gradient, save your own white-on-transparent PNG as `resources/mobile/notification-icon.png` and run `lairport sync` again.
+Android shows only the shape of a notification's small icon, in one colour. `lairport sync` draws it for you from your app icon: whatever differs from the icon's background colour becomes the white shape. If your icon is a photo or a gradient, save your own white-on-transparent PNG as `resources/native/notification-icon.png` and run `lairport sync` again.
 
 ## Registering a Phone
 
-Call `mobile.push.register()` from your JavaScript after the user logs in. It asks the user to allow notifications, unless they already have, and then resolves a `{ token, platform }` object to send to your server. It resolves `null` if the user says no, or if the page isn't running in the phone app:
+Call `native.push.register()` from your JavaScript after the user logs in. It asks the user to allow notifications, unless they already have, and then resolves a `{ token, platform }` object to send to your server. It resolves `null` if the user says no, or if the page isn't running in the phone app:
 
 ```js
-const device = await mobile.push.register();
+const device = await native.push.register();
 
 if (device) {
     await fetch('/devices', {
@@ -41,7 +41,7 @@ if (device) {
 }
 ```
 
-Call it on every launch, not once. Tokens change when the app is reinstalled or the phone is restored, so store the latest one each time. When the user logs out, call `mobile.push.unregister()` so that the phone stops receiving notifications for the account.
+Call it on every launch, not once. Tokens change when the app is reinstalled or the phone is restored, so store the latest one each time. When the user logs out, call `native.push.unregister()` so that the phone stops receiving notifications for the account.
 
 A tapped notification opens a page when its data includes a `url`, such as `/orders/42`. Only addresses on your app's own origin open, so a notification can't send the user to another website.
 
@@ -103,12 +103,12 @@ Set the credentials in your `.env` file. Each one takes either a path, relative 
 | `FIREBASE_CREDENTIALS` | The Firebase service account's JSON key, for Android. |
 | `APNS_KEY` | The `.p8` key from Apple, for iOS. |
 | `APNS_KEY_ID` | The ID of the `.p8` key. |
-| `APNS_TEAM_ID` | Your Apple team ID. Defaults to `ios.team_id` in `mobile.toml`. |
-| `APNS_TOPIC` | The bundle ID to send to. Defaults to `app.id` in `mobile.toml`. |
+| `APNS_TEAM_ID` | Your Apple team ID. Defaults to `ios.team_id` in `lairport.toml`. |
+| `APNS_TOPIC` | The bundle ID to send to. Defaults to `app.id` in `lairport.toml`. |
 | `APNS_PRODUCTION` | Set to `true` for App Store and TestFlight builds. Development builds need it unset. |
 
 If you would like to test your notifications without sending them, fake the HTTP client with `laravel::http::client::fake()`, as the package's own tests do.
 
 ## Next Steps
 
-Read the [Native Plugins](/native-plugins/) guide to see the other features you can add to `mobile.toml`. The [JavaScript Adapter](/js-adapter/) guide describes `mobile.push` alongside the device APIs, and the [configuration](/configuration/#plugins) reference lists every plugin key.
+Read the [Native Plugins](/native-plugins/) guide to see the other features you can add to `lairport.toml`. The [JavaScript Adapter](/js-adapter/) guide describes `native.push` alongside the device APIs, and the [configuration](/configuration/#plugins) reference lists every plugin key.

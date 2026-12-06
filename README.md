@@ -5,7 +5,7 @@
 [![Starter kits](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml/badge.svg)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
 [![Screenshots](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flairport%2Flairport%2Fvisual-checks%2Fbadge.json)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
 
-Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
+Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `lairport.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
 > Status: Android builds are in beta, and iOS and desktop are in alpha. The [status page](https://docs.lairport.app/status/) lists the stage of each feature, and the [documentation](https://docs.lairport.app) covers the rest.
 
@@ -14,7 +14,7 @@ Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app:
 ```shell
 cargo install lairport-cli     # installs `lairport`
 cd my-laravel-rust-app               # an app from `laravel new my-app --rust`
-lairport init                  # writes mobile.toml, apps/mobile, crates/shared; installs the npm packages
+lairport init                  # writes lairport.toml, apps/native, crates/shared; installs the npm packages
 lairport doctor                # checks Rust targets, Tauri CLI, Xcode, Android SDK
 lairport dev                   # serves the app on your LAN and prints a QR code
 lairport dev ios               # or runs it in the iOS simulator
@@ -25,15 +25,15 @@ lairport dev desktop           # or opens the desktop app on this computer
 
 | Command | Does |
 | --- | --- |
-| `lairport init` | Adds `mobile.toml`, the Tauri shell in `apps/mobile`, and `crates/shared`, joins them to the Cargo workspace, and adds `@lairport/core` (device APIs for your pages) and the Tauri CLI (`@tauri-apps/cli`) to `package.json` and installs them, so there is no `cargo install tauri-cli` step. `--yes`, `--name`, `--id`, `--url`, `--no-install`, `--dry-run`, `--force`. |
+| `lairport init` | Adds `lairport.toml`, the Tauri shell in `apps/native`, and `crates/shared`, joins them to the Cargo workspace, and adds `@lairport/core` (device APIs for your pages) and the Tauri CLI (`@tauri-apps/cli`) to `package.json` and installs them, so there is no `cargo install tauri-cli` step. `--yes`, `--name`, `--id`, `--url`, `--no-install`, `--dry-run`, `--force`. |
 | `lairport doctor` | Checks the project and the iOS, Android, and desktop toolchains. Each failure prints its fix; `--fix` runs them, `--json` prints results. `--release` also checks what a store release needs: a production `server.url`, the upload key, `targetSdk` 36, the Apple team, and the store credentials `submit` uses. |
 | `lairport dev [ios\|android\|desktop]` | Runs the server, queue worker, Vite, and a local Reverb on your LAN address, then the Tauri dev loop or a QR code. `dev desktop` serves on 127.0.0.1 and opens the desktop app on this computer. `--host`, `--port`, `--device`, `--no-server`, `--dry-run`. |
-| `lairport build ios\|android\|desktop` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `mobile.toml`, and runs `tauri <platform> build` with the project's `@tauri-apps/cli`. `build desktop` writes this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, `.deb`, `.rpm`, `.AppImage`, and an Arch `PKGBUILD` on Linux. `--simulator`, `--debug`, `--apk`, `--aab`, `--release`, `--build-number`, `--dry-run`. |
+| `lairport build ios\|android\|desktop` | Creates the Xcode or Gradle project if missing, generates every icon size, applies `lairport.toml`, and runs `tauri <platform> build` with the project's `@tauri-apps/cli`. `build desktop` writes this computer's installers: `.dmg` and `.app` on macOS, `.msi` and `-setup.exe` on Windows, `.deb`, `.rpm`, `.AppImage`, and an Arch `PKGBUILD` on Linux. `--simulator`, `--debug`, `--apk`, `--aab`, `--release`, `--build-number`, `--dry-run`. |
 | `lairport submit ios\|android` | Uploads the newest release build from this machine: the `.ipa` to App Store Connect with `xcrun altool` and an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`), or the `.aab` to a Google Play track through the Play Developer API with a service account key in `~/.lairport/google-play.json` (or `GOOGLE_APPLICATION_CREDENTIALS`). `--path`, `--track`, `--dry-run`. |
-| `lairport sync` | Regenerates `apps/mobile` native files from `mobile.toml`. `--check` fails when they are stale, for CI. |
+| `lairport sync` | Regenerates `apps/native` native files from `lairport.toml`. `--check` fails when they are stale, for CI. |
 | `lairport credentials android create` | Creates the Android upload key in `~/.lairport/keystores`, outside the project, with a random password readable only by you. `build android --release` signs with it. `--dry-run`. |
 | `lairport credentials ios check` | Signs in to App Store Connect with your API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`, and the `.p8`) and checks that `app.id` is registered to `ios.team_id` and has an app record for TestFlight. Runs on any machine and changes nothing. |
-| `lairport config check\|schema\|path-config` | Validates `mobile.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
+| `lairport config check\|schema\|path-config` | Validates `lairport.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
 
 The full reference is generated into [`docs/reference/cli.md`](docs/reference/cli.md), and the `lairport.toml` JSON Schema into [`docs/reference/lairport.schema.json`](docs/reference/lairport.schema.json). Both are checked by the test suite; regenerate them with:
 
@@ -43,14 +43,14 @@ UPDATE_DOCS=1 cargo test -p lairport-cli
 
 ## The Laravel way
 
-Every command, config key, message, and template here should feel like it shipped with Laravel. To add Lairport to an app through your coding agent, give it the [`adding-mobile-apps`](skills/adding-mobile-apps/SKILL.md) skill. `lairport init` then installs a `building-mobile-apps` skill into the app, so agents working on it follow the same conventions.
+Every command, config key, message, and template here should feel like it shipped with Laravel. To add Lairport to an app through your coding agent, give it the [`adding-mobile-apps`](skills/adding-mobile-apps/SKILL.md) skill. `lairport init` then installs a `building-native-apps` skill into the app, so agents working on it follow the same conventions.
 
 ## Repository layout
 
 | Path | Crate | Purpose |
 | --- | --- | --- |
-| `crates/config` | `lairport-config` | `mobile.toml` types, validation with line-accurate errors, JSON Schema, and native file generators. |
-| `crates/cli` | `lairport-cli` (binary `lairport`) | The CLI and the `apps/mobile` and `crates/shared` starter templates. |
+| `crates/config` | `lairport-config` | `lairport.toml` types, validation with line-accurate errors, JSON Schema, and native file generators. |
+| `crates/cli` | `lairport-cli` (binary `lairport`) | The CLI and the `apps/native` and `crates/shared` starter templates. |
 | `packages/mobile` | `@lairport/core` (npm) | Device APIs for Inertia pages: haptics, biometrics, share, notifications, and your own commands. No-ops in a browser. |
 | `docs/reference` | | Generated CLI reference and schema for the docs site. |
 

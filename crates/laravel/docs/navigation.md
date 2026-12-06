@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Your pages still run in the app's WebView, but the app can draw the navigation around them: a tab bar along the bottom, and a header with each page's title along the top. You describe both in `mobile.toml`, so you don't write any native code.
+Your pages still run in the app's WebView, but the app can draw the navigation around them: a tab bar along the bottom, and a header with each page's title along the top. You describe both in `lairport.toml`, so you don't write any native code.
 
 Your layouts need to know which of this the app draws, so they don't show the same navigation twice. This guide covers that too.
 
@@ -10,7 +10,7 @@ Your layouts need to know which of this the app draws, so they don't show the sa
 
 If you would like a tab bar, add a `[[tabs]]` table for each tab. Each tab needs a `title`, the `path` of the page it opens, and an `icon`. This example gives an app three tabs:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [[tabs]]
 title = "Home"
 path = "/dashboard"
@@ -53,9 +53,9 @@ export default function Receipts() {
 }
 ```
 
-To turn the header on, add a `[header]` table to `mobile.toml`:
+To turn the header on, add a `[header]` table to `lairport.toml`:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [header]
 ```
 
@@ -63,7 +63,7 @@ The table has no settings yet, so an empty one is enough. The header takes its c
 
 To add links to the header's menu, add a `[[menu]]` table for each link. A menu link takes the same `title`, `path`, and `icon` as a tab, and the menu needs `[header]`:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [header]
 
 [[menu]]
@@ -93,7 +93,7 @@ The `large_title` key shows a page's title large, as the top page of an iOS app 
 
 Rules apply in order, and the last rule that matches a page wins. Every page starts with a rule that matches all of them, so you only write rules for the pages that differ. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [[rules]]
 patterns = ["^/login$", "^/register$"]
 header = false
@@ -108,7 +108,7 @@ A rule also has a `presentation` key for opening pages as native screens. Native
 
 ## Reading the Chrome in Your Pages
 
-Every page receives a `mobile` prop, which `lairport init` shares from your Inertia middleware. Its `chrome` field says which parts of the page's navigation the installed app draws:
+Every page receives a `native` prop, which `lairport init` shares from your Inertia middleware. Its `chrome` field says which parts of the page's navigation the installed app draws:
 
 ```json
 {
@@ -135,13 +135,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
 The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. They read the same prop, so the wrong content never flashes first. The [JavaScript adapter](/js-adapter/#using-the-native-chrome) documents both in full.
 
-Vue has `useMobile()` from `@lairport/core/vue`, but no chrome hook or `<AppOnly>` component yet. In a Vue page, read the `chrome` field from Inertia's `usePage().props.mobile` instead.
+Vue has `useNative()` from `@lairport/core/vue`, but no chrome hook or `<AppOnly>` component yet. In a Vue page, read the `chrome` field from Inertia's `usePage().props.native` instead.
 
 ## Where the Navigation Comes From
 
-The tab bar, header, and rules are compiled into the app from `mobile.toml`. Each time you run `lairport sync`, `dev`, or `build`, the native code is regenerated, so a change to `mobile.toml` reaches the phone with the next build.
+The tab bar, header, and rules are compiled into the app from `lairport.toml`. Each time you run `lairport sync`, `dev`, or `build`, the native code is regenerated, so a change to `lairport.toml` reaches the phone with the next build.
 
-`lairport sync` also writes a `path-configuration.json` file into `apps/mobile`, and `lairport config path-config` prints it. The `lairport` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
+`lairport sync` also writes a `path-configuration.json` file into `apps/native`, and `lairport config path-config` prints it. The `lairport` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
 
 ## Next Steps
 

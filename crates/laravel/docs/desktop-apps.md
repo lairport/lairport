@@ -34,9 +34,9 @@ The command builds for the system you run it on, so build on each system you shi
 
 ## Describing Your App
 
-Linux menus and package managers show a one-line description under your app's name, file the app in a section such as Office or Finance, and list its license. macOS uses the category as the app's category. You set all three under `[app]` in `mobile.toml`:
+Linux menus and package managers show a one-line description under your app's name, file the app in a section such as Office or Finance, and list its license. macOS uses the category as the app's category. You set all three under `[app]` in `lairport.toml`:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [app]
 name = "Receipts"
 description = "Keep every receipt with a photo, on the web and on your phone."
@@ -50,7 +50,7 @@ The `description` key is one line, at most 80 characters. The `category` key def
 
 The installers aren't signed with a Developer ID or a Windows code signing certificate, so macOS and Windows ask once before they open a downloaded copy.
 
-On macOS, `build desktop` signs the app ad-hoc, which is what lets macOS open it at all. The first time someone opens it, macOS says it can't verify the app. They choose **Done**, then click **Open Anyway** next to your app's name in **System Settings**, under **Privacy & Security**.
+On macOS, `build desktop` signs the app ad-hoc, which is what lets macOS open it at all. The first time someone opens it, macOS says it couldn't verify the app. They choose **Done**, then click **Open Anyway** next to your app's name in **System Settings**, under **Privacy & Security**. macOS asks once more: they click **Open Anyway** again and enter an administrator's name and password.
 
 On Windows, SmartScreen says "Windows protected your PC". They click **More info**, then **Run anyway**. Linux packages open without asking.
 
@@ -60,7 +60,7 @@ To sign the macOS app with your own Developer ID instead, set the `APPLE_CERTIFI
 
 The desktop app runs the plugins that work on a computer: the clipboard, dialog, deep link, notification, opener, OS, and store plugins. The phone-only plugins, such as haptics, biometrics, the barcode scanner, and geolocation, do nothing on the desktop, as they do in a browser. The paid plugins are phone-only too.
 
-Check `mobile.isDesktop()` before you call a phone-only feature, or read `mobile.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart. The biometrics `available()` check returns `false` on the desktop, so fall back to a `confirm()` dialog there. The [JavaScript adapter](/js-adapter/) lists what each method does in a browser.
+Check `native.isDesktop()` before you call a phone-only feature, or read `native.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart. The biometrics `available()` check returns `false` on the desktop, so fall back to a `confirm()` dialog there. The [JavaScript adapter](/js-adapter/) lists what each method does in a browser.
 
 The desktop app sends no `Lairport` marker in its user agent, so your server treats it as a browser. Your pages get the sidebar a browser gets, and the native tab bar doesn't appear. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
 

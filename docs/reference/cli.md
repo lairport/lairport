@@ -468,7 +468,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 
 * `--path <PATH>` — A page to visit, such as /dashboard. Repeat it for more pages. Defaults to server.start_path and every tab's path
 * `--device <DEVICE>` — The simulator, emulator, or phone: its name or ID from `lairport devices`
-* `--dark` — Also screenshot every page in dark mode
+* `--dark` — Also screenshot every page in dark mode, on a phone or in Chrome
 * `--login <EMAIL>` — Log in first with this email, on the login page's form
 * `--password <PASSWORD>` — The password for --login
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one

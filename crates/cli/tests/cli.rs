@@ -2193,6 +2193,12 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
         .stderr(predicate::str::contains(
             "This app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5. Run `lairport upgrade`",
         ));
+    // Messages name the file the app has, not the new one.
+    cli(root)
+        .args(["doctor", "--json"])
+        .assert()
+        .stdout(predicate::str::contains("up to date with mobile.toml"))
+        .stdout(predicate::str::contains("lairport.toml\"").not());
     cli(root)
         .args(["upgrade", "--dry-run"])
         .assert()

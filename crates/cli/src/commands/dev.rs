@@ -537,7 +537,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Synced {} native files from lairport.toml.", plan.writes.len()));
+        ui::success(format!("Synced {} native files from {}.", plan.writes.len(), project.config_file()));
     }
     if let Some(platform) = args.platform {
         crate::native::prepare(&project, &config, platform)?;
@@ -546,7 +546,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
         if tunnel.is_none() {
-            ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in lairport.toml")?;
+            ensure_free(
+                endpoints.vite_port,
+                "Vite dev server",
+                &format!("dev.vite_port in {}", project.config_file()),
+            )?;
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;

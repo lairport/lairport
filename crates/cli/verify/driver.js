@@ -135,7 +135,7 @@
                 title: document.title,
                 overflowX: document.documentElement.scrollWidth > innerWidth + 1,
                 inertia: Boolean(element),
-                mobileProp: props && 'mobile' in props ? props.mobile : undefined,
+                nativeProp: props?.native ?? props?.mobile ?? undefined,
                 nativeBridge: Boolean(window.__TAURI_INTERNALS__),
             };
             return report({ type: 'inspected', id: command.id, message: JSON.stringify(inspected) });

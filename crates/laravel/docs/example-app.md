@@ -13,10 +13,10 @@ Each feature in Receipts is a short piece of code you can read:
 | Feature | Where to look |
 | --- | --- |
 | Registration, login, and a session that survives relaunches | `src/http/handlers/auth.rs`, which uses Laravel Rust's session guard |
-| A photo from the camera | `<input type="file" capture>` in `resources/js/pages/Receipts/Create.tsx`, and `[permissions] camera` in `mobile.toml` |
-| One amount rule for the server and the app | `crates/shared`. The server validates with `parse_amount`, and the app checks the amount as you type through the `check_amount` command in `apps/mobile/src/lib.rs` |
-| Face ID or a fingerprint before deleting | `mobile.biometrics` in `resources/js/pages/Receipts/Index.tsx` |
-| A notification and a haptic when a receipt is saved | `mobile.notifications` and `mobile.haptics` in `resources/js/pages/Receipts/Create.tsx` |
+| A photo from the camera | `<input type="file" capture>` in `resources/js/pages/Receipts/Create.tsx`, and `[permissions] camera` in `lairport.toml` |
+| One amount rule for the server and the app | `crates/shared`. The server validates with `parse_amount`, and the app checks the amount as you type through the `check_amount` command in `apps/native/src/lib.rs` |
+| Face ID or a fingerprint before deleting | `native.biometrics` in `resources/js/pages/Receipts/Index.tsx` |
+| A notification and a haptic when a receipt is saved | `native.notifications` and `native.haptics` in `resources/js/pages/Receipts/Create.tsx` |
 
 In a browser, the same pages work without the native parts. Deleting asks with `confirm()`, and the amount is checked when you submit the form.
 
@@ -40,7 +40,7 @@ lairport dev android
 
 ## Build It
 
-Before you build for a store, set `server.url` in `mobile.toml` to the address of your deployed app. Then build a release and upload it to Google Play:
+Before you build for a store, set `server.url` in `lairport.toml` to the address of your deployed app. Then build a release and upload it to Google Play:
 
 ```sh
 lairport build android --release

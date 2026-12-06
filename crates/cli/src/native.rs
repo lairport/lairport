@@ -89,8 +89,9 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
     {
         let dir = project.native_dir().join(dir);
         ui::step(format!(
-            "{} {reason}. Recreating it; it is generated from lairport.toml.",
-            ui::relative(&dir, &project.root)
+            "{} {reason}. Recreating it; it is generated from {}.",
+            ui::relative(&dir, &project.root),
+            project.config_file()
         ));
         std::fs::remove_dir_all(&dir).map_err(|error| miette!("cannot remove {}: {error}", dir.display()))?;
     }

@@ -131,14 +131,14 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     {
         match crate::commands::sync::plan(&project, &config) {
             Ok(plan) if plan.writes.is_empty() => {
-                checks.push(Check::ok(G, "Native files", "up to date with lairport.toml"))
+                checks.push(Check::ok(G, "Native files", format!("up to date with {config_file}")))
             }
             Ok(plan) => {
                 let names: Vec<String> =
                     plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.native_dir())).collect();
                 let detail = match names.as_slice() {
-                    [one] => format!("{one} is out of date with lairport.toml"),
-                    many => format!("{} are out of date with lairport.toml", many.join(", ")),
+                    [one] => format!("{one} is out of date with {config_file}"),
+                    many => format!("{} are out of date with {config_file}", many.join(", ")),
                 };
                 checks.push(Check::warn(G, "Native files", detail).fix("lairport sync"));
             }
@@ -536,10 +536,9 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
 
     let host = config.server_host();
     if config.server.url.starts_with("http://") || ["localhost", "127.0.0.1"].contains(&host.as_str()) {
-        checks.push(
-            Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url))
-                .hint("release builds load server.url, so set it to your app's https URL in lairport.toml"),
-        );
+        checks.push(Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url)).hint(
+            format!("release builds load server.url, so set it to your app's https URL in {}", project.config_file()),
+        ));
     } else {
         checks.push(Check::ok(G, "server.url", config.server.url.clone()));
     }
@@ -570,7 +569,8 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
             Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
                 Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}")).hint(
                     format!(
-                        "set `target_sdk = {PLAY_TARGET_SDK}` under [android] in lairport.toml, then run `lairport sync`"
+                        "set `target_sdk = {PLAY_TARGET_SDK}` under [android] in {}, then run `lairport sync`",
+                        project.config_file()
                     ),
                 ),
             ),
@@ -582,9 +582,10 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     if platform.is_none_or(|p| p == Platform::Ios) {
         match config.ios.team_id.clone().or_else(|| std::env::var("APPLE_DEVELOPMENT_TEAM").ok()) {
             Some(team) => checks.push(Check::ok(G, "Apple team", team)),
-            None => checks.push(Check::fail(G, "Apple team", "ios.team_id is not set").hint(
-                "set ios.team_id in lairport.toml to your 10-character team ID from https://developer.apple.com/account",
-            )),
+            None => checks.push(Check::fail(G, "Apple team", "ios.team_id is not set").hint(format!(
+                "set ios.team_id in {} to your 10-character team ID from https://developer.apple.com/account",
+                project.config_file()
+            ))),
         }
         let key = std::env::var("APPLE_API_KEY").ok().filter(|key| !key.is_empty());
         let issuer = std::env::var("APPLE_API_ISSUER").ok().filter(|issuer| !issuer.is_empty());
