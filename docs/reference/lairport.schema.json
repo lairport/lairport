@@ -481,7 +481,7 @@
         },
         "dialog": {
           "type": "boolean",
-          "description": "Native alert, confirm, and file dialogs.",
+          "description": "The system's alert and confirm dialogs, for `native.dialog`.",
           "default": false
         },
         "geolocation": {
@@ -521,12 +521,12 @@
         },
         "opener": {
           "type": "boolean",
-          "description": "Open links and files in other apps.",
+          "description": "Open links in other apps, for `native.opener`. Every app has it, so you needn't set it.",
           "default": false
         },
         "os": {
           "type": "boolean",
-          "description": "Information about the device's operating system.",
+          "description": "The operating system's version and architecture, and the user's locale, for `native.os`.",
           "default": false
         },
         "privacy-screen": {

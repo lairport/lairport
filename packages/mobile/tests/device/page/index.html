@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Core check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Dialog, opener and os</h1>
+<p id="step">Starting...</p>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order. The device script waits for each `step` line in the server's log,
+// then presses the dialog button the step expects, or backs out of the browser.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, String(error?.message ?? error));
+    }
+}
+
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+
+await step('alert', async () => {
+    await native.dialog.alert('Your receipt is saved.', { title: 'Receipts' });
+    return [true, 'closed'];
+});
+
+await step('confirm, then cancel', async () => {
+    const confirmed = await native.dialog.confirm('Sign out of Acme?');
+    return [confirmed === false, String(confirmed)];
+});
+
+await step('confirm with labels', async () => {
+    const confirmed = await native.dialog.confirm('Delete receipt 42?', { okLabel: 'Delete', cancelLabel: 'Keep', kind: 'warning' });
+    return [confirmed === true, String(confirmed)];
+});
+
+await step('os', async () => {
+    const [version, arch, locale] = [native.os.version(), native.os.arch(), await native.os.locale()];
+    return [Boolean(version && arch && locale), `version=${version} arch=${arch} locale=${locale}`];
+});
+
+// Resolves once the browser starts; the script checks the server saw the page, then backs out.
+await step('open a link', async () => {
+    await native.opener.open(`${location.origin}/terms`);
+    return [true, 'opened'];
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>

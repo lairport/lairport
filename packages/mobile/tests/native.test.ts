@@ -352,6 +352,46 @@ describe('inside the app', () => {
         expect(android).not.toHaveBeenCalled();
     });
 
+    it('shows the system alert and confirm, reading custom labels back as OK or not', async () => {
+        const answers = ['Ok', 'Cancel', 'Delete', 'Keep'];
+        const invoke = inApp(undefined, (command) => (command === 'plugin:dialog|message' ? answers.shift() : undefined));
+
+        await native.dialog.alert('Saved.', { title: 'Receipts' });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:dialog|message', { message: 'Saved.', title: 'Receipts', kind: undefined, buttons: 'Ok' });
+
+        expect(await native.dialog.confirm('Sign out?')).toBe(false);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:dialog|message', { message: 'Sign out?', title: undefined, kind: undefined, buttons: 'OkCancel' });
+
+        // The pressed button's own label comes back when the labels are custom.
+        expect(await native.dialog.confirm('Delete receipt 42?', { okLabel: 'Delete', cancelLabel: 'Keep', kind: 'warning' })).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:dialog|message', {
+            message: 'Delete receipt 42?',
+            title: undefined,
+            kind: 'warning',
+            buttons: { OkCancelCustom: ['Delete', 'Keep'] },
+        });
+        expect(await native.dialog.confirm('Delete receipt 43?', { okLabel: 'Delete', cancelLabel: 'Keep' })).toBe(false);
+    });
+
+    it('says how to enable dialogs, and opens links through the opener every app has', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('dialog.message not allowed');
+        await expect(native.dialog.confirm('Sure?')).rejects.toThrow('`dialog = true` under [plugins] in lairport.toml');
+
+        await native.opener.open('mailto:help@acme.com');
+        expect(invoke).toHaveBeenLastCalledWith('plugin:opener|open_url', { url: 'mailto:help@acme.com' });
+    });
+
+    it('reads the operating system the os plugin reports', async () => {
+        const invoke = inApp(undefined, (command) => (command === 'plugin:os|locale' ? 'fr-CA' : undefined));
+        expect(native.os.version()).toBeNull();
+
+        (globals.window as Record<string, unknown>).__TAURI_OS_PLUGIN_INTERNALS__ = { version: '18.2.0', arch: 'aarch64' };
+        expect([native.os.version(), native.os.arch()]).toEqual(['18.2.0', 'aarch64']);
+        expect(await native.os.locale()).toBe('fr-CA');
+        expect(invoke).toHaveBeenCalledWith('plugin:os|locale', undefined);
+    });
+
     it('copies and reads text on the native clipboard', async () => {
         const invoke = inApp(undefined, (command) =>
             command === 'plugin:clipboard-manager|read_text' ? 'ACME-42' : undefined,
@@ -851,6 +891,33 @@ describe('inside the desktop app', () => {
 });
 
 describe('web APIs the app and browsers share', () => {
+    it("uses the browser's alert and confirm, and opens links where a browser would", async () => {
+        const open = vi.fn();
+        const location = { href: '' };
+        globals.window = { alert: vi.fn(), confirm: vi.fn(() => true), open, location };
+        globals.navigator = { userAgent: '', language: 'en-GB' };
+
+        await native.dialog.alert('Saved.');
+        expect((globals.window as { alert: unknown }).alert).toHaveBeenCalledWith('Saved.');
+        expect(await native.dialog.confirm('Sign out?', { okLabel: 'Sign out' })).toBe(true);
+
+        await native.opener.open('https://acme.com/help');
+        expect(open).toHaveBeenCalledWith('https://acme.com/help', '_blank', 'noopener');
+        // A mail link goes to the mail app rather than an empty tab.
+        await native.opener.open('mailto:help@acme.com');
+        expect(location.href).toBe('mailto:help@acme.com');
+        expect(open).toHaveBeenCalledTimes(1);
+
+        expect([native.os.version(), native.os.arch(), await native.os.locale()]).toEqual([null, null, 'en-GB']);
+    });
+
+    it('confirms nothing during server-side rendering', async () => {
+        expect(await native.dialog.confirm('Sure?')).toBe(false);
+        await native.dialog.alert('Hi');
+        await native.opener.open('https://acme.com');
+        expect(await native.os.locale()).toBeNull();
+    });
+
     it('opens in-app browser pages in a new tab in a browser', async () => {
         const open = vi.fn();
         globals.window = { open };
