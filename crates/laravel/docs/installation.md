@@ -12,7 +12,7 @@ If you would rather have your coding agent do the work, you may paste the [start
 Before you begin, make sure your machine meets the [requirements](/requirements/). Then, install the `lairport` CLI from crates.io using Cargo:
 
 ```sh
-cargo install lairport-cli
+cargo install lairport
 ```
 
 > **Caution**
@@ -99,7 +99,7 @@ native iOS and Android apps.
    .agents/skills directory, then follow that skill.
 2. Check this is a Laravel Rust app, review it, and tell me
    what a mobile app would add. Ask before you change anything.
-3. If `lairport` isn't installed, run `cargo install lairport-cli`.
+3. If `lairport` isn't installed, run `cargo install lairport`.
 4. Work out the app's name, bundle ID, and production URL
    from .env and Cargo.toml. Show me all three together, so
    I can accept them or change any of them.

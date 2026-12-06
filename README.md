@@ -12,7 +12,7 @@ Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app:
 ## Quick start
 
 ```shell
-cargo install lairport-cli     # installs `lairport`
+cargo install lairport     # installs `lairport`
 cd my-laravel-rust-app               # an app from `laravel new my-app --rust`
 lairport init                  # writes lairport.toml, apps/native, crates/shared; installs the npm packages
 lairport doctor                # checks Rust targets, Tauri CLI, Xcode, Android SDK
