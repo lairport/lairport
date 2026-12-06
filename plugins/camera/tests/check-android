@@ -20,9 +20,13 @@ trap 'adb logcat -d > "$out/logcat.txt" 2>/dev/null || true; kill "${server:-}" 
 # Two photos for the picker, from fixtures/: sideways.jpg is 400x200 with EXIF orientation 6
 # (turn right), as a phone held upright writes, and square.jpg is 300x300. The page checks the
 # first comes back 50x100 at maxSize 100.
-adb shell rm -rf /sdcard/Pictures/check
-adb shell mkdir -p /sdcard/Pictures/check
-adb push "$here/fixtures/sideways.jpg" "$here/fixtures/square.jpg" /sdcard/Pictures/check/ > /dev/null
+# Straight into Pictures: right after boot, a folder made with mkdir can refuse its first write.
+for photo in sideways square; do
+    for _ in 1 2 3 4 5; do
+        adb push "$here/fixtures/$photo.jpg" "/sdcard/Pictures/check-$photo.jpg" > /dev/null && break
+        sleep 2
+    done
+done
 adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
 sleep 3
 
