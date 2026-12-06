@@ -38,6 +38,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 /// `name` as a file name the receiving app can show: its last path component, without
 /// characters file systems refuse, and never empty.
+#[cfg_attr(not(mobile), allow(dead_code))]
 fn file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = last.chars().map(|c| if c.is_control() || ":*?\"<>|".contains(c) { '_' } else { c }).collect();
