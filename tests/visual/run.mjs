@@ -292,13 +292,16 @@ using System; using System.Runtime.InteropServices;
 public struct RECT { public int Left, Top, Right, Bottom; }
 public static class Win { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool repaint); }
 '@
 [Win]::SetProcessDPIAware() | Out-Null
 $h = (Get-Process -Id ${pid}).MainWindowHandle
 if ($h -eq [IntPtr]::Zero) { throw 'The app has no window.' }
 [Win]::SetForegroundWindow($h) | Out-Null
-Start-Sleep -Milliseconds 300
+# The runner's screen is 1024x768; keep the window clear of the taskbar and its clock.
+[Win]::MoveWindow($h, 0, 0, 1000, 700, $true) | Out-Null
+Start-Sleep -Milliseconds 1500
 $r = New-Object RECT; [Win]::GetWindowRect($h, [ref]$r) | Out-Null
 $w = $r.Right - $r.Left; $t = $r.Bottom - $r.Top
 $bmp = New-Object System.Drawing.Bitmap $w, $t
