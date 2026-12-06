@@ -15,13 +15,13 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Copy Tauri's iOS API next to the plugin, as a Tauri build does
+      - name: Copy Tauri's iOS API to plugins/camera/.tauri, as a Tauri build does
         run: |
           cd plugins
           cargo fetch
           tauri="$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "tauri") | .manifest_path' | xargs dirname)"
-          mkdir -p camera/ios/.tauri
-          cp -R "$tauri/mobile/ios-api" camera/ios/.tauri/tauri-api
+          mkdir -p camera/.tauri
+          cp -R "$tauri/mobile/ios-api" camera/.tauri/tauri-api
 
       - name: Test the photo resizing
         working-directory: plugins/camera/ios
