@@ -1082,8 +1082,22 @@ function syncWhenOnline(): void {
     });
 }
 
+/**
+ * A random idempotency key. `randomUUID` needs a secure context, which a page served over plain
+ * http on the local network under `lairport dev` isn't, so the key falls back to the same UUID
+ * built from `getRandomValues`.
+ */
 function requestId(): string {
-    return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+    }
+
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** The CSRF token Laravel keeps in the `XSRF-TOKEN` cookie, read when the request is sent. */
@@ -1101,9 +1115,31 @@ function absolute(url: string): string {
     return typeof location === 'undefined' ? url : new URL(url, location.href).href;
 }
 
-/** Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key. */
+/** Whether the URL is on this page's origin, the only one that gets the session's CSRF token. */
+function sameOrigin(url: string): boolean {
+    return typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin;
+}
+
+/**
+ * Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key.
+ * When the session's CSRF token has changed (`419`), it loads a page to get the new one, and
+ * sends the request once more.
+ */
 async function deliver(method: string, url: string, data: unknown, id: string): Promise<Response> {
-    const token = xsrfToken();
+    const response = await attempt(method, url, data, id);
+
+    if (response.status !== 419 || !sameOrigin(url)) {
+        return response;
+    }
+
+    // Any page of the app sets a fresh XSRF-TOKEN cookie.
+    await fetch(new URL('/', location.href).href, { method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+
+    return attempt(method, url, data, id);
+}
+
+async function attempt(method: string, url: string, data: unknown, id: string): Promise<Response> {
+    const token = sameOrigin(url) ? xsrfToken() : undefined;
 
     return fetch(url, {
         method,
@@ -1120,9 +1156,13 @@ async function deliver(method: string, url: string, data: unknown, id: string): 
     });
 }
 
-/** Whether the server took the request: a success, or the redirect Laravel answers a form with. */
-function accepted(response: Response): boolean {
-    return response.ok || response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+/**
+ * Whether the answer is a redirect. A redirect to the login page means the session ended, and the
+ * request's data must not be lost, so a redirect never counts as sent. Answer offline requests
+ * with JSON instead, such as `201` with the saved record.
+ */
+function redirected(response: Response): boolean {
+    return response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
 }
 
 async function answer(response: Response): Promise<{ status: number; body: unknown }> {
@@ -1148,7 +1188,11 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
 
     if (!waiting && mobile.network.online()) {
         try {
-            return { status: 'sent', response: await deliver(method, url, data, id) };
+            const response = await deliver(method, url, data, id);
+
+            if (!redirected(response)) {
+                return { status: 'sent', response };
+            }
         } catch (error) {
             // fetch rejects with a TypeError when the request never reached the server.
             if (!(error instanceof TypeError)) {
@@ -1190,15 +1234,15 @@ async function flush(): Promise<SyncSummary> {
             throw error;
         }
 
-        if (accepted(response)) {
+        if (response.ok) {
             await offline.forget(request.id);
             sent++;
             continue;
         }
 
-        // Logged out (401, 419), the first attempt still running (409), rate limited, or a server
-        // error: try again later, in order.
-        const retry = [401, 409, 419, 429].includes(response.status) || response.status >= 500;
+        // Logged out (401, 419, or a redirect such as to the login page), the first attempt still
+        // running (409), rate limited, or a server error: try again later, in order.
+        const retry = redirected(response) || [401, 409, 419, 429].includes(response.status) || response.status >= 500;
         await callPaid('Offline support', 'plugin:offline|record', {
             id: request.id,
             status: retry ? 'pending' : 'failed',

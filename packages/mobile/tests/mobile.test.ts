@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mobile, nativeChrome } from '../src/index';
 import { useMobile as useReactMobile } from '../src/react';
@@ -485,9 +485,14 @@ describe('offline support, a paid plugin', () => {
         throw new TypeError('Failed to fetch');
     };
 
+    beforeEach(() => {
+        globals.location = { href: 'https://acme.com/drafts/new', origin: 'https://acme.com' };
+    });
+
     afterEach(() => {
         delete globals.fetch;
         delete globals.document;
+        delete globals.location;
     });
 
     it('sends right away when online, as Inertia would', async () => {
@@ -515,7 +520,7 @@ describe('offline support, a paid plugin', () => {
             }
             received.push(`${init.method} ${url} ${init.body}`);
 
-            return new Response(null, { status: 302 });
+            return new Response('{}', { status: 201 });
         });
 
         const first = await mobile.offline.post('/drafts', { title: 'Lunch' });
@@ -526,7 +531,7 @@ describe('offline support, a paid plugin', () => {
         expect(second.status).toBe('queued');
         const summary = await mobile.offline.sync();
 
-        expect(received).toEqual(['POST /drafts {"title":"Lunch"}', 'DELETE /drafts/3 undefined']);
+        expect(received).toEqual(['POST https://acme.com/drafts {"title":"Lunch"}', 'DELETE https://acme.com/drafts/3 undefined']);
         expect(summary).toEqual({ sent: 2, failed: 0, pending: 0 });
         expect(outbox).toEqual([]);
         const keys = fetch.mock.calls.map(([, init]) => headers(init)['Idempotency-Key']);
@@ -563,24 +568,94 @@ describe('offline support, a paid plugin', () => {
         expect(await mobile.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 2 });
         expect(synced).toHaveBeenCalledWith({ sent: 1, failed: 1, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
-            ['/invalid', 'failed', 1],
-            ['/expired', 'pending', 1],
-            ['/after', 'pending', 0],
+            ['https://acme.com/invalid', 'failed', 1],
+            ['https://acme.com/expired', 'pending', 1],
+            ['https://acme.com/after', 'pending', 0],
         ]);
         expect(outbox[0].response).toEqual({ status: 422, body: { errors: { title: ['The title field is required.'] } } });
         expect(outbox[1].response).toEqual({ status: 419, body: 'Page Expired' });
 
         // A failed request stays until the page forgets it, and later syncs skip it.
         await mobile.offline.forget(outbox[0].id);
-        expect((await mobile.offline.queued()).map((request) => request.url)).toEqual(['/expired', '/after']);
+        expect((await mobile.offline.queued()).map((request) => request.url)).toEqual([
+            'https://acme.com/expired',
+            'https://acme.com/after',
+        ]);
 
         // The server still running the first attempt (409, from lairport::idempotent) waits too.
         expired = 409;
         expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
-            ['/expired', 'pending', 2],
-            ['/after', 'pending', 0],
+            ['https://acme.com/expired', 'pending', 2],
+            ['https://acme.com/after', 'pending', 0],
         ]);
+    });
+
+    it('never counts a redirect as sent, so a lost session keeps the data', async () => {
+        let loggedIn = false;
+        const { outbox } = offlineApp(() =>
+            loggedIn ? new Response('{}', { status: 201 }) : new Response(null, { status: 302, headers: { Location: '/login' } }),
+        );
+
+        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        expect(result.status).toBe('queued');
+        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
+        expect(outbox.map((entry) => [entry.status, (entry.response as { status: number }).status])).toEqual([['pending', 302]]);
+
+        loggedIn = true;
+        expect(await mobile.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
+    });
+
+    it('fetches a new CSRF token after a 419 and sends the request once more', async () => {
+        const cookies = { cookie: 'XSRF-TOKEN=old' };
+        globals.document = cookies;
+        const { fetch } = offlineApp((url, init) => {
+            if (init.method === 'GET') {
+                cookies.cookie = 'XSRF-TOKEN=new';
+
+                return new Response('<html>', { status: 200 });
+            }
+
+            return new Response('{}', { status: headers(init)['X-XSRF-TOKEN'] === 'new' ? 201 : 419 });
+        });
+
+        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+
+        expect(result.status === 'sent' && result.response.status).toBe(201);
+        expect(fetch.mock.calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+            'POST /drafts',
+            'GET https://acme.com/',
+            'POST /drafts',
+        ]);
+        const keys = fetch.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => headers(init)['Idempotency-Key']);
+        expect(keys[0]).toBe(keys[1]);
+    });
+
+    it('sends the CSRF token only to the app itself', async () => {
+        globals.document = { cookie: 'XSRF-TOKEN=secret' };
+        const { fetch } = offlineApp(() => new Response('{}', { status: 201 }));
+
+        await mobile.offline.post('https://api.other.com/drafts', {});
+        await mobile.offline.post('https://acme.com/drafts', {});
+
+        expect(fetch.mock.calls.map(([, init]) => headers(init)['X-XSRF-TOKEN'])).toEqual([undefined, 'secret']);
+    });
+
+    it('makes random UUID keys even where randomUUID is missing, such as plain http in dev', async () => {
+        const { fetch } = offlineApp(() => new Response('{}', { status: 201 }));
+        const randomUUID = vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementation(undefined as never);
+        Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+
+        try {
+            await mobile.offline.post('/drafts', {});
+            await mobile.offline.post('/drafts', {});
+        } finally {
+            randomUUID.mockRestore();
+        }
+
+        const keys = fetch.mock.calls.map(([, init]) => headers(init)['Idempotency-Key']);
+        expect(keys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(keys[1]).not.toBe(keys[0]);
     });
 
     it('rethrows errors that are not about the connection instead of queueing', async () => {
