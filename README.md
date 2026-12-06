@@ -1,6 +1,9 @@
 # Lairport
 
 [![Listed on Artisan Crates](https://artisancrates.dev/badges/lairport-cli.svg)](https://artisancrates.dev/crates/lairport-cli)
+[![Tests](https://github.com/lairport/lairport/actions/workflows/ci.yml/badge.svg)](https://github.com/lairport/lairport/actions/workflows/ci.yml)
+[![Starter kits](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml/badge.svg)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
+[![Screenshots](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flairport%2Flairport%2Fvisual-checks%2Fbadge.json)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
 
 Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
