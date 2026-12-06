@@ -26,13 +26,18 @@ struct PickArgs: Decodable {
   var quality: Double?
 }
 
+/// The call the open camera or picker answers, with how to save what it returns.
+struct Pending {
+  let invoke: Invoke
+  let maxSize: Int?
+  let quality: Double
+}
+
 class CameraPlugin: Plugin {
   let media = Media.cache
 
-  /// The call the open camera or picker answers, and how to save what it returns.
-  private var pending: Invoke?
-  private var maxSize: Int?
-  private var quality = 0.8
+  /// The open camera or picker's call. Only touched on the main thread.
+  private var pending: Pending?
 
   public override func load(webview: WKWebView) {
     media.clear()
@@ -40,9 +45,8 @@ class CameraPlugin: Plugin {
 
   @objc func takePhoto(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(PhotoArgs.self)
-    openCamera(invoke, video: false, front: args.camera == "front") { picker in
-      self.maxSize = args.maxSize
-      self.quality = args.quality ?? 0.8
+    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality ?? 0.8)
+    openCamera(call, video: false, front: args.camera == "front") { picker in
       picker.mediaTypes = [UTType.image.identifier]
     }
   }
@@ -56,7 +60,8 @@ class CameraPlugin: Plugin {
       )
       return
     }
-    openCamera(invoke, video: true, front: args.camera == "front") { picker in
+    openCamera(Pending(invoke: invoke, maxSize: nil, quality: 1), video: true, front: args.camera == "front") {
+      picker in
       picker.mediaTypes = [UTType.movie.identifier]
       picker.videoQuality = .typeHigh
       if let seconds = args.maxDuration {
@@ -67,8 +72,7 @@ class CameraPlugin: Plugin {
 
   @objc func pick(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(PickArgs.self)
-    maxSize = args.maxSize
-    quality = args.quality ?? 0.8
+    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality ?? 0.8)
 
     // The system picker runs outside the app, so the photo library needs no permission.
     var configuration = PHPickerConfiguration()
@@ -84,14 +88,15 @@ class CameraPlugin: Plugin {
       let picker = PHPickerViewController(configuration: configuration)
       picker.delegate = self
       picker.presentationController?.delegate = self
-      self.present(picker, for: invoke)
+      self.present(picker, for: call)
     }
   }
 
   /// Opens the camera once the user allows it, or resolves with nothing when they don't.
   private func openCamera(
-    _ invoke: Invoke, video: Bool, front: Bool, configure: @escaping (UIImagePickerController) -> Void
+    _ call: Pending, video: Bool, front: Bool, configure: @escaping (UIImagePickerController) -> Void
   ) {
+    let invoke = call.invoke
     guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
       invoke.reject(
         "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in mobile.toml, then run `lairport sync` and rebuild the app."
@@ -106,7 +111,7 @@ class CameraPlugin: Plugin {
     AVCaptureDevice.requestAccess(for: .video) { allowed in
       DispatchQueue.main.async {
         guard allowed else {
-          invoke.resolve(["files": []])
+          invoke.resolve(["files": [Any]()])
           return
         }
         let picker = UIImagePickerController()
@@ -117,31 +122,40 @@ class CameraPlugin: Plugin {
         }
         picker.delegate = self
         picker.presentationController?.delegate = self
-        self.present(picker, for: invoke)
+        self.present(picker, for: call)
       }
     }
   }
 
-  private func present(_ controller: UIViewController, for invoke: Invoke) {
-    guard let presenter = manager.viewController else {
-      invoke.reject("The app has no screen to open the camera on.")
+  /// Presents over whatever is on screen, such as a dialog, unless the camera or picker is open.
+  private func present(_ controller: UIViewController, for call: Pending) {
+    guard pending == nil else {
+      call.invoke.reject("The camera or photo picker is already open.")
       return
     }
-    pending?.resolve(["files": []])
-    pending = invoke
+    var presenter = manager.viewController
+    while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+      presenter = presented
+    }
+    guard let presenter = presenter else {
+      call.invoke.reject("The app has no screen to open the camera on.")
+      return
+    }
+    pending = call
     presenter.present(controller, animated: true)
   }
 
-  /// Answers the pending call with the saved files, or rejects it when saving failed.
-  private func finish(_ save: @escaping () throws -> [Media.Saved]) {
-    guard let invoke = pending else { return }
+  /// Answers the pending call with the files `save` writes off the main thread, or rejects it
+  /// when saving failed.
+  private func finish(_ save: @escaping (Pending) throws -> [Media.Saved]) {
+    guard let call = pending else { return }
     pending = nil
     DispatchQueue.global(qos: .userInitiated).async {
       do {
-        let files = try save().map { ["path": $0.path, "name": $0.name, "mimeType": $0.mimeType] }
-        invoke.resolve(["files": files])
+        let files = try save(call).map { ["path": $0.path, "name": $0.name, "mimeType": $0.mimeType] }
+        call.invoke.resolve(["files": files])
       } catch {
-        invoke.reject("The photo or video could not be saved: \(error)")
+        call.invoke.reject("The photo or video could not be saved: \(error)")
       }
     }
   }
@@ -157,32 +171,35 @@ extension CameraPlugin: UIImagePickerControllerDelegate, UINavigationControllerD
     let stamp = Int(Date().timeIntervalSince1970 * 1000)
 
     if let movie = info[.mediaURL] as? URL {
-      finish { [try self.media.save(movie, name: "video-\(stamp).mov", maxSize: nil, quality: 1)] }
-    } else if let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 1) {
-      let (maxSize, quality) = (self.maxSize, self.quality)
-      finish { [try self.media.savePhoto(data, name: "photo-\(stamp).jpg", maxSize: maxSize, quality: quality)] }
+      // Moved here, before the picker is released and UIKit deletes its file.
+      let moved = Result { try self.media.move(movie, name: "video-\(stamp).mov") }
+      finish { _ in [try moved.get()] }
+    } else if let image = info[.originalImage] as? UIImage {
+      finish { call in
+        guard let data = image.jpegData(compressionQuality: 1) else { throw MediaError.undecodable }
+        return [try self.media.savePhoto(data, name: "photo-\(stamp).jpg", maxSize: call.maxSize, quality: call.quality)]
+      }
     } else {
-      finish { [] }
+      finish { _ in [] }
     }
   }
 
   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
     picker.dismiss(animated: true)
-    finish { [] }
+    finish { _ in [] }
   }
 
   /// The user swiped the picker away.
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    finish { [] }
+    finish { _ in [] }
   }
 }
 
 extension CameraPlugin: PHPickerViewControllerDelegate {
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
-    let (maxSize, quality) = (self.maxSize, self.quality)
 
-    finish {
+    finish { call in
       // The picker's files are deleted once each handler returns, so each is saved inside it.
       var saved = [Media.Saved?](repeating: nil, count: results.count)
       var failure: Error?
@@ -198,7 +215,7 @@ extension CameraPlugin: PHPickerViewControllerDelegate {
           do {
             guard let url = url else { throw error ?? MediaError.undecodable }
             let name = (provider.suggestedName ?? "media") + "." + url.pathExtension
-            let file = try self.media.save(url, name: name, maxSize: maxSize, quality: quality)
+            let file = try self.media.save(url, name: name, maxSize: call.maxSize, quality: call.quality)
             lock.lock()
             saved[index] = file
             lock.unlock()

@@ -45,14 +45,18 @@ async function step(name, run) {
     }
 }
 
-/** The photo's width and height once the WebView decodes it, and a thumbnail on the page. */
-function show(file) {
+/**
+ * The photo's width and height once the WebView decodes it. Picked photos also show as thumbnails;
+ * the camera's photo doesn't, as the emulator's camera scene moves and the final screenshot would
+ * never match its reference.
+ */
+function show(file, thumbnail = true) {
     return new Promise((resolve) => {
         const image = new Image();
         image.onload = () => resolve(`${image.naturalWidth}x${image.naturalHeight}`);
         image.onerror = () => resolve('undecodable');
         image.src = URL.createObjectURL(file);
-        photos.append(image);
+        if (thumbnail) photos.append(image);
     });
 }
 
@@ -68,7 +72,7 @@ await step('runs in the app', async () => [mobile.isNative() && mobile.platform(
 await step('take a photo', async () => {
     const photo = await mobile.camera.takePhoto({ maxSize: 800 });
     if (!photo) return [false, 'resolved null'];
-    const size = await show(photo);
+    const size = await show(photo, false);
     const sent = await upload([photo]);
     const longest = Math.max(...size.split('x').map(Number));
     return [photo.type === 'image/jpeg' && longest <= 800 && longest > 0 && sent.includes(`=${photo.size}`), `${photo.name} ${photo.type} ${photo.size} bytes ${size}, uploaded ${sent}`];

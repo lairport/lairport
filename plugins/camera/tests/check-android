@@ -20,9 +20,18 @@ trap 'adb logcat -d > "$out/logcat.txt" 2>/dev/null || true; kill "${server:-}" 
 # Two photos for the picker: one 400x200 with EXIF orientation 6 (turn right), as a phone held
 # upright writes, and one square. The page checks the first comes back 50x100 at maxSize 100.
 # ImageMagick 7 is `magick`; the Ubuntu runners have ImageMagick 6's `convert`.
-magick() { if command -v magick > /dev/null; then command magick "$@"; else convert "$@"; fi; }
-magick -size 400x200 gradient:red-blue -orient RightTop "$out/sideways.jpg"
+magick() { if type -P magick > /dev/null; then command magick "$@"; else convert "$@"; fi; }
+magick -size 400x200 gradient:red-blue "$out/sideways.jpg"
 magick -size 300x300 xc:green "$out/square.jpg"
+# ImageMagick won't tag a drawn image, so write the EXIF orientation segment after the JPEG's start.
+python3 - "$out/sideways.jpg" <<'PY'
+import struct, sys
+path = sys.argv[1]
+jpeg = open(path, "rb").read()
+tiff = b"MM\x00\x2a" + struct.pack(">I", 8) + struct.pack(">H", 1) + struct.pack(">HHIHH", 0x0112, 3, 1, 6, 0) + struct.pack(">I", 0)
+exif = b"Exif\x00\x00" + tiff
+open(path, "wb").write(jpeg[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + jpeg[2:])
+PY
 adb shell rm -rf /sdcard/Pictures/check
 adb shell mkdir -p /sdcard/Pictures/check
 adb push "$out/sideways.jpg" "$out/square.jpg" /sdcard/Pictures/check/ > /dev/null

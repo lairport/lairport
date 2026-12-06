@@ -77,6 +77,17 @@ final class MediaTests: XCTestCase {
     XCTAssertTrue(saved.path.hasPrefix(media.folder.path))
   }
 
+  func testMovesARecordingOutOfTheWay() throws {
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+    try Data([7, 8]).write(to: source)
+
+    let saved = try media.move(source, name: "video-1.mov")
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+    XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: saved.path)), Data([7, 8]))
+    XCTAssertEqual(saved.mimeType, "video/quicktime")
+  }
+
   func testRejectsAFileThatIsNotAPhoto() {
     XCTAssertThrowsError(try media.encodeJPEG(Data("not a photo".utf8), maxSize: 100, quality: 0.8))
   }

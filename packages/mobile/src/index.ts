@@ -1078,6 +1078,12 @@ async function media(
     options: object,
     browser: { accept: string; capture?: string; multiple?: boolean; limit?: number },
 ): Promise<File[]> {
+    for (const [name, value] of Object.entries(options)) {
+        if (['maxSize', 'limit', 'maxDuration'].includes(name) && value !== undefined && !(value >= 1)) {
+            throw new Error(`The ${name} option must be at least 1, but it was ${value}.`);
+        }
+    }
+
     if (!phone()) {
         const files = await chooseFiles(browser.accept, browser.capture, browser.multiple ?? false);
 
@@ -1107,13 +1113,20 @@ function chooseFiles(accept: string, capture: string | undefined, multiple: bool
         input.type = 'file';
         input.accept = accept;
         input.multiple = multiple;
+        input.hidden = true;
 
         if (capture) {
             input.setAttribute('capture', capture);
         }
 
-        input.addEventListener('change', () => resolve(Array.from(input.files ?? [])));
-        input.addEventListener('cancel', () => resolve([]));
+        // Some mobile browsers only report the choice for an input that is on the page.
+        const chosen = (files: File[]) => {
+            input.remove();
+            resolve(files);
+        };
+        input.addEventListener('change', () => chosen(Array.from(input.files ?? [])));
+        input.addEventListener('cancel', () => chosen([]));
+        document.body.append(input);
         input.click();
     });
 }

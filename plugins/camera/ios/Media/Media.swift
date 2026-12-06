@@ -57,6 +57,14 @@ public struct Media {
     return Saved(path: file.path, name: name, mimeType: type?.preferredMIMEType ?? "application/octet-stream")
   }
 
+  /// Moves a file into the folder as it is, such as a video the camera recorded.
+  public func move(_ source: URL, name: String) throws -> Saved {
+    let type = UTType(filenameExtension: source.pathExtension)
+    let file = try newFile(source.pathExtension.isEmpty ? "bin" : source.pathExtension.lowercased())
+    try FileManager.default.moveItem(at: source, to: file)
+    return Saved(path: file.path, name: name, mimeType: type?.preferredMIMEType ?? "application/octet-stream")
+  }
+
   /// `data` as an upright JPEG no wider or taller than `maxSize`. ImageIO turns it as its
   /// orientation says, and the JPEG keeps no metadata, so no location either.
   public func encodeJPEG(_ data: Data, maxSize: Int?, quality: Double) throws -> Data {

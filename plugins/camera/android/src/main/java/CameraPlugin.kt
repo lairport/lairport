@@ -60,6 +60,13 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     /** Where the camera app is saving the photo or video it was opened for. */
     private var capture: File? = null
 
+    /**
+     * Whether the camera or the picker is open. Tauri keeps one result callback for the plugin,
+     * so a second call while one is open would leave the first waiting forever.
+     */
+    @Volatile
+    private var busy = false
+
     override fun load(webView: WebView) {
         // Files the page never read, from an earlier launch.
         worker.execute { folder.listFiles()?.forEach { it.delete() } }
@@ -67,16 +74,17 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun takePhoto(invoke: Invoke) {
-        withCamera(invoke, "photoAllowed")
+        if (start(invoke)) withCamera(invoke, "photoAllowed")
     }
 
     @Command
     fun recordVideo(invoke: Invoke) {
-        withCamera(invoke, "videoAllowed")
+        if (start(invoke)) withCamera(invoke, "videoAllowed")
     }
 
     @Command
     fun pick(invoke: Invoke) {
+        if (!start(invoke)) return
         val args = invoke.parseArgs(PickArgs::class.java)
         val request = PickVisualMediaRequest.Builder().setMediaType(mediaType(args.type)).build()
         val intent = if (several(args)) {
@@ -84,7 +92,11 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         } else {
             PickVisualMedia().createIntent(activity, request)
         }
-        startActivityForResult(invoke, intent, "picked")
+        try {
+            startActivityForResult(invoke, intent, "picked")
+        } catch (error: Exception) {
+            fail(invoke, "The photo picker could not open: ${error.message}")
+        }
     }
 
     @ActivityCallback
@@ -95,7 +107,8 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         } else {
             listOfNotNull(PickVisualMedia().parseResult(result.resultCode, result.data))
         }
-        save(invoke) { uris.map { Media.save(activity, it, folder, args.maxSize, args.quality) } }
+        // Without the system photo picker, Android 10 and earlier open a file chooser with no limit.
+        save(invoke) { uris.take(args.limit ?: Int.MAX_VALUE).map { Media.save(activity, it, folder, args.maxSize, args.quality) } }
     }
 
     @PermissionCallback
@@ -127,7 +140,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
      */
     private fun withCamera(invoke: Invoke, callback: String) {
         if (!isPermissionDeclared("camera")) {
-            invoke.reject(
+            fail(invoke,
                 "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in mobile.toml, then run `lairport sync` and rebuild the app."
             )
         } else if (getPermissionState("camera") == PermissionState.GRANTED) {
@@ -141,7 +154,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         if (getPermissionState("camera") == PermissionState.GRANTED) {
             open()
         } else {
-            invoke.resolve(saved(emptyList()))
+            done(invoke, emptyList())
         }
     }
 
@@ -159,7 +172,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         if (intent.resolveActivity(activity.packageManager) == null) {
-            invoke.reject("This device has no camera app.")
+            fail(invoke, "This device has no camera app.")
             return
         }
 
@@ -176,7 +189,12 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         capture = file
-        startActivityForResult(invoke, intent, if (video) "videoRecorded" else "photoTaken")
+        try {
+            startActivityForResult(invoke, intent, if (video) "videoRecorded" else "photoTaken")
+        } catch (error: Exception) {
+            capture = null
+            fail(invoke, "The camera could not open: ${error.message}")
+        }
     }
 
     private fun captured(invoke: Invoke, result: ActivityResult, keep: (File) -> Media.Saved) {
@@ -184,19 +202,42 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         capture = null
         if (file == null || result.resultCode != Activity.RESULT_OK || !file.exists() || file.length() == 0L) {
             file?.delete()
-            invoke.resolve(saved(emptyList()))
+            done(invoke, emptyList())
             return
         }
         save(invoke) { listOf(keep(file)) }
     }
 
-    /** Saves off the main thread, as resizing a photo takes a moment. */
+    /** Marks the camera or picker open, or rejects the call when one already is. */
+    private fun start(invoke: Invoke): Boolean {
+        if (busy) {
+            invoke.reject("The camera or photo picker is already open.")
+            return false
+        }
+        busy = true
+        return true
+    }
+
+    private fun done(invoke: Invoke, files: List<Media.Saved>) {
+        busy = false
+        invoke.resolve(saved(files))
+    }
+
+    private fun fail(invoke: Invoke, message: String) {
+        busy = false
+        invoke.reject(message)
+    }
+
+    /**
+     * Saves off the main thread, as resizing a photo takes a moment. Catches every Throwable, as
+     * an OutOfMemoryError on this thread would otherwise end the app.
+     */
     private fun save(invoke: Invoke, files: () -> List<Media.Saved>) {
         worker.execute {
             try {
-                invoke.resolve(saved(files()))
-            } catch (error: Exception) {
-                invoke.reject("The photo or video could not be saved: ${error.message}")
+                done(invoke, files())
+            } catch (error: Throwable) {
+                fail(invoke, "The photo or video could not be saved: ${error.message ?: error}")
             }
         }
     }

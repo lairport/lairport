@@ -851,6 +851,7 @@ describe('the camera and the photo library', () => {
     function inBrowser(files: File[]) {
         const inputs: Array<Record<string, unknown>> = [];
         globals.document = {
+            body: { append: () => {} },
             createElement: () => {
                 const listeners: Record<string, () => void> = {};
                 const attributes: Record<string, string> = {};
@@ -859,6 +860,7 @@ describe('the camera and the photo library', () => {
                     files,
                     setAttribute: (name: string, value: string) => (attributes[name] = value),
                     addEventListener: (event: string, listener: () => void) => (listeners[event] = listener),
+                    remove: () => {},
                     click: () => (files.length ? listeners.change() : listeners.cancel()),
                 };
                 inputs.push(input);
@@ -950,6 +952,14 @@ describe('the camera and the photo library', () => {
         inBrowser([photo]);
 
         expect(await mobile.gallery.pickOne()).toBe(photo);
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('refuses a maxSize or limit below 1 before opening anything', async () => {
+        const invoke = withCamera({});
+
+        await expect(mobile.camera.takePhoto({ maxSize: 0 })).rejects.toThrow('The maxSize option must be at least 1, but it was 0.');
+        await expect(mobile.gallery.pick({ limit: -2 })).rejects.toThrow('The limit option must be at least 1');
         expect(invoke).not.toHaveBeenCalled();
     });
 
