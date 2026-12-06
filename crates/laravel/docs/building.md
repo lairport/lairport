@@ -121,6 +121,16 @@ The command names the fix for each problem it finds. These are the ones you are 
 | `server.url` is `localhost` | Set `server.url` in `lairport.toml` to your production URL. |
 | The app already has a key in the cloud | Replace it on the Signing page of your dashboard. |
 
+## Building for Desktop
+
+To package the app as an installer for this computer, provide the `desktop` platform to the `build` command:
+
+```sh
+lairport build desktop
+```
+
+The command writes the installers for the system you run it on, as [Desktop Apps](/desktop-apps/) describes. If you would like the Linux and Windows installers without their build tools, you may build them on Lairport Cloud by providing the `--cloud` option. That is alpha, and [Building the Installers on Lairport Cloud](/desktop-apps/#building-the-installers-on-lairport-cloud) explains it.
+
 ## Build Numbers
 
 The App Store and Google Play reject a build number they have already seen, so every upload needs a new one. Usually, you raise `app.build` in your `lairport.toml` file before each upload:

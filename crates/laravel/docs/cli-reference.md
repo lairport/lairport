@@ -268,7 +268,17 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
-* `--cloud` — Android only (beta): build on Lairport Cloud instead of this machine, then download the APK, or the AAB with --aab or --release, to target/mobile-cloud. Needs `lairport login`
+* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). Needs `lairport login`
+* `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon
+
+  Possible values:
+  - `linux`:
+    The .AppImage, .deb, and .rpm
+  - `windows`:
+    The -setup.exe and .msi
+  - `macos`:
+    The .dmg, which needs a Mac builder (coming soon)
+
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--dry-run` — Print the commands build would run, then exit
@@ -409,7 +419,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 
 * `--path <PATH>` — A page to visit, such as /dashboard. Repeat it for more pages. Defaults to server.start_path and every tab's path
 * `--device <DEVICE>` — The simulator, emulator, or phone: its name or ID from `lairport devices`
-* `--dark` — Also screenshot every page in dark mode
+* `--dark` — Also screenshot every page in dark mode, on a phone or in Chrome
 * `--login <EMAIL>` — Log in first with this email, on the login page's form
 * `--password <PASSWORD>` — The password for --login
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one

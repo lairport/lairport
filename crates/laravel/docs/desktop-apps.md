@@ -32,6 +32,32 @@ On macOS, the command writes a `.dmg` and an `.app`. On Windows, it writes a `.m
 
 The command builds for the system you run it on, so build on each system you ship to. Desktop apps are not uploaded to a store. The `submit` command explains that and stops, so share the installers from your own website or from GitHub Releases.
 
+## Building the Installers on Lairport Cloud
+
+> **Caution**
+>
+> Building the Linux and Windows installers on Lairport Cloud is alpha. Cloud builds for macOS are coming soon, so build the `.dmg` on a Mac for now.
+
+If you don't have the Linux or Windows build tools on your computer, you may build their installers on Lairport Cloud by providing the `--cloud` option:
+
+```sh
+lairport build desktop --cloud
+```
+
+The command packs your app, uploads it, builds the installers on our servers, streams the build log, and downloads each installer to `target/mobile-cloud/build-<number>`, where `<number>` is the build number. The Linux build makes an `.AppImage`, a `.deb`, and an `.rpm`, and the Windows build makes a `-setup.exe` and a `.msi`. Packing follows the same rules as [Building on Lairport Cloud](/building/#building-on-lairport-cloud), and you sign in with `lairport login` first. Like an Android build, it needs a `package-lock.json` that matches your `package.json`, so that `npm ci` can install from it.
+
+If you would like one system only, you may provide the `--target` option with `linux` or `windows`:
+
+```sh
+lairport build desktop --cloud --target windows
+```
+
+Without `--target`, the command builds both systems. The `--environment`, `--build-number`, and `--no-wait` options work as they do for Android builds.
+
+The installers are unsigned, so the first time someone opens one, they see the prompts that [Opening Unsigned Installers](#opening-unsigned-installers) describes. The Linux installers need glibc 2.35 or later, which Ubuntu 22.04, Debian 12, and Fedora 36 include, so they run on those releases and every newer one. The `.msi` installs into Program Files for everyone on the computer, adds a Start menu shortcut, and upgrades the app in place when you install a newer one. The `-setup.exe` is Tauri's NSIS installer.
+
+The dashboard's New build page offers the same systems, and each build's page lists its installers with a download link for each.
+
 ## Describing Your App
 
 Linux menus and package managers show a one-line description under your app's name, file the app in a section such as Office or Finance, and list its license. macOS uses the category as the app's category. You set all three under `[app]` in `lairport.toml`:

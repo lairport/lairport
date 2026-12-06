@@ -26,14 +26,18 @@ The following official plugins are available today:
 | --- | --- |
 | `barcode-scanner` | QR and barcode scanning. |
 | `biometric` | Face ID, Touch ID, and fingerprint prompts. |
+| `browser` | Web pages over your app, in a Custom Tab or a Safari view. See [In-App Browser](/in-app-browser/). Alpha |
+| `camera` | Photos and videos from the camera and the photo library. See [Camera and Photos](/camera/). Alpha |
 | `clipboard-manager` | Reading and writing the clipboard. |
 | `deep-link` | Handling deep links. |
 | `dialog` | Native alert, confirm, and file dialogs. |
 | `geolocation` | The device's location. |
 | `haptics` | Vibration and haptic feedback. |
+| `keyboard` | Hearing the keyboard open and close, and hiding it. See [The Keyboard](/keyboard/). Alpha |
 | `notification` | Local notifications. For remote push through APNs or Firebase, see [Push Notifications](/push-notifications/). |
 | `opener` | Opening links and files in other apps. |
 | `os` | Information about the device's operating system. |
+| `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
 
 The [configuration](/configuration/#plugins) documentation describes each of them in detail. To call them from your pages, use the [JavaScript adapter](/js-adapter/).
@@ -55,7 +59,15 @@ lairport config check
 
 ## Using the Camera
 
-You don't need a plugin to take a photo. In a release build, your pages load from a secure origin inside the app, so the web platform's camera features work as they do in a mobile browser. A file input with the `capture` attribute opens the phone's camera:
+The `camera` plugin takes photos and videos, and picks them from the photo library, handing each one to your page as a `File` you may upload with an Inertia form:
+
+```js
+const photo = await native.camera.takePhoto({ maxSize: 2000 });
+```
+
+The [Camera and Photos](/camera/) guide covers it in full.
+
+If you only need a quick photo, a file input with the `capture` attribute also opens the phone's camera, with no plugin at all:
 
 ```html
 <input type="file" accept="image/*" capture="environment" />
@@ -64,10 +76,6 @@ You don't need a plugin to take a photo. In a release build, your pages load fro
 For a live preview, such as a custom scanner view, you may use `navigator.mediaDevices.getUserMedia` instead. It works in release builds, but not in `dev`, because `dev` loads your pages over plain `http://`. See [running your app](/running/) for details.
 
 Either way, add a `camera` entry to the `permissions` section. On iOS, its text is the prompt your users see. On Android, `lairport sync` also declares the camera intents the app needs; without them, Android 11 and later open the photo picker instead of the camera.
-
-> **Note**
->
-> On Android, the camera intents are declared by `laravel-mobile-cli` 0.1.1. If you're on 0.1.0, a file input with `capture` opens the photo picker.
 
 ## The Native Tab Bar
 

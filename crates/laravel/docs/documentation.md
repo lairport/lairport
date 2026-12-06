@@ -4,7 +4,11 @@ These guides match the version of `lairport` this application depends on.
 
 - [Installation](installation.md): Install the lairport CLI, add mobile to your Laravel Rust application, and open it on your phone.
 - [Requirements](requirements.md): The toolchains your machine needs to run your app on iOS and Android, and how lairport doctor checks and fixes them.
+- [Camera and Photos](camera.md): Take photos and videos with the phone's camera, or let your users pick them from their photo library, and upload them with an Inertia form.
+- [In-App Browser](in-app-browser.md): Open web pages, such as your terms or a help article, over your app in a Custom Tab on Android and a Safari view on iOS, so your users never leave it.
+- [The Keyboard](keyboard.md): Hear when the on-screen keyboard opens and closes, read its height, hide it, and keep your pages clear of it on iOS.
 - [Running Your App](running.md): Preview your app in a phone's browser, run it natively in the iOS simulator, an Android emulator, or on a device, and learn what each one can test.
+- [Sharing](sharing.md): Open the phone's share sheet from your Inertia pages to share text, links, and files such as a photo or a PDF with any other app.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.
