@@ -21,5 +21,6 @@ These guides match the version of `lairport` this application depends on.
 - [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
 - [Laravel Server Integration](laravel-server.md): Use the lairport crate in your Laravel Rust server to register the mobile commands, serve the app's files, tell the app from a browser, and run retried requests once.
 - [Navigation and Native Chrome](navigation.md): Add a native tab bar, header, and menu to your app from mobile.toml, and let your layouts hide the navigation the app already draws.
+- [Working in One Repository](one-repository.md): How one Laravel Rust repository serves the web, iOS, Android, and desktop, which files a team touches to add Lairport, and when to share a file or split it.
 - [Releasing to the Stores](releasing-to-the-stores.md): Sign your Android app, build it for release, and upload it to Google Play and TestFlight from your own machine with the free lairport CLI.
 - [Upgrading Lairport](upgrading.md): Upgrade the lairport CLI, the lairport crate and the @lairport/core package in your app, then regenerate your native files with lairport sync.
