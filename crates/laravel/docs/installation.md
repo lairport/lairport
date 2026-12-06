@@ -21,7 +21,7 @@ cargo install lairport-cli
 
 Once it finishes, the `lairport` command is available everywhere on your machine. To upgrade later, run the same command again.
 
-## Adding Mobile to Your Application
+## Adding Lairport to Your Application
 
 Once the CLI is installed, run the `init` command from the root of your Laravel Rust application. If your app was created before Laravel Rust 0.2, upgrade `laravel-rust` to `0.2` in `Cargo.toml` and run `cargo update -p laravel-rust` first.
 
@@ -82,7 +82,7 @@ The hybrid kit is the only one for now. It gives you login, registration, and se
 
 In a terminal, `init` asks whether to add the kit on a new application, and the answer defaults to no. The starter kit is alpha, so expect rough edges.
 
-## Adding Mobile with Your Coding Agent
+## Adding Lairport with Your Coding Agent
 
 Your coding agent can help at two points: setting Lairport up from scratch, and suggesting native features once it's in your app. Each has its own prompt.
 
