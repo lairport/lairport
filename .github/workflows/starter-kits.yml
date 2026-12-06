@@ -26,7 +26,8 @@ permissions:
 
 concurrency:
   group: starter-kits-${{ github.ref }}
-  cancel-in-progress: true
+  # A dev push is a release check, so a later push waits for it instead of cancelling it.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 env:
   CARGO_TERM_COLOR: always
