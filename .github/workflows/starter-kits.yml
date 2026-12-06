@@ -219,7 +219,8 @@ jobs:
         run: |
           perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --simulator
-          bundle="$(find apps/mobile/gen/apple/build -path '*release*' -name '*.app' -type d | head -1)"
+          # The release build replaces the debug one at the same path; it's newer than mobile.toml.
+          bundle="$(find apps/mobile/gen/apple/build -maxdepth 2 -name '*.app' -type d -newer mobile.toml | head -1)"
           [[ -n "$bundle" ]] || { echo "No release .app was built." >&2; exit 1; }
           "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$bundle"
           # The App Store refuses an app icon with transparency.

@@ -238,6 +238,17 @@ const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: tr
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'utf8'))?.[1];
 let desktopApp;
 let iosRtl = false;
+// Demo mode: a fixed clock, full battery and signal, and no notification icons. The status bar
+// leaves it when the text size or layout direction changes, so it's entered again after those.
+function androidDemoMode() {
+    const demo = (...extra) => adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...extra);
+    demo('enter');
+    demo('clock', '-e', 'hhmm', '0941');
+    demo('battery', '-e', 'level', '100', '-e', 'plugged', 'false');
+    demo('network', '-e', 'wifi', 'show', '-e', 'level', '4');
+    demo('network', '-e', 'mobile', 'show', '-e', 'level', '4', '-e', 'datatype', 'none');
+    demo('notifications', '-e', 'visible', 'false');
+}
 const platforms = {
     android: {
         prepare() {
@@ -245,15 +256,8 @@ const platforms = {
             adb('install', '-r', args.bundle);
             adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
             adb('shell', 'cmd', 'uimode', 'night', 'no');
-            // Demo mode: a fixed clock, full battery and signal, and no notification icons.
             adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1');
-            const demo = (...extra) => adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...extra);
-            demo('enter');
-            demo('clock', '-e', 'hhmm', '0941');
-            demo('battery', '-e', 'level', '100', '-e', 'plugged', 'false');
-            demo('network', '-e', 'wifi', 'show', '-e', 'level', '4');
-            demo('network', '-e', 'mobile', 'show', '-e', 'level', '4', '-e', 'datatype', 'none');
-            demo('notifications', '-e', 'visible', 'false');
+            androidDemoMode();
             // Show the on-screen keyboard even though the emulator has a hardware keyboard.
             adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1');
         },
@@ -266,9 +270,15 @@ const platforms = {
         },
         textSize(large) {
             adb('shell', 'settings', 'put', 'system', 'font_scale', large ? '1.3' : '1.0');
+            spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
+            androidDemoMode();
         },
         rtl(on) {
+            // Apps read the system property, which Developer options sets along with the setting.
             adb('shell', 'settings', 'put', 'global', 'debug.force_rtl', on ? '1' : '0');
+            adb('shell', 'setprop', 'debug.force_rtl', on ? '1' : '0');
+            spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
+            androidDemoMode();
         },
         keyboard(open) {
             if (!open) return adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
@@ -493,10 +503,13 @@ try {
             continue;
         }
         if (step.rtl !== undefined) {
-            if (!device.rtl) continue;
+            // Every page gets dir="rtl" from the proxy; the phones also flip their native views,
+            // which needs a fresh launch.
             rtl = step.rtl;
-            device.rtl(rtl);
-            landed = await relaunch();
+            if (device.rtl) {
+                device.rtl(rtl);
+                landed = await relaunch();
+            }
             continue;
         }
         if (step.link) {
