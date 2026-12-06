@@ -2115,6 +2115,7 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
     assert!(mobile.contains("\n[header]\n"), "the native header replaces the kit's own in the app: {mobile}");
+    assert!(mobile.contains("start_path = \"/dashboard\""), "the app opens on the dashboard: {mobile}");
     assert!(
         mobile.contains("dark_background = \"#0A0A0A\""),
         "the header and tab bar follow the kit's dark mode: {mobile}"

@@ -10,7 +10,8 @@ export type User = {
 };
 
 export type Auth = {
-    user: User;
+    /** The signed-in user, or null for a guest. */
+    user: User | null;
 };
 
 

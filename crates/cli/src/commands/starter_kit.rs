@@ -69,6 +69,8 @@ impl StarterKit {
         if !document.contains_key("header") {
             document.insert("header", Item::Table(Table::new()));
         }
+        // The app opens on the dashboard, which sends a guest to login: one redirect, not two through `/`.
+        document["server"]["start_path"] = value("/dashboard");
         // The splash, header, and tab bar match the kit's pages, in dark mode too.
         if !document.contains_key("splash") {
             let mut splash = Table::new();
