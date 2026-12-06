@@ -245,6 +245,7 @@ const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: tr
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
 let desktopApp;
 let iosRtl = false;
+let androidLog = '';
 // Demo mode: a fixed clock, full battery and signal, and no notification icons. The status bar
 // leaves it when the text size changes, so it's entered again after that.
 function androidDemoMode() {
@@ -291,9 +292,11 @@ const platforms = {
             adb('shell', 'input', 'tap', String(width >> 1), String(Math.round(height * 0.9)));
         },
         logs() {
-            return adb('logcat', '-d').stdout ?? '';
+            return androidLog + (adb('logcat', '-d').stdout ?? '');
         },
         launch() {
+            // Keep the log from before a relaunch, so a crash that made one is still in logcat.txt.
+            androidLog += adb('logcat', '-d').stdout ?? '';
             adb('logcat', '-c');
             if (!adb('shell', 'pm', 'path', appId).stdout?.includes('package:')) throw new Error(`${appId} isn't installed on the emulator.`);
             adb('shell', 'monkey', '-p', appId, '-c', 'android.intent.category.LAUNCHER', '1');
@@ -316,7 +319,7 @@ const platforms = {
             return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
         },
         finish() {
-            writeFileSync(join(out, 'logcat.txt'), adb('logcat', '-d').stdout ?? '');
+            writeFileSync(join(out, 'logcat.txt'), androidLog + (adb('logcat', '-d').stdout ?? ''));
             adb('shell', 'am', 'force-stop', appId);
         },
     },
