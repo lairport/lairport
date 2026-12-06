@@ -1,10 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/config", "crates/cli", "crates/laravel"]
-exclude = ["examples", "starter-kit"]
+# crates/cli-compat is `lairport-cli`, whose `lairport` binary would collide with crates/cli's.
+exclude = ["examples", "starter-kit", "crates/cli-compat"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.88"
 repository = "https://github.com/lairport/lairport"

@@ -49,6 +49,12 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # lairport-cli, the CLI's name before 0.6, is outside the workspace: its `lairport` binary
+      # would collide with crates/cli's.
+      - name: Lint lairport-cli
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path crates/cli-compat/Cargo.toml --locked -- -D warnings
+
       # The CLI's tests expect a machine without the Android SDK, and every runner has one: in
       # ANDROID_HOME and in Android Studio's default folder under the home folder. Run them with
       # neither, keeping Cargo and rustup where they are.
@@ -59,10 +65,10 @@ jobs:
           home="$RUNNER_TEMP/empty-home" && mkdir -p "$home"
           # The CLI's end-to-end tests aren't written for Windows yet, whose CLI is in alpha; the
           # next step runs them there without failing the job.
-          skip=() && [[ "$RUNNER_OS" == Windows ]] && skip=(--exclude lairport-cli)
+          skip=() && [[ "$RUNNER_OS" == Windows ]] && skip=(--exclude lairport)
           env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u NDK_HOME -u ANDROID_NDK_HOME HOME="$home" USERPROFILE="$home" \
             LOCALAPPDATA="$home" cargo test --workspace --locked "${skip[@]}"
-          [[ "$RUNNER_OS" != Windows ]] || cargo test -p lairport-cli --locked --lib --bins
+          [[ "$RUNNER_OS" != Windows ]] || cargo test -p lairport --locked --lib --bins
 
       - name: The CLI's end-to-end tests on Windows (alpha)
         if: runner.os == 'Windows'
@@ -72,7 +78,7 @@ jobs:
           home="$RUNNER_TEMP/empty-home" && mkdir -p "$home"
           env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u NDK_HOME -u ANDROID_NDK_HOME HOME="$home" USERPROFILE="$home" \
             LOCALAPPDATA="$home" CARGO_HOME="$USERPROFILE/.cargo" RUSTUP_HOME="$USERPROFILE/.rustup" \
-            cargo test -p lairport-cli --locked --test cli || { echo "::warning::Some of the CLI's end-to-end tests fail on Windows, whose CLI is in alpha."; exit 1; }
+            cargo test -p lairport --locked --test cli || { echo "::warning::Some of the CLI's end-to-end tests fail on Windows, whose CLI is in alpha."; exit 1; }
 
   javascript:
     name: "@lairport/core"

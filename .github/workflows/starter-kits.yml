@@ -57,7 +57,7 @@ jobs:
           echo "$HOME/.laravel/bin" >> "$GITHUB_PATH"
 
       - run: tests/starter-kits/start-postgres
-      - run: cargo build -p lairport-cli
+      - run: cargo build -p lairport
 
       - name: Make the app
         run: tests/starter-kits/make-app ${{ matrix.kit }} "$RUNNER_TEMP/app"
@@ -133,7 +133,7 @@ jobs:
         run: brew install -q xcodegen cameroncooke/axe/axe
 
       - run: tests/starter-kits/start-postgres
-      - run: cargo build -p lairport-cli
+      - run: cargo build -p lairport
       - run: npm ci --silent
         working-directory: tests/visual
 
@@ -322,7 +322,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - run: tests/starter-kits/start-postgres
-      - run: cargo build -p lairport-cli
+      - run: cargo build -p lairport
       - run: npm ci --silent
         working-directory: tests/visual
 

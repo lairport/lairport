@@ -1,5 +1,5 @@
 [package]
-name = "lairport"
+name = "lairport-laravel"
 description = "Lairport's Laravel Rust side: lairport:* commands, well-known files and request helpers."
 version.workspace = true
 edition.workspace = true
@@ -18,7 +18,7 @@ name = "lairport"
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["inertia"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
-lairport-config = { path = "../config", version = "0.4.0" }
+lairport-config = { path = "../config", version = "0.6.0" }
 # APNs only speaks HTTP/2; Laravel's HTTP client negotiates it once reqwest has it.
 reqwest = { version = "0.13", default-features = false, features = ["http2"] }
 serde = { version = "1.0.229", features = ["derive"] }

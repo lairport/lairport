@@ -10,7 +10,7 @@ dir="${1:?usage: make-app <dir>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
-[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport-cli)
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
 
 mkdir -p "$dir/src"
 cd "$dir"

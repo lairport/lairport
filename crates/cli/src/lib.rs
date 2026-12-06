@@ -1,5 +1,5 @@
-//! The `lairport` CLI. `main.rs` only parses arguments and renders errors; every command
-//! lives in [`commands`].
+//! The `lairport` CLI. [`main`] parses arguments and renders errors; every command lives in
+//! [`commands`]. The `lairport` binary, and `lairport-cli`'s, only call [`main`].
 
 mod android;
 mod app_store;
@@ -19,6 +19,7 @@ mod tunnel;
 mod ui;
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -121,7 +122,7 @@ pub enum Command {
     ///
     /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
     /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
-    /// match. Until Lairport 0.6, the old names keep working with a warning.
+    /// match. Until Lairport 0.7, the old names keep working with a warning.
     Upgrade(UpgradeArgs),
 
     /// Validate lairport.toml and print its schema or generated config.
@@ -732,6 +733,43 @@ pub fn report_error(report: &miette::Report) {
         }
         None if std::io::stderr().is_terminal() => eprintln!("{report:?}"),
         None => eprintln!("{marker} {report:?}"),
+    }
+}
+
+/// Runs the `lairport` command with this process's arguments.
+pub fn main() -> ExitCode {
+    miette::set_hook(Box::new(|_| {
+        Box::new(miette::MietteHandlerOpts::new().terminal_links(false).context_lines(1).wrap_lines(false).build())
+    }))
+    .ok();
+
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // A script that asked for JSON gets the usage error as JSON too.
+        Err(error) if error.use_stderr() && std::env::args().any(|arg| arg == "--json") => {
+            let text = error.render().to_string();
+            let (message, help) = text.split_once('\n').unwrap_or((&text, ""));
+            let output = serde_json::json!({
+                "ok": false,
+                "error": {
+                    "code": "cli::invalid_arguments",
+                    "message": message.trim_start_matches("error: "),
+                    "help": help.trim(),
+                },
+                "messages": [],
+                "next_steps": [],
+            });
+            println!("{output:#}");
+            return ExitCode::from(2);
+        }
+        Err(error) => error.exit(),
+    };
+    match run(cli) {
+        Ok(code) => ExitCode::from(code),
+        Err(report) => {
+            report_error(&report);
+            ExitCode::from(1)
+        }
     }
 }
 

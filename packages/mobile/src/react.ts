@@ -20,7 +20,7 @@ export function useNative(): Native {
     return native;
 }
 
-/** @deprecated Renamed to `useNative()`. Lairport 0.6 removes this name. */
+/** @deprecated Renamed to `useNative()`. Lairport 0.7 removes this name. */
 export function useMobile(): Native {
     warnRenamed('useMobile()', 'useNative()');
 

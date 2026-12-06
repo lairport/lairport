@@ -61,7 +61,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
-    assert_eq!(package["dependencies"]["@lairport/core"], "^0.3.0", "device APIs work in pages right away");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.6.0", "device APIs work in pages right away");
     assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
     let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
@@ -132,7 +132,8 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
 
     let workspace: toml_edit::DocumentMut = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
     assert!(workspace.get("dependencies").is_none(), "a virtual manifest can't have [dependencies]");
-    assert_eq!(workspace["workspace"]["dependencies"]["lairport"].as_str(), Some("0.3"));
+    let lairport = &workspace["workspace"]["dependencies"]["lairport"];
+    assert_eq!((lairport["package"].as_str(), lairport["version"].as_str()), (Some("lairport-laravel"), Some("0.6")));
     let members: Vec<&str> =
         workspace["workspace"]["members"].as_array().unwrap().iter().filter_map(|member| member.as_str()).collect();
     assert_eq!(members, ["crates/*", "apps/native", "crates/shared"]);
@@ -517,7 +518,7 @@ fn commands_outside_a_project_explain_how_to_start() {
 #[test]
 fn generated_docs_are_up_to_date() {
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference");
-    let cli = clap_markdown::help_markdown::<lairport_cli::Cli>();
+    let cli = clap_markdown::help_markdown::<lairport::Cli>();
     let mut schema = serde_json::to_string_pretty(&lairport_config::json_schema()).unwrap();
     schema.push('\n');
 
@@ -2183,7 +2184,7 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["dependencies"]["@ui-sdk/react"], "^0.1.0-beta.24");
-    assert_eq!(package["dependencies"]["@lairport/core"], "^0.3.0", "init's own packages still go in");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.6.0", "init's own packages still go in");
     let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
     assert!(mobile.contains("\n[header]\n"), "the native header replaces the kit's own in the app: {mobile}");
@@ -2244,8 +2245,13 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
     std::fs::rename(root.join("apps/native"), root.join("apps/mobile")).unwrap();
     std::fs::rename(root.join("resources/native"), root.join("resources/mobile")).unwrap();
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), cargo.replace("apps/native", "apps/mobile").replace("\"0.3\"", "\"0.2\""))
-        .unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        cargo
+            .replace("apps/native", "apps/mobile")
+            .replace("lairport = { package = \"lairport-laravel\", version = \"0.6\" }", "lairport = \"0.2\""),
+    )
+    .unwrap();
     let app_rs = root.join("src/app.rs");
     std::fs::write(
         &app_rs,
@@ -2259,7 +2265,7 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
         .success()
         .stderr(predicate::str::contains("mobile.toml is valid."))
         .stderr(predicate::str::contains(
-            "This app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5. Run `lairport upgrade`",
+            "This app still uses mobile.toml, apps/mobile, resources/mobile and the `lairport` crate instead of `lairport-laravel`, the names from before Lairport 0.6. Run `lairport upgrade`",
         ));
     // Messages name the file the app has, not the new one.
     cli(root)
@@ -2278,7 +2284,11 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
     assert!(root.join("lairport.toml").exists() && !root.join("mobile.toml").exists());
     assert!(root.join("apps/native/Cargo.toml").exists() && root.join("resources/native/icon.png").exists());
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo.contains("\"apps/native\"") && cargo.contains("lairport = \"0.3\""), "{cargo}");
+    assert!(
+        cargo.contains("\"apps/native\"")
+            && cargo.contains("lairport = { package = \"lairport-laravel\", version = \"0.6\" }"),
+        "{cargo}"
+    );
     assert!(std::fs::read_to_string(&app_rs).unwrap().contains("lairport::NativeServiceProvider"));
 
     cli(root)
@@ -2287,5 +2297,5 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
         .success()
         .stderr(predicate::str::contains("lairport.toml is valid."))
         .stderr(predicate::str::contains("names from before").not());
-    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("already uses the Lairport 0.5 names"));
+    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("already uses the Lairport 0.6 names"));
 }

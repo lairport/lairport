@@ -369,7 +369,7 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 Move an app made before Lairport 0.5 to the new names.
 
-Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Until Lairport 0.6, the old names keep working with a warning.
+Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Until Lairport 0.7, the old names keep working with a warning.
 
 **Usage:** `lairport upgrade [OPTIONS]`
 

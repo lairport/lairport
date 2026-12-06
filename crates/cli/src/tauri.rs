@@ -228,7 +228,7 @@ pub const CORE_PACKAGE: &str = "@lairport/core";
 
 /// What `init` adds to `package.json`: the table, the package, and its version range.
 const ADDED: [(&str, &str, &str); 2] =
-    [("dependencies", CORE_PACKAGE, "^0.3.0"), ("devDependencies", PACKAGE, VERSION)];
+    [("dependencies", CORE_PACKAGE, "^0.6.0"), ("devDependencies", PACKAGE, VERSION)];
 
 /// `package.json` with `@lairport/core` in `dependencies` and `@tauri-apps/cli` in
 /// `devDependencies`, keeping its key order and indentation, and the packages it added; `None`
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(added, ["@lairport/core", "@tauri-apps/cli"]);
         assert_eq!(
             updated,
-            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@lairport/core\": \"^0.3.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
+            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@lairport/core\": \"^0.6.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
         );
         assert_eq!(add_to_package_json(&updated).unwrap(), None, "adding them again changes nothing");
     }

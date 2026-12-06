@@ -34,8 +34,10 @@ const TEMPLATES: &[(&str, &[u8])] = &[
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
+/// The app depends on `lairport-laravel` under the `lairport` name, so its code says `lairport::`.
 const PACKAGE: &str = "lairport";
-const PACKAGE_VERSION: &str = "0.3";
+pub const PACKAGE_NAME: &str = "lairport-laravel";
+pub const PACKAGE_VERSION: &str = "0.6";
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
 const PROVIDER: &str = "providers.add(lairport::NativeServiceProvider);";
@@ -550,9 +552,17 @@ fn add_to_workspace(text: &str) -> Result<String> {
         .as_table_like_mut()
         .ok_or_else(|| invalid("the dependencies"))?;
     if !dependencies.contains_key(PACKAGE) {
-        dependencies.insert(PACKAGE, value(PACKAGE_VERSION));
+        dependencies.insert(PACKAGE, value(package()));
     }
     Ok(doc.to_string())
+}
+
+/// `{ package = "lairport-laravel", version = "0.6" }`, the `lairport` dependency `init` adds.
+pub fn package() -> toml_edit::InlineTable {
+    let mut package = toml_edit::InlineTable::new();
+    package.insert("package", PACKAGE_NAME.into());
+    package.insert("version", PACKAGE_VERSION.into());
+    package
 }
 
 /// Adds `lairport = { workspace = true }` to the server crate's `Cargo.toml` in `dir`, in a
@@ -675,7 +685,12 @@ mod tests {
         assert!(once.contains("[workspace]\nmembers = [\"apps/native\", \"crates/shared\"]"));
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
-        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlairport = \"0.3\"\n"), "{once}");
+        assert!(
+            once.contains(
+                "laravel-rust = \"0.1\" # pinned\nlairport = { package = \"lairport-laravel\", version = \"0.6\" }\n"
+            ),
+            "{once}"
+        );
         assert_eq!(add_to_workspace(&once).unwrap(), once);
     }
 

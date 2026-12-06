@@ -12,7 +12,7 @@ pub const NATIVE_DIR: &str = "apps/native";
 /// The app's own native files, such as its icon, relative to the project root.
 pub const RESOURCES_DIR: &str = "resources/native";
 /// The names from before Lairport 0.5, newest first, each with the name that replaced it. An app
-/// that still uses one keeps working, with a warning, until 0.6; `lairport upgrade` renames them.
+/// that still uses one keeps working, with a warning, until 0.7; `lairport upgrade` renames them.
 pub const RENAMED: [(&str, &str); 3] =
     [(LEGACY_FILE_NAME, FILE_NAME), ("apps/mobile", NATIVE_DIR), ("resources/mobile", RESOURCES_DIR)];
 /// The directory of the crate shared by the server and the app, relative to the project root.

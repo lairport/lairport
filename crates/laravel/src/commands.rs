@@ -1,6 +1,6 @@
 //! `lairport:*` commands, which run the matching `lairport` command in the application's
 //! directory, so `lairport:dev android` does what `lairport dev android` does. The `mobile:*`
-//! names from before Lairport 0.5 still work, with a warning, until 0.6.
+//! names from before Lairport 0.5 still work, with a warning, until 0.7.
 
 use std::process::Command as Process;
 
@@ -34,7 +34,7 @@ macro_rules! renamed {
         #[derive(clap::Parser)]
         #[command(
                     name = $command,
-                    about = concat!("Renamed to lairport:", $verb, "; this name stops working in Lairport 0.6."),
+                    about = concat!("Renamed to lairport:", $verb, "; this name stops working in Lairport 0.7."),
                     disable_help_flag = true
                 )]
         struct $name {
@@ -49,7 +49,7 @@ macro_rules! renamed {
                     $command,
                     " is now lairport:",
                     $verb,
-                    ". The old name stops working in Lairport 0.6."
+                    ". The old name stops working in Lairport 0.7."
                 ));
                 run($verb, &self.arguments, console)
             }
@@ -100,7 +100,7 @@ fn run(verb: &str, arguments: &[String], console: &mut Console) -> laravel::Resu
         Ok(status) => Ok(status.code().map_or(1, |code| u8::try_from(code).unwrap_or(1))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             console.error("The lairport CLI is not installed.");
-            console.line("Install it with `cargo install lairport-cli`, then run this command again.");
+            console.line("Install it with `cargo install lairport`, then run this command again.");
             Ok(1)
         }
         Err(error) => Err(laravel::Error::msg(format!("cannot run lairport {verb}: {error}"))),

@@ -2070,21 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "lairport"
-version = "0.3.0"
-dependencies = [
- "jsonwebtoken",
- "lairport-config",
- "laravel-rust",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "lairport-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "assert_cmd",
  "base64 0.22.1",
@@ -2118,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-config"
-version = "0.4.0"
+version = "0.6.0"
 dependencies = [
  "indoc",
  "miette",
@@ -2130,6 +2116,20 @@ dependencies = [
  "toml",
  "toml_edit",
  "url",
+]
+
+[[package]]
+name = "lairport-laravel"
+version = "0.6.0"
+dependencies = [
+ "jsonwebtoken",
+ "lairport-config",
+ "laravel-rust",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes an app from make-app self-contained, so it builds somewhere this checkout isn't, such as
-# Lairport Cloud: packages this repository's lairport and lairport-config crates into the app's
+# Lairport Cloud: packages this repository's lairport-laravel and lairport-config crates into the app's
 # vendor/ and points [patch.crates-io] and @lairport/core at paths inside the app.
 #
 #   tests/starter-kits/vendor-lairport /tmp/hybrid-app
@@ -9,19 +9,19 @@ set -euo pipefail
 dir="$(cd "${1:?usage: vendor-lairport <app dir>}" && pwd)"
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-(cd "$repo" && cargo package -q --no-verify --allow-dirty -p lairport-config -p lairport)
+(cd "$repo" && cargo package -q --no-verify --allow-dirty -p lairport-config -p lairport-laravel)
 rm -rf "$dir/vendor"
 mkdir -p "$dir/vendor"
-for crate in lairport-config lairport; do
+for crate in lairport-config lairport-laravel; do
     version="$(cd "$repo" && cargo pkgid -p "$crate" | sed 's/.*[@#]//')"
     tar -xzf "$repo/target/package/$crate-$version.crate" -C "$dir/vendor"
     mv "$dir/vendor/$crate-$version" "$dir/vendor/$crate"
 done
 
 cd "$dir"
-perl -0pi -e 's|\nlairport = \{ path = "[^"]*" \}|\nlairport = { path = "vendor/lairport" }\nlairport-config = { path = "vendor/lairport-config" }|' Cargo.toml
+perl -0pi -e 's|\nlairport-laravel = \{ path = "[^"]*" \}|\nlairport-laravel = { path = "vendor/lairport-laravel" }\nlairport-config = { path = "vendor/lairport-config" }|' Cargo.toml
 perl -0pi -e 's|(\[workspace\]\n)|$1exclude = ["vendor"]\n|' Cargo.toml
-grep -q 'path = "vendor/lairport"' Cargo.toml
+grep -q 'path = "vendor/lairport-laravel"' Cargo.toml
 perl -pi -e 's|"file:[^"]*/(lairport-core-[^"/]*\.tgz)"|"file:$1"|' package.json package-lock.json
 cargo metadata -q --format-version 1 > /dev/null
 echo "Vendored lairport into $dir/vendor."

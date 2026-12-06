@@ -33,7 +33,7 @@ jobs:
 
       - name: Build the CLI and the JavaScript package
         run: |
-          cargo build -p lairport-cli
+          cargo build -p lairport
           (cd packages/mobile && npm ci)
 
       - name: Build the check app

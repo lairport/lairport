@@ -71,7 +71,7 @@ impl ServiceProvider for NativeServiceProvider {
         let Some((source, name)) = manifest_source(&app.config().app.base_path) else { return };
         if name == lairport_config::LEGACY_FILE_NAME {
             eprintln!(
-                "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it; Lairport 0.6 stops reading mobile.toml."
+                "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it; Lairport 0.7 stops reading mobile.toml."
             );
         }
         let config = lairport_config::Config::parse(&source, name)

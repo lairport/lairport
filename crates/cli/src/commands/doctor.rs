@@ -105,7 +105,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         }
     }
     if let Some(warning) = crate::commands::upgrade::warning(&project) {
-        checks.push(Check::warn(G, "Lairport 0.5 names", warning).fix("lairport upgrade"));
+        checks.push(Check::warn(G, "Lairport 0.6 names", warning).fix("lairport upgrade"));
     }
 
     let members = project.workspace_members();

@@ -41,7 +41,7 @@ jobs:
                   sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
             - name: Install lairport
-              run: cargo install lairport-cli --version {{CLI_VERSION}} --locked
+              run: cargo install lairport --version {{CLI_VERSION}} --locked
 
             - name: Native files match lairport.toml
               run: lairport sync --check

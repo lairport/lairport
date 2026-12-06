@@ -79,7 +79,10 @@ fn docs_dir(root: &Path) -> Result<PathBuf> {
         serde_json::from_slice(&output.stdout).ok()
     };
     let found = metadata(true).or_else(|| metadata(false)).and_then(|metadata| {
-        metadata["packages"].as_array()?.iter().find(|package| package["name"] == "lairport").and_then(|package| {
+        // The library is `lairport-laravel` from 0.6; an app on 0.5 or earlier depends on `lairport`.
+        let packages = metadata["packages"].as_array()?;
+        let named = |name: &str| packages.iter().find(|package| package["name"] == name);
+        named(crate::commands::init::PACKAGE_NAME).or_else(|| named("lairport")).and_then(|package| {
             let manifest = PathBuf::from(package["manifest_path"].as_str()?);
             Some(manifest.parent()?.join("docs"))
         })
@@ -88,7 +91,7 @@ fn docs_dir(root: &Path) -> Result<PathBuf> {
         Some(dir) if dir.is_dir() => Ok(dir),
         Some(dir) => Err(miette!(
             code = "docs::missing",
-            help = format!("update the lairport crate with `cargo update -p lairport`, or read {ONLINE}"),
+            help = format!("update the lairport crate with `cargo update -p lairport-laravel`, or read {ONLINE}"),
             "this version of the lairport crate has no docs at {}",
             dir.display()
         )),

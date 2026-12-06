@@ -19,7 +19,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
 laravel="${LARAVEL:-$(command -v laravel || echo "$HOME/.laravel/bin/laravel")}"
-[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport-cli)
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
 
 rm -rf "$dir"
 mkdir -p "$(dirname "$dir")"
@@ -62,7 +62,7 @@ case "$kit" in
 esac
 
 cd "$dir"
-printf '\n[patch.crates-io]\nlairport = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
+printf '\n[patch.crates-io]\nlairport-laravel = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
 # macOS ships bash 3.2, which calls an empty array unbound.
 "$lairport" init --yes --no-install --url http://127.0.0.1:8000 ${starter_kit[@]+"${starter_kit[@]}"}
 # A deep link scheme, so the screenshot check can open pages from links.
