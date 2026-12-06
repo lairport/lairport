@@ -94,6 +94,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Caches Gradle's downloads: Maven Central refuses runners that fetch too often (429).
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.platform == 'android'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'android' && 'x86_64-linux-android' || matrix.platform == 'ios' && 'aarch64-apple-ios-sim' || '' }}
@@ -147,7 +150,9 @@ jobs:
         working-directory: ${{ env.APP }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64
+          build() { "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64; }
+          # Once more after a minute, for a download the registry refused.
+          build || { sleep 60; build; }
           echo "BUNDLE=$PWD/$(find apps/mobile/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
 
       - name: Build for the iOS simulator
