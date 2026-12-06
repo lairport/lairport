@@ -4,7 +4,7 @@
 
 The `crates/shared` directory is an ordinary Rust crate in your workspace. Since your server and your app are both written in Rust, anything you place in this crate compiles into both of them, with no glue code.
 
-For example, the starter crate that `init` creates includes a username rule:
+The starter crate that `init` creates is empty, apart from a comment about how to use it. For example, you might add a username rule that both your server and your app check:
 
 ```rust title="crates/shared/src/lib.rs"
 /// The longest username both the server and the app accept.

@@ -84,6 +84,16 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
     Paid: forms that wait for a connection and send once the phone is back online
   - `sqlite`:
     Paid: a SQLite database on the phone
+  - `privacy-screen`:
+    Paid: hide the app in the app switcher, and lock it after time away
+  - `oauth`:
+    Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+
+* `--starter-kit <KIT>` — Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. In a terminal on a new app, init asks
+
+  Possible values:
+  - `hybrid`:
+    shadcn's interface in a WebView, with the native tab bar in place of its sidebar
 
 ## `lairport install`
 
@@ -112,6 +122,10 @@ Updates mobile.toml, adds the feature's files without replacing any you have, an
     Paid: forms that wait for a connection and send once the phone is back online
   - `sqlite`:
     Paid: a SQLite database on the phone
+  - `privacy-screen`:
+    Paid: hide the app in the app switcher, and lock it after time away
+  - `oauth`:
+    Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
 
 ## `lairport doctor`
 
@@ -198,6 +212,9 @@ Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
+* `--cloud` — Android only (beta): build on Lairport Cloud instead of this machine, then download the APK, or the AAB with --aab or --release, to target/mobile-cloud. Needs `lairport login`
+* `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
+* `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--dry-run` — Print the commands build would run, then exit
 
 ## `lairport submit`
@@ -289,6 +306,7 @@ Android upload keys
 ### Subcommands
 
 * `create` — Create the upload key that signs release builds for Google Play
+* `push` — Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it
 
 ## `lairport credentials android create`
 
@@ -301,6 +319,15 @@ Writes a keystore and its password to ~/.lairport/keystores/&lt;app.id>, outside
 ### Options
 
 * `--dry-run` — Print what would be created, then exit
+* `--cloud` — Create the key in Lairport Cloud instead, where it never leaves the cloud and signs cloud builds. For an app Google Play has never seen. Needs `lairport login`
+
+## `lairport credentials android push`
+
+Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+
+Reads the key `create` wrote to ~/.lairport/keystores/&lt;app.id>. Needs `lairport login`.
+
+**Usage:** `lairport credentials android push`
 
 ## `lairport credentials ios`
 
@@ -324,7 +351,7 @@ Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then chec
 
 Sign in to your Lairport account on this machine.
 
-Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json. Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
+Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json. Cloud builds use it, and Cargo uses it to download paid plugins. In CI, set LAIRPORT_CLOUD_TOKEN to a token from the dashboard instead.
 
 **Usage:** `lairport login`
 
@@ -332,6 +359,6 @@ Prints a code to approve in your dashboard, then saves an API token in ~/.lairpo
 
 Sign out of your Lairport account on this machine.
 
-Deletes the token that `login` saved in ~/.lairport/cloud.json.
+Revokes the token that `login` saved, then deletes ~/.lairport/cloud.json.
 
 **Usage:** `lairport logout`

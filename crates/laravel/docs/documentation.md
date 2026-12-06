@@ -9,12 +9,17 @@ These guides match the version of `lairport` this application depends on.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from mobile.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the lairport build command.
-- [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.
 - [JavaScript Adapter](js-adapter.md): @lairport/core lets your Inertia pages call native features such as haptics, Face ID, sharing, and notifications, while the same pages keep working in a browser.
 - [Authentication and Security](auth-and-security.md): How your app keeps Laravel sessions, CSRF protection, and native access safe on iOS and Android.
 - [App Store Readiness](app-store-readiness.md): How your app avoids App Store guideline 4.2 rejections for apps that feel like a website in a wrapper.
 - [Troubleshooting](troubleshooting.md): Fixes for the problems you're most likely to hit while running and building your app, from unreachable dev servers to failed Android builds.
+- [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [CLI Reference](cli-reference.md): Every lairport command, argument and option, generated from the CLI's own help.
 - [Example App](example-app.md): Read the Receipts reference app, a Laravel Rust app with sign-in, camera photos, shared validation, biometrics, and notifications, and run it on your own machine.
 - [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.
+- [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
+- [Laravel Server Integration](laravel-server.md): Use the lairport crate in your Laravel Rust server to register the mobile commands, serve the app's files, tell the app from a browser, and run retried requests once.
+- [Navigation and Native Chrome](navigation.md): Add a native tab bar, header, and menu to your app from mobile.toml, and let your layouts hide the navigation the app already draws.
+- [Releasing to the Stores](releasing-to-the-stores.md): Sign your Android app, build it for release, and upload it to Google Play and TestFlight from your own machine with the free lairport CLI.
+- [Upgrading Lairport](upgrading.md): Upgrade the lairport CLI, the lairport crate and the @lairport/core package in your app, then regenerate your native files with lairport sync.

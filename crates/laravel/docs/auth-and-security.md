@@ -21,11 +21,11 @@ On iOS, a page can embed content from other hosts in an iframe, such as a paymen
 
 ## Native Access From Remote Pages
 
-By default, Tauri v2 doesn't let remote pages call native code. The `sync` command writes `capabilities/mobile.json` from your `mobile.toml` file, and milestone M4 will limit native access to exactly the hosts you list.
+By default, Tauri v2 doesn't let remote pages call native code. The `sync` command writes `capabilities/mobile.json` from your `mobile.toml` file, and it grants native access only to the hosts you list.
 
 ## Sessions and Cookies
 
-On Android, the app saves the WebView's cookies when it pauses, so a fresh login survives the app being killed right after. On iOS, `WKWebView` can lose cookies when your app restarts, which would sign your users out. Milestone M4 adds persistent session cookies on iOS, tested on physical devices.
+On Android, the app saves the WebView's cookies when it pauses, so a fresh login survives the app being killed right after. On iOS, `WKWebView` can lose cookies when your app restarts, which would sign your users out. Persistent session cookies on iOS are not built yet. See the [status](/status/) page for what's coming.
 
 ## OAuth and Deep Links
 

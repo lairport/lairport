@@ -37,7 +37,7 @@ You'll still need to allow the ports that the `dev` banner lists through your fi
 
 ## Server Changes Don't Appear
 
-When you change your Laravel Rust server's code, `dev` restarts the server, but the page that's already open on your phone keeps its old content. Pull down to refresh, or relaunch the app. Changes to your Inertia pages don't need this, since Vite updates them on its own.
+When you change your Laravel Rust server's code, `dev` restarts the server, and the page open on your phone reloads by itself a few seconds later. If it still shows old content, pull down to refresh, or relaunch the app. Changes to your Inertia pages update through Vite, so they don't need this. A change to `mobile.toml` needs `dev` started again.
 
 ## A Port Is Already in Use
 
@@ -183,3 +183,13 @@ The `native::needs_macos` error means you tried to run or build the iOS app on a
 ## Android Release Builds Need an Upload Key
 
 The `build::no_upload_key` error means `build android --release` couldn't find your upload key. The [building your app](/building/#your-upload-key) documentation explains how to create one and where it goes.
+
+## The Server Rejects the Header
+
+If your server reports an error in `mobile.toml` for a `[header]` or `[[menu]]` table, the `lairport` crate in your application is older than the native header. The header needs `lairport` 0.2.1 or newer. Change the `lairport` line in your `Cargo.toml` file to `0.2.1`, then update the lock file:
+
+```sh
+cargo update -p lairport
+```
+
+Any other error from the server points at the line in `mobile.toml` to fix. Run `lairport config check` to see the same errors on your machine, with the fix for each.

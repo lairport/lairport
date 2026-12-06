@@ -50,7 +50,7 @@ Of course, the `dev` and `build` commands sync for you, so you'll rarely need to
 lairport sync --check
 ```
 
-The files that are yours to edit are `src/lib.rs`, `src/main.rs`, `build.rs`, and `Cargo.toml`. The Xcode and Gradle projects in `gen/` are regenerated whenever they're needed and aren't committed to source control. When you need custom Swift or Kotlin, you should place it in a Tauri plugin.
+The files that are yours to edit are `src/lib.rs`, `src/main.rs`, and `Cargo.toml`. `sync` generates `build.rs`, so it overwrites any change you make to it. The Xcode and Gradle projects in `gen/` are regenerated whenever they're needed and aren't committed to source control. When you need custom Swift or Kotlin, you should place it in a Tauri plugin.
 
 ## The `crates/shared` Directory
 

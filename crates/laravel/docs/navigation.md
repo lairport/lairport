@@ -1,0 +1,148 @@
+# Navigation and Native Chrome
+
+## Introduction
+
+Your pages still run in the app's WebView, but the app can draw the navigation around them: a tab bar along the bottom, and a header with each page's title along the top. You describe both in `mobile.toml`, so you don't write any native code.
+
+Your layouts need to know which of this the app draws, so they don't show the same navigation twice. This guide covers that too.
+
+## Adding a Native Tab Bar
+
+If you would like a tab bar, add a `[[tabs]]` table for each tab. Each tab needs a `title`, the `path` of the page it opens, and an `icon`. This example gives an app three tabs:
+
+```toml title="mobile.toml"
+[[tabs]]
+title = "Home"
+path = "/dashboard"
+icon = "home"
+
+[[tabs]]
+title = "Receipts"
+path = "/receipts"
+icon = "folder"
+
+[[tabs]]
+title = "Settings"
+path = "/settings"
+icon = "settings"
+```
+
+The `icon` is one of these built-in names: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, and `user`. Each one maps to an SF Symbol on iOS and a Material Symbol on Android. If one platform needs a different symbol, set `sf_symbol` or `material_icon`, which override `icon` on that platform only.
+
+A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport config check` reports either problem with the line to fix.
+
+The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping the selected tab reloads its page. On Android, the tab bar hides while the keyboard is open.
+
+If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Beta on Android and Alpha on iOS.
+
+## Adding a Native Header
+
+The native header is a title bar that the app draws above each page, in the colors of your splash screen. Each page sets its own title with Inertia's `<Head>` component, and the header shows that title:
+
+```tsx
+import { Head } from '@inertiajs/react';
+
+export default function Receipts() {
+    return (
+        <>
+            <Head title="Receipts" />
+
+            <main>Your receipts</main>
+        </>
+    );
+}
+```
+
+To turn the header on, add a `[header]` table to `mobile.toml`:
+
+```toml title="mobile.toml"
+[header]
+```
+
+The table has no settings yet, so an empty one is enough. The header takes its colors from `[splash]`. A back button appears on any page you reached from another page, but not on a tab's own page.
+
+To add links to the header's menu, add a `[[menu]]` table for each link. A menu link takes the same `title`, `path`, and `icon` as a tab, and the menu needs `[header]`:
+
+```toml title="mobile.toml"
+[header]
+
+[[menu]]
+title = "Help"
+path = "/help"
+icon = "chat"
+
+[[menu]]
+title = "Settings"
+path = "/settings"
+icon = "settings"
+```
+
+On Android, the first links show as icons when they fit, and the rest open from the overflow menu. On iOS, they open from a menu button.
+
+The native header and menu are Beta on Android and Alpha on iOS. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
+
+## Setting Rules for Pages
+
+A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, written in Rust's syntax, matched against the URL path. A rule can then set three keys:
+
+The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed.
+
+The `header` key decides whether a page shows the native header. It defaults to `true`, so set it to `false` on a page with its own branding, such as the login page.
+
+The `large_title` key shows a page's title large, as the top page of an iOS app does. It defaults to `false`, and it has no effect on Android.
+
+Rules apply in order, and the last rule that matches a page wins. Every page starts with a rule that matches all of them, so you only write rules for the pages that differ. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
+
+```toml title="mobile.toml"
+[[rules]]
+patterns = ["^/login$", "^/register$"]
+header = false
+pull_to_refresh = false
+
+[[rules]]
+patterns = ["^/dashboard$"]
+large_title = true
+```
+
+A rule also has a `presentation` key for opening pages as native screens. Native screens are planned, and until they ship, every page opens in the WebView, so leave `presentation` at its default of `push`. The [status](/status/) page lists what is available today.
+
+## Reading the Chrome in Your Pages
+
+Every page receives a `mobile` prop, which `lairport init` shares from your Inertia middleware. Its `chrome` field says which parts of the page's navigation the installed app draws:
+
+```json
+{
+    "is_app": true,
+    "platform": "android",
+    "version": "1.2.0",
+    "chrome": { "header": true, "tabs": true }
+}
+```
+
+The `chrome` field is `null` in a browser, and in an app built before apps reported their chrome. Read it through the prop, never by parsing the user agent yourself.
+
+In React, the `useNativeChrome()` hook from `@lairport/core/react` reads this for you. It returns `header` and `tabs`, and both are `false` in a browser. A layout uses it to skip its own navigation when the app draws one:
+
+```tsx
+import { useNativeChrome } from '@lairport/core/react';
+
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+    const chrome = useNativeChrome();
+
+    return chrome.tabs ? <main>{children}</main> : <SidebarLayout>{children}</SidebarLayout>;
+}
+```
+
+The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. They read the same prop, so the wrong content never flashes first. The [JavaScript adapter](/js-adapter/#using-the-native-chrome) documents both in full.
+
+Vue has `useMobile()` from `@lairport/core/vue`, but no chrome hook or `<AppOnly>` component yet. In a Vue page, read the `chrome` field from Inertia's `usePage().props.mobile` instead.
+
+## Where the Navigation Comes From
+
+The tab bar, header, and rules are compiled into the app from `mobile.toml`. Each time you run `lairport sync`, `dev`, or `build`, the native code is regenerated, so a change to `mobile.toml` reaches the phone with the next build.
+
+`lairport sync` also writes a `path-configuration.json` file into `apps/mobile`, and `lairport config path-config` prints it. The `lairport` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
+
+## Next Steps
+
+Once your navigation is in place, read [Native Plugins](/native-plugins/#the-native-header) for the header in more detail, and the [JavaScript Adapter](/js-adapter/#using-the-native-chrome) for the hooks your layouts use. The [configuration reference](/configuration/) lists every key in `[[tabs]]`, `[header]`, `[[menu]]`, and `[[rules]]`.

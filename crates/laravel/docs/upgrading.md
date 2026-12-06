@@ -1,0 +1,90 @@
+# Upgrading Lairport
+
+## Introduction
+
+Lairport has three parts that you upgrade together: the `lairport` CLI on your machine, the `lairport` crate in your app's `Cargo.toml`, and the `@lairport/core` package in your app's `package.json`. Keep them on matching releases, then run `lairport sync` to regenerate the native files for the new version.
+
+Lairport has no migration command. Instead, the [changelog](/changelog/) lists what changed in each release, and this guide tells you which changes need action.
+
+## Upgrading the CLI
+
+To upgrade the `lairport` command, install the latest `lairport-cli` crate again with `--force`, so Cargo replaces the copy it already has:
+
+```sh
+cargo install lairport-cli --force
+```
+
+Check the version with the `--version` option:
+
+```sh
+lairport --version
+```
+
+## Upgrading the Crate in Your App
+
+The `init` command added the `lairport` crate to your app's `Cargo.toml`. It brings in the configuration code the server needs, so you don't add `lairport-config` yourself. To move to the newest release that matches your requirement, update the crate in your lockfile:
+
+```sh
+cargo update -p lairport
+```
+
+The crate needs Laravel Rust 0.2 or newer. If your app still uses 0.1, `init` and `doctor` tell you so. To upgrade, set `laravel-rust = "0.2"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow Laravel Rust's upgrade guide for its code changes. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
+
+## Upgrading the JavaScript Adapter
+
+The `@lairport/core` package is the JavaScript adapter your pages import. Upgrade it with the package manager your project uses, such as npm:
+
+```sh
+npm install @lairport/core@latest
+```
+
+With pnpm, Yarn, or Bun, run `pnpm add @lairport/core@latest`, `yarn add @lairport/core@latest`, or `bun add @lairport/core@latest` instead.
+
+## Regenerating the Native Files
+
+After you upgrade the CLI, run `sync` to regenerate the native files in `apps/mobile` from your `mobile.toml`:
+
+```sh
+lairport sync
+```
+
+The `dev` and `build` commands run `sync` for you, but running it yourself shows which files changed, so you can review them before you commit.
+
+`sync` rewrites the files it generates, which you should never edit by hand. These include `tauri.conf.json`, `capabilities/mobile.json`, `capabilities/desktop.json`, `Info.ios.plist`, `Info.plist`, `Entitlements.plist`, `path-configuration.json`, `mobile.schema.json`, `src/plugins.rs`, `permissions/app-commands.toml`, `build.rs`, `ios/LairportPlugin.swift`, `icons/icon.png`, and `offline.html`. The `build.rs` file is among them, so put your own Tauri setup in a plugin, not there.
+
+The one exception is `offline.html`. If you have your own page at `resources/mobile/offline.html`, `sync` copies your page instead of generating one.
+
+`sync` also edits some files it doesn't generate, and it keeps your changes to them. It adds the plugin crates to `apps/mobile/Cargo.toml`, and leaves the rest of the file as it was. It adds `apps/mobile` to your Vite config's ignore lists. When a paid plugin is enabled, it adds the Lairport registry to `.cargo/config.toml`. It patches the Android project under `apps/mobile/gen` too, although `dev` and `build` regenerate that project when it was made by a different Tauri CLI.
+
+You own the rest. Your `mobile.toml`, the `src/lib.rs` and `src/main.rs` files in `apps/mobile`, your icon and other files in `resources/mobile`, `crates/shared`, your Laravel code, and your `.env` file are never overwritten by `sync`.
+
+To check a project in CI without changing it, run `sync` with the `--check` option. It fails when a generated file is out of date:
+
+```sh
+lairport sync --check
+```
+
+## Checking the Upgrade
+
+After you upgrade and sync, run `doctor` to check your toolchains, and `config check` to check `mobile.toml` against the new schema:
+
+```sh
+lairport doctor
+lairport config check
+```
+
+Then build the app for one platform to confirm the new version compiles.
+
+## Reading the Changelog
+
+Some releases need more than an upgrade and a sync. Read the [changelog](/changelog/) entries after the version you had. Two recent changes need action, and one needs a note:
+
+- Lairport needs Laravel Rust 0.2 or newer, as described above.
+- An app that adds `[header]` or `[[menu]]` needs `lairport` 0.2.1 on the server. Version 0.2.0 rejects those tables.
+- An app built before the native header reported its chrome has no `chrome` field on its `mobile` prop. `useNativeChrome()` treats such an app as having a tab bar and no native header.
+
+The [status](/status/) page lists the latest release of each package, and the stage of each feature in it.
+
+## Next Steps
+
+To review what the app's configuration controls, read the [configuration reference](/configuration/). To see how `sync` fits into daily work, read [Directory Structure](/structure/).

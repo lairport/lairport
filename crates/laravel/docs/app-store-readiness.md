@@ -14,7 +14,7 @@ The following native touches are available, or planned:
 | A native splash screen | The `splash` section of `mobile.toml`. | Available |
 | Haptics on key actions | `haptics = true` in the `plugins` section. | Available |
 | A native tab bar | `[[tabs]]` in `mobile.toml`. | Available |
-| The native share sheet | `mobile.share()` in the JavaScript adapter. | Available on iOS; Android is planned |
+| The native share sheet | `mobile.share()` in the JavaScript adapter. | Available on iOS and Android |
 | A bundled offline page | Built in. Replace it with your own `resources/mobile/offline.html`. | Available |
 
 Beyond these, you should enable the device features your app genuinely uses, such as notifications, biometrics, or the camera. An app that uses the phone well reads as a real app, not a bookmark.

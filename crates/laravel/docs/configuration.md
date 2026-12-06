@@ -195,8 +195,10 @@ Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairpor
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/mobile/google-services.json`. |
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `mobile.offline`. A paid plugin, from the `lairport` Cargo registry. |
+| `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `mobile.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
 | `opener` | boolean | `false` | Open links and files in other apps. |
 | `os` | boolean | `false` | Information about the device's operating system. |
+| `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
 | `sqlite` | boolean | `false` | A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
@@ -221,36 +223,24 @@ Built-in icons: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat
 
 ## `[header]`
 
-The native header: a title bar above each page, in the splash screen's colors. It shows the page's title, which you set with Inertia's `<Head title>`, and a back button on pages you reached from another, except a tab's own page. Adding the table turns it on; it has no keys yet:
+The native header: a title bar above each page, with the page's `<Head title>` and a back button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some pages with `header = false` in `[[rules]]`.
 
-```toml
-[header]
+The native header. It has no settings yet: its title comes from each page, and its colors from `[splash]`.
 
-[[rules]]
-patterns = ["^/login$"]
-header = false
-```
-
-Hide it on pages with their own branding, such as the login page, with `header = false` in `[[rules]]`. On iOS, `large_title = true` shows a page's title large, as the top page of an iOS app does.
-
-The app tells your server it draws the header, so a layout can drop its own: `mobile.chrome.header` is `true` in the `mobile` prop, and `useNativeChrome()` reads it in React.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
 
 ## `[[menu]]`
 
-Links in the native header's menu, such as Help or Settings. On Android, the first ones show as icons when they fit, and the rest open from the overflow menu; on iOS, they open from a menu button. The menu needs `[header]`.
+Links in the native header's menu, such as Help or Settings. Needs `[header]`.
 
-```toml
-[[menu]]
-title = "Help"
-path = "/help"
-icon = "chat"
-```
+A link in the native header's menu.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | string | required | The link's label. |
 | `path` | string | required | The page it opens, such as `/help`. |
-| `icon` | one of the tab icons | required | A built-in icon, the same names as `[[tabs]]`. |
+| `icon` | one of the icons below | required | A built-in icon, the same names as `[[tabs]]`. |
 
 ## `[[rules]]`
 
@@ -261,14 +251,15 @@ Navigation rules, applied in order; later matches override earlier ones.
 | `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`. |
 | `presentation` | `push`, `modal`, `replace`, `external`, `native` | `"push"` | How matching pages open. |
 | `pull_to_refresh` | boolean | `true` | Whether pulling down reloads matching pages. |
-| `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. |
-| `large_title` | boolean | `false` | iOS only: show matching pages' titles large. |
+| `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. Set `false` for pages with their own branding, such as the login page. |
+| `large_title` | boolean | `false` | iOS only: show matching pages' titles large, as the top page of an iOS app does. |
 
 - `push`: Push onto the navigation stack.
 - `modal`: Open as a modal sheet. Falls back to `push` until v0.2.
 - `replace`: Replace the current page.
 - `external`: Open in the system browser.
-- `native`: Open as a native screen from the app's Swift and Kotlin screens, with the page's props. Opens in the WebView until the native runtime lands.
+- `native`: Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
+page's props, instead of the WebView. Opens in the WebView until the native runtime lands.
 
 ## `[release]`
 

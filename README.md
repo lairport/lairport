@@ -7,7 +7,7 @@
 
 Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
-> Status: v0.1 in progress. `init`, `doctor`, `dev`, `build`, `sync`, and `config` work today.
+> Status: Android builds are in beta, and iOS and desktop are in alpha. The [status page](https://docs.lairport.app/status/) lists the stage of each feature, and the [documentation](https://docs.lairport.app) covers the rest.
 
 ## Quick start
 
