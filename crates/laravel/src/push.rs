@@ -33,7 +33,7 @@
 //!
 //! - `FIREBASE_CREDENTIALS`: the Firebase service account's JSON key.
 //! - `APNS_KEY`, `APNS_KEY_ID`: the `.p8` key from Apple, and its ID.
-//! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `native.toml`.
+//! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `lairport.toml`.
 //! - `APNS_PRODUCTION=true` sends to App Store and TestFlight builds rather than development
 //!   builds.
 
@@ -159,10 +159,10 @@ pub struct PushSettings {
     pub apns_key: Option<String>,
     #[env("APNS_KEY_ID")]
     pub apns_key_id: Option<String>,
-    /// Defaults to `ios.team_id` in `native.toml`.
+    /// Defaults to `ios.team_id` in `lairport.toml`.
     #[env("APNS_TEAM_ID")]
     pub apns_team_id: Option<String>,
-    /// Defaults to `app.id` in `native.toml`.
+    /// Defaults to `app.id` in `lairport.toml`.
     #[env("APNS_TOPIC")]
     pub apns_topic: Option<String>,
     /// Send to App Store and TestFlight builds rather than development builds.
@@ -170,7 +170,7 @@ pub struct PushSettings {
     pub apns_production: bool,
 }
 
-/// Reads the settings from `.env`, with the APNs team and topic from `native.toml`.
+/// Reads the settings from `.env`, with the APNs team and topic from `lairport.toml`.
 pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairport_config::Config>) {
     config.discover(env!("CARGO_CRATE_NAME"), env);
     let Some(manifest) = manifest else { return };
