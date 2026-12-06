@@ -768,6 +768,9 @@ describe('web APIs the app and browsers share', () => {
         expect(await mobile.storage.get('draft')).toEqual({ body: 'Hi' });
         await mobile.storage.forget('draft');
         expect(await mobile.storage.has('draft')).toBe(false);
+        // A value another script stored isn't JSON, and reads as missing.
+        items.set('theme', 'dark');
+        expect(await mobile.storage.get('theme', 'light')).toBe('light');
         delete globals.localStorage;
     });
 
@@ -831,22 +834,63 @@ it('gives React and Vue components the same API', () => {
 
 describe('push notifications', () => {
     it('shows local notifications through the push plugin, which has no web Notification', async () => {
+        let allowed: boolean | null = null;
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
             ({
-                'plugin:notifications|is_permission_granted': null,
+                'plugin:notifications|is_permission_granted': allowed,
                 'plugin:notifications|request_permission': 'granted',
             })[command],
         );
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
         mobile.notifications.send('Too early');
+        await settle();
         expect(invoke).not.toHaveBeenCalledWith('plugin:notifications|notify', expect.anything());
 
-        expect(await mobile.notifications.requestPermission()).toBe(true);
-        expect(mobile.notifications.granted()).toBe(true);
+        // The user allowed them on an earlier launch: sending works without asking first.
+        allowed = true;
         mobile.notifications.send('Order shipped', { body: 'Arrives Friday.' });
+        await settle();
         expect(invoke).toHaveBeenCalledWith('plugin:notifications|notify', {
             options: { title: 'Order shipped', body: 'Arrives Friday.', icon: 'ic_notification' },
         });
+        expect(mobile.notifications.granted()).toBe(true);
+    });
+
+    it('hands taps and pushes that arrive in the open app to their callbacks', async () => {
+        // A fresh module, as on a fresh launch, which hasn't listened for taps yet.
+        vi.resetModules();
+        const { mobile } = await import('../src/index');
+        inApp('Mozilla/5.0 (Linux; Android 14)');
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
+        const invoke = window.__TAURI_INTERNALS__.invoke as ReturnType<typeof vi.fn>;
+        const assign = vi.fn();
+        globals.location = { href: 'https://acme.com/dashboard', origin: 'https://acme.com', assign };
+
+        const tapped: unknown[] = [];
+        const received: unknown[] = [];
+        const stopTaps = mobile.push.onTap((notification) => tapped.push(notification));
+        mobile.push.onReceive((notification) => received.push(notification));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const events = invoke.mock.calls
+            .filter(([command]) => command === 'plugin:notifications|register_listener')
+            .map(([, args]) => (args as { event: string }).event);
+        expect(events).toEqual(['notificationClicked', 'push-message']);
+
+        const [tap, push] = [callbacks[events.indexOf('notificationClicked')], callbacks[events.indexOf('push-message')]];
+        tap({ message: { id: 1, data: { url: '/orders/42' } }, index: 0 });
+        push({ message: { title: 'Shipped', body: 'Arrives Friday.', data: { order: '42' } }, index: 0 });
+        expect(tapped).toEqual([{ title: undefined, body: undefined, data: { url: '/orders/42' } }]);
+        expect(received).toEqual([{ title: 'Shipped', body: 'Arrives Friday.', data: { order: '42' } }]);
+        expect(assign).not.toHaveBeenCalled();
+
+        // With no tap callbacks left, a tap opens its page again.
+        stopTaps();
+        tap({ message: { id: 2, data: { url: '/orders/43' } }, index: 1 });
+        expect(assign.mock.calls).toEqual([['/orders/43']]);
+        delete globals.location;
     });
 
     it('returns the token once the user allows them, and a tapped notification opens its page', async () => {

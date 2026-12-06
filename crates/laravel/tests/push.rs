@@ -46,6 +46,10 @@ fn credentials() -> Application {
     ])
 }
 
+/// An APNs device token: 64 hex digits.
+const IPHONE: &str = "6f3a9c1e2b4d5f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8";
+const OLD_IPHONE: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
 fn phone(token: &str, platform: Platform) -> Device {
     Device { token: token.into(), platform }
 }
@@ -63,7 +67,7 @@ async fn sends_to_android_through_firebase_and_to_iphones_through_apple() {
     credentials()
         .scope(async || {
             let http = fake_providers();
-            let user = User { devices: vec![phone("fcm-token", Platform::Android), phone("apns-token", Platform::Ios)] };
+            let user = User { devices: vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)] };
 
             notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
 
@@ -81,7 +85,7 @@ async fn sends_to_android_through_firebase_and_to_iphones_through_apple() {
             );
 
             let apple = sent.iter().find(|request| request.url().contains("push.apple.com")).unwrap();
-            assert_eq!(apple.url(), "https://api.sandbox.push.apple.com/3/device/apns-token");
+            assert_eq!(apple.url(), format!("https://api.sandbox.push.apple.com/3/device/{IPHONE}"));
             // The topic and team come from mobile.toml's app.id and ios.team_id.
             assert_eq!(apple.header("apns-topic"), Some("com.acme.app"));
             let bearer = apple.header("authorization").unwrap().strip_prefix("bearer ").unwrap();
@@ -99,6 +103,37 @@ async fn sends_to_android_through_firebase_and_to_iphones_through_apple() {
                     "url": "/receipts/42",
                 })
             );
+        })
+        .await;
+}
+
+struct UnreadMessages;
+
+#[notification]
+impl UnreadMessages {
+    #[via(Push)]
+    fn push(&self, _user: &User) -> PushMessage {
+        PushMessage::new("3 new messages").badge(3)
+    }
+}
+
+#[tokio::test]
+async fn a_badge_sets_the_count_on_the_app_icon() {
+    credentials()
+        .scope(async || {
+            let http = fake_providers();
+            let user = User { devices: vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)] };
+
+            notification::to(&user).send(UnreadMessages).await.unwrap();
+
+            let sent = http.sent();
+            let firebase = sent.iter().find(|request| request.url().contains("fcm.googleapis.com")).unwrap();
+            assert_eq!(
+                firebase.json::<Value>().unwrap()["message"]["android"]["notification"]["notification_count"],
+                3
+            );
+            let apple = sent.iter().find(|request| request.url().contains("push.apple.com")).unwrap();
+            assert_eq!(apple.json::<Value>().unwrap()["aps"]["badge"], 3);
         })
         .await;
 }
@@ -126,7 +161,9 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
                 devices: vec![
                     phone("old-phone", Platform::Android),
                     phone("forgotten-phone", Platform::Android),
-                    phone("old-iphone", Platform::Ios),
+                    phone(OLD_IPHONE, Platform::Ios),
+                    // Never sent: it isn't an APNs token, and would change the request's path.
+                    phone("../../3/device/other", Platform::Ios),
                     phone("new-phone", Platform::Android),
                 ],
             };
@@ -139,7 +176,8 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
             // Each device the providers called gone is reported once, so the app can delete it.
             let gone: Vec<String> =
                 events.dispatched::<DeviceGone>().iter().map(|event| event.device.token.clone()).collect();
-            assert_eq!(gone, ["old-phone", "forgotten-phone", "old-iphone"]);
+            assert_eq!(gone, ["old-phone", "forgotten-phone", OLD_IPHONE, "../../3/device/other"]);
+            assert!(!http.sent().iter().any(|request| request.url().contains("other")));
         })
         .await;
 }

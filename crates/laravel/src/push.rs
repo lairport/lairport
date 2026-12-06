@@ -90,6 +90,9 @@ pub struct PushMessage {
     pub url: Option<String>,
     /// Extra values the app receives with the notification.
     pub data: BTreeMap<String, String>,
+    /// The number on the app's icon, such as unread messages. `0` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
 }
 
 impl PushMessage {
@@ -106,6 +109,14 @@ impl PushMessage {
     #[must_use]
     pub fn url(mut self, url: impl Into<String>) -> Self {
         self.url = Some(url.into());
+        self
+    }
+
+    /// Sets the number on the app's icon: on iOS the badge, and on Android the count launchers
+    /// that show one display.
+    #[must_use]
+    pub fn badge(mut self, count: u32) -> Self {
+        self.badge = Some(count);
         self
     }
 
@@ -288,10 +299,14 @@ async fn firebase(settings: &PushSettings, token: &str, message: &PushMessage) -
     if let Some(body) = &message.body {
         notification["body"] = json!(body);
     }
+    let mut fcm = json!({ "token": token, "notification": notification, "data": message.values() });
+    if let Some(count) = message.badge {
+        fcm["android"] = json!({ "notification": { "notification_count": count } });
+    }
     CLIENT
         .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", account.project_id))
         .token(bearer)
-        .json(json!({ "message": { "token": token, "notification": notification, "data": message.values() } }))
+        .json(json!({ "message": fcm }))
         .timeout(std::time::Duration::from_secs(30))
         .ensure_successful()
         .send()
@@ -345,6 +360,9 @@ async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> R
         alert["body"] = json!(body);
     }
     let mut payload = json!({ "aps": { "alert": alert, "sound": "default" } });
+    if let Some(count) = message.badge {
+        payload["aps"]["badge"] = json!(count);
+    }
     for (key, value) in message.values() {
         payload[key] = json!(value);
     }

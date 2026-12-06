@@ -317,7 +317,16 @@ const storage = {
 
         const text = webStorage()?.getItem(key);
 
-        return text == null ? fallback : (JSON.parse(text) as T);
+        if (text == null) {
+            return fallback;
+        }
+
+        // A value another script stored, or one cut short, isn't JSON; it reads as missing.
+        try {
+            return JSON.parse(text) as T;
+        } catch {
+            return fallback;
+        }
     },
 
     /** Stores `value`, which must be JSON, under `key`. */
@@ -521,8 +530,15 @@ function throughPush(): boolean {
 
 let pushAllowed = false;
 
+/** Reads whether the user allows notifications from the push plugin, which remembers it between launches. */
+async function readPushPermission(): Promise<boolean> {
+    pushAllowed = (await call<boolean | null>('plugin:notifications|is_permission_granted').catch(() => null)) === true;
+
+    return pushAllowed;
+}
+
 const notifications = {
-    /** Whether the user allows notifications. */
+    /** Whether the user allows notifications. Right after launch on a phone with push notifications, this may be `false` for a moment while the app checks. */
     granted(): boolean {
         if (throughPush()) {
             return pushAllowed;
@@ -550,14 +566,19 @@ const notifications = {
 
     /** Shows a notification now, if the user allows notifications. */
     send(title: string, options: NotificationOptions = {}): void {
-        if (!notifications.granted()) {
+        if (throughPush()) {
+            // Asks the plugin, so a notification sent right after launch isn't lost.
+            void readPushPermission().then((allowed) => {
+                if (allowed) {
+                    // `lairport sync` draws Android's small icon from the app icon under this name.
+                    void call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } });
+                }
+            });
+
             return;
         }
 
-        if (throughPush()) {
-            // `lairport sync` draws Android's small icon from the app icon under this name.
-            void call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } });
-        } else {
+        if (notifications.granted()) {
             new Notification(title, options);
         }
     },
@@ -599,7 +620,32 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
     await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
 
-let tapsOpenPages = false;
+/** A push notification the phone received, or the one the user tapped. */
+export interface PushNotification {
+    /** The notification's title, when it has one. */
+    title?: string;
+    /** The notification's text, when it has one. */
+    body?: string;
+    /** The values your server sent with it, such as the `url` from `PushMessage::url`. */
+    data: Record<string, string>;
+}
+
+interface PushPayload {
+    title?: string;
+    body?: string;
+    data?: Record<string, string>;
+    extra?: Record<string, string>;
+    source?: string;
+}
+
+function pushNotification(payload: PushPayload | undefined): PushNotification {
+    return { title: payload?.title, body: payload?.body, data: payload?.data ?? payload?.extra ?? {} };
+}
+
+let listeningForTaps = false;
+const tapCallbacks = new Set<(notification: PushNotification) => void>();
+let listeningForPushes = false;
+const receiveCallbacks = new Set<(notification: PushNotification) => void>();
 
 const push = {
     /**
@@ -622,7 +668,7 @@ const push = {
             return null;
         }
 
-        await openTappedPages();
+        await listenForTaps();
         const token = await call<string>('plugin:notifications|register_for_push_notifications');
 
         return token ? { token, platform: mobile.platform() as 'ios' | 'android' } : null;
@@ -632,16 +678,49 @@ const push = {
     async unregister(): Promise<void> {
         await callPhone('plugin:notifications|unregister_for_push_notifications');
     },
+
+    /**
+     * Calls `callback` when the user taps a notification, including the tap that launched the
+     * app, instead of opening its `url`. Returns a function that stops listening.
+     *
+     *     mobile.push.onTap(({ data }) => router.visit(data.url ?? '/inbox'));
+     */
+    onTap(callback: (notification: PushNotification) => void): () => void {
+        tapCallbacks.add(callback);
+        void listenForTaps();
+
+        return () => tapCallbacks.delete(callback);
+    },
+
+    /**
+     * Calls `callback` when a push notification arrives while the app is open, such as to
+     * refresh the page with `router.reload()`. Returns a function that stops listening.
+     */
+    onReceive(callback: (notification: PushNotification) => void): () => void {
+        receiveCallbacks.add(callback);
+        void listenForPushes();
+
+        return () => receiveCallbacks.delete(callback);
+    },
 };
 
-/** Opens the page a tapped notification names in its data's `url`, including the tap that launched the app. */
-async function openTappedPages(): Promise<void> {
-    if (tapsOpenPages) {
+/**
+ * Hands each tapped notification, including the tap that launched the app, to `push.onTap`'s
+ * callbacks, or opens the page its data's `url` names when there are none.
+ */
+async function listenForTaps(): Promise<void> {
+    if (listeningForTaps || !phone()) {
         return;
     }
-    tapsOpenPages = true;
+    listeningForTaps = true;
 
-    await listen<{ data?: Record<string, string> }>('notifications', 'notificationClicked', (tapped) => {
+    await listen<PushPayload>('notifications', 'notificationClicked', (tapped) => {
+        if (tapCallbacks.size > 0) {
+            tapCallbacks.forEach((callback) => callback(pushNotification(tapped)));
+
+            return;
+        }
+
         const url = tapped?.data?.url;
 
         if (url && new URL(url, location.href).origin === location.origin) {
@@ -649,6 +728,22 @@ async function openTappedPages(): Promise<void> {
         }
     });
     await call('plugin:notifications|set_click_listener_active', { active: true });
+}
+
+/** Hands each push notification that arrives while the app is open to `push.onReceive`'s callbacks. */
+async function listenForPushes(): Promise<void> {
+    if (listeningForPushes || !phone()) {
+        return;
+    }
+    listeningForPushes = true;
+
+    // Android names the event `push-message`; iOS shows a push in the open app as `notification`.
+    const event = mobile.platform() === 'android' ? 'push-message' : 'notification';
+    await listen<PushPayload>('notifications', event, (received) => {
+        if (received?.source !== 'local') {
+            receiveCallbacks.forEach((callback) => callback(pushNotification(received)));
+        }
+    });
 }
 
 /** Calls a paid plugin's command, saying how to install the plugin when the app lacks it. */
@@ -1415,3 +1510,8 @@ export const mobile = {
 };
 
 export type Mobile = typeof mobile;
+
+// The answer the user gave on an earlier launch, so `notifications.granted()` knows it without asking again.
+if (throughPush()) {
+    void readPushPermission();
+}
