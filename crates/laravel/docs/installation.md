@@ -82,6 +82,8 @@ The hybrid kit is the only one for now. It gives you login, registration, and se
 
 In a terminal, `init` asks whether to add the kit on a new application, and the answer defaults to no. The starter kit is alpha, so expect rough edges.
 
+A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
+
 ## Adding Lairport with Your Coding Agent
 
 Your coding agent can help at two points: setting Lairport up from scratch, and suggesting native features once it's in your app. Each has its own prompt.
