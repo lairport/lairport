@@ -259,8 +259,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate {
             // In the splash screen's colors, in dark mode too, reaching up behind the status bar.
             let appearance = UINavigationBarAppearance()
             appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? color("DARK_BG") : color("LIGHT_BG") }
-            let text = UIColor { $0.userInterfaceStyle == .dark ? color("DARK_FG") : color("LIGHT_FG") }
+            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : color("LIGHT_BG") }
+            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : color("LIGHT_FG") }
             appearance.titleTextAttributes = [.foregroundColor: text]
             appearance.largeTitleTextAttributes = [.foregroundColor: text]
             header.standardAppearance = appearance
@@ -1531,13 +1531,18 @@ dependencies {{
             })
             .collect();
         let light = &self.splash.background;
-        let dark = self.splash.dark_background.as_ref().unwrap_or(light);
+        // Without `dark_background`, the header takes the system's dark colors, because iOS keeps the
+        // status bar's text light in dark mode, which a light header would hide.
+        let (dark_background, dark_text) = match &self.splash.dark_background {
+            Some(dark) => (format!("color(\"{dark}\")"), format!("color(\"{}\")", text_on(dark))),
+            None => ("UIColor.systemBackground".to_owned(), "UIColor.label".to_owned()),
+        };
         IOS_PLUGIN
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("LIGHT_BG", light)
-            .replace("DARK_BG", dark)
+            .replace("DARK_BG", &dark_background)
             .replace("LIGHT_FG", text_on(light))
-            .replace("DARK_FG", text_on(dark))
+            .replace("DARK_FG", &dark_text)
             .replace("        MENU\n", &links.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())

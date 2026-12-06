@@ -25,6 +25,9 @@ pub enum StarterKit {
 static HYBRID: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/hybrid");
 static NATIVE: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates/starter-kits/native");
 
+/// The kit's page background in light and dark mode: `--background` in its app.css.
+const KIT_BACKGROUND: (&str, &str) = ("#FFFFFF", "#0A0A0A");
+
 /// The kit's guest pages, which draw their own branding instead of the native header.
 const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
 
@@ -65,6 +68,13 @@ impl StarterKit {
         let mut document: DocumentMut = source.parse().into_diagnostic()?;
         if !document.contains_key("header") {
             document.insert("header", Item::Table(Table::new()));
+        }
+        // The splash, header, and tab bar match the kit's pages, in dark mode too.
+        if !document.contains_key("splash") {
+            let mut splash = Table::new();
+            splash.insert("background", value(KIT_BACKGROUND.0));
+            splash.insert("dark_background", value(KIT_BACKGROUND.1));
+            document.insert("splash", Item::Table(splash));
         }
         let mut guest = Table::new();
         guest.insert("patterns", value(GUEST_PAGES.iter().copied().collect::<Array>()));
