@@ -2542,7 +2542,8 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 if let Ok(mut page) = tauri::Url::parse(offline_page()) {
                     page.query_pairs_mut().append_pair("to", url.as_str());
                     let to = serde_json::Value::from(page.as_str());
-                    let script = format!("if (document.getElementById('main-frame-error')) location.replace({to});");
+                    // Android WebView's error page is the only page served as `chrome-error:`.
+                    let script = format!("if (location.protocol === 'chrome-error:') location.replace({to});");
                     let _ = webview.eval(script);
                 }
                 return;
