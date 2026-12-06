@@ -1,4 +1,4 @@
-import type { MobileProp } from '@lairport/core';
+import type { NativeProp } from '@lairport/core';
 import type { Auth } from '@/types/auth';
 
 declare module 'react' {
@@ -12,7 +12,7 @@ declare module '@inertiajs/core' {
         sharedPageProps: {
             name: string;
             auth: Auth;
-            mobile?: MobileProp;
+            native?: NativeProp;
             /** The message a handler flashed with `.with("status", ...)`, shown once. */
             status?: string | null;
             [key: string]: unknown;

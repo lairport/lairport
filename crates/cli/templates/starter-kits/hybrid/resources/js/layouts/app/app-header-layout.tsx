@@ -11,7 +11,7 @@ export default function AppHeaderLayout({
 }: AppLayoutProps) {
     const chrome = useNativeChrome();
 
-    // In the app, the native tab bar from mobile.toml takes the header's navigation's place.
+    // In the app, the native tab bar from lairport.toml takes the header's navigation's place.
     if (chrome.tabs) {
         return (
             <div className="flex min-h-svh flex-col bg-background">

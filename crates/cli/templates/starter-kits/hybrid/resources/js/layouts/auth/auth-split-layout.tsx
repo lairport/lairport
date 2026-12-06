@@ -10,7 +10,7 @@ export default function AuthSplitLayout({
     const { name } = usePage().props;
 
     // The app has no welcome page, so its logo goes straight to the dashboard (or login).
-    const home = usePage().props.mobile?.is_app ? '/dashboard' : '/';
+    const home = usePage().props.native?.is_app ? '/dashboard' : '/';
 
     return (
         <div className="relative grid h-dvh flex-col items-center justify-center px-8 sm:px-0 lg:max-w-none lg:grid-cols-2 lg:px-0">

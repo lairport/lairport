@@ -154,14 +154,14 @@ jobs:
           build() { "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64; }
           # Once more after a minute, for a download the registry refused.
           build || { sleep 60; build; }
-          echo "BUNDLE=$PWD/$(find apps/mobile/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
+          echo "BUNDLE=$PWD/$(find apps/native/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
 
       - name: Build for the iOS simulator
         if: matrix.platform == 'ios'
         working-directory: ${{ env.APP }}
         run: |
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --debug --simulator
-          echo "BUNDLE=$PWD/$(find apps/mobile/gen/apple/build -maxdepth 2 -name '*.app' -type d | head -1)" >> "$GITHUB_ENV"
+          echo "BUNDLE=$PWD/$(find apps/native/gen/apple/build -maxdepth 2 -name '*.app' -type d | head -1)" >> "$GITHUB_ENV"
 
       - name: Boot the iOS simulator
         if: matrix.platform == 'ios'
@@ -178,7 +178,7 @@ jobs:
           "$GITHUB_WORKSPACE/target/debug/lairport" build desktop --debug
           # The Laravel server's binary has the same name, and `cargo run` rebuilds it, so copy
           # the desktop app out of target/ first.
-          name="$(node -p "require('./apps/mobile/tauri.conf.json').mainBinaryName")"
+          name="$(node -p "require('./apps/native/tauri.conf.json').mainBinaryName")"
           case "$RUNNER_OS" in
             macOS) src="$(find target/debug/bundle/macos -name '*.app' -maxdepth 1 | head -1)"; cp -R "$src" "$RUNNER_TEMP/desktop.app"; bin="$RUNNER_TEMP/desktop.app/Contents/MacOS/$name" ;;
             Windows) cp "target/debug/$name.exe" "$RUNNER_TEMP/desktop.exe"; bin="$RUNNER_TEMP/desktop.exe" ;;
@@ -217,14 +217,14 @@ jobs:
         if: "!cancelled() && matrix.platform == 'ios'"
         working-directory: ${{ env.APP }}
         run: |
-          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
+          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' lairport.toml
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --simulator
-          # The release build replaces the debug one at the same path; it's newer than mobile.toml.
-          bundle="$(find apps/mobile/gen/apple/build -maxdepth 2 -name '*.app' -type d -newer mobile.toml | head -1)"
+          # The release build replaces the debug one at the same path; it's newer than lairport.toml.
+          bundle="$(find apps/native/gen/apple/build -maxdepth 2 -name '*.app' -type d -newer lairport.toml | head -1)"
           [[ -n "$bundle" ]] || { echo "No release .app was built." >&2; exit 1; }
           "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$bundle"
           # The App Store refuses an app icon with transparency.
-          icon="$(find apps/mobile/gen/apple -path '*AppIcon.appiconset*' -name '*512@2x*.png' | head -1)"
+          icon="$(find apps/native/gen/apple -path '*AppIcon.appiconset*' -name '*512@2x*.png' | head -1)"
           [[ -n "$icon" ]] || { echo "No 1024 px App Store icon was generated." >&2; exit 1; }
           sips -g hasAlpha "$icon" | grep -q 'hasAlpha: no' || { echo "The App Store icon $icon has an alpha channel." >&2; exit 1; }
           echo "The release build works, and its App Store icon has no alpha channel."
@@ -237,15 +237,15 @@ jobs:
           KEY_PASSWORD: 'p#ss "word" $HOME end'
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
-          id="$(sed -n 's/^id = "\(.*\)"/\1/p' mobile.toml | head -1)"
+          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' lairport.toml
+          id="$(sed -n 's/^id = "\(.*\)"/\1/p' lairport.toml | head -1)"
           mkdir -p "$HOME/.lairport/keystores"
           keystore="$HOME/.lairport/keystores/$id.jks"
           keytool -genkeypair -keystore "$keystore" -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD \
             -alias upload -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Check" -noprompt
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=upload\n' "$keystore" "$KEY_PASSWORD" > "$HOME/.lairport/keystores/$id.properties"
           "$GITHUB_WORKSPACE/target/debug/lairport" build android --release -- --target x86_64
-          aab="$(find apps/mobile/gen/android -name '*release*.aab' | head -1)"
+          aab="$(find apps/native/gen/android -name '*release*.aab' | head -1)"
           [[ -n "$aab" ]] || { echo "No release bundle was built." >&2; exit 1; }
           jarsigner -verify "$aab" | grep -q 'jar verified' || { echo "$aab isn't signed with the upload key." >&2; exit 1; }
           "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$aab"
@@ -341,8 +341,8 @@ jobs:
           [[ -n "$url" ]] || { cat "$RUNNER_TEMP/tunnel.log"; exit 1; }
           echo "Tunnel: $url"
           echo "TUNNEL=$url" >> "$GITHUB_ENV"
-          perl -pi -e "s|^url = \"http://127\.0\.0\.1:8000\"|url = \"$url\"|" "$APP/mobile.toml"
-          grep -q "^url = \"$url\"" "$APP/mobile.toml"
+          perl -pi -e "s|^url = \"http://127\.0\.0\.1:8000\"|url = \"$url\"|" "$APP/lairport.toml"
+          grep -q "^url = \"$url\"" "$APP/lairport.toml"
 
       - name: Build in Lairport Cloud
         working-directory: ${{ env.APP }}
