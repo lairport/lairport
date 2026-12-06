@@ -89,7 +89,12 @@ wait_for_step 'take a photo'
 tap_soon '^(While using the app|Only this time|Allow)$'
 sleep 3
 screenshot camera
-tap_soon 'shutter'
+# The camera app's first launch may ask about saving locations first.
+for _ in $(seq 1 20); do
+    tap 'shutter' && break
+    tap '^(No thanks|Not now|Got it|Skip|Next|Deny)$' || true
+    sleep 1
+done
 sleep 3
 screenshot camera-review
 tap_soon '^(Done|OK)$|done_button|btn_done'
