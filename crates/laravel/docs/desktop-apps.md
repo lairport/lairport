@@ -54,6 +54,8 @@ lairport build desktop --cloud --target windows
 
 Without `--target`, the command builds both systems. The `--environment`, `--build-number`, and `--no-wait` options work as they do for Android builds.
 
+Each desktop cloud build costs 1 credit, whichever systems it makes. It comes from your plan credits and credit packs, not from your bonus Android builds, and a build that fails is refunded. [Build Credits](/cloud-services/#build-credits) explains how credits work.
+
 The installers are unsigned, so the first time someone opens one, they see the prompts that [Opening Unsigned Installers](#opening-unsigned-installers) describes. The Linux installers need glibc 2.35 or later, which Ubuntu 22.04, Debian 12, and Fedora 36 include, so they run on those releases and every newer one. The `.msi` installs into Program Files for everyone on the computer, adds a Start menu shortcut, and upgrades the app in place when you install a newer one. The `-setup.exe` is Tauri's NSIS installer.
 
 The dashboard's New build page offers the same systems, and each build's page lists its installers with a download link for each.
