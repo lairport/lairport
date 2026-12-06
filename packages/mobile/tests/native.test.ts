@@ -156,8 +156,47 @@ describe('inside the app', () => {
             url: 'https://acme.com/receipts/42',
         });
 
-        invoke.mockRejectedValueOnce('lairport.share not allowed');
+        // An app without the share plugin, whose own share command is refused too.
+        invoke.mockRejectedValueOnce('share.share not allowed').mockRejectedValueOnce('lairport.share not allowed');
         expect(await native.share({ url: 'https://acme.com' })).toBe(false);
+    });
+
+    it('shares text and files through the share plugin, resolving whether the user shared', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) =>
+            command === 'plugin:share|share' ? { shared: true } : undefined,
+        );
+        const receipt = new File([new Uint8Array([0, 255, 37, 80])], 'Receipt 42.pdf', { type: 'application/pdf' });
+
+        expect(await native.share({ title: 'Receipt', url: 'https://acme.com/receipts/42', files: [receipt] })).toBe(true);
+        expect(invoke).toHaveBeenCalledWith('plugin:share|share', {
+            share: {
+                title: 'Receipt',
+                text: undefined,
+                url: 'https://acme.com/receipts/42',
+                files: [{ name: 'Receipt 42.pdf', type: 'application/pdf', data: 'AP8lUA==' }],
+            },
+        });
+        expect(invoke).not.toHaveBeenCalledWith('plugin:lairport|share', expect.anything());
+    });
+
+    it('resolves false when the user closes the sheet without sharing', async () => {
+        inApp(undefined, () => ({ shared: false }));
+
+        expect(await native.share({ text: 'Hello' })).toBe(false);
+    });
+
+    it('shares links as before in apps without the share plugin, and says how to share files', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) => {
+            if (command === 'plugin:share|share') {
+                throw new Error('plugin share not found');
+            }
+        });
+
+        expect(await native.share({ url: 'https://acme.com' })).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|share', { url: 'https://acme.com' });
+
+        const photo = new File(['x'], 'photo.jpg', { type: 'image/jpeg' });
+        await expect(native.share({ files: [photo] })).rejects.toThrow('`share = true` under [plugins] in lairport.toml');
     });
 
     it('explains how to allow a plugin command the app was not granted', async () => {
@@ -264,6 +303,53 @@ describe('inside the app', () => {
 
         invoke.mockRejectedValueOnce('cancelled');
         expect(await native.scanner.scan({ windowed: false })).toBeNull();
+    });
+
+    it('opens pages in the in-app browser, and says how to enable it', async () => {
+        const invoke = inApp();
+
+        await native.browser.open('https://acme.com/terms');
+        expect(invoke).toHaveBeenCalledWith('plugin:browser|open', { url: 'https://acme.com/terms' });
+
+        invoke.mockRejectedValueOnce('plugin browser not found');
+        await expect(native.browser.open('https://acme.com/terms')).rejects.toThrow(
+            '`browser = true` under [plugins] in lairport.toml',
+        );
+    });
+
+    it('hears the keyboard open and close until the page stops listening', async () => {
+        const invoke = inApp();
+        const handler = vi.fn();
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => {
+                handler.mockImplementation(callback);
+                return 7;
+            },
+        };
+        const changes: unknown[] = [];
+
+        const stop = native.keyboard.onChange((keyboard) => changes.push(keyboard));
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|register_listener', { event: 'change', handler: '__CHANNEL__:7' });
+
+        handler({ index: 0, message: { open: true, height: 291 } });
+        stop();
+        handler({ index: 1, message: { open: false, height: 0 } });
+        expect(changes).toEqual([{ open: true, height: 291 }]);
+    });
+
+    it('hides the keyboard, and its accessory bar only on iOS', async () => {
+        const invoke = inApp();
+
+        await native.keyboard.hide();
+        await native.keyboard.accessoryBar(false);
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|hide', undefined);
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
+
+        const android = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
+        await native.keyboard.accessoryBar(false);
+        expect(android).not.toHaveBeenCalled();
     });
 
     it('copies and reads text on the native clipboard', async () => {
@@ -704,6 +790,14 @@ describe('inside the desktop app', () => {
         return invoke;
     }
 
+    it('opens pages in the default browser, which the opener plugin every app has can do', async () => {
+        const invoke = onDesktop('macos');
+
+        await native.browser.open('https://acme.com/terms');
+        expect(invoke).toHaveBeenCalledWith('plugin:opener|open_url', { url: 'https://acme.com/terms' });
+        expect(invoke).not.toHaveBeenCalledWith('plugin:browser|open', expect.anything());
+    });
+
     it('takes the platform the app names over its user agent', () => {
         onDesktop('macos');
         expect(native.platform()).toBe('macos');
@@ -757,6 +851,24 @@ describe('inside the desktop app', () => {
 });
 
 describe('web APIs the app and browsers share', () => {
+    it('opens in-app browser pages in a new tab in a browser', async () => {
+        const open = vi.fn();
+        globals.window = { open };
+
+        await native.browser.open('https://acme.com/terms');
+        expect(open).toHaveBeenCalledWith('https://acme.com/terms', '_blank', 'noopener');
+    });
+
+    it('hides the keyboard in a browser by taking the focus off the field', async () => {
+        const blur = vi.fn();
+        globals.document = { activeElement: { blur } };
+
+        await native.keyboard.hide();
+        expect(blur).toHaveBeenCalled();
+        expect(native.keyboard.onChange(() => {})).toBeTypeOf('function');
+        delete globals.document;
+    });
+
     it('keeps storage in localStorage in a browser', async () => {
         const items = new Map<string, string>();
         globals.localStorage = {
@@ -804,6 +916,19 @@ describe('web APIs the app and browsers share', () => {
             url: 'https://acme.com',
         });
         expect(await native.share({ url: 'https://acme.com' })).toBe(false);
+    });
+
+    it('shares files only where the browser can, so the whole share is not refused', async () => {
+        const share = vi.fn().mockResolvedValue(undefined);
+        const photo = new File(['x'], 'photo.jpg', { type: 'image/jpeg' });
+        globals.navigator = { userAgent: '', share, canShare: () => false };
+
+        expect(await native.share({ files: [photo] })).toBe(false);
+        expect(share).not.toHaveBeenCalled();
+
+        globals.navigator = { userAgent: '', share, canShare: () => true };
+        expect(await native.share({ files: [photo] })).toBe(true);
+        expect(share).toHaveBeenCalledWith({ files: [photo] });
     });
 
     it('sends notifications only once the user allows them', async () => {
@@ -1059,6 +1184,138 @@ describe('native.oauth', () => {
         invoke.mockRejectedValueOnce('plugin oauth not found');
 
         await expect(native.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
+    });
+});
+
+describe('the camera and the photo library', () => {
+    /** The plugin's replies: the files each command saved, and the bytes of each by id. */
+    function withCamera(saved: Record<string, Array<{ id: string; name: string; type: string }>>) {
+        const bytes: Record<string, number[]> = { '1': [1, 2, 3], '2': [4, 5] };
+
+        return inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', (command, args) =>
+            command === 'plugin:camera|read' ? new Uint8Array(bytes[args?.id as string]).buffer : saved[command],
+        );
+    }
+
+    /** A browser page whose file chooser picks `files`, or cancels when there are none. */
+    function inBrowser(files: File[]) {
+        const inputs: Array<Record<string, unknown>> = [];
+        globals.document = {
+            body: { append: () => {} },
+            createElement: () => {
+                const listeners: Record<string, () => void> = {};
+                const attributes: Record<string, string> = {};
+                const input = {
+                    attributes,
+                    files,
+                    setAttribute: (name: string, value: string) => (attributes[name] = value),
+                    addEventListener: (event: string, listener: () => void) => (listeners[event] = listener),
+                    remove: () => {},
+                    click: () => (files.length ? listeners.change() : listeners.cancel()),
+                };
+                inputs.push(input);
+
+                return input;
+            },
+        };
+
+        return inputs;
+    }
+
+    afterEach(() => delete globals.document);
+
+    it('hands the page the photo the camera took as a File to upload', async () => {
+        const invoke = withCamera({ 'plugin:camera|take_photo': [{ id: '1', name: 'photo-1.jpg', type: 'image/jpeg' }] });
+
+        const photo = await native.camera.takePhoto({ maxSize: 1600, camera: 'front' });
+
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { maxSize: 1600, camera: 'front' } });
+        expect(photo).toBeInstanceOf(File);
+        expect([photo?.name, photo?.type, photo?.size]).toEqual(['photo-1.jpg', 'image/jpeg', 3]);
+        expect([...new Uint8Array(await photo!.arrayBuffer())]).toEqual([1, 2, 3]);
+    });
+
+    it('resolves null when the user cancels or does not allow the camera', async () => {
+        const invoke = withCamera({ 'plugin:camera|record_video': [] });
+
+        expect(await native.camera.recordVideo({ maxDuration: 30 })).toBeNull();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:camera|read', expect.anything());
+    });
+
+    it('keeps the order the user picked from the library in', async () => {
+        const invoke = withCamera({
+            'plugin:camera|pick': [
+                { id: '2', name: 'Beach.mov', type: 'video/quicktime' },
+                { id: '1', name: 'IMG_0001.jpg', type: 'image/jpeg' },
+            ],
+        });
+
+        const files = await native.gallery.pick({ type: 'any', limit: 2 });
+
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { type: 'any', limit: 2, multiple: true } });
+        expect(files.map((file) => [file.name, file.size])).toEqual([
+            ['Beach.mov', 2],
+            ['IMG_0001.jpg', 3],
+        ]);
+    });
+
+    it('picks a single item with pickOne', async () => {
+        const invoke = withCamera({ 'plugin:camera|pick': [] });
+
+        expect(await native.gallery.pickOne()).toBeNull();
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { multiple: false } });
+    });
+
+    it('says how to enable the plugin when the app does not have it', async () => {
+        inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', () => {
+            throw new Error('plugin camera not found');
+        });
+
+        await expect(native.camera.takePhoto()).rejects.toThrow('`camera = true` under [plugins] in lairport.toml');
+    });
+
+    it("opens the browser's file chooser outside the phone app, with the camera when taking a photo", async () => {
+        const photo = new File(['x'], 'selfie.jpg', { type: 'image/jpeg' });
+        const inputs = inBrowser([photo]);
+
+        expect(await native.camera.takePhoto({ camera: 'front' })).toBe(photo);
+        expect(inputs[0]).toMatchObject({ type: 'file', accept: 'image/*', multiple: false });
+        expect(inputs[0].attributes).toEqual({ capture: 'user' });
+    });
+
+    it('picks from the browser without the camera, up to the limit', async () => {
+        const files = ['a', 'b', 'c'].map((name) => new File([name], `${name}.png`, { type: 'image/png' }));
+        const inputs = inBrowser(files);
+
+        expect(await native.gallery.pick({ limit: 2 })).toEqual(files.slice(0, 2));
+        expect(inputs[0]).toMatchObject({ accept: 'image/*', multiple: true });
+        expect(inputs[0].attributes).toEqual({});
+
+        inBrowser([]);
+        expect(await native.gallery.pickOne({ type: 'video' })).toBeNull();
+    });
+
+    it('uses the file chooser in the desktop app, which has no camera plugin', async () => {
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform: 'macos' };
+        const photo = new File(['x'], 'desk.jpg', { type: 'image/jpeg' });
+        inBrowser([photo]);
+
+        expect(await native.gallery.pickOne()).toBe(photo);
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('refuses a maxSize or limit below 1 before opening anything', async () => {
+        const invoke = withCamera({});
+
+        await expect(native.camera.takePhoto({ maxSize: 0 })).rejects.toThrow('The maxSize option must be at least 1, but it was 0.');
+        await expect(native.gallery.pick({ limit: -2 })).rejects.toThrow('The limit option must be at least 1');
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('does nothing during server-side rendering', async () => {
+        expect(await native.camera.takePhoto()).toBeNull();
+        expect(await native.gallery.pick()).toEqual([]);
     });
 });
 

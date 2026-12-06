@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In-app browser check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>In-app browser</h1>
+<p id="step">Starting...</p>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order. The emulator script waits for each `step` line in the server's log,
+// then closes the page the step opened.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, String(error?.message ?? error));
+    }
+}
+
+/** How many times the browser has loaded the terms page from the server. */
+async function visits() {
+    return Number(await (await fetch('/visits', { cache: 'no-store' })).text());
+}
+
+/** Opens the terms page, passing once it closes after the browser loaded it. */
+async function openTerms() {
+    const before = await visits();
+    await native.browser.open(`${location.origin}/terms`);
+    const after = await visits();
+    return [after > before, `loaded ${after - before} time(s)`];
+}
+
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+
+await step('open a page', openTerms);
+
+// A second page after the first closed: the plugin must know the first one has gone.
+await step('open another', openTerms);
+
+await step('refuse a file', async () => {
+    try {
+        await native.browser.open('file:///data/data/app.lairport.browsercheck/shared_prefs/secrets.xml');
+        return [false, 'opened'];
+    } catch (error) {
+        return [/http and https/.test(String(error?.message ?? error)), String(error?.message ?? error)];
+    }
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>

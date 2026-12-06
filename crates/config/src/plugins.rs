@@ -104,6 +104,33 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
+    // Free and source-available, from crates.io. Pages use `native.browser`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "browser",
+            "lairport-browser",
+            "lairport_browser::init()",
+            &["browser:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
+    // Free and source-available, from crates.io. Pages use `native.camera` and `native.gallery`.
+    // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "camera",
+            "lairport-camera",
+            "lairport_camera::init()",
+            &["camera:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     plugin(
         "clipboard-manager",
         "tauri-plugin-clipboard-manager",
@@ -160,6 +187,19 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         false,
     ),
+    // Free and source-available, from crates.io. Pages use `native.keyboard`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "keyboard",
+            "lairport-keyboard",
+            "lairport_keyboard::init()",
+            &["keyboard:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     plugin(
         "notification",
         "tauri-plugin-notification",
@@ -214,6 +254,11 @@ pub const PLUGINS: &[Plugin] = &[
         &["secure-storage:default"],
         &["sharedpref:lairport_secure_storage.xml"],
     ),
+    // Free and source-available, from crates.io. Pages use `native.share`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
+    },
     paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[]),
     plugin(
         "store",
@@ -232,11 +277,14 @@ impl Plugins {
             "barcode-scanner" => self.barcode_scanner,
             "biometric" => self.biometric,
             "biometric-login" => self.biometric_login,
+            "browser" => self.browser,
+            "camera" => self.camera,
             "clipboard-manager" => self.clipboard_manager,
             "deep-link" => self.deep_link,
             "dialog" => self.dialog,
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
+            "keyboard" => self.keyboard,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
             "oauth" => self.oauth,
@@ -246,6 +294,7 @@ impl Plugins {
             "privacy-screen" => self.privacy_screen,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
+            "share" => self.share,
             "sqlite" => self.sqlite,
             _ => false,
         }

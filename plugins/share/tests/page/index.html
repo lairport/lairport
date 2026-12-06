@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Share sheet</h1>
+<p id="step">Starting...</p>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order. The emulator script waits for each `step` line in the server's log,
+// then works the share sheet the step opened.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, String(error?.message ?? error));
+    }
+}
+
+/** A small PDF, as a page would fetch one from the server. */
+function receipt() {
+    const pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n';
+    return new File([pdf], 'Receipt 42.pdf', { type: 'application/pdf' });
+}
+
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+
+await step('cancel a link', async () => {
+    const shared = await native.share({ title: 'Acme', url: 'https://acme.com/receipts/42' });
+    return [shared === false, String(shared)];
+});
+
+await step('share a file', async () => {
+    const shared = await native.share({ title: 'Receipt 42', text: 'Your receipt', files: [receipt()] });
+    return [shared === true, String(shared)];
+});
+
+await step('cancel two files', async () => {
+    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'photo.jpg', { type: 'image/jpeg' });
+    const shared = await native.share({ files: [receipt(), photo] });
+    return [shared === false, String(shared)];
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>

@@ -68,11 +68,14 @@
         "barcode-scanner": false,
         "biometric": false,
         "biometric-login": false,
+        "browser": false,
+        "camera": false,
         "clipboard-manager": false,
         "deep-link": false,
         "dialog": false,
         "geolocation": false,
         "haptics": false,
+        "keyboard": false,
         "notification": false,
         "push-notifications": false,
         "offline": false,
@@ -81,6 +84,7 @@
         "os": false,
         "privacy-screen": false,
         "secure-storage": false,
+        "share": false,
         "sqlite": false,
         "store": false
       }
@@ -455,6 +459,16 @@
           "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
           "default": false
         },
+        "browser": {
+          "type": "boolean",
+          "description": "An in-app browser for `native.browser`: web pages such as your terms open over the app, in\na Custom Tab on Android and a Safari view on iOS. Alpha.",
+          "default": false
+        },
+        "camera": {
+          "type": "boolean",
+          "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. The photo library needs no permission. Alpha.",
+          "default": false
+        },
         "clipboard-manager": {
           "type": "boolean",
           "description": "Read and write the clipboard.",
@@ -478,6 +492,11 @@
         "haptics": {
           "type": "boolean",
           "description": "Vibration and haptic feedback.",
+          "default": false
+        },
+        "keyboard": {
+          "type": "boolean",
+          "description": "The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
           "default": false
         },
         "notification": {
@@ -518,6 +537,11 @@
         "secure-storage": {
           "type": "boolean",
           "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "share": {
+          "type": "boolean",
+          "description": "The system share sheet for text, links, and files, for `native.share`. Without it,\n`native.share` still shares text and links. Alpha.",
           "default": false
         },
         "sqlite": {

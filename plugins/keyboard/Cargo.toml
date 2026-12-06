@@ -1,0 +1,22 @@
+[package]
+name = "lairport-keyboard"
+description = "The on-screen keyboard for Lairport apps: when it opens and closes, its height, and hiding it."
+version = "0.1.0-alpha.1"
+edition = "2021"
+rust-version = "1.88"
+license-file = "LICENSE"
+repository = "https://github.com/lairport/lairport"
+homepage = "https://lairport.app"
+documentation = "https://docs.lairport.app/keyboard/"
+readme = "README.md"
+keywords = ["laravel", "mobile", "tauri", "keyboard"]
+categories = ["gui"]
+# Tauri names the permissions after this: `keyboard:default`.
+links = "tauri-plugin-keyboard"
+include = ["src/", "android/", "ios/", "permissions/", "build.rs", "README.md", "LICENSE"]
+
+[dependencies]
+tauri = { version = "2.8", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

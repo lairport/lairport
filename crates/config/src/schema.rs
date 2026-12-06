@@ -295,6 +295,15 @@ pub struct Plugins {
     /// `lairport` Cargo registry.
     #[serde(default)]
     pub biometric_login: bool,
+    /// An in-app browser for `native.browser`: web pages such as your terms open over the app, in
+    /// a Custom Tab on Android and a Safari view on iOS. Alpha.
+    #[serde(default)]
+    pub browser: bool,
+    /// Photos and videos from the camera and the photo library, for `native.camera` and
+    /// `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
+    /// `permissions.microphone`. The photo library needs no permission. Alpha.
+    #[serde(default)]
+    pub camera: bool,
     /// Read and write the clipboard.
     #[serde(default)]
     pub clipboard_manager: bool,
@@ -310,6 +319,10 @@ pub struct Plugins {
     /// Vibration and haptic feedback.
     #[serde(default)]
     pub haptics: bool,
+    /// The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding
+    /// it, and the bar above it on iOS. Alpha.
+    #[serde(default)]
+    pub keyboard: bool,
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
@@ -343,6 +356,10 @@ pub struct Plugins {
     /// `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub secure_storage: bool,
+    /// The system share sheet for text, links, and files, for `native.share`. Without it,
+    /// `native.share` still shares text and links. Alpha.
+    #[serde(default)]
+    pub share: bool,
     /// A local SQLite database with migrations, for `native.db`. It goes with the app's backups.
     /// A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]

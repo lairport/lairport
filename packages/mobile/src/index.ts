@@ -57,6 +57,53 @@ export interface ShareData {
     title?: string;
     text?: string;
     url?: string;
+    /** Files to share, such as a photo from `native.camera` or a PDF. On a phone, needs `share = true` under [plugins]. */
+    files?: File[];
+}
+
+/** A file's bytes in base64, read in chunks so a large file doesn't overflow the call stack. */
+async function base64(file: Blob): Promise<string> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    }
+
+    return btoa(binary);
+}
+
+/**
+ * Shares through the share plugin, resolving whether the user shared, or `undefined` when the
+ * app doesn't have the plugin.
+ */
+async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
+    const files = await Promise.all(
+        (data.files ?? []).map(async (file) => ({ name: file.name, type: file.type, data: await base64(file) })),
+    );
+
+    try {
+        const result = await internals()?.invoke<{ shared: boolean }>('plugin:share|share', {
+            share: { title: data.title, text: data.text, url: data.url, files },
+        });
+
+        // The plugin always answers; anything else isn't the share plugin.
+        return typeof result?.shared === 'boolean' ? result.shared : undefined;
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (!/not allowed|plugin .* not found/i.test(message)) {
+            throw error;
+        }
+
+        if (files.length) {
+            throw new Error(
+                `${message}. Sharing files needs \`share = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+            );
+        }
+
+        return undefined;
+    }
 }
 
 export interface NotificationOptions {
@@ -360,6 +407,32 @@ const storage = {
     },
 };
 
+/**
+ * An in-app browser: a web page over the app, such as your terms or a help article, in a Custom
+ * Tab on Android and a Safari view on iOS. Needs `browser = true` under [plugins]. Alpha.
+ */
+const browser = {
+    /**
+     * Opens `url`, an http or https page, resolving once the user closes it. The desktop app opens
+     * it in the default browser and a browser in a new tab, resolving straight away.
+     */
+    async open(url: string): Promise<void> {
+        if (phone()) {
+            await call('plugin:browser|open', { url });
+
+            return;
+        }
+
+        if (native.isNative()) {
+            await call('plugin:opener|open_url', { url });
+
+            return;
+        }
+
+        window.open(url, '_blank', 'noopener');
+    },
+};
+
 const clipboard = {
     /** Copies `text`, resolving whether it was copied. */
     async copy(text: string): Promise<boolean> {
@@ -622,6 +695,59 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
     });
     await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
+
+/** The on-screen keyboard, as `native.keyboard.onChange` reports it. */
+export interface KeyboardState {
+    open: boolean;
+    /** The keyboard's height in CSS pixels, or 0 when it's closed. */
+    height: number;
+}
+
+/**
+ * The on-screen keyboard. Needs `keyboard = true` under [plugins]. Alpha. In a browser and the
+ * desktop app, `hide` takes the focus off the field and `onChange` never calls back.
+ */
+const keyboard = {
+    /** Closes the keyboard, leaving the field as it is. */
+    async hide(): Promise<void> {
+        if (phone()) {
+            await call('plugin:keyboard|hide');
+
+            return;
+        }
+
+        if (typeof document !== 'undefined') {
+            (document.activeElement as HTMLElement | null)?.blur?.();
+        }
+    },
+
+    /**
+     * Calls `callback` each time the keyboard opens, closes, or changes height. Returns a function
+     * that stops calling it.
+     */
+    onChange(callback: (keyboard: KeyboardState) => void): () => void {
+        let listening = true;
+
+        if (phone()) {
+            listen<KeyboardState>('keyboard', 'change', (state) => listening && callback(state)).catch((error) =>
+                console.error(
+                    `${error instanceof Error ? error.message : String(error)}. The keyboard needs \`keyboard = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+                ),
+            );
+        }
+
+        return () => {
+            listening = false;
+        };
+    },
+
+    /** Shows or hides the bar of arrows and Done above the keyboard on iOS. Android has none. */
+    async accessoryBar(visible: boolean): Promise<void> {
+        if (native.platform() === 'ios') {
+            await call('plugin:keyboard|accessory_bar', { visible });
+        }
+    },
+};
 
 /** A push notification the phone received, or the one the user tapped. */
 export interface PushNotification {
@@ -1386,6 +1512,159 @@ async function flush(): Promise<SyncSummary> {
     return summary;
 }
 
+export interface PhotoOptions {
+    /** Which camera opens first. Defaults to `'back'`. */
+    camera?: 'back' | 'front';
+    /** The longest side in pixels; larger photos are scaled down and saved as JPEG. Full size by default. */
+    maxSize?: number;
+    /** The JPEG quality from 0 to 1 when the photo is scaled down. Defaults to `0.8`. */
+    quality?: number;
+}
+
+export interface VideoOptions {
+    /** Which camera opens first. Defaults to `'back'`. */
+    camera?: 'back' | 'front';
+    /** The longest the recording may run, in seconds. */
+    maxDuration?: number;
+}
+
+export interface PickOptions {
+    /** What the picker shows: `'image'` (the default), `'video'`, or `'any'`. */
+    type?: 'image' | 'video' | 'any';
+    /** The largest number of items the user may pick. Unlimited by default. */
+    limit?: number;
+    /** The longest side of each photo in pixels; larger photos are scaled down and saved as JPEG. */
+    maxSize?: number;
+    /** The JPEG quality from 0 to 1 when a photo is scaled down. Defaults to `0.8`. */
+    quality?: number;
+}
+
+/** A photo or video the plugin saved for the page, read once with `plugin:camera|read`. */
+interface SavedMedia {
+    id: string;
+    name: string;
+    type: string;
+}
+
+/**
+ * Runs a camera plugin command, then reads each file it saved as a `File`. Outside the phone app,
+ * opens the browser's file chooser instead, with the camera when `capture` is set.
+ */
+async function media(
+    command: string,
+    options: object,
+    browser: { accept: string; capture?: string; multiple?: boolean; limit?: number },
+): Promise<File[]> {
+    for (const [name, value] of Object.entries(options)) {
+        if (['maxSize', 'limit', 'maxDuration'].includes(name) && value !== undefined && !(value >= 1)) {
+            throw new Error(`The ${name} option must be at least 1, but it was ${value}.`);
+        }
+    }
+
+    if (!phone()) {
+        const files = await chooseFiles(browser.accept, browser.capture, browser.multiple ?? false);
+
+        return browser.limit ? files.slice(0, browser.limit) : files;
+    }
+
+    const saved = (await call<SavedMedia[]>(`plugin:camera|${command}`, { options })) ?? [];
+
+    return Promise.all(
+        saved.map(async (file) => {
+            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+            const bytes = await call<ArrayBuffer | number[]>('plugin:camera|read', { id: file.id });
+
+            return new File([new Uint8Array(bytes ?? [])], file.name, { type: file.type });
+        }),
+    );
+}
+
+/** Opens the browser's file chooser, resolving the chosen files, or none when the user cancels. */
+function chooseFiles(accept: string, capture: string | undefined, multiple: boolean): Promise<File[]> {
+    if (typeof document === 'undefined') {
+        return Promise.resolve([]);
+    }
+
+    return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = accept;
+        input.multiple = multiple;
+        input.hidden = true;
+
+        if (capture) {
+            input.setAttribute('capture', capture);
+        }
+
+        // Some mobile browsers only report the choice for an input that is on the page.
+        const chosen = (files: File[]) => {
+            input.remove();
+            resolve(files);
+        };
+        input.addEventListener('change', () => chosen(Array.from(input.files ?? [])));
+        input.addEventListener('cancel', () => chosen([]));
+        document.body.append(input);
+        input.click();
+    });
+}
+
+/**
+ * The phone's camera. Each method resolves a `File` you may upload with an Inertia form, or `null`
+ * when the user cancels or doesn't allow the camera. In a browser and the desktop app, it opens
+ * the file chooser instead, which on a phone's browser offers the camera. Call it from a tap, as
+ * browsers only open the chooser for one.
+ *
+ * Enable it with `camera = true` under [plugins], and say why in `[permissions] camera`.
+ */
+const camera = {
+    /** Opens the camera to take a photo. */
+    async takePhoto(options: PhotoOptions = {}): Promise<File | null> {
+        const facing = options.camera === 'front' ? 'user' : 'environment';
+        const [photo] = await media('take_photo', options, { accept: 'image/*', capture: facing });
+
+        return photo ?? null;
+    },
+
+    /** Opens the camera to record a video. On iOS, also needs `[permissions] microphone`. */
+    async recordVideo(options: VideoOptions = {}): Promise<File | null> {
+        const facing = options.camera === 'front' ? 'user' : 'environment';
+        const [video] = await media('record_video', options, { accept: 'video/*', capture: facing });
+
+        return video ?? null;
+    },
+};
+
+/** The `accept` attribute for a picker type. */
+const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as const;
+
+/**
+ * The phone's photo library, through the system picker, which needs no permission because the
+ * app only sees what the user picks. In a browser and the desktop app, it opens the file chooser.
+ *
+ * Enable it with `camera = true` under [plugins].
+ */
+const gallery = {
+    /** Lets the user pick one photo or video. Resolves `null` when they cancel. */
+    async pickOne(options: Omit<PickOptions, 'limit'> = {}): Promise<File | null> {
+        const [file] = await media(
+            'pick',
+            { ...options, multiple: false },
+            { accept: ACCEPT[options.type ?? 'image'] },
+        );
+
+        return file ?? null;
+    },
+
+    /** Lets the user pick several photos or videos, in the order they picked them. Resolves `[]` when they cancel. */
+    async pick(options: PickOptions = {}): Promise<File[]> {
+        return media(
+            'pick',
+            { ...options, multiple: true },
+            { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit },
+        );
+    },
+};
+
 /**
  * Requests that keep working offline. `post`, `put`, `patch`, and `delete` send a JSON request
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
@@ -1485,12 +1764,16 @@ export const native = {
 
     haptics,
     biometrics,
+    browser,
+    keyboard,
     notifications,
     push,
     storage,
     clipboard,
     location: geolocation,
     scanner,
+    camera,
+    gallery,
     network,
     secureStorage,
     biometricLogin,
@@ -1500,12 +1783,22 @@ export const native = {
     offline,
 
     /**
-     * Opens the system share sheet. Resolves `true` once the user shares (on Android, once the
-     * sheet opens), and `false` when they cancel or there is no share sheet, as in most desktop
-     * browsers and the desktop app on Linux, so you can fall back to copying a link.
+     * Opens the system share sheet. Resolves `true` once the user shares, and `false` when they
+     * cancel or there is no share sheet, as in most desktop browsers and the desktop app on Linux,
+     * so you can fall back to copying a link. With `share = true` under [plugins], it shares
+     * files too; without it, on Android it resolves `true` once the sheet opens.
      */
     async share(data: ShareData): Promise<boolean> {
-        // Android's WebView has no Web Share API, so the app's own plugin opens the system sheet.
+        if (phone()) {
+            const shared = await shareOnPhone(data);
+
+            if (shared !== undefined) {
+                return shared;
+            }
+        }
+
+        // Without the share plugin, Android's WebView has no Web Share API, so the app's own
+        // plugin opens the system sheet for text and links.
         if (native.platform() === 'android') {
             try {
                 await call('plugin:lairport|share', { ...data });
@@ -1517,6 +1810,11 @@ export const native = {
         }
 
         if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+            return false;
+        }
+
+        // A browser that can't share these files would refuse the whole share.
+        if (data.files?.length && navigator.canShare?.({ files: data.files }) === false) {
             return false;
         }
 

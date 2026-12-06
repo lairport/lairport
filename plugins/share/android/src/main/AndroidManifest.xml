@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Shared files go to the other app through this provider, from the app's cache. -->
+        <provider
+            android:name="app.lairport.share.ShareFileProvider"
+            android:authorities="${applicationId}.lairport.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lairport_share_paths" />
+        </provider>
+    </application>
+</manifest>

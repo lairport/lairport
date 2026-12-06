@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+#photos { display: flex; gap: 8px; flex-wrap: wrap; }
+#photos img { height: 96px; border-radius: 8px; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<h1>Camera and photos</h1>
+<p id="step">Starting...</p>
+<div id="photos"></div>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order. The emulator script waits for each `step` line in the server's log,
+// then works the camera app or the picker the step opened.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+const photos = document.getElementById('photos');
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, String(error?.message ?? error));
+    }
+}
+
+/**
+ * The photo's width and height once the WebView decodes it. Picked photos also show as thumbnails;
+ * the camera's photo doesn't, as the emulator's camera scene moves and the final screenshot would
+ * never match its reference.
+ */
+function show(file, thumbnail = true) {
+    return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(`${image.naturalWidth}x${image.naturalHeight}`);
+        image.onerror = () => resolve('undecodable');
+        image.src = URL.createObjectURL(file);
+        if (thumbnail) photos.append(image);
+    });
+}
+
+/** Uploads the files as a multipart form, as an Inertia form with a File does. */
+async function upload(files) {
+    const form = new FormData();
+    files.forEach((file) => form.append('photos[]', file, file.name));
+    return (await fetch('/upload', { method: 'POST', body: form })).text();
+}
+
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+
+await step('take a photo', async () => {
+    const photo = await native.camera.takePhoto({ maxSize: 800 });
+    if (!photo) return [false, 'resolved null'];
+    const size = await show(photo, false);
+    const sent = await upload([photo]);
+    const longest = Math.max(...size.split('x').map(Number));
+    return [photo.type === 'image/jpeg' && longest <= 800 && longest > 0 && sent.includes(`=${photo.size}`), `${photo.name} ${photo.type} ${photo.size} bytes ${size}, uploaded ${sent}`];
+});
+
+await step('cancel the camera', async () => {
+    const photo = await native.camera.takePhoto();
+    return [photo === null, String(photo)];
+});
+
+await step('pick two photos', async () => {
+    const files = await native.gallery.pick({ limit: 2, maxSize: 100 });
+    const sizes = [];
+    for (const file of files) sizes.push(await show(file));
+    const sent = await upload(files);
+    // The sideways photo is 400x200 with EXIF orientation 6, so it comes back 50x100, upright.
+    return [files.length === 2 && sizes.includes('50x100') && files.every((file) => file.type === 'image/jpeg'), `${files.map((file) => file.name).join(', ')} ${sizes.join(', ')}, uploaded ${sent}`];
+});
+
+await step('pick one at full size', async () => {
+    const file = await native.gallery.pickOne();
+    if (!file) return [false, 'resolved null'];
+    const size = await show(file);
+    // Without maxSize, the picked file is the original, EXIF and all, which the WebView turns upright.
+    return [file.size > 0 && ['200x400', '300x300'].includes(size), `${file.name} ${file.type} ${file.size} bytes ${size}`];
+});
+
+await step('cancel the picker', async () => {
+    const file = await native.gallery.pickOne();
+    return [file === null, String(file)];
+});
+
+await step('read a file only once', async () => {
+    try {
+        await native.invoke('plugin:camera|read', { id: '0' });
+        return [false, 'read it again'];
+    } catch (error) {
+        return [String(error).includes('can be read once'), String(error)];
+    }
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>
