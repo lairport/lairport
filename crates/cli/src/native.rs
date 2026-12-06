@@ -97,9 +97,55 @@ pub fn prepare(project: &Project, config: &MobileConfig, platform: Platform) -> 
     for step in steps(project, config, platform) {
         step.run(project)?;
     }
+    if platform == Platform::Ios {
+        flatten_ios_icons(project, config)?;
+    }
     let plan = sync::plan(project, config)?;
     sync::write(&plan)?;
     Ok(())
+}
+
+/// The App Store refuses an app icon with an alpha channel, which `tauri icon` keeps from a
+/// transparent source. Each icon in the Xcode icon set is saved without one, its transparent
+/// parts filled with `splash.background`, the color the launch screen already shows.
+fn flatten_ios_icons(project: &Project, config: &MobileConfig) -> Result<()> {
+    let dir = project.mobile_dir().join("gen/apple/Assets.xcassets/AppIcon.appiconset");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(()) };
+    let background = rgb(&config.splash.background);
+    for path in
+        entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "png"))
+    {
+        let png = std::fs::read(&path).map_err(|error| miette!("cannot read {}: {error}", path.display()))?;
+        if let Some(flat) = flatten(&png, background) {
+            std::fs::write(&path, flat).map_err(|error| miette!("cannot write {}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// `png` without its alpha channel, laid over `background`; `None` when it has no alpha channel.
+fn flatten(png: &[u8], background: [u8; 3]) -> Option<Vec<u8>> {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    if !image.color().has_alpha() {
+        return None;
+    }
+    let rgba = image.into_rgba8();
+    let flat = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let mix = |front: u8, back: u8| {
+            ((u16::from(front) * u16::from(a) + u16::from(back) * (255 - u16::from(a))) / 255) as u8
+        };
+        image::Rgb([mix(r, background[0]), mix(g, background[1]), mix(b, background[2])])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    flat.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// A validated `#RRGGBB` color from mobile.toml.
+fn rgb(hex: &str) -> [u8; 3] {
+    let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2).unwrap_or("ff"), 16).unwrap_or(255);
+    [channel(1), channel(3), channel(5)]
 }
 
 fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
@@ -145,4 +191,27 @@ pub fn print_steps(project: &Project, config: &MobileConfig, platform: Platform)
         eprintln!("  {}", step.display());
     }
     eprintln!("  {}", ui::dim("lairport sync"));
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn app_store_icons_lose_their_alpha_over_the_splash_color() {
+        let mut icon = image::RgbaImage::new(2, 1);
+        icon.put_pixel(0, 0, image::Rgba([200, 10, 10, 255]));
+        icon.put_pixel(1, 0, image::Rgba([0, 0, 0, 0]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        icon.write_to(&mut png, image::ImageFormat::Png).unwrap();
+
+        let flat = image::load_from_memory(&flatten(png.get_ref(), rgb("#0A84FF")).unwrap()).unwrap();
+        assert!(!flat.color().has_alpha());
+        let flat = flat.into_rgb8();
+        assert_eq!(flat.get_pixel(0, 0).0, [200, 10, 10], "opaque pixels keep their color");
+        assert_eq!(flat.get_pixel(1, 0).0, [10, 132, 255], "transparent ones take the splash color");
+
+        let opaque = flatten(png.get_ref(), [0, 0, 0]).unwrap();
+        assert_eq!(flatten(&opaque, [0, 0, 0]), None, "an icon without alpha is left alone");
+    }
 }
