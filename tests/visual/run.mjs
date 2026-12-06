@@ -339,6 +339,14 @@ const platforms = {
         logs() {
             return androidLog + (adb('logcat', '-d').stdout ?? '');
         },
+        // Why the app is no longer on screen, from logcat, or null while it is.
+        leftApp() {
+            const resumed = /(?:topResumedActivity|mResumedActivity)[^\n]*/.exec(adb('shell', 'dumpsys', 'activity', 'activities').stdout ?? '')?.[0];
+            if (!resumed || resumed.includes(`${appId}/`)) return null;
+            const id = appId.replace(/\./g, '\\.');
+            const why = new RegExp(`[^\\n]*(?:Killing \\d+:${id}/|Process ${id} \\(pid \\d+\\) has died|FATAL EXCEPTION|ANR in ${id})[^\\n]*`, 'g');
+            return [...(adb('logcat', '-d').stdout ?? '').matchAll(why)].at(-1)?.[0].trim() ?? `${resumed.trim()} is on screen instead`;
+        },
         launch() {
             // Keep the log from before a relaunch, so a crash that made one is still in logcat.txt.
             androidLog += adb('logcat', '-d').stdout ?? '';
@@ -542,22 +550,23 @@ try {
     // Desktop apps follow the computer's appearance, which the check can't switch, so they skip
     // the dark screens.
     let dark = false;
-    for (const step of plan) {
+    // One step of the plan; a step a platform skips returns early.
+    const runStep = async (step) => {
         if (step.dark !== undefined) {
             dark = step.dark;
             device.dark?.(dark);
             await sleep(1500);
-            continue;
+            return;
         }
-        if (dark && !device.dark) continue;
-        if (step.phone && platform.startsWith('desktop')) continue;
-        if (step.debug && platform === 'android-cloud') continue;
-        if (step.upstream && !upstreamUrl) continue;
+        if (dark && !device.dark) return;
+        if (step.phone && platform.startsWith('desktop')) return;
+        if (step.debug && platform === 'android-cloud') return;
+        if (step.upstream && !upstreamUrl) return;
         if (step.textSize !== undefined) {
-            if (!device.textSize) continue;
+            if (!device.textSize) return;
             device.textSize(step.textSize);
             await sleep(1500);
-            continue;
+            return;
         }
         if (step.rtl !== undefined) {
             // Every page gets dir="rtl" from the proxy; the phones also flip their native views,
@@ -567,10 +576,10 @@ try {
                 device.rtl(rtl);
                 landed = await relaunch();
             }
-            continue;
+            return;
         }
         if (step.link) {
-            if (!device.link || !scheme) continue;
+            if (!device.link || !scheme) return;
             if (step.cold) device.stop();
             await sleep(1000);
             const key = `${step.expectPath}${step.expectSearch}`;
@@ -584,22 +593,22 @@ try {
             const loads = (pageLoads.get(key) ?? 0) - loadsBefore;
             check(step.label, landed?.path === step.expectPath && landed?.search === step.expectSearch && loads === 1,
                 `${key}, loaded once`, `${landed?.path}${landed?.search ?? ''}, loaded ${loads} times`);
-            continue;
+            return;
         }
         if (step.keyboard !== undefined) {
-            if (!device.keyboard) continue;
+            if (!device.keyboard) return;
             device.keyboard(step.keyboard);
             await sleep(2500);
-            continue;
+            return;
         }
         if (step.invoke) {
             const reply = await command({ type: 'invoke', command: step.invoke });
             check(step.label, reply?.type === 'invoked' && reply.ok === step.allowed,
                 step.allowed ? 'the command answers' : 'the command is refused', reply ? `${reply.ok ? 'answered' : 'refused'}: ${reply.message}` : 'no reply');
-            continue;
+            return;
         }
         if (step.measure) {
-            if (step.measure === 'keyboard' && !device.keyboard) continue;
+            if (step.measure === 'keyboard' && !device.keyboard) return;
             const reply = await command({ type: 'measure' });
             const m = reply?.type === 'measured' ? JSON.parse(reply.message) : null;
             const ok = !m ? false : step.measure === 'keyboard'
@@ -607,14 +616,14 @@ try {
                 : m.vh > 0 && m.innerHeight > 0 && Math.abs(m.vh - m.innerHeight) <= m.innerHeight * 0.25;
             check(step.label, ok, step.measure === 'keyboard' ? 'the focused field above the keyboard' : '100vh about the window height', reply?.message ?? 'no reply');
             if (step.screen) await screen(step, landed);
-            continue;
+            return;
         }
         if (step.secrets) {
             const text = device.logs?.() ?? '';
             const found = [...secrets].filter((value) => value.length >= 16 && text.includes(value));
             check(step.label, secrets.size > 0 && found.length === 0, `none of ${secrets.size} cookie values in ${text.length} bytes of log`,
                 found.length ? `${found.length} found` : secrets.size ? 'none found' : 'no cookies were handed out to look for');
-            continue;
+            return;
         }
         if (step.visit) {
             landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl) });
@@ -658,6 +667,27 @@ try {
             log(`${step.label}: ${status} (expected ${step.equals}, got ${got})`);
         }
         if (step.screen) await screen(step, landed);
+    };
+    for (const step of plan) {
+        const marks = [results.screens.length, results.checks.length];
+        await runStep(step);
+        // An emulator can close the app under a step for reasons of its own, such as Google Play
+        // services restarting, which takes every WebView app with it. Relaunch it and take the
+        // step once more; an app that leaves again fails.
+        const reason = device.leftApp?.();
+        if (!reason) continue;
+        const name = step.label ?? step.screen ?? step.visit ?? Object.keys(step).join(', ');
+        results.screens.length = marks[0];
+        results.checks.length = marks[1];
+        (results.retries ??= []).push({ step: name, reason });
+        log(`The app left the screen during "${name}": ${reason}. Relaunching it to take the step again.`);
+        landed = await relaunch();
+        await runStep(step);
+        const again = device.leftApp?.();
+        if (again) {
+            check(`The app stays open through "${name}"`, false, 'the app on screen', again);
+            landed = await relaunch();
+        }
     }
 } catch (error) {
     log(`The check stopped: ${error.stack ?? error}`);
