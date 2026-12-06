@@ -239,7 +239,7 @@ const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'ut
 let desktopApp;
 let iosRtl = false;
 // Demo mode: a fixed clock, full battery and signal, and no notification icons. The status bar
-// leaves it when the text size or layout direction changes, so it's entered again after those.
+// leaves it when the text size changes, so it's entered again after that.
 function androidDemoMode() {
     const demo = (...extra) => adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...extra);
     demo('enter');
@@ -274,11 +274,8 @@ const platforms = {
             androidDemoMode();
         },
         rtl(on) {
-            // Apps read the system property, which Developer options sets along with the setting.
-            adb('shell', 'settings', 'put', 'global', 'debug.force_rtl', on ? '1' : '0');
-            adb('shell', 'setprop', 'debug.force_rtl', on ? '1' : '0');
-            spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
-            androidDemoMode();
+            // The app in Arabic, as Settings › System › App languages sets it (Android 13 and later).
+            adb('shell', 'cmd', 'locale', 'set-app-locales', appId, '--locales', on ? 'ar' : 'en-US');
         },
         keyboard(open) {
             if (!open) return adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
