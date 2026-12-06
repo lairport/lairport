@@ -66,5 +66,9 @@ pub fn interactive() -> bool {
 
 /// A path relative to the project root, for display.
 pub fn relative(path: &std::path::Path, root: &std::path::Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).display().to_string()
+    match path.strip_prefix(root) {
+        // The same `apps/mobile/capabilities/mobile.json` on every OS, as in mobile.toml and the docs.
+        Ok(inside) => inside.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+        Err(_) => path.display().to_string(),
+    }
 }

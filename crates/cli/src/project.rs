@@ -90,8 +90,9 @@ impl Project {
         ))
     }
 
+    /// `relative`, written with `/` as in mobile.toml, inside the project, with this OS's separators.
     pub fn path(&self, relative: &str) -> PathBuf {
-        self.root.join(relative)
+        relative.split('/').fold(self.root.clone(), |path, part| path.join(part))
     }
 
     pub fn mobile_dir(&self) -> PathBuf {
