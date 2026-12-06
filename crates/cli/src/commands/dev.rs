@@ -491,18 +491,6 @@ fn ensure_free(port: u16, what: &str, flag: &str) -> Result<()> {
     ))
 }
 
-fn print_qr(url: &str) {
-    if let Ok(code) = qrcode::QrCode::new(url.as_bytes()) {
-        let image = code
-            .render::<qrcode::render::unicode::Dense1x2>()
-            .dark_color(qrcode::render::unicode::Dense1x2::Light)
-            .light_color(qrcode::render::unicode::Dense1x2::Dark)
-            .quiet_zone(true)
-            .build();
-        eprintln!("{image}");
-    }
-}
-
 pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
@@ -621,7 +609,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
         if platform.is_none() {
             eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
-            print_qr(open);
+            ui::qr(open);
         }
         eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
         return;
@@ -663,7 +651,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
     }
     if platform.is_none() {
         eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
-        print_qr(open);
+        ui::qr(open);
         eprintln!(
             "  {}",
             ui::dim(

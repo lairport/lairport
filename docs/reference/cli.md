@@ -304,7 +304,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
-* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). Needs `lairport login`
+* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
 * `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon
 
   Possible values:
@@ -516,13 +516,13 @@ Check your Lairport account on this machine
 
 ###### **Subcommands:**
 
-* `status` — Show who is signed in, their plan, and the paid plugins it includes
+* `status` — Show who is signed in, their plan, the credits left this month, and the paid plugins it includes
 
 
 
 ## `lairport auth status`
 
-Show who is signed in, their plan, and the paid plugins it includes.
+Show who is signed in, their plan, the credits left this month, and the paid plugins it includes.
 
 Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a browser.
 

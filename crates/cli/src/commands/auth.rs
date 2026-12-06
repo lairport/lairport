@@ -1,5 +1,6 @@
-//! `lairport auth status`: who is signed in to Lairport Cloud on this machine, and whether their
-//! plan includes the paid plugins. It never prompts, so an agent can check before it installs one.
+//! `lairport auth status`: who is signed in to Lairport Cloud on this machine, the credits and bonus
+//! builds their account has left this month, and whether their plan includes the paid plugins. It
+//! never prompts, so an agent can check before it installs one.
 
 use miette::{Result, miette};
 use serde_json::{Value, json};
@@ -64,9 +65,24 @@ pub fn status() -> Result<u8> {
     );
     ui::data("paid_plugins", paid_plugins);
     ui::data("balance", &me["balance"]);
+    // As the dashboard counts them: coupon builds are bonus Android builds too.
+    let count = |key: &str| me["balance"][key].as_i64().unwrap_or(0);
+    let credits = count("credits");
+    let bonus_builds = count("bonusAndroid") + count("coupons");
+    let pack = count("pack");
+    ui::data(
+        "credits",
+        json!({ "period": me["balance"]["period"], "plan": credits, "bonus_builds": bonus_builds, "pack": pack }),
+    );
 
     let host = url.trim_start_matches("https://").trim_start_matches("http://");
     ui::success(format!("Signed in to {host} as {who}, on the {} plan, with the token from {source}.", title(&plan)));
+    let pack = if pack > 0 { format!(", plus {}", plural(pack, "pack credit")) } else { String::new() };
+    ui::info(format!(
+        "You have {} and {} left this month{pack}.",
+        plural(credits, "plan credit"),
+        plural(bonus_builds, "bonus Android build")
+    ));
     if paid_plugins {
         ui::info("Your plan includes the paid plugins, so Cargo can download them on this machine.");
     } else {
@@ -75,6 +91,11 @@ pub fn status() -> Result<u8> {
         ));
     }
     Ok(0)
+}
+
+/// `1 plan credit`, `3 plan credits`.
+fn plural(count: i64, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 /// `pro` as `Pro`.

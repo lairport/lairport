@@ -1897,8 +1897,20 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .with_header("x-next-offset", "16")
         .with_body("Built the APK.\n")
         .create();
-    server.mock("GET", "/v1/builds/b1").with_body(r#"{"id":"b1","number":7,"signed":true}"#).create();
+    // No upload key in the cloud yet: the app's test key signs the APK, so it still installs.
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(r#"[{"app_id":"com.acme.app","credentials":[]},{"app_id":"com.other.app","credentials":[{"kind":"android-upload-key"}]}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/b1")
+        .with_body(r#"{"id":"b1","number":7,"signed":true,"signing":"test_key"}"#)
+        .create();
     server.mock("GET", "/v1/builds/b1/artifact").with_body("APK BYTES").create();
+    let install = server
+        .mock("GET", "/v1/builds/b1/install")
+        .with_body(r#"{"url":"https://cloud.test/v1/install/b1?expires=4102444800&sig=abc","expires_at":4102444800}"#)
+        .create();
     let url = server.url();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
@@ -1927,13 +1939,43 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .success()
         .stdout(predicate::str::contains("Built the APK."))
         .stderr(predicate::str::contains("Cloud builds are in beta"))
+        .stderr(predicate::str::contains(
+            "Lairport Cloud has no upload key for com.acme.app. A test key signs this APK, so it installs on phones",
+        ))
+        .stderr(predicate::str::contains("lairport credentials android create --cloud"))
         .stderr(predicate::str::contains("using 1 credit"))
-        .stderr(predicate::str::contains("Built and signed target/mobile-cloud/build-7.apk."))
-        .stderr(predicate::str::contains("adb install target/mobile-cloud/build-7.apk"));
+        .stderr(predicate::str::contains("Built target/mobile-cloud/build-7.apk, signed with a test key"))
+        .stderr(predicate::str::contains("Scan with your Android phone's camera to install it:"))
+        .stderr(predicate::str::contains("https://cloud.test/v1/install/b1?expires=4102444800&sig=abc"))
+        .stderr(predicate::str::contains("Built and signed").not());
     create.assert();
     part.assert();
+    install.assert();
     assert_eq!(std::fs::read_to_string(root.join("target/mobile-cloud/build-7.apk")).unwrap(), "APK BYTES");
     assert!(!root.join("target/mobile-cloud/source.tar.gz").exists(), "the upload is cleaned up");
+
+    // With an upload key, nothing asks first; --json keeps stdout one document, with the install link.
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(r#"[{"app_id":"com.acme.app","credentials":[{"kind":"android-upload-key"}]}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/b1")
+        .with_body(r#"{"id":"b1","number":7,"signed":true,"signing":"upload_key"}"#)
+        .create();
+    let output = lairport(&["build", "android", "--cloud", "--json"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no upload key").not())
+        .stderr(predicate::str::contains("Scan with").not())
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["install"]["url"], "https://cloud.test/v1/install/b1?expires=4102444800&sig=abc");
+    assert_eq!(report["artifacts"][0], "target/mobile-cloud/build-7.apk");
+    assert_eq!(report["next_steps"][0]["command"], "adb install target/mobile-cloud/build-7.apk");
 
     // No credits left: the API's own message, and where to buy more.
     let mut broke = mockito::Server::new();
@@ -2120,6 +2162,40 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     revoke.assert();
     assert!(!saved.exists());
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
+}
+
+#[test]
+fn auth_status_shows_the_credits_and_bonus_builds_left() {
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/me")
+        .match_header("authorization", "Bearer lrm_test")
+        .with_body(
+            r#"{"user":{"login":"meir"},"account":{"name":"Acme","plan":"starter"},
+                "balance":{"period":"2026-12","credits":12,"bonusAndroid":2,"coupons":1,"pack":40,"couponsExpireAt":null}}"#,
+        )
+        .create();
+    let status = |json: bool| {
+        let mut command = Command::cargo_bin("lairport").unwrap();
+        command
+            .args(["auth", "status"])
+            .args(json.then_some("--json"))
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    status(false).assert().success().stderr(predicate::str::contains(
+        "You have 12 plan credits and 3 bonus Android builds left this month, plus 40 pack credits.",
+    ));
+    let output = status(true).assert().success().get_output().stdout.clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        report["credits"],
+        serde_json::json!({ "period": "2026-12", "plan": 12, "bonus_builds": 3, "pack": 40 })
+    );
 }
 
 #[test]

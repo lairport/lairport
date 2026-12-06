@@ -151,6 +151,9 @@ pub fn build(
     let cloud = Cloud::connect()?;
     let format = kind.format();
     let format = format.as_str();
+    if let Kind::Android(format) = kind {
+        check_signing(&cloud, config, format)?;
+    }
     let root = &project.root;
     let dir = root.join(OUTPUT_DIR);
     std::fs::create_dir_all(&dir).into_diagnostic()?;
@@ -250,6 +253,73 @@ pub fn build(
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     ui::step("Following its log...");
     follow(&cloud, project, &id, &kind)
+}
+
+/// Before an Android build, says so when Lairport Cloud has no upload key for the app and offers
+/// to set one up. Without one, the app's test key signs an APK, which installs on phones but not
+/// on Google Play, and an AAB stays unsigned.
+fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
+    // A cloud that can't say goes on; the build itself reports how it was signed.
+    let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return Ok(()) };
+    let has_key = projects
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["app_id"] == json!(config.app.id))
+        .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
+        .any(|credential| credential["kind"] == "android-upload-key");
+    if has_key {
+        return Ok(());
+    }
+    let without = if format == "apk" {
+        "A test key signs this APK, so it installs on phones, but Google Play won't take it."
+    } else {
+        "This AAB will be unsigned, so Google Play won't take it."
+    };
+    ui::warn(format!("Lairport Cloud has no upload key for {}. {without}", config.app.id));
+    let local = local_key(config).iter().any(|(key, _)| key == "storeFile");
+    if !ui::interactive() {
+        ui::info(if local {
+            "Run `lairport credentials android push` to send this machine's upload key first."
+        } else {
+            "Run `lairport credentials android create --cloud` to create one first."
+        });
+        return Ok(());
+    }
+    let mut choice = cliclack::select("Set up an upload key before this build?");
+    if local {
+        choice = choice.item("push", "Send this machine's upload key", "lairport credentials android push");
+    }
+    let skip = if format == "apk" { "Build with the test key" } else { "Build unsigned" };
+    let mut choice = choice
+        .item("create", "Create one in Lairport Cloud", "for an app Google Play hasn't seen yet")
+        .item("skip", skip, "set up a key later");
+    match choice.interact().into_diagnostic()? {
+        "push" => push_android_key(config).map(drop),
+        "create" => create_android_key(config).map(drop),
+        _ => Ok(()),
+    }
+}
+
+/// This machine's upload key for the app: the properties file `credentials android create` writes.
+fn local_key(config: &Config) -> Vec<(String, String)> {
+    let file = std::env::home_dir().unwrap_or_default().join(config.android_key_file());
+    lairport_config::parse_properties(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
+/// The dashboard's install QR code for a finished APK, with the link it opens.
+fn show_install_link(cloud: &Cloud, id: &str) {
+    let Ok(link) = cloud.call("GET", &format!("/v1/builds/{id}/install"), None) else { return };
+    let Some(url) = link["url"].as_str() else { return };
+    ui::data("install", json!({ "url": url, "expires_at": link["expires_at"] }));
+    if ui::json() {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let hours = link["expires_at"].as_u64().unwrap_or(now).saturating_sub(now).div_ceil(3600);
+    eprintln!("\n  Scan with your Android phone's camera to install it:");
+    ui::qr(url);
+    eprintln!("  {}", ui::dim(format!("The link works without signing in for {hours} hours: {url}")));
 }
 
 fn sha256(path: &Path) -> Result<String> {
@@ -439,18 +509,35 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind) -> Result<u8>
 
     let shown = ui::relative(&path, &project.root);
     ui::data("artifacts", [&shown]);
+    let set_up_key = [
+        ("lairport credentials android push", "send this machine's upload key, if you have one"),
+        ("lairport credentials android create --cloud", "or create one that never leaves the cloud"),
+    ];
     if !signed {
         ui::warn(format!(
             "Built {shown}, unsigned because Lairport Cloud has no upload key for {}, so phones and Google Play won't take it.",
             project_id(build.get("app_id"), project)
         ));
-        ui::next_steps(&[
-            ("lairport credentials android push", "send this machine's upload key, if you have one"),
-            ("lairport credentials android create --cloud", "or create one that never leaves the cloud"),
-        ]);
+        ui::next_steps(&set_up_key);
         return Ok(0);
     }
-    ui::success(format!("Built and signed {shown}."));
+    let test_key = build["signing"] == "test_key";
+    if test_key {
+        ui::warn(format!(
+            "Built {shown}, signed with a test key because Lairport Cloud has no upload key for {}. It installs on phones, but Google Play won't take it.",
+            project_id(build.get("app_id"), project)
+        ));
+    } else {
+        ui::success(format!("Built and signed {shown}."));
+    }
+    if format == "apk" {
+        show_install_link(cloud, id);
+    }
+    if test_key {
+        ui::info("Once the app has an upload key, uninstall test builds from phones before installing the next build.");
+        ui::next_steps(&set_up_key);
+        return Ok(0);
+    }
     let next = if format == "apk" {
         (format!("adb install {shown}"), "install it on a phone connected by USB")
     } else {
@@ -554,9 +641,7 @@ fn commit(root: &Path) -> Value {
 /// `credentials android push`: sends this machine's upload key to Lairport Cloud, so cloud builds
 /// of the app are signed with it.
 pub fn push_android_key(config: &Config) -> Result<u8> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let key_file = home.join(config.android_key_file());
-    let properties = lairport_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
+    let properties = local_key(config);
     let property = |key: &str| properties.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let (Some(store), Some(store_password), Some(alias)) =
         (property("storeFile"), property("storePassword"), property("keyAlias"))

@@ -128,6 +128,19 @@ pub fn next_steps(steps: &[(&str, &str)]) {
     }
 }
 
+/// Prints `url` as a QR code a phone's camera opens, light on dark so it scans in dark terminals.
+pub fn qr(url: &str) {
+    if let Ok(code) = qrcode::QrCode::new(url.as_bytes()) {
+        let image = code
+            .render::<qrcode::render::unicode::Dense1x2>()
+            .dark_color(qrcode::render::unicode::Dense1x2::Light)
+            .light_color(qrcode::render::unicode::Dense1x2::Dark)
+            .quiet_zone(true)
+            .build();
+        eprintln!("{image}");
+    }
+}
+
 /// Whether a person can answer prompts. Never with `--json`, whose reader is a program.
 pub fn interactive() -> bool {
     !json() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()

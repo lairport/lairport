@@ -183,7 +183,8 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
-    /// Show who is signed in, their plan, and the paid plugins it includes.
+    /// Show who is signed in, their plan, the credits left this month, and the paid plugins it
+    /// includes.
     ///
     /// Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a
     /// browser.
@@ -436,7 +437,8 @@ pub struct BuildArgs {
 
     /// Build on Lairport Cloud instead of this machine, then download the build to
     /// target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's
-    /// unsigned Linux and Windows installers (alpha). Needs `lairport login`.
+    /// unsigned Linux and Windows installers (alpha). An APK ends with a QR code that installs it
+    /// on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`.
     #[arg(long, conflicts_with_all = ["debug", "simulator", "dry_run", "tauri_args"])]
     pub cloud: bool,
 

@@ -83,7 +83,7 @@ If you don't have the Android SDK, or you would rather not build on your own mac
 lairport build android --cloud
 ```
 
-The command packs your app, uploads it, builds it on our servers, streams the build log, and downloads the APK to `target/mobile-cloud`. Packing leaves out `target`, `node_modules`, `apps/native/gen`, and `.git`, along with your `.env` files, except `.env.example`, and any key file, such as a `.jks`, `.keystore`, `.p12`, `.p8`, or `.pem` file. Sign in first with `lairport login`, because the build uses your Lairport account. In CI, you may set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead. Each build uses one of your plan's bonus Android builds, or a credit once those run out, and a build that fails is refunded.
+The command packs your app, uploads it, builds it on our servers, streams the build log, and downloads the APK to `target/mobile-cloud`. When the APK is ready, the command prints a QR code: scan it with your Android phone's camera to install the app, as from the build's page in your dashboard. The link works without signing in for 24 hours. Packing leaves out `target`, `node_modules`, `apps/native/gen`, and `.git`, along with your `.env` files, except `.env.example`, and any key file, such as a `.jks`, `.keystore`, `.p12`, `.p8`, or `.pem` file. Sign in first with `lairport login`, because the build uses your Lairport account. In CI, you may set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead. Each build uses one of your plan's bonus Android builds, or a credit once those run out, and a build that fails is refunded.
 
 If you would like an AAB for Google Play, you may provide the `--aab` option. The `--release` option also produces an AAB, for the stores:
 
@@ -105,7 +105,7 @@ Or you may send the key you already made on this machine, as [Creating Your Uplo
 lairport credentials android push
 ```
 
-Without a key in the cloud, a cloud build comes back unsigned, with `-unsigned` in its file name. If the app already has a key in the cloud, both commands refuse, and you replace the key on the Signing page of your dashboard. Back up a cloud key from that page too.
+Before a build of an app without a key in the cloud, the command says so and offers to create or send one. Without a key, a test key that Lairport Cloud keeps for your app signs the APK, so it installs on phones, but Google Play won't take it. An AAB comes back unsigned, with `-unsigned` in its file name. Once the app has an upload key, uninstall test builds from your phones before you install the next one. If the app already has a key in the cloud, both commands refuse, and you replace the key on the Signing page of your dashboard. Back up a cloud key from that page too.
 
 If an upload is interrupted, run the same command again. It resumes where it stopped, as long as your app packs to the same bytes.
 
