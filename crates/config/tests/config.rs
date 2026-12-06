@@ -378,7 +378,8 @@ fn native_files_carry_the_config() {
     // OAuth host in allowed_hosts.
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
-    assert_eq!(capability["local"], json!(false), "pages bundled in the app get no native access");
+    // Tauri counts the server, the window's start URL, as local, so `local` must stay on.
+    assert!(capability.get("local").is_none(), "{capability}");
     assert_eq!(
         capability["permissions"],
         json!([
@@ -614,6 +615,16 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     assert!(!patched.contains("RECORD_AUDIO"));
     assert_eq!(patched.matches("android.permission.INTERNET").count(), 1, "Tauri's own permissions stay");
     assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    // An <application> tag on one line gets the attributes inside it, once.
+    let one_line = "<manifest>\n    <application android:label=\"Acme\">\n    </application>\n</manifest>\n";
+    let patched_line = config.patch_android_manifest(one_line);
+    assert!(
+        patched_line
+            .contains(r#"<application android:label="Acme" android:fullBackupContent="@xml/lairport_backup_rules""#),
+        "{patched_line}"
+    );
+    assert!(patched_line.contains(r#"android:supportsRtl="true">"#), "{patched_line}");
+    assert_eq!(config.patch_android_manifest(&patched_line), patched_line);
     // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
     assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
 
@@ -839,7 +850,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     // A changed app ID replaces the block rather than adding a second one.
     let renamed = MobileConfig::parse(&MINIMAL.replace("com.acme.app", "com.acme.mobile"), "mobile.toml").unwrap();
     let repatched = renamed.patch_android_gradle(&patched);
-    assert_eq!(repatched.matches("laravelMobileSigning = ").count(), 1);
+    assert_eq!(repatched.matches("lairportSigning = ").count(), 1);
     assert!(repatched.contains("com.acme.mobile.properties") && !repatched.contains("com.acme.app.properties"));
 }
 
