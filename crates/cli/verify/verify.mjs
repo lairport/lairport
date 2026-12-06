@@ -209,49 +209,108 @@ async function browser() {
 const adb = (...args) => run(settings.adb, ['-s', device.id, ...args]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const simctl = (...args) => run('xcrun', ['simctl', ...args]);
+// The desktop app's own window, and nothing else on screen: other apps' windows and notifications
+// must never end up in a screenshot. macOS and Windows draw the window's own content, even when
+// it is covered. Wayland and X11 can only copy what is on screen, so the app's window is brought to
+// the front and checked to be the focused one first; when that can't be confirmed, no screenshot.
+const macWindowId = `import CoreGraphics
+let name = CommandLine.arguments[1]
+let windows = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+let mine = windows.filter { ($0[kCGWindowOwnerName as String] as? String) == name && ($0[kCGWindowLayer as String] as? Int) == 0 }
+let area = { (w: [String: Any]) -> Double in let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
+if let w = mine.max(by: { area($0) < area($1) }), let id = w[kCGWindowNumber as String] as? Int { print(id) }
+`;
 function desktopScreenshot() {
     const file = join(out, 'screen.png');
-    if (process.platform === 'darwin') run('screencapture', ['-x', file]);
-    else if (windows) {
-        run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-[System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    rmSync(file, { force: true });
+    if (process.platform === 'darwin') {
+        const script = join(out, 'window-id.swift');
+        writeFileSync(script, macWindowId);
+        const id = run('swift', [script, settings.appName]).stdout?.trim();
+        rmSync(script, { force: true });
+        if (!id) throw new Error(`No window of ${settings.appName} to capture.`);
+        // -l captures that window alone, even behind others; -o leaves out its shadow.
+        run('screencapture', ['-x', '-o', `-l${id}`, file]);
+    } else if (windows) {
+        run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public struct RECT { public int Left, Top, Right, Bottom; }
+public static class Win { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags); }
+'@
+[Win]::SetProcessDPIAware() | Out-Null
+$p = Get-Process | Where-Object { $_.MainWindowTitle -eq '${settings.appName.replaceAll("'", "''")}' } | Select-Object -First 1
+if (-not $p) { exit 1 }
+$r = New-Object RECT; [Win]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
+$bmp = New-Object System.Drawing.Bitmap ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+$g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+# 2 is PW_RENDERFULLCONTENT: the window's own drawing, WebView included, whatever covers it.
+[Win]::PrintWindow($p.MainWindowHandle, $dc, 2) | Out-Null; $g.ReleaseHdc($dc)
 $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]::Png)`]);
     } else if (process.env.WAYLAND_DISPLAY) {
-        const box = waylandWindow();
-        if (!box) throw new Error(`No window called ${settings.appName} on screen; verify finds it with hyprctl or swaymsg.`);
-        const grim = run('grim', ['-g', `${box.x},${box.y} ${box.width}x${box.height}`, file]);
-        if (grim.error) throw new Error('Capturing a window on Wayland needs grim.');
+        const box = frontWaylandWindow();
+        run('grim', ['-g', `${box.x},${box.y} ${box.width}x${box.height}`, file]);
     } else {
-        const window = run('xdotool', ['search', '--onlyvisible', '--name', settings.appName]).stdout?.trim().split('\n').filter(Boolean).at(-1);
+        const window = run('xdotool', ['search', '--onlyvisible', '--name', `^${settings.appName}$`]).stdout?.trim().split('\n').filter(Boolean).at(-1);
         if (!window) throw new Error(`No window called ${settings.appName} on screen; verify finds it with xdotool.`);
+        run('xdotool', ['windowactivate', '--sync', window]);
+        if (run('xdotool', ['getactivewindow']).stdout?.trim() !== window) {
+            throw new Error(`${settings.appName}'s window couldn't be brought to the front, so no screenshot was taken.`);
+        }
         run('import', ['-window', window, file]);
     }
-    if (!existsSync(file)) throw new Error('Could not capture the screen.');
+    if (!existsSync(file)) throw new Error(`Could not capture ${settings.appName}'s window.`);
     const png = readFileSync(file);
     rmSync(file);
     return png;
 }
-// The app window's position and size on Hyprland or Sway, from its title.
-function waylandWindow() {
-    const named = (title) => typeof title === 'string' && title.includes(settings.appName);
-    const clients = run('hyprctl', ['clients', '-j']);
-    if (!clients.error && clients.status === 0) {
+
+// Brings the app's window to the front on Hyprland or Sway and returns where it is, once the
+// compositor confirms it is the focused window on a visible workspace.
+function frontWaylandWindow() {
+    const json = (program, args) => {
+        const result = run(program, args);
+        if (result.error || result.status !== 0) return null;
         try {
-            const found = JSON.parse(clients.stdout).find((client) => named(client.title));
-            if (found) return { x: found.at[0], y: found.at[1], width: found.size[0], height: found.size[1] };
-        } catch {}
+            return JSON.parse(result.stdout);
+        } catch {
+            return null;
+        }
+    };
+    const refused = new Error(`${settings.appName}'s window couldn't be confirmed as the focused window on screen, so no screenshot was taken, to keep other apps out of it.`);
+    const clients = json('hyprctl', ['clients', '-j']);
+    if (clients) {
+        const client = clients.find((entry) => entry.title === settings.appName);
+        if (!client) throw new Error(`No window called ${settings.appName}; verify finds it with hyprctl.`);
+        run('hyprctl', ['dispatch', 'focuswindow', `address:${client.address}`]);
+        spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)']);
+        const active = json('hyprctl', ['activewindow', '-j']);
+        const monitors = json('hyprctl', ['monitors', '-j']) ?? [];
+        const shown = monitors.some((monitor) => monitor.activeWorkspace?.id === active?.workspace?.id);
+        if (active?.address !== client.address || !shown || active.fullscreen === 2) throw refused;
+        return { x: active.at[0], y: active.at[1], width: active.size[0], height: active.size[1] };
     }
-    const tree = run('swaymsg', ['-t', 'get_tree']);
-    if (!tree.error && tree.status === 0) {
-        const nodes = [JSON.parse(tree.stdout)];
+    const named = (node) => node.name === settings.appName && node.pid;
+    const find = (tree) => {
+        const nodes = [tree];
         while (nodes.length) {
             const node = nodes.pop();
-            if (named(node.name) && node.pid) return node.rect;
+            if (named(node)) return node;
             nodes.push(...(node.nodes ?? []), ...(node.floating_nodes ?? []));
         }
-    }
-    return null;
+        return null;
+    };
+    const tree = json('swaymsg', ['-t', 'get_tree']);
+    if (!tree) throw new Error('Capturing a window on Wayland needs Hyprland or Sway.');
+    const node = find(tree);
+    if (!node) throw new Error(`No window called ${settings.appName}; verify finds it with swaymsg.`);
+    run('swaymsg', [`[con_id=${node.id}]`, 'focus']);
+    spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)']);
+    const now = find(json('swaymsg', ['-t', 'get_tree']) ?? {});
+    if (!now?.focused || !now.visible) throw refused;
+    return now.rect;
 }
 async function app() {
     if (target === 'browser') return browser();
