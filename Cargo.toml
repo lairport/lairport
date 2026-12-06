@@ -5,7 +5,7 @@ members = ["crates/config", "crates/cli", "crates/laravel"]
 exclude = ["examples", "starter-kit", "crates/cli-compat"]
 
 [workspace.package]
-version = "0.6.0-rc.1"
+version = "0.6.0-rc.2"
 edition = "2024"
 rust-version = "1.88"
 repository = "https://github.com/lairport/lairport"
