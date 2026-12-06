@@ -27,4 +27,6 @@ jobs:
         working-directory: plugins/camera/ios
         run: |
           phone="$(xcrun simctl list devices available | grep -m1 -o 'iPhone [^(]*' | sed 's/ *$//')"
-          xcodebuild -scheme lairport-camera-Package -destination "platform=iOS Simulator,name=$phone" -quiet test
+          xcodebuild -list
+          xcodebuild -scheme lairport-camera -destination "platform=iOS Simulator,name=$phone" -quiet build
+          xcodebuild -scheme Media -destination "platform=iOS Simulator,name=$phone" -quiet test
