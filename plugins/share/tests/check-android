@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the share check page on a running Android emulator: cancels a link's share sheet, shares a
 # PDF to Messages, and cancels a sheet with two files. Takes a screenshot of each sheet
-# into out/, and exits non-zero unless every check passes.
+# into out/, and exits non-zero unless every check passes. With tests/visual in the tree,
+# `results.mjs` then compares done.png with its reference for the public screenshot runs.
 #
 #   plugins/share/tests/check-android out/share.apk
 set -euo pipefail
