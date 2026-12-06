@@ -2,7 +2,7 @@
 
 [![Listed on Artisan Crates](https://artisancrates.dev/badges/lairport-cli.svg)](https://artisancrates.dev/crates/lairport-cli)
 
-Ship native iOS, Android, and desktop apps from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
+Ship native Android apps, with iOS and desktop in alpha, from your Laravel Rust + Inertia app: one Cargo workspace, one `mobile.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
 > Status: v0.1 in progress. `init`, `doctor`, `dev`, `build`, `sync`, and `config` work today.
 
