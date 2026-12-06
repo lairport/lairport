@@ -3,12 +3,18 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use lairport_config::{FILE_NAME, MobileConfig};
+use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
 use miette::{Result, miette};
 use toml_edit::DocumentMut;
 
 /// The directory of the Tauri shell, relative to the project root.
-pub const MOBILE_DIR: &str = "apps/mobile";
+pub const NATIVE_DIR: &str = "apps/native";
+/// The app's own native files, such as its icon, relative to the project root.
+pub const RESOURCES_DIR: &str = "resources/native";
+/// The names from before Lairport 0.5, newest first, each with the name that replaced it. An app
+/// that still uses one keeps working, with a warning, until 0.6; `lairport upgrade` renames them.
+pub const RENAMED: [(&str, &str); 3] =
+    [(LEGACY_FILE_NAME, FILE_NAME), ("apps/mobile", NATIVE_DIR), ("resources/mobile", RESOURCES_DIR)];
 /// The directory of the crate shared by the server and the app, relative to the project root.
 pub const SHARED_DIR: &str = "crates/shared";
 
@@ -66,7 +72,7 @@ pub struct Project {
 }
 
 impl Project {
-    /// Finds the project that contains `cwd`, walking up past other crates such as `apps/mobile`.
+    /// Finds the project that contains `cwd`, walking up past other crates such as `apps/native`.
     pub fn find(cwd: &Path) -> Result<Self> {
         for dir in cwd.ancestors() {
             let manifest = dir.join("Cargo.toml");
@@ -90,28 +96,63 @@ impl Project {
         ))
     }
 
-    /// `relative`, written with `/` as in mobile.toml, inside the project, with this OS's separators.
+    /// `relative`, written with `/` as in lairport.toml, inside the project, with this OS's separators.
     pub fn path(&self, relative: &str) -> PathBuf {
         relative.split('/').fold(self.root.clone(), |path, part| path.join(part))
     }
 
-    pub fn mobile_dir(&self) -> PathBuf {
-        self.path(MOBILE_DIR)
+    /// `name`, or the name it had before Lairport 0.5 when only that one exists, such as
+    /// `apps/mobile` for `apps/native`.
+    fn current(&self, name: &'static str) -> &'static str {
+        match RENAMED.iter().find(|(_, new)| *new == name) {
+            Some((old, _)) if !self.path(name).exists() && self.path(old).exists() => old,
+            _ => name,
+        }
     }
 
-    /// Reads and validates `mobile.toml`.
-    pub fn config(&self) -> Result<MobileConfig> {
+    /// The config file: `lairport.toml`, or `mobile.toml` in an app from before Lairport 0.5.
+    pub fn config_file(&self) -> &'static str {
+        self.current(FILE_NAME)
+    }
+
+    /// The Tauri shell's directory, relative to the root: `apps/native`, or `apps/mobile` in an
+    /// app from before Lairport 0.5.
+    pub fn native_dir_name(&self) -> &'static str {
+        self.current(NATIVE_DIR)
+    }
+
+    pub fn native_dir(&self) -> PathBuf {
+        self.path(self.native_dir_name())
+    }
+
+    /// `name` in the app's own native files, relative to the root, such as
+    /// `resources/native/offline.html`, or under `resources/mobile` before Lairport 0.5.
+    pub fn resource(&self, name: &str) -> String {
+        format!("{}/{name}", self.current(RESOURCES_DIR))
+    }
+
+    /// The names from before Lairport 0.5 this app still uses, such as `mobile.toml`.
+    pub fn old_names(&self) -> Vec<&'static str> {
+        RENAMED.iter().filter(|(old, new)| self.current(new) == *old).map(|(old, _)| *old).collect()
+    }
+
+    /// Reads and validates `lairport.toml`.
+    pub fn config(&self) -> Result<Config> {
         let source = self.config_source()?;
-        Ok(MobileConfig::parse(&source, FILE_NAME)?)
+        let mut config = Config::parse(&source, self.config_file())?;
+        if config.icon.source == DEFAULT_ICON {
+            config.icon.source = self.resource("icon.png");
+        }
+        Ok(config)
     }
 
     pub fn config_source(&self) -> Result<String> {
-        let path = self.path(FILE_NAME);
+        let path = self.path(self.config_file());
         std::fs::read_to_string(&path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 miette!(
-                    code = "project::no_mobile_toml",
-                    help = "run `lairport init` to add a mobile app to this project",
+                    code = "project::no_lairport_toml",
+                    help = "run `lairport init` to add the iOS, Android, and desktop apps to this project",
                     "{} has no {FILE_NAME}",
                     self.root.display()
                 )

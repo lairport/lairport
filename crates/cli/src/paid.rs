@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use lairport_config::{MobileConfig, PLUGINS};
+use lairport_config::{Config, PLUGINS};
 use miette::{Result, miette};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
@@ -31,7 +31,7 @@ pub fn dependency(registry: &str) -> Item {
 
 /// The app's `.cargo/config.toml` with the paid plugins' registry, when a paid plugin is on and
 /// the file doesn't name the registry yet.
-pub fn configure(project: &Project, config: &MobileConfig) -> Result<Option<(PathBuf, Vec<u8>)>> {
+pub fn configure(project: &Project, config: &Config) -> Result<Option<(PathBuf, Vec<u8>)>> {
     let Some(registry) = config.enabled_plugins().into_iter().find_map(|plugin| plugin.registry) else {
         return Ok(None);
     };

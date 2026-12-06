@@ -25,7 +25,7 @@ team_id = "ABCDE12345"
 min_sdk = 26
 
 [icon]
-source = "resources/mobile/icon.png"
+source = "resources/native/icon.png"
 
 [splash]
 background = "#FFFFFF"

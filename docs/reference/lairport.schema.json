@@ -35,7 +35,7 @@
       "$ref": "#/$defs/Icon",
       "description": "The app icon.",
       "default": {
-        "source": "resources/mobile/icon.png"
+        "source": "resources/native/icon.png"
       }
     },
     "splash": {
@@ -63,7 +63,7 @@
     },
     "plugins": {
       "$ref": "#/$defs/Plugins",
-      "description": "Official Tauri mobile plugins to install, such as `haptics = true`.",
+      "description": "Official Tauri plugins to install, such as `haptics = true`.",
       "default": {
         "barcode-scanner": false,
         "biometric": false,
@@ -136,8 +136,8 @@
     "app",
     "server"
   ],
-  "title": "mobile.toml",
-  "description": "The configuration of a Laravel Rust mobile app, read from `mobile.toml` at the project root.",
+  "title": "lairport.toml",
+  "description": "The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from\n`lairport.toml` at the project root.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "App": {
@@ -324,7 +324,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"${GOOGLE_MAPS_KEY}\"`. `${NAME}` comes from the\nenvironment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`,\nsuch as `@xml/config`, refers to a resource."
+          "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"${GOOGLE_MAPS_KEY}\"`. `${NAME}` comes from the\nenvironment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,\nsuch as `@xml/config`, refers to a resource."
         }
       }
     },
@@ -334,7 +334,7 @@
         "source": {
           "type": "string",
           "description": "A square PNG of at least 1024×1024, relative to the project root.",
-          "default": "resources/mobile/icon.png"
+          "default": "resources/native/icon.png"
         }
       }
     },
@@ -452,7 +452,7 @@
         },
         "biometric-login": {
           "type": "boolean",
-          "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
+          "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
           "default": false
         },
         "clipboard-manager": {
@@ -487,17 +487,17 @@
         },
         "push-notifications": {
           "type": "boolean",
-          "description": "Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs\n`permissions.notifications`, and on Android your Firebase project's\n`resources/mobile/google-services.json`.",
+          "description": "Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs\n`permissions.notifications`, and on Android your Firebase project's\n`resources/native/google-services.json`.",
           "default": false
         },
         "offline": {
           "type": "boolean",
-          "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`mobile.offline`. A paid plugin, from the `lairport` Cargo registry.",
+          "description": "Requests made offline wait on the phone and are sent once it is back online, for\n`native.offline`. A paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "oauth": {
           "type": "boolean",
-          "description": "Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's\nsign-in sheet, for `mobile.oauth`. The provider sends people back to\n`<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the\n`lairport` Cargo registry.",
+          "description": "Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's\nsign-in sheet, for `native.oauth`. The provider sends people back to\n`<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the\n`lairport` Cargo registry.",
           "default": false
         },
         "opener": {
@@ -512,17 +512,17 @@
         },
         "privacy-screen": {
           "type": "boolean",
-          "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`.\nNeeds `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.",
+          "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.\nNeeds `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "secure-storage": {
           "type": "boolean",
-          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
+          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "sqlite": {
           "type": "boolean",
-          "description": "A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.\nA paid plugin, from the `lairport` Cargo registry.",
+          "description": "A local SQLite database with migrations, for `native.db`. It goes with the app's backups.\nA paid plugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "store": {
@@ -531,7 +531,7 @@
           "default": false
         }
       },
-      "description": "Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync`\nadds its crate, registers it, and grants its default permissions."
+      "description": "Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`\nadds its crate, registers it, and grants its default permissions."
     },
     "Tab": {
       "type": "object",

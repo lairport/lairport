@@ -1,12 +1,12 @@
 # The Tauri v2 shell that runs your Inertia app on iOS, Android, and the desktop.
 [package]
-name = "mobile"
+name = "native"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
 [lib]
-name = "mobile_lib"
+name = "native_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -20,6 +20,6 @@ tauri = { version = "2", features = [] }
 # the deep links sync writes.
 serde_json = "1"
 
-# `lairport sync` adds and removes the tauri-plugin-* crates from mobile.toml's [plugins]:
+# `lairport sync` adds and removes the tauri-plugin-* crates from lairport.toml's [plugins]:
 # those that also run on the desktop under [dependencies], and phone-only ones below.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

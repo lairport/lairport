@@ -1,4 +1,4 @@
-use lairport::MobileServiceProvider;
+use lairport::NativeServiceProvider;
 use lairport::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use laravel::Application;
 use laravel::http::client;
@@ -33,7 +33,7 @@ fn app(envs: &[(&str, &str)]) -> Application {
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app"))
         .with_envs(envs.iter().copied())
         .with_providers(|providers| {
-            providers.add(MobileServiceProvider);
+            providers.add(NativeServiceProvider);
         })
         .create()
 }
@@ -86,7 +86,7 @@ async fn sends_to_android_through_firebase_and_to_iphones_through_apple() {
 
             let apple = sent.iter().find(|request| request.url().contains("push.apple.com")).unwrap();
             assert_eq!(apple.url(), format!("https://api.sandbox.push.apple.com/3/device/{IPHONE}"));
-            // The topic and team come from mobile.toml's app.id and ios.team_id.
+            // The topic and team come from lairport.toml's app.id and ios.team_id.
             assert_eq!(apple.header("apns-topic"), Some("com.acme.app"));
             let bearer = apple.header("authorization").unwrap().strip_prefix("bearer ").unwrap();
             let header = jsonwebtoken::decode_header(bearer).unwrap();

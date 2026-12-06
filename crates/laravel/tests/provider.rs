@@ -1,4 +1,4 @@
-use lairport::{Chrome, Mobile, MobileServiceProvider, Platform};
+use lairport::{Chrome, Native, NativeServiceProvider, Platform};
 use laravel::Application;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -11,11 +11,11 @@ fn app(base_path: &str) -> Application {
     Application::configure()
         .for_testing(base_path)
         .with_providers(|providers| {
-            providers.add(MobileServiceProvider);
+            providers.add(NativeServiceProvider);
         })
         .with_routing(|routing, _| {
             routing.routes(|route| {
-                route.get("/scan", async || "Scanner").middleware(lairport::mobile);
+                route.get("/scan", async || "Scanner").middleware(lairport::native);
             });
         })
         .create()
@@ -28,21 +28,21 @@ fn acme() -> Application {
 #[test]
 fn the_user_agent_marker_names_the_app() {
     assert_eq!(
-        Mobile::from_user_agent(ANDROID),
-        Mobile { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), chrome: None },
+        Native::from_user_agent(ANDROID),
+        Native { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), chrome: None },
         "apps from before the chrome was reported leave it to the page"
     );
-    let ios = Mobile::from_user_agent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Lairport/2.0.1 (ios; tabs)");
+    let ios = Native::from_user_agent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Lairport/2.0.1 (ios; tabs)");
     assert_eq!(ios.platform, Some(Platform::Ios));
     assert_eq!(ios.version.as_deref(), Some("2.0.1"));
     assert_eq!(ios.chrome, Some(Chrome { header: false, tabs: true }));
-    let both = Mobile::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; header; tabs)");
+    let both = Native::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; header; tabs)");
     assert_eq!(both.chrome, Some(Chrome { header: true, tabs: true }));
-    let plain = Mobile::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; none)");
+    let plain = Native::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; none)");
     assert_eq!(plain.platform, Some(Platform::Android));
     assert_eq!(plain.chrome, Some(Chrome::default()));
-    assert_eq!(Mobile::from_user_agent(BROWSER), Mobile::default());
-    assert_eq!(serde_json::to_value(Mobile::from_user_agent(ANDROID)).unwrap()["platform"], "android");
+    assert_eq!(Native::from_user_agent(BROWSER), Native::default());
+    assert_eq!(serde_json::to_value(Native::from_user_agent(ANDROID)).unwrap()["platform"], "android");
 }
 
 #[tokio::test]
@@ -62,14 +62,33 @@ async fn serves_the_path_configuration_and_well_known_files() {
 }
 
 #[tokio::test]
-async fn the_mobile_middleware_serves_only_the_app() {
+async fn the_native_middleware_serves_only_the_app() {
     let app = acme();
     app.get("/scan").header("user-agent", ANDROID).await.assert_ok().assert_see("Scanner");
     app.get("/scan").header("user-agent", BROWSER).await.assert_status(404);
 }
 
 #[tokio::test]
-async fn an_application_without_an_app_serves_no_mobile_routes() {
+async fn an_application_without_an_app_serves_no_native_routes() {
     let app = app(env!("CARGO_MANIFEST_DIR"));
     app.get("/.well-known/lairport/path-configuration.json").await.assert_status(404);
+}
+
+#[tokio::test]
+#[allow(deprecated)]
+async fn apps_from_before_the_rename_keep_working() {
+    let app = Application::configure()
+        .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/legacy"))
+        .with_providers(|providers| {
+            providers.add(lairport::MobileServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/scan", async || "Scanner").middleware(lairport::mobile);
+            });
+        })
+        .create();
+    app.get("/.well-known/assetlinks.json").await.assert_ok();
+    app.get("/scan").header("user-agent", ANDROID).await.assert_ok();
+    app.get("/scan").header("user-agent", BROWSER).await.assert_status(404);
 }

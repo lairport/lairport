@@ -5,22 +5,22 @@
 //! ```ignore
 //! Application::configure()
 //!     .with_providers(|providers| {
-//!         providers.add(lairport::MobileServiceProvider);
+//!         providers.add(lairport::NativeServiceProvider);
 //!     })
 //! ```
 //!
-//! It registers the `mobile:*` commands and, from `mobile.toml`, serves the files the app and
-//! the phone's operating system fetch from your server. Pages tell the app from a browser with
-//! [`Mobile`] and [`MobileRequest`], and [`mobile`] keeps a route to the app.
+//! It registers the `lairport:*` commands and, from `lairport.toml`, serves the files the app and
+//! the operating system fetch from your server. Pages tell the app from a browser with
+//! [`Native`] and [`NativeRequest`], and [`native`] keeps a route to the app.
 
 mod commands;
 mod idempotency;
 pub mod push;
 mod request;
 
+use std::path::Path;
 use std::sync::Arc;
 
-use lairport_config::MobileConfig;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
@@ -28,10 +28,11 @@ use laravel::http::{Json, Next, Request, Response, middleware};
 use serde_json::Value;
 
 pub use idempotency::idempotent;
-pub use request::{Chrome, Mobile, MobileRequest, Platform};
+#[allow(deprecated)]
+pub use request::{Chrome, Mobile, MobileRequest, Native, NativeRequest, Platform};
 
-/// Registers the `mobile:*` commands and the routes below, which come from `mobile.toml` at the
-/// application's base path:
+/// Registers the `lairport:*` commands and the routes below, which come from `lairport.toml` at
+/// the application's base path:
 ///
 /// - `/.well-known/lairport/path-configuration.json`: the app's tabs and navigation rules,
 ///   so they can change without an app release.
@@ -39,28 +40,43 @@ pub use request::{Chrome, Mobile, MobileRequest, Platform};
 ///   `deep_links.android_fingerprints` is set.
 /// - `/.well-known/apple-app-site-association`: lets `deep_links.hosts` links open the iOS app,
 ///   once `ios.team_id` is set.
-pub struct MobileServiceProvider;
+pub struct NativeServiceProvider;
 
-/// The application's `mobile.toml`, or the error that kept it from loading.
-struct Manifest(Result<Arc<MobileConfig>, String>);
+#[deprecated(since = "0.3.0", note = "renamed to `lairport::NativeServiceProvider`; run `lairport upgrade`")]
+#[allow(non_upper_case_globals)]
+pub const MobileServiceProvider: NativeServiceProvider = NativeServiceProvider;
 
-impl ServiceProvider for MobileServiceProvider {
+/// The application's `lairport.toml`, or the error that kept it from loading.
+struct Manifest(Result<Arc<lairport_config::Config>, String>);
+
+/// The application's config file and its name: `lairport.toml`, or `mobile.toml` from before
+/// Lairport 0.5. `None` before `lairport init`.
+fn manifest_source(base_path: &Path) -> Option<(String, &'static str)> {
+    [lairport_config::FILE_NAME, lairport_config::LEGACY_FILE_NAME]
+        .into_iter()
+        .find_map(|name| std::fs::read_to_string(base_path.join(name)).ok().map(|source| (source, name)))
+}
+
+impl ServiceProvider for NativeServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        let path = config.app.base_path.join("mobile.toml");
-        let manifest =
-            std::fs::read_to_string(path).ok().and_then(|source| MobileConfig::parse(&source, "mobile.toml").ok());
+        let manifest = manifest_source(&config.app.base_path)
+            .and_then(|(source, name)| lairport_config::Config::parse(&source, name).ok());
         push::configure(config, env, manifest.as_ref());
     }
 
     fn register(&self, app: &mut Registrar) {
         commands::register(app.commands());
 
-        let path = app.config().app.base_path.join("mobile.toml");
-        // Without mobile.toml there is no app yet; `lairport init` makes one.
-        let Ok(source) = std::fs::read_to_string(&path) else { return };
-        let config = MobileConfig::parse(&source, "mobile.toml")
+        // Without a config file there is no app yet; `lairport init` makes one.
+        let Some((source, name)) = manifest_source(&app.config().app.base_path) else { return };
+        if name == lairport_config::LEGACY_FILE_NAME {
+            eprintln!(
+                "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it; Lairport 0.6 stops reading mobile.toml."
+            );
+        }
+        let config = lairport_config::Config::parse(&source, name)
             .map(Arc::new)
-            .map_err(|error| format!("mobile.toml is invalid; run `lairport config check` to see why: {error}"));
+            .map_err(|error| format!("{name} is invalid; run `lairport config check` to see why: {error}"));
         let routes = config.clone().ok();
         app.instance(Manifest(config));
 
@@ -96,7 +112,7 @@ async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Resu
     Ok(Json(config(&manifest)?.apple_app_site_association().unwrap_or_default()))
 }
 
-fn config(manifest: &Manifest) -> laravel::Result<&MobileConfig> {
+fn config(manifest: &Manifest) -> laravel::Result<&lairport_config::Config> {
     manifest.0.as_deref().map_err(|error| laravel::Error::msg(error.clone()))
 }
 
@@ -104,12 +120,16 @@ fn config(manifest: &Manifest) -> laravel::Result<&MobileConfig> {
 /// did not exist.
 ///
 /// ```ignore
-/// route.get("/scan", receipts::scan).middleware(lairport::mobile);
+/// route.get("/scan", receipts::scan).middleware(lairport::native);
 /// ```
 #[middleware]
-pub async fn mobile(request: Request, next: Next) -> laravel::Result<Response> {
-    if !request.is_mobile_app() {
+pub async fn native(request: Request, next: Next) -> laravel::Result<Response> {
+    if !request.is_native_app() {
         return Err(laravel::abort(404));
     }
     Ok(next.run(request).await)
 }
+
+#[deprecated(since = "0.3.0", note = "renamed to `lairport::native`; run `lairport upgrade`")]
+#[allow(non_upper_case_globals)]
+pub const mobile: native = native;

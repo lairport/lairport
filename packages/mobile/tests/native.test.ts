@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mobile, nativeChrome } from '../src/index';
-import { useMobile as useReactMobile } from '../src/react';
-import { useMobile as useVueMobile } from '../src/vue';
+import { mobile, native, nativeChrome } from '../src/index';
+import { useMobile as useReactMobile, useNative as useReactNative } from '../src/react';
+import { useMobile as useVueMobile, useNative as useVueNative } from '../src/vue';
 
 const globals = globalThis as Record<string, unknown>;
 
@@ -26,29 +26,29 @@ afterEach(() => {
 
 describe('outside the app, including server-side rendering', () => {
     it('reports the web and does nothing', async () => {
-        expect(mobile.isNative()).toBe(false);
-        expect(mobile.platform()).toBe('web');
+        expect(native.isNative()).toBe(false);
+        expect(native.platform()).toBe('web');
 
-        await mobile.haptics.success();
-        await mobile.haptics.impact('heavy');
-        expect(await mobile.biometrics.available()).toBe(false);
-        expect(await mobile.biometrics.method()).toBeNull();
-        expect(await mobile.biometrics.authenticate('Unlock')).toBe(false);
-        expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
-        expect(await mobile.notifications.requestPermission()).toBe(false);
-        expect(mobile.notifications.granted()).toBe(false);
-        mobile.notifications.send('Hello');
-        expect(await mobile.location.current()).toBeNull();
-        expect(await mobile.scanner.scan()).toBeNull();
-        expect(await mobile.clipboard.read()).toBeNull();
-        expect(await mobile.storage.get('tab', 'home')).toBe('home');
-        expect(mobile.network.online()).toBe(true);
-        expect(mobile.network.onChange(() => {})).toBeTypeOf('function');
+        await native.haptics.success();
+        await native.haptics.impact('heavy');
+        expect(await native.biometrics.available()).toBe(false);
+        expect(await native.biometrics.method()).toBeNull();
+        expect(await native.biometrics.authenticate('Unlock')).toBe(false);
+        expect(await native.share({ url: 'https://acme.com' })).toBe(false);
+        expect(await native.notifications.requestPermission()).toBe(false);
+        expect(native.notifications.granted()).toBe(false);
+        native.notifications.send('Hello');
+        expect(await native.location.current()).toBeNull();
+        expect(await native.scanner.scan()).toBeNull();
+        expect(await native.clipboard.read()).toBeNull();
+        expect(await native.storage.get('tab', 'home')).toBe('home');
+        expect(native.network.online()).toBe(true);
+        expect(native.network.onChange(() => {})).toBeTypeOf('function');
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
-        await expect(mobile.invoke('save_draft')).rejects.toThrow(
-            'Cannot invoke "save_draft" outside the native app. Check mobile.isNative() first.',
+        await expect(native.invoke('save_draft')).rejects.toThrow(
+            'Cannot invoke "save_draft" outside the native app. Check native.isNative() first.',
         );
     });
 });
@@ -56,23 +56,23 @@ describe('outside the app, including server-side rendering', () => {
 describe('inside the app', () => {
     it('detects the platform from the WebView', () => {
         inApp();
-        expect(mobile.isNative()).toBe(true);
-        expect(mobile.platform()).toBe('ios');
+        expect(native.isNative()).toBe(true);
+        expect(native.platform()).toBe('ios');
 
         inApp('Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 wv');
-        expect(mobile.platform()).toBe('android');
+        expect(native.platform()).toBe('android');
     });
 
     it('calls the haptics plugin commands with their argument names', async () => {
         const invoke = inApp();
 
-        await mobile.haptics.impact();
-        await mobile.haptics.impact('rigid');
-        await mobile.haptics.success();
-        await mobile.haptics.warning();
-        await mobile.haptics.error();
-        await mobile.haptics.selection();
-        await mobile.haptics.vibrate(300);
+        await native.haptics.impact();
+        await native.haptics.impact('rigid');
+        await native.haptics.success();
+        await native.haptics.warning();
+        await native.haptics.error();
+        await native.haptics.selection();
+        await native.haptics.vibrate(300);
 
         expect(invoke.mock.calls).toEqual([
             ['plugin:haptics|impact_feedback', { style: 'medium' }],
@@ -92,15 +92,15 @@ describe('inside the app', () => {
             }
         });
 
-        expect(await mobile.biometrics.available()).toBe(true);
-        expect(await mobile.biometrics.method()).toBe('face');
-        expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(true);
+        expect(await native.biometrics.available()).toBe(true);
+        expect(await native.biometrics.method()).toBe('face');
+        expect(await native.biometrics.authenticate('Unlock Acme')).toBe(true);
         expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
             reason: 'Unlock Acme',
             title: "Verify it's you",
             allowDeviceCredential: true,
         });
-        await mobile.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: false });
+        await native.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: false });
         expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
             reason: 'Unlock Acme',
             title: "Verify it's you",
@@ -111,7 +111,7 @@ describe('inside the app', () => {
             message: 'User canceled',
             code: 'userCancel',
         });
-        expect(await mobile.biometrics.authenticate('Unlock Acme')).toBe(false);
+        expect(await native.biometrics.authenticate('Unlock Acme')).toBe(false);
     });
 
     it('offers the passcode on an Android phone with a PIN but no fingerprint', async () => {
@@ -126,12 +126,12 @@ describe('inside the app', () => {
             }
         });
 
-        expect(await mobile.biometrics.method()).toBe('passcode');
-        expect(await mobile.biometrics.available()).toBe(true);
+        expect(await native.biometrics.method()).toBe('passcode');
+        expect(await native.biometrics.available()).toBe(true);
 
         secure = false;
-        expect(await mobile.biometrics.method()).toBeNull();
-        expect(await mobile.biometrics.available()).toBe(false);
+        expect(await native.biometrics.method()).toBeNull();
+        expect(await native.biometrics.available()).toBe(false);
     });
 
     it('reads a missing passcode from the iOS biometric status', async () => {
@@ -142,30 +142,30 @@ describe('inside the app', () => {
             }
         });
 
-        expect(await mobile.biometrics.method()).toBe('passcode');
+        expect(await native.biometrics.method()).toBe('passcode');
         errorCode = 'passcodeNotSet';
-        expect(await mobile.biometrics.method()).toBeNull();
+        expect(await native.biometrics.method()).toBeNull();
     });
 
     it('opens the system share sheet on Android, whose WebView has no Web Share API', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
 
-        expect(await mobile.share({ title: 'Receipt', url: 'https://acme.com/receipts/42' })).toBe(true);
+        expect(await native.share({ title: 'Receipt', url: 'https://acme.com/receipts/42' })).toBe(true);
         expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|share', {
             title: 'Receipt',
             url: 'https://acme.com/receipts/42',
         });
 
         invoke.mockRejectedValueOnce('lairport.share not allowed');
-        expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
+        expect(await native.share({ url: 'https://acme.com' })).toBe(false);
     });
 
     it('explains how to allow a plugin command the app was not granted', async () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('haptics.notification_feedback not allowed');
 
-        await expect(mobile.haptics.success()).rejects.toThrow(
-            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in mobile.toml, then run `lairport sync` and rebuild the app.',
+        await expect(native.haptics.success()).rejects.toThrow(
+            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.',
         );
     });
 
@@ -173,8 +173,8 @@ describe('inside the app', () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin store not found');
 
-        await expect(mobile.storage.put('draft', 'Hi')).rejects.toThrow(
-            'plugin store not found. Enable it with `store = true` under [plugins] in mobile.toml',
+        await expect(native.storage.put('draft', 'Hi')).rejects.toThrow(
+            'plugin store not found. Enable it with `store = true` under [plugins] in lairport.toml',
         );
     });
 
@@ -195,12 +195,12 @@ describe('inside the app', () => {
             }
         });
 
-        expect(await mobile.storage.get('tab', 'home')).toBe('home');
-        await mobile.storage.put('tab', 'settings');
-        expect(await mobile.storage.get('tab')).toBe('settings');
-        expect(await mobile.storage.has('tab')).toBe(true);
-        await mobile.storage.forget('tab');
-        expect(await mobile.storage.has('tab')).toBe(false);
+        expect(await native.storage.get('tab', 'home')).toBe('home');
+        await native.storage.put('tab', 'settings');
+        expect(await native.storage.get('tab')).toBe('settings');
+        expect(await native.storage.has('tab')).toBe(true);
+        await native.storage.forget('tab');
+        expect(await native.storage.has('tab')).toBe(false);
 
         expect(invoke.mock.calls.filter(([command]) => command === 'plugin:store|load')).toEqual([
             ['plugin:store|load', { path: 'lairport.json', options: {} }],
@@ -233,11 +233,11 @@ describe('inside the app', () => {
             }
         });
 
-        expect(await mobile.location.current()).toBeNull();
+        expect(await native.location.current()).toBeNull();
         expect(invoke).not.toHaveBeenCalledWith('plugin:geolocation|get_current_position', expect.anything());
 
         granted = 'granted';
-        expect(await mobile.location.current()).toEqual({
+        expect(await native.location.current()).toEqual({
             latitude: 51.5,
             longitude: -0.12,
             accuracy: 8,
@@ -251,19 +251,19 @@ describe('inside the app', () => {
         );
 
         // Without the camera, it asks once and gives up instead of failing inside the plugin.
-        expect(await mobile.scanner.scan()).toBeNull();
+        expect(await native.scanner.scan()).toBeNull();
         expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|request_permissions', undefined);
 
         camera = 'granted';
 
-        expect(await mobile.scanner.scan()).toBe('ACME-42');
+        expect(await native.scanner.scan()).toBe('ACME-42');
         expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|scan', {
             windowed: true,
             cameraDirection: 'back',
         });
 
         invoke.mockRejectedValueOnce('cancelled');
-        expect(await mobile.scanner.scan({ windowed: false })).toBeNull();
+        expect(await native.scanner.scan({ windowed: false })).toBeNull();
     });
 
     it('copies and reads text on the native clipboard', async () => {
@@ -271,17 +271,17 @@ describe('inside the app', () => {
             command === 'plugin:clipboard-manager|read_text' ? 'ACME-42' : undefined,
         );
 
-        expect(await mobile.clipboard.copy('ACME-42')).toBe(true);
+        expect(await native.clipboard.copy('ACME-42')).toBe(true);
         expect(invoke).toHaveBeenCalledWith('plugin:clipboard-manager|write_text', {
             text: 'ACME-42',
         });
-        expect(await mobile.clipboard.read()).toBe('ACME-42');
+        expect(await native.clipboard.read()).toBe('ACME-42');
     });
 
     it('invokes your own commands and returns their result', async () => {
         const invoke = inApp(undefined, () => ({ saved: true }));
 
-        expect(await mobile.invoke<{ saved: boolean }>('save_draft', { id: 7 })).toEqual({ saved: true });
+        expect(await native.invoke<{ saved: boolean }>('save_draft', { id: 7 })).toEqual({ saved: true });
         expect(invoke).toHaveBeenCalledWith('save_draft', { id: 7 });
     });
 });
@@ -301,16 +301,16 @@ describe('secure storage, a paid plugin', () => {
             }
         });
 
-        expect(await mobile.secureStorage.get('token', 'none')).toBe('none');
-        expect(await mobile.secureStorage.put('token', { value: 'abc', expires: 3 })).toBe(true);
-        expect(await mobile.secureStorage.get('token')).toEqual({ value: 'abc', expires: 3 });
-        expect(await mobile.secureStorage.has('token')).toBe(true);
-        await mobile.secureStorage.put('empty', '');
-        expect(await mobile.secureStorage.get('empty', 'fallback')).toBe('');
+        expect(await native.secureStorage.get('token', 'none')).toBe('none');
+        expect(await native.secureStorage.put('token', { value: 'abc', expires: 3 })).toBe(true);
+        expect(await native.secureStorage.get('token')).toEqual({ value: 'abc', expires: 3 });
+        expect(await native.secureStorage.has('token')).toBe(true);
+        await native.secureStorage.put('empty', '');
+        expect(await native.secureStorage.get('empty', 'fallback')).toBe('');
         secrets.set('broken', '{"value":');
-        expect(await mobile.secureStorage.get('broken', 'fallback')).toBe('fallback');
-        await mobile.secureStorage.forget('token');
-        expect(await mobile.secureStorage.has('token')).toBe(false);
+        expect(await native.secureStorage.get('broken', 'fallback')).toBe('fallback');
+        await native.secureStorage.forget('token');
+        expect(await native.secureStorage.has('token')).toBe(false);
         expect(invoke).toHaveBeenCalledWith('plugin:secure-storage|put', { key: 'token', value: '{"value":"abc","expires":3}' });
     });
 
@@ -318,8 +318,8 @@ describe('secure storage, a paid plugin', () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin secure-storage not found');
 
-        await expect(mobile.secureStorage.get('token')).rejects.toThrow(
-            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in mobile.toml and the `lairport` registry to .cargo/config.toml, then run `lairport sync` and rebuild the app.',
+        await expect(native.secureStorage.get('token')).rejects.toThrow(
+            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in lairport.toml and the `lairport` registry to .cargo/config.toml, then run `lairport sync` and rebuild the app.',
         );
     });
 
@@ -327,10 +327,10 @@ describe('secure storage, a paid plugin', () => {
         const setItem = vi.fn();
         globals.localStorage = { setItem, getItem: () => '"leaked"' };
 
-        expect(await mobile.secureStorage.put('token', 'abc')).toBe(false);
-        expect(await mobile.secureStorage.get('token', 'none')).toBe('none');
-        expect(await mobile.secureStorage.has('token')).toBe(false);
-        await mobile.secureStorage.forget('token');
+        expect(await native.secureStorage.put('token', 'abc')).toBe(false);
+        expect(await native.secureStorage.get('token', 'none')).toBe('none');
+        expect(await native.secureStorage.has('token')).toBe(false);
+        await native.secureStorage.forget('token');
         expect(setItem).not.toHaveBeenCalled();
         delete globals.localStorage;
     });
@@ -356,36 +356,36 @@ describe('biometric login, a paid plugin', () => {
             }
         });
 
-        expect(await mobile.biometricLogin.available()).toBe(true);
-        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
-        expect(await mobile.biometricLogin.enable('Stay logged in', { title: 'Acme' })).toBe(true);
-        expect(await mobile.biometricLogin.enabled()).toBe(true);
-        expect(await mobile.biometricLogin.login('Log in')).toBe(true);
-        await mobile.biometricLogin.disable();
-        expect(await mobile.biometricLogin.enabled()).toBe(false);
+        expect(await native.biometricLogin.available()).toBe(true);
+        expect(await native.biometricLogin.login('Log in')).toBe(false);
+        expect(await native.biometricLogin.enable('Stay logged in', { title: 'Acme' })).toBe(true);
+        expect(await native.biometricLogin.enabled()).toBe(true);
+        expect(await native.biometricLogin.login('Log in')).toBe(true);
+        await native.biometricLogin.disable();
+        expect(await native.biometricLogin.enabled()).toBe(false);
         expect(invoke).toHaveBeenCalledWith('plugin:biometric-login|enable', { reason: 'Stay logged in', title: 'Acme' });
     });
 
     it('resolves false when the user cancels', async () => {
         inApp(undefined, () => ({ ok: false, reason: 'cancelled' }));
 
-        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
+        expect(await native.biometricLogin.login('Log in')).toBe(false);
     });
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin biometric-login not found');
 
-        await expect(mobile.biometricLogin.enable('Stay logged in')).rejects.toThrow(
+        await expect(native.biometricLogin.enable('Stay logged in')).rejects.toThrow(
             'Biometric login is a paid plugin. Add `biometric-login = true` under [plugins]',
         );
     });
 
     it('does nothing outside the phone app', async () => {
-        expect(await mobile.biometricLogin.available()).toBe(false);
-        expect(await mobile.biometricLogin.enable('Stay logged in')).toBe(false);
-        expect(await mobile.biometricLogin.login('Log in')).toBe(false);
-        await mobile.biometricLogin.disable();
+        expect(await native.biometricLogin.available()).toBe(false);
+        expect(await native.biometricLogin.enable('Stay logged in')).toBe(false);
+        expect(await native.biometricLogin.login('Log in')).toBe(false);
+        await native.biometricLogin.disable();
     });
 });
 
@@ -403,13 +403,13 @@ describe('the local database, a paid plugin', () => {
             }
         });
 
-        expect(await mobile.db.migrate({ '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (title TEXT)' })).toEqual([
+        expect(await native.db.migrate({ '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (title TEXT)' })).toEqual([
             '2026_12_04_000000_create_drafts',
         ]);
-        expect(await mobile.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch'])).toBe(7);
-        expect(await mobile.db.update('UPDATE drafts SET title = :title', { title: 'Taxi' })).toBe(3);
-        expect(await mobile.db.selectOne('SELECT * FROM drafts')).toEqual({ id: 7, title: 'Lunch' });
-        await mobile.db.transaction([['DELETE FROM drafts'], ['INSERT INTO drafts (title) VALUES (?)', ['Bus']]]);
+        expect(await native.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch'])).toBe(7);
+        expect(await native.db.update('UPDATE drafts SET title = :title', { title: 'Taxi' })).toBe(3);
+        expect(await native.db.selectOne('SELECT * FROM drafts')).toEqual({ id: 7, title: 'Lunch' });
+        await native.db.transaction([['DELETE FROM drafts'], ['INSERT INTO drafts (title) VALUES (?)', ['Bus']]]);
 
         expect(invoke.mock.calls).toEqual([
             ['plugin:sqlite|migrate', { migrations: [{ name: '2026_12_04_000000_create_drafts', sql: 'CREATE TABLE drafts (title TEXT)' }] }],
@@ -431,26 +431,26 @@ describe('the local database, a paid plugin', () => {
     it('resolves null from selectOne when there are no rows', async () => {
         inApp(undefined, () => []);
 
-        expect(await mobile.db.selectOne('SELECT * FROM drafts')).toBeNull();
+        expect(await native.db.selectOne('SELECT * FROM drafts')).toBeNull();
     });
 
     it('passes query errors through with their SQL', async () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce(new Error('no such table: drafts (SQL: SELECT * FROM drafts)'));
 
-        await expect(mobile.db.select('SELECT * FROM drafts')).rejects.toThrow('no such table: drafts (SQL: SELECT * FROM drafts)');
+        await expect(native.db.select('SELECT * FROM drafts')).rejects.toThrow('no such table: drafts (SQL: SELECT * FROM drafts)');
     });
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin sqlite not found');
 
-        await expect(mobile.db.select('SELECT 1')).rejects.toThrow('SQLite is a paid plugin. Add `sqlite = true` under [plugins]');
+        await expect(native.db.select('SELECT 1')).rejects.toThrow('SQLite is a paid plugin. Add `sqlite = true` under [plugins]');
     });
 
     it('throws outside the phone app, where there is no database', async () => {
-        await expect(mobile.db.select('SELECT 1')).rejects.toThrow(
-            'mobile.db needs the phone app, where the database lives. Check mobile.isNative() first.',
+        await expect(native.db.select('SELECT 1')).rejects.toThrow(
+            'native.db needs the phone app, where the database lives. Check native.isNative() first.',
         );
     });
 });
@@ -501,7 +501,7 @@ describe('offline support, a paid plugin', () => {
         globals.document = { cookie: 'theme=dark; XSRF-TOKEN=eyJpdiI6%3D%3D' };
         const { outbox, fetch } = offlineApp(() => new Response('{"id":7}', { status: 201 }));
 
-        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
         expect(result.status).toBe('sent');
         expect(result.status === 'sent' && (await result.response.json())).toEqual({ id: 7 });
@@ -525,13 +525,13 @@ describe('offline support, a paid plugin', () => {
             return new Response('{}', { status: 201 });
         });
 
-        const first = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        const first = await native.offline.post('/drafts', { title: 'Lunch' });
         expect(first.status).toBe('queued');
         online = true;
         // One request still waits, so the next one queues behind it instead of overtaking it.
-        const second = await mobile.offline.delete('/drafts/3');
+        const second = await native.offline.delete('/drafts/3');
         expect(second.status).toBe('queued');
-        const summary = await mobile.offline.sync();
+        const summary = await native.offline.sync();
 
         expect(received).toEqual(['POST https://acme.com/drafts {"title":"Lunch"}', 'DELETE https://acme.com/drafts/3 undefined']);
         expect(summary).toEqual({ sent: 2, failed: 0, pending: 0 });
@@ -559,15 +559,15 @@ describe('offline support, a paid plugin', () => {
             return new Response('{}', { status: 200 });
         });
         const synced = vi.fn();
-        mobile.offline.onSync(synced);
+        native.offline.onSync(synced);
 
-        await mobile.offline.post('/invalid', {});
-        await mobile.offline.post('/ok', {});
-        await mobile.offline.post('/expired', {});
-        await mobile.offline.post('/after', {});
+        await native.offline.post('/invalid', {});
+        await native.offline.post('/ok', {});
+        await native.offline.post('/expired', {});
+        await native.offline.post('/after', {});
         online = true;
 
-        expect(await mobile.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 2 });
+        expect(await native.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 2 });
         expect(synced).toHaveBeenCalledWith({ sent: 1, failed: 1, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
             ['https://acme.com/invalid', 'failed', 1],
@@ -578,15 +578,15 @@ describe('offline support, a paid plugin', () => {
         expect(outbox[1].response).toEqual({ status: 419, body: 'Page Expired' });
 
         // A failed request stays until the page forgets it, and later syncs skip it.
-        await mobile.offline.forget(outbox[0].id);
-        expect((await mobile.offline.queued()).map((request) => request.url)).toEqual([
+        await native.offline.forget(outbox[0].id);
+        expect((await native.offline.queued()).map((request) => request.url)).toEqual([
             'https://acme.com/expired',
             'https://acme.com/after',
         ]);
 
         // The server still running the first attempt (409, from lairport::idempotent) waits too.
         expired = 409;
-        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
+        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
             ['https://acme.com/expired', 'pending', 2],
             ['https://acme.com/after', 'pending', 0],
@@ -599,13 +599,13 @@ describe('offline support, a paid plugin', () => {
             loggedIn ? new Response('{}', { status: 201 }) : new Response(null, { status: 302, headers: { Location: '/login' } }),
         );
 
-        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        const result = await native.offline.post('/drafts', { title: 'Lunch' });
         expect(result.status).toBe('queued');
-        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
+        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
         expect(outbox.map((entry) => [entry.status, (entry.response as { status: number }).status])).toEqual([['pending', 302]]);
 
         loggedIn = true;
-        expect(await mobile.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
+        expect(await native.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
     });
 
     it('fetches a new CSRF token after a 419 and sends the request once more', async () => {
@@ -621,7 +621,7 @@ describe('offline support, a paid plugin', () => {
             return new Response('{}', { status: headers(init)['X-XSRF-TOKEN'] === 'new' ? 201 : 419 });
         });
 
-        const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+        const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
         expect(result.status === 'sent' && result.response.status).toBe(201);
         expect(fetch.mock.calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
@@ -637,8 +637,8 @@ describe('offline support, a paid plugin', () => {
         globals.document = { cookie: 'XSRF-TOKEN=secret' };
         const { fetch } = offlineApp(() => new Response('{}', { status: 201 }));
 
-        await mobile.offline.post('https://api.other.com/drafts', {});
-        await mobile.offline.post('https://acme.com/drafts', {});
+        await native.offline.post('https://api.other.com/drafts', {});
+        await native.offline.post('https://acme.com/drafts', {});
 
         expect(fetch.mock.calls.map(([, init]) => headers(init)['X-XSRF-TOKEN'])).toEqual([undefined, 'secret']);
     });
@@ -649,8 +649,8 @@ describe('offline support, a paid plugin', () => {
         Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
 
         try {
-            await mobile.offline.post('/drafts', {});
-            await mobile.offline.post('/drafts', {});
+            await native.offline.post('/drafts', {});
+            await native.offline.post('/drafts', {});
         } finally {
             randomUUID.mockRestore();
         }
@@ -665,7 +665,7 @@ describe('offline support, a paid plugin', () => {
             throw new SyntaxError('bad URL');
         });
 
-        await expect(mobile.offline.post('/drafts', {})).rejects.toThrow('bad URL');
+        await expect(native.offline.post('/drafts', {})).rejects.toThrow('bad URL');
         expect(outbox).toEqual([]);
     });
 
@@ -679,7 +679,7 @@ describe('offline support, a paid plugin', () => {
             throw 'plugin offline not found';
         });
 
-        await expect(mobile.offline.post('/drafts', {})).rejects.toThrow(
+        await expect(native.offline.post('/drafts', {})).rejects.toThrow(
             'Offline support is a paid plugin. Add `offline = true` under [plugins]',
         );
     });
@@ -688,10 +688,10 @@ describe('offline support, a paid plugin', () => {
         const fetch = vi.fn(async () => new Response('{}', { status: 200 }));
         globals.fetch = fetch;
 
-        expect((await mobile.offline.patch('/drafts/3', { title: 'Taxi' })).status).toBe('sent');
+        expect((await native.offline.patch('/drafts/3', { title: 'Taxi' })).status).toBe('sent');
         expect(fetch).toHaveBeenCalledOnce();
-        expect(await mobile.offline.queued()).toEqual([]);
-        expect(await mobile.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+        expect(await native.offline.queued()).toEqual([]);
+        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
     });
 });
 
@@ -706,39 +706,39 @@ describe('inside the desktop app', () => {
 
     it('takes the platform the app names over its user agent', () => {
         onDesktop('macos');
-        expect(mobile.platform()).toBe('macos');
-        expect(mobile.isDesktop()).toBe(true);
+        expect(native.platform()).toBe('macos');
+        expect(native.isDesktop()).toBe(true);
 
         onDesktop('ios');
-        expect(mobile.isDesktop()).toBe(false);
+        expect(native.isDesktop()).toBe(false);
     });
 
     it('tells the desktops apart by user agent in apps synced before they named it', () => {
         inApp('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Edg/131.0');
-        expect(mobile.platform()).toBe('windows');
+        expect(native.platform()).toBe('windows');
 
         inApp('Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)');
-        expect(mobile.platform()).toBe('linux');
+        expect(native.platform()).toBe('linux');
 
         inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
-        expect(mobile.platform()).toBe('macos');
+        expect(native.platform()).toBe('macos');
 
         // iPadOS says Macintosh as well, but has a touch screen.
         inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
         (globals.navigator as Record<string, unknown>).maxTouchPoints = 5;
-        expect(mobile.platform()).toBe('ios');
+        expect(native.platform()).toBe('ios');
     });
 
     it('skips the phone-only plugins, which the desktop app leaves out', async () => {
         const invoke = onDesktop('windows');
 
-        await mobile.haptics.success();
-        await mobile.haptics.vibrate(200);
-        expect(await mobile.biometrics.method()).toBeNull();
-        expect(await mobile.biometrics.available()).toBe(false);
-        expect(await mobile.biometrics.authenticate('Delete the receipt')).toBe(false);
-        expect(await mobile.scanner.scan()).toBeNull();
-        await mobile.scanner.cancel();
+        await native.haptics.success();
+        await native.haptics.vibrate(200);
+        expect(await native.biometrics.method()).toBeNull();
+        expect(await native.biometrics.available()).toBe(false);
+        expect(await native.biometrics.authenticate('Delete the receipt')).toBe(false);
+        expect(await native.scanner.scan()).toBeNull();
+        await native.scanner.cancel();
 
         expect(invoke).not.toHaveBeenCalled();
     });
@@ -750,8 +750,8 @@ describe('inside the desktop app', () => {
                 found({ coords: { latitude: 51.5, longitude: -0.12, accuracy: 20, altitude: null } }),
         };
 
-        expect(await mobile.location.current()).toEqual({ latitude: 51.5, longitude: -0.12, accuracy: 20 });
-        expect(await mobile.storage.get('theme')).toBe('dark');
+        expect(await native.location.current()).toEqual({ latitude: 51.5, longitude: -0.12, accuracy: 20 });
+        expect(await native.storage.get('theme')).toBe('dark');
         expect(invoke).toHaveBeenCalledWith('plugin:store|get', expect.objectContaining({ key: 'theme' }));
     });
 });
@@ -765,14 +765,14 @@ describe('web APIs the app and browsers share', () => {
             removeItem: (key: string) => items.delete(key),
         };
 
-        await mobile.storage.put('draft', { body: 'Hi' });
+        await native.storage.put('draft', { body: 'Hi' });
         expect(items.get('draft')).toBe('{"body":"Hi"}');
-        expect(await mobile.storage.get('draft')).toEqual({ body: 'Hi' });
-        await mobile.storage.forget('draft');
-        expect(await mobile.storage.has('draft')).toBe(false);
+        expect(await native.storage.get('draft')).toEqual({ body: 'Hi' });
+        await native.storage.forget('draft');
+        expect(await native.storage.has('draft')).toBe(false);
         // A value another script stored isn't JSON, and reads as missing.
         items.set('theme', 'dark');
-        expect(await mobile.storage.get('theme', 'light')).toBe('light');
+        expect(await native.storage.get('theme', 'light')).toBe('light');
         delete globals.localStorage;
     });
 
@@ -784,9 +784,9 @@ describe('web APIs the app and browsers share', () => {
         };
         globals.navigator = { userAgent: '', onLine: false };
 
-        expect(mobile.network.online()).toBe(false);
+        expect(native.network.online()).toBe(false);
         const changes: boolean[] = [];
-        const stop = mobile.network.onChange((online) => changes.push(online));
+        const stop = native.network.onChange((online) => changes.push(online));
         listeners.get('online')?.();
         listeners.get('offline')?.();
         expect(changes).toEqual([true, false]);
@@ -798,12 +798,12 @@ describe('web APIs the app and browsers share', () => {
         const share = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('AbortError'));
         globals.navigator = { userAgent: '', share };
 
-        expect(await mobile.share({ title: 'Acme', url: 'https://acme.com' })).toBe(true);
+        expect(await native.share({ title: 'Acme', url: 'https://acme.com' })).toBe(true);
         expect(share).toHaveBeenCalledWith({
             title: 'Acme',
             url: 'https://acme.com',
         });
-        expect(await mobile.share({ url: 'https://acme.com' })).toBe(false);
+        expect(await native.share({ url: 'https://acme.com' })).toBe(false);
     });
 
     it('sends notifications only once the user allows them', async () => {
@@ -820,18 +820,18 @@ describe('web APIs the app and browsers share', () => {
         }
         globals.Notification = FakeNotification;
 
-        mobile.notifications.send('Too early');
+        native.notifications.send('Too early');
         expect(shown).toEqual([]);
 
-        expect(await mobile.notifications.requestPermission()).toBe(true);
-        mobile.notifications.send('Order shipped', { body: 'Arrives Friday.' });
+        expect(await native.notifications.requestPermission()).toBe(true);
+        native.notifications.send('Order shipped', { body: 'Arrives Friday.' });
         expect(shown).toEqual([['Order shipped', { body: 'Arrives Friday.' }]]);
     });
 });
 
 it('gives React and Vue components the same API', () => {
-    expect(useReactMobile()).toBe(mobile);
-    expect(useVueMobile()).toBe(mobile);
+    expect(useReactNative()).toBe(native);
+    expect(useVueNative()).toBe(native);
 });
 
 describe('push notifications', () => {
@@ -845,24 +845,24 @@ describe('push notifications', () => {
         );
         const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-        mobile.notifications.send('Too early');
+        native.notifications.send('Too early');
         await settle();
         expect(invoke).not.toHaveBeenCalledWith('plugin:notifications|notify', expect.anything());
 
         // The user allowed them on an earlier launch: sending works without asking first.
         allowed = true;
-        mobile.notifications.send('Order shipped', { body: 'Arrives Friday.' });
+        native.notifications.send('Order shipped', { body: 'Arrives Friday.' });
         await settle();
         expect(invoke).toHaveBeenCalledWith('plugin:notifications|notify', {
             options: { title: 'Order shipped', body: 'Arrives Friday.', icon: 'ic_notification' },
         });
-        expect(mobile.notifications.granted()).toBe(true);
+        expect(native.notifications.granted()).toBe(true);
     });
 
     it('hands taps and pushes that arrive in the open app to their callbacks', async () => {
         // A fresh module, as on a fresh launch, which hasn't listened for taps yet.
         vi.resetModules();
-        const { mobile } = await import('../src/index');
+        const { native } = await import('../src/index');
         inApp('Mozilla/5.0 (Linux; Android 14)');
         const callbacks: Array<(raw: unknown) => void> = [];
         const window = globals.window as Record<string, Record<string, unknown>>;
@@ -873,8 +873,8 @@ describe('push notifications', () => {
 
         const tapped: unknown[] = [];
         const received: unknown[] = [];
-        const stopTaps = mobile.push.onTap((notification) => tapped.push(notification));
-        mobile.push.onReceive((notification) => received.push(notification));
+        const stopTaps = native.push.onTap((notification) => tapped.push(notification));
+        native.push.onReceive((notification) => received.push(notification));
         await new Promise((resolve) => setTimeout(resolve, 0));
         const events = invoke.mock.calls
             .filter(([command]) => command === 'plugin:notifications|register_listener')
@@ -896,7 +896,7 @@ describe('push notifications', () => {
     });
 
     it('returns the token once the user allows them, and a tapped notification opens its page', async () => {
-        expect(await mobile.push.register()).toBeNull();
+        expect(await native.push.register()).toBeNull();
 
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
             ({
@@ -911,7 +911,7 @@ describe('push notifications', () => {
         const assign = vi.fn();
         globals.location = { href: 'https://acme.com/dashboard', origin: 'https://acme.com', assign };
 
-        expect(await mobile.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
+        expect(await native.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
         expect(invoke).toHaveBeenCalledWith('plugin:notifications|register_listener', {
             event: 'notificationClicked',
             handler: '__CHANNEL__:0',
@@ -929,7 +929,7 @@ describe('push notifications', () => {
             command === 'plugin:notifications|is_permission_granted' ? true : 'fcm-token',
         );
         invoke.mockClear();
-        expect(await mobile.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
+        expect(await native.push.register()).toEqual({ token: 'fcm-token', platform: 'android' });
         expect(invoke).not.toHaveBeenCalledWith('plugin:notifications|request_permission', undefined);
         expect(callbacks).toHaveLength(1);
         delete globals.location;
@@ -939,7 +939,7 @@ describe('push notifications', () => {
         inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
             command === 'plugin:notifications|request_permission' ? 'denied' : command.endsWith('is_permission_granted') ? false : 'unexpected',
         );
-        expect(await mobile.push.register()).toBeNull();
+        expect(await native.push.register()).toBeNull();
     });
 });
 
@@ -958,11 +958,11 @@ describe('native chrome, from the mobile prop', () => {
     });
 });
 
-describe('mobile.privacyScreen', () => {
+describe('native.privacyScreen', () => {
     it('does nothing outside the app, where nothing is locked', async () => {
-        expect(await mobile.privacyScreen.status()).toEqual({ enabled: false, lockAfter: 0, locked: false });
-        expect(await mobile.privacyScreen.unlock()).toBe(true);
-        await mobile.privacyScreen.enable();
+        expect(await native.privacyScreen.status()).toEqual({ enabled: false, lockAfter: 0, locked: false });
+        expect(await native.privacyScreen.unlock()).toBe(true);
+        await native.privacyScreen.enable();
     });
 
     it('sends whole seconds to the plugin and hears when the app locks', async () => {
@@ -973,10 +973,10 @@ describe('mobile.privacyScreen', () => {
         const window = globals.window as Record<string, Record<string, unknown>>;
         window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
 
-        await mobile.privacyScreen.enable();
-        await mobile.privacyScreen.lockAfter(90.4);
-        await mobile.privacyScreen.lockAfter(-5);
-        await mobile.privacyScreen.lockAfter(null);
+        await native.privacyScreen.enable();
+        await native.privacyScreen.lockAfter(90.4);
+        await native.privacyScreen.lockAfter(-5);
+        await native.privacyScreen.lockAfter(null);
         expect(invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|configure').map(([, args]) => args)).toEqual([
             { enabled: true },
             { lockAfter: 90 },
@@ -985,13 +985,13 @@ describe('mobile.privacyScreen', () => {
         ]);
 
         // A cancelled prompt leaves the app locked.
-        expect(await mobile.privacyScreen.unlock('Unlock Acme')).toBe(false);
+        expect(await native.privacyScreen.unlock('Unlock Acme')).toBe(false);
         expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|unlock', { reason: 'Unlock Acme' });
 
         const locked = vi.fn();
         const alsoLocked = vi.fn();
-        const stop = mobile.privacyScreen.onLock(locked);
-        mobile.privacyScreen.onLock(alsoLocked);
+        const stop = native.privacyScreen.onLock(locked);
+        native.privacyScreen.onLock(alsoLocked);
         const registered = invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|register_listener');
         expect(registered.map(([, args]) => args)).toEqual([{ event: 'lock', handler: '__CHANNEL__:0' }]);
         callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 0 });
@@ -1005,7 +1005,7 @@ describe('mobile.privacyScreen', () => {
     });
 });
 
-describe('mobile.oauth', () => {
+describe('native.oauth', () => {
     const auth0 = {
         authorizeUrl: 'https://acme.us.auth0.com/authorize',
         tokenUrl: 'https://acme.us.auth0.com/oauth/token',
@@ -1014,8 +1014,8 @@ describe('mobile.oauth', () => {
     };
 
     it('resolves null outside the app, so the page can sign in on the web', async () => {
-        expect(await mobile.oauth.redirectUri()).toBeNull();
-        expect(await mobile.oauth.signIn(auth0)).toBeNull();
+        expect(await native.oauth.redirectUri()).toBeNull();
+        expect(await native.oauth.signIn(auth0)).toBeNull();
     });
 
     it('signs in at the app redirect and passes on the tokens', async () => {
@@ -1026,7 +1026,7 @@ describe('mobile.oauth', () => {
             }
         });
 
-        expect(await mobile.oauth.signIn({ ...auth0, params: { audience: 'https://api.acme.com' } })).toEqual({
+        expect(await native.oauth.signIn({ ...auth0, params: { audience: 'https://api.acme.com' } })).toEqual({
             accessToken: 'at',
             tokenType: 'bearer',
             idToken: 'id',
@@ -1044,13 +1044,13 @@ describe('mobile.oauth', () => {
     it('resolves null when the user closes the sheet', async () => {
         inApp(undefined, (command) => (command === 'plugin:oauth|redirect_uri' ? 'acme://lairport/oauth' : {}));
 
-        expect(await mobile.oauth.signIn(auth0)).toBeNull();
+        expect(await native.oauth.signIn(auth0)).toBeNull();
     });
 
     it('refreshes, keeping only what the provider sends', async () => {
         const invoke = inApp(undefined, () => ({ tokens: { access_token: 'at2', expires_in: 60 } }));
 
-        expect(await mobile.oauth.refresh(auth0, 'rt')).toEqual({ accessToken: 'at2', tokenType: 'Bearer', expiresIn: 60 });
+        expect(await native.oauth.refresh(auth0, 'rt')).toEqual({ accessToken: 'at2', tokenType: 'Bearer', expiresIn: 60 });
         expect(invoke).toHaveBeenCalledWith('plugin:oauth|refresh', { tokenUrl: auth0.tokenUrl, clientId: 'k3Yb', refreshToken: 'rt' });
     });
 
@@ -1058,6 +1058,26 @@ describe('mobile.oauth', () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin oauth not found');
 
-        await expect(mobile.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
+        await expect(native.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
     });
+});
+
+it('keeps the names from before Lairport 0.5 working, with one warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    inApp('Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android)');
+
+    expect(mobile.isNative()).toBe(true);
+    expect(mobile.platform()).toBe(native.platform());
+    expect(useReactMobile()).toBe(native);
+    expect(useVueMobile()).toBe(native);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('`mobile` is now `native`');
+    warn.mockRestore();
+});
+
+it('tells phones from the desktop app', () => {
+    expect(native.isMobile()).toBe(false);
+    inApp('Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android)');
+    expect(native.isMobile()).toBe(true);
+    expect(native.isDesktop()).toBe(false);
 });

@@ -35,7 +35,7 @@ lairport dev desktop           # or opens the desktop app on this computer
 | `lairport credentials ios check` | Signs in to App Store Connect with your API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`, and the `.p8`) and checks that `app.id` is registered to `ios.team_id` and has an app record for TestFlight. Runs on any machine and changes nothing. |
 | `lairport config check\|schema\|path-config` | Validates `mobile.toml`, prints its JSON Schema, or prints `path-configuration.json`. |
 
-The full reference is generated into [`docs/reference/cli.md`](docs/reference/cli.md), and the `mobile.toml` JSON Schema into [`docs/reference/mobile.schema.json`](docs/reference/mobile.schema.json). Both are checked by the test suite; regenerate them with:
+The full reference is generated into [`docs/reference/cli.md`](docs/reference/cli.md), and the `lairport.toml` JSON Schema into [`docs/reference/lairport.schema.json`](docs/reference/lairport.schema.json). Both are checked by the test suite; regenerate them with:
 
 ```shell
 UPDATE_DOCS=1 cargo test -p lairport-cli

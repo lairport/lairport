@@ -24,7 +24,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 const EXAMPLES: &str = "\
 Examples:
-  lairport init              Add a mobile app to this Laravel Rust project
+  lairport init              Add iOS, Android, and desktop apps to this project
   lairport install tabs      Add a native tab bar
   lairport doctor            Check the iOS, Android, and desktop toolchains
   lairport dev               Serve the app to phones on your network
@@ -36,7 +36,7 @@ Examples:
   lairport credentials android create   Create the key Google Play builds are signed with
   lairport credentials ios check   Check the App Store Connect key and app record
   lairport submit android    Upload the latest release build to Google Play
-  lairport sync              Regenerate native files after editing mobile.toml
+  lairport sync              Regenerate native files after editing lairport.toml
   lairport verify            Open the app, visit its pages, and screenshot each one
   lairport docs tabs         Read the docs for this app's version of Lairport
 
@@ -61,23 +61,23 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Add a mobile app to a Laravel Rust project.
+    /// Add iOS, Android, and desktop apps to a Laravel Rust project.
     ///
-    /// Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds
+    /// Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared crate, and adds
     /// both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal;
     /// pass --yes to accept the defaults.
     Init(InitArgs),
 
     /// Add optional features to the app.
     ///
-    /// Updates mobile.toml, adds each feature's files without replacing any you have, and
+    /// Updates lairport.toml, adds each feature's files without replacing any you have, and
     /// regenerates the native files. Plugins are named after their [plugins] key, such as
     /// `lairport install haptics barcode-scanner`.
     Install(InstallArgs),
 
     /// Check that this machine can build and run the app.
     ///
-    /// Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and
+    /// Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and
     /// desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
     Doctor(DoctorArgs),
 
@@ -94,8 +94,8 @@ pub enum Command {
 
     /// Build the app on this machine.
     ///
-    /// Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon
-    /// size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
+    /// Creates the Xcode or Gradle project in apps/native/gen if it is missing, generates every icon
+    /// size from icon.source, applies lairport.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
     /// builds load server.url, so it must be your production URL. `build desktop` writes this
     /// computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm,
     /// .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
@@ -109,15 +109,22 @@ pub enum Command {
     /// or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
     Submit(SubmitArgs),
 
-    /// Regenerate the native files in apps/mobile from mobile.toml.
+    /// Regenerate the native files in apps/native from lairport.toml.
     ///
     /// Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and
-    /// src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. It also lets your server's
+    /// src/plugins.rs, and the plugin crates in apps/native/Cargo.toml. It also lets your server's
     /// pages call the commands you register with `tauri::generate_handler!`. Run it after editing
-    /// mobile.toml or adding a command; dev runs it for you.
+    /// lairport.toml or adding a command; dev runs it for you.
     Sync(SyncArgs),
 
-    /// Validate mobile.toml and print its schema or generated config.
+    /// Move an app made before Lairport 0.5 to the new names.
+    ///
+    /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
+    /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
+    /// match. Until Lairport 0.6, the old names keep working with a warning.
+    Upgrade(UpgradeArgs),
+
+    /// Validate lairport.toml and print its schema or generated config.
     #[command(subcommand)]
     Config(ConfigCommand),
 
@@ -245,7 +252,7 @@ pub struct InitArgs {
     #[arg(long, short)]
     pub yes: bool,
 
-    /// Overwrite mobile.toml, apps/mobile, and crates/shared if they exist.
+    /// Overwrite lairport.toml, apps/native, and crates/shared if they exist.
     #[arg(long)]
     pub force: bool,
 
@@ -468,6 +475,13 @@ pub struct SubmitArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct UpgradeArgs {
+    /// Show the changes without writing anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct SyncArgs {
     /// Fail if any generated file is out of date, without writing. For CI.
     #[arg(long)]
@@ -476,11 +490,11 @@ pub struct SyncArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
-    /// Check mobile.toml and report every problem.
+    /// Check lairport.toml and report every problem.
     Check,
-    /// Print the JSON Schema of mobile.toml, for editor completion.
+    /// Print the JSON Schema of lairport.toml, for editor completion.
     Schema,
-    /// Print the path-configuration.json generated from mobile.toml.
+    /// Print the path-configuration.json generated from lairport.toml.
     PathConfig,
 }
 
@@ -615,6 +629,13 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
     {
         ui::warn(warning);
     }
+    if !cli.json
+        && !matches!(cli.command, Command::Upgrade(_) | Command::RegistryToken)
+        && let Ok(project) = project::Project::find(&cwd)
+        && let Some(warning) = commands::upgrade::warning(&project)
+    {
+        ui::warn(warning);
+    }
     let result = match cli.command {
         Command::Init(args) => commands::init::run(&cwd, args),
         Command::Install(args) => commands::install::run(&cwd, args),
@@ -623,6 +644,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Build(args) => commands::build::run(&cwd, args),
         Command::Submit(args) => commands::submit::run(&cwd, args),
         Command::Sync(args) => commands::sync::run(&cwd, args),
+        Command::Upgrade(args) => commands::upgrade::run(&cwd, args),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
         Command::Devices => commands::devices::run(),
@@ -643,7 +665,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
 }
 
 /// Prints an error the way the developer reads it: as a report in a terminal, with `ERROR` first
-/// when redirected, and as the `error` of the JSON document with `--json`. Each mobile.toml
+/// when redirected, and as the `error` of the JSON document with `--json`. Each lairport.toml
 /// problem shows as its own report instead of nesting them.
 pub fn report_error(report: &miette::Report) {
     use std::io::IsTerminal;

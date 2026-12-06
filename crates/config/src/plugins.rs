@@ -1,6 +1,6 @@
-use crate::{MobileConfig, Plugins};
+use crate::{Config, Plugins};
 
-/// An official Tauri mobile plugin that `mobile.toml` can enable.
+/// An official Tauri plugin that `lairport.toml` can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
     /// The key in `[plugins]`, such as `barcode-scanner`.
@@ -170,7 +170,7 @@ pub const PLUGINS: &[Plugin] = &[
         true,
     ),
     // tauri-apps has no push plugin; this one handles FCM on Android and APNs on iOS, and is
-    // confirmed on real devices by other Tauri apps. Pages use `mobile.push`.
+    // confirmed on real devices by other Tauri apps. Pages use `native.push`.
     Plugin {
         version: "0.4.6",
         features: &["push-notifications"],
@@ -252,7 +252,7 @@ impl Plugins {
     }
 }
 
-impl MobileConfig {
+impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
     /// `[deep_links]` is set and `opener`, which opens links to other hosts in the browser.
     pub fn enabled_plugins(&self) -> Vec<&'static Plugin> {

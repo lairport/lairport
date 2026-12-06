@@ -1,8 +1,8 @@
-//! The `mobile.toml` schema for lairport: its types, validation with errors that point
+//! The `lairport.toml` schema for lairport: its types, validation with errors that point
 //! at the offending line, the JSON Schema, and the native files generated from it.
 //!
 //! ```
-//! let config = lairport_config::MobileConfig::parse(
+//! let config = lairport_config::Config::parse(
 //!     r#"
 //!     [app]
 //!     name = "Acme"
@@ -11,7 +11,7 @@
 //!     [server]
 //!     url = "https://acme.com"
 //!     "#,
-//!     "mobile.toml",
+//!     "lairport.toml",
 //! )
 //! .unwrap();
 //! assert_eq!(config.app.version, "1.0.0");
@@ -36,9 +36,19 @@ pub use properties::parse_properties;
 pub use schema::*;
 
 /// The name of the config file at the project root.
-pub const FILE_NAME: &str = "mobile.toml";
+pub const FILE_NAME: &str = "lairport.toml";
 
-/// The JSON Schema of `mobile.toml`, for editor completion through Taplo or Even Better TOML.
+/// The config file's name before 0.5. Still read, with a warning to run `lairport upgrade`,
+/// when an app has no `lairport.toml`.
+pub const LEGACY_FILE_NAME: &str = "mobile.toml";
+
+/// The default `app.icon`.
+pub const DEFAULT_ICON: &str = "resources/native/icon.png";
+
+#[deprecated(since = "0.4.0", note = "renamed to `lairport_config::Config`")]
+pub type MobileConfig = Config;
+
+/// The JSON Schema of `lairport.toml`, for editor completion through Taplo or Even Better TOML.
 pub fn json_schema() -> serde_json::Value {
-    schemars::schema_for!(MobileConfig).to_value()
+    schemars::schema_for!(Config).to_value()
 }

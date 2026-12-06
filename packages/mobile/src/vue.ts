@@ -1,4 +1,4 @@
-import { mobile, type Mobile } from './index';
+import { native, warnRenamed, type Native } from './index';
 
 export * from './index';
 
@@ -7,14 +7,21 @@ export * from './index';
  *
  * ```vue
  * <script setup lang="ts">
- * const mobile = useMobile();
+ * const native = useNative();
  * </script>
  *
  * <template>
- *     <button @click="mobile.haptics.success()">Save</button>
+ *     <button @click="native.haptics.success()">Save</button>
  * </template>
  * ```
  */
-export function useMobile(): Mobile {
-    return mobile;
+export function useNative(): Native {
+    return native;
+}
+
+/** @deprecated Renamed to `useNative()`. Lairport 0.6 removes this name. */
+export function useMobile(): Native {
+    warnRenamed('useMobile()', 'useNative()');
+
+    return native;
 }

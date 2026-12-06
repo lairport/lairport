@@ -29,7 +29,7 @@ impl Saved {
 }
 
 /// Runs a request that carries an `Idempotency-Key` header once, so a retry after a lost
-/// response doesn't save the same thing twice. `mobile.offline` sends the header with every
+/// response doesn't save the same thing twice. `native.offline` sends the header with every
 /// request it sends or queues, and keeps the key the same on every attempt.
 ///
 /// Add it to the `web` group in `src/app.rs`, after the group's session middleware:

@@ -1,9 +1,9 @@
-//! `lairport sync`: writes the native files in `apps/mobile` from `mobile.toml`.
+//! `lairport sync`: writes the native files in `apps/native` from `lairport.toml`.
 
 use std::path::{Path, PathBuf};
 
 use lairport_config::{
-    ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS, MobileConfig,
+    ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS, Config,
     OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
@@ -11,7 +11,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::SyncArgs;
 use crate::paid;
-use crate::project::{MOBILE_DIR, Project};
+use crate::project::Project;
 use crate::ui;
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
@@ -23,36 +23,37 @@ pub const DESKTOP_TARGET: &str = r#"cfg(not(any(target_os = "android", target_os
 /// The plugin that keeps the desktop app to one window, which `src/plugins.rs` registers first.
 const SINGLE_INSTANCE: &str = "tauri-plugin-single-instance";
 
-/// Where an app keeps its Firebase config for push notifications on Android, next to its icon.
-pub const GOOGLE_SERVICES: &str = "resources/mobile/google-services.json";
+/// The app's Firebase config for push notifications on Android, in `resources/native`.
+pub const GOOGLE_SERVICES: &str = "google-services.json";
 
-/// Where an app keeps its own Android notification icon, white on transparent, next to its icon.
-pub const OWN_NOTIFICATION_ICON: &str = "resources/mobile/notification-icon.png";
+/// The app's own Android notification icon, white on transparent, in `resources/native`.
+pub const OWN_NOTIFICATION_ICON: &str = "notification-icon.png";
 
-/// Where an app keeps its own offline page, next to its icon.
-pub const OWN_OFFLINE_PAGE: &str = "resources/mobile/offline.html";
+/// The app's own offline page, in `resources/native`.
+pub const OWN_OFFLINE_PAGE: &str = "offline.html";
 
-/// The files that differ from what `mobile.toml` generates.
+/// The files that differ from what `lairport.toml` generates.
 pub struct Plan {
     pub writes: Vec<(PathBuf, Vec<u8>)>,
     pub warnings: Vec<String>,
 }
 
-pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
-    let dir = project.mobile_dir();
+pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
+    let dir = project.native_dir();
     let manifest = dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest).map_err(|_| {
         miette!(
-            code = "project::no_mobile_app",
+            code = "project::no_native_app",
             help = "run `lairport init` to create it",
-            "{} has no {MOBILE_DIR}/Cargo.toml",
-            project.root.display()
+            "{} has no {}/Cargo.toml",
+            project.root.display(),
+            project.native_dir_name()
         )
     })?;
 
     let commands = app_commands(&dir.join("src"));
     // The app's own offline page, when it has one, replaces the generated one.
-    let own_offline_page = std::fs::read(project.path(OWN_OFFLINE_PAGE)).ok();
+    let own_offline_page = std::fs::read(project.path(&project.resource(OWN_OFFLINE_PAGE))).ok();
     let mut files: Vec<(PathBuf, Vec<u8>)> = config
         .generated_files(&commands)
         .into_iter()
@@ -75,7 +76,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
             return Err(miette!(
                 code = "env::missing",
                 help = format!("add `{lines}` to .env, or set it in the environment"),
-                "`android.meta_data` in mobile.toml uses {names}, which {} not set",
+                "`android.meta_data` in lairport.toml uses {names}, which {} not set",
                 if missing.len() == 1 { "is" } else { "are" }
             ));
         }
@@ -116,11 +117,11 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
         }
     }
 
-    // Gradle writes HTML reports under apps/mobile/gen, and Vite reloads the page on any HTML change.
+    // Gradle writes HTML reports under apps/native/gen, and Vite reloads the page on any HTML change.
     for name in ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"] {
         let path = project.path(name);
         if let Ok(current) = std::fs::read_to_string(&path) {
-            if let Some(updated) = ignore_mobile_in_vite(&current) {
+            if let Some(updated) = ignore_native_in_vite(&current, project.native_dir_name()) {
                 files.push((path, updated.into_bytes()));
             }
             break;
@@ -129,11 +130,12 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
 
     let mut warnings = Vec::new();
     if config.push_notifications() {
-        match std::fs::read_to_string(project.path(GOOGLE_SERVICES)) {
+        let google_services = project.resource(GOOGLE_SERVICES);
+        match std::fs::read_to_string(project.path(&google_services)) {
             Ok(firebase) => {
                 if !firebase.contains(&format!("\"{}\"", config.app.id)) {
                     warnings.push(format!(
-                        "{GOOGLE_SERVICES} has no Android app with the package name `{}`. Add one with that name in your Firebase project's settings, then download the file again.",
+                        "{google_services} has no Android app with the package name `{}`. Add one with that name in your Firebase project's settings, then download the file again.",
                         config.app.id
                     ));
                 }
@@ -142,7 +144,7 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
                 }
             }
             Err(_) => warnings.push(format!(
-                "Push notifications need your Firebase project's google-services.json at {GOOGLE_SERVICES} to work on Android. The app builds without it; `mobile.push.register()` fails until it is there."
+                "Push notifications need your Firebase project's google-services.json at {google_services} to work on Android. The app builds without it; `native.push.register()` fails until it is there."
             )),
         }
     }
@@ -159,11 +161,12 @@ pub fn plan(project: &Project, config: &MobileConfig) -> Result<Plan> {
     }
     if config.android_notification_plugin().is_some() && dir.join("gen/android/app").is_dir() {
         // An app's own white-on-transparent notification icon replaces the one drawn from its icon.
-        let source = std::fs::read(project.path(OWN_NOTIFICATION_ICON)).or(icon);
+        let own_icon = project.resource(OWN_NOTIFICATION_ICON);
+        let source = std::fs::read(project.path(&own_icon)).or(icon);
         match source.ok().and_then(|source| crate::android::notification_icons(&source)) {
             Some(icons) => files.extend(icons.into_iter().map(|(path, png)| (dir.join(path), png))),
             None => warnings.push(format!(
-                "Android notifications show a plain circle, because the app icon has no mark to draw them with. Add a white-on-transparent PNG at {OWN_NOTIFICATION_ICON}."
+                "Android notifications show a plain circle, because the app icon has no mark to draw them with. Add a white-on-transparent PNG at {own_icon}."
             )),
         }
     }
@@ -236,11 +239,11 @@ pub fn write(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-/// Adds the enabled plugin crates to `apps/mobile/Cargo.toml` and removes disabled ones,
+/// Adds the enabled plugin crates to `apps/native/Cargo.toml` and removes disabled ones,
 /// keeping the rest of the file and any version a developer pinned.
-pub fn update_manifest(text: &str, config: &MobileConfig) -> Result<String> {
+pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
     let mut doc: DocumentMut =
-        text.parse().map_err(|error| miette!("{MOBILE_DIR}/Cargo.toml is not valid TOML: {error}"))?;
+        text.parse().map_err(|error| miette!("the native app's Cargo.toml is not valid TOML: {error}"))?;
     let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
 
     // `generate_context!` calls serde_json when tauri.conf.json has plugin settings. Apps made
@@ -347,12 +350,12 @@ fn regular_dependencies(doc: &mut DocumentMut) -> Result<&mut Table> {
     doc.entry("dependencies")
         .or_insert(Item::Table(Table::new()))
         .as_table_mut()
-        .ok_or_else(|| miette!("`dependencies` in {MOBILE_DIR}/Cargo.toml must be a table"))
+        .ok_or_else(|| miette!("`dependencies` in the native app's Cargo.toml must be a table"))
 }
 
 /// `[target.'<cfg>'.dependencies]`.
 fn target_dependencies<'a>(doc: &'a mut DocumentMut, cfg: &str) -> Result<&'a mut Table> {
-    let invalid = |what: &str| miette!("`{what}` in {MOBILE_DIR}/Cargo.toml must be a table");
+    let invalid = |what: &str| miette!("`{what}` in the native app's Cargo.toml must be a table");
     let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
     let table = target.entry(cfg).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(cfg))?;
     table
@@ -362,14 +365,13 @@ fn target_dependencies<'a>(doc: &'a mut DocumentMut, cfg: &str) -> Result<&'a mu
         .ok_or_else(|| invalid("dependencies"))
 }
 
-/// The glob Vite skips, so native builds in `apps/mobile` never reload the page, and Vite+'s
-/// formatter and linter never rewrite the files `sync` generates there.
-const VITE_IGNORE: &str = "'**/apps/mobile/**'";
-
-/// Adds `apps/mobile` to each ignore list a `laravel new --rust` app's Vite config has: the
-/// watcher's `ignored` and Vite+'s `ignorePatterns` for `fmt` and `lint`. Lists that already name
-/// `apps/mobile` are left alone; `None` when nothing changes.
-fn ignore_mobile_in_vite(text: &str) -> Option<String> {
+/// Adds the native app's directory `dir`, such as `apps/native`, to each ignore list a
+/// `laravel new --rust` app's Vite config has, so native builds never reload the page and Vite+'s
+/// formatter and linter never rewrite the files `sync` generates there: the watcher's `ignored`
+/// and Vite+'s `ignorePatterns` for `fmt` and `lint`. Lists that already name `dir` are left
+/// alone; `None` when nothing changes.
+fn ignore_native_in_vite(text: &str, dir: &str) -> Option<String> {
+    let glob = format!("'**/{dir}/**'");
     const QUOTES: &[u8] = b"'\"`";
     let code = crate::source::without_comments(text, QUOTES);
     let mut out = String::with_capacity(text.len() + 64);
@@ -383,16 +385,16 @@ fn ignore_mobile_in_vite(text: &str) -> Option<String> {
         let Some(close) = crate::source::closing(&code, open, QUOTES) else { break };
         let list = &text[open + 1..close];
         out.push_str(&text[from..=open]);
-        if list.contains("apps/mobile") {
+        if list.contains(dir) {
             out.push_str(list);
         } else {
             // Keep the list's style: one line or several, with or without a trailing comma.
             let items = list.trim_end();
             let space = &list[items.len()..];
             let entry = match items.chars().last() {
-                None => VITE_IGNORE.to_owned(),
-                Some(',') => format!(" {VITE_IGNORE},"),
-                _ => format!(", {VITE_IGNORE}"),
+                None => glob.clone(),
+                Some(',') => format!(" {glob},"),
+                _ => format!(", {glob}"),
             };
             out.push_str(&format!("{items}{entry}{space}"));
         }
@@ -453,7 +455,7 @@ mod tests {
     use toml_edit::{DocumentMut, Item};
 
     use super::{
-        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_mobile_in_vite, regular_dependencies,
+        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_native_in_vite, regular_dependencies,
         target_dependencies, update_manifest,
     };
 
@@ -475,7 +477,7 @@ mod tests {
     #[test]
     fn paid_plugins_come_from_their_registry() {
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nsecure-storage = true\nhaptics = true\n";
-        let config = lairport_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let config = lairport_config::Config::parse(toml, "lairport.toml").unwrap();
         let manifest = update_manifest("[dependencies]\ntauri = \"2\"\n", &config).unwrap();
         assert!(
             manifest.contains("lairport-secure-storage = { version = \"0.1\", registry = \"lairport\" }"),
@@ -489,7 +491,7 @@ mod tests {
     fn with_push_on_the_notification_plugin_is_left_to_the_desktop() {
         // Both plugins declare the Android namespace app.tauri.notification, so Gradle refuses both.
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nnotification = true\npush-notifications = true\n[permissions]\nnotifications = true\n";
-        let config = lairport_config::MobileConfig::parse(toml, "mobile.toml").unwrap();
+        let config = lairport_config::Config::parse(toml, "lairport.toml").unwrap();
         let start = "[dependencies]\ntauri = \"2\"\ntauri-plugin-notification = \"2.1\"\n";
         let manifest = update_manifest(start, &config).unwrap();
         let mut doc: DocumentMut = manifest.parse().unwrap();
@@ -510,36 +512,36 @@ mod tests {
     }
 
     #[test]
-    fn vite_ignores_the_mobile_app_in_any_list_style() {
+    fn vite_ignores_the_native_app_in_any_list_style() {
         // The line `laravel new --rust` writes.
         assert_eq!(
-            ignore_mobile_in_vite("watch: { ignored: ['**/storage/**', '**/target/**'] },").unwrap(),
-            "watch: { ignored: ['**/storage/**', '**/target/**', '**/apps/mobile/**'] },"
+            ignore_native_in_vite("watch: { ignored: ['**/storage/**', '**/target/**'] },", "apps/native").unwrap(),
+            "watch: { ignored: ['**/storage/**', '**/target/**', '**/apps/native/**'] },"
         );
         assert_eq!(
-            ignore_mobile_in_vite("ignored: [\n    '**/storage/**',\n],").unwrap(),
-            "ignored: [\n    '**/storage/**', '**/apps/mobile/**',\n],"
+            ignore_native_in_vite("ignored: [\n    '**/storage/**',\n],", "apps/native").unwrap(),
+            "ignored: [\n    '**/storage/**', '**/apps/native/**',\n],"
         );
-        assert_eq!(ignore_mobile_in_vite("ignored: []").unwrap(), "ignored: ['**/apps/mobile/**']");
+        assert_eq!(ignore_native_in_vite("ignored: []", "apps/native").unwrap(), "ignored: ['**/apps/native/**']");
         // Already ignored, or no list to add to: left alone, so sync stays idempotent.
-        let once = ignore_mobile_in_vite("ignored: ['**/target/**']").unwrap();
-        assert_eq!(ignore_mobile_in_vite(&once), None);
-        assert_eq!(ignore_mobile_in_vite("server: { host: 'localhost' }"), None);
+        let once = ignore_native_in_vite("ignored: ['**/target/**']", "apps/native").unwrap();
+        assert_eq!(ignore_native_in_vite(&once, "apps/native"), None);
+        assert_eq!(ignore_native_in_vite("server: { host: 'localhost' }", "apps/native"), None);
         // A list in a comment is left alone, and a RegExp's brackets don't end the list early.
-        assert_eq!(ignore_mobile_in_vite("// ignored: [] is the default\nserver: {}"), None);
+        assert_eq!(ignore_native_in_vite("// ignored: [] is the default\nserver: {}", "apps/native"), None);
         assert_eq!(
-            ignore_mobile_in_vite("ignored: [/[a-z]+\\.log/]").unwrap(),
-            "ignored: [/[a-z]+\\.log/, '**/apps/mobile/**']"
+            ignore_native_in_vite("ignored: [/[a-z]+\\.log/]", "apps/native").unwrap(),
+            "ignored: [/[a-z]+\\.log/, '**/apps/native/**']"
         );
     }
 
     #[test]
     fn vite_plus_formatting_and_linting_skip_the_generated_files() {
         // A formatter rewriting tauri.conf.json makes `sync --check` fail in CI.
-        let config = "lint: { ignorePatterns: ['public/**'] },\nfmt: { ignorePatterns: ['**/*.md'] },\nserver: { watch: { ignored: ['**/target/**', '**/apps/mobile/**'] } },";
-        let updated = ignore_mobile_in_vite(config).unwrap();
-        assert_eq!(updated.matches("'**/apps/mobile/**'").count(), 3, "{updated}");
-        assert!(updated.contains("fmt: { ignorePatterns: ['**/*.md', '**/apps/mobile/**'] }"), "{updated}");
-        assert_eq!(ignore_mobile_in_vite(&updated), None);
+        let config = "lint: { ignorePatterns: ['public/**'] },\nfmt: { ignorePatterns: ['**/*.md'] },\nserver: { watch: { ignored: ['**/target/**', '**/apps/native/**'] } },";
+        let updated = ignore_native_in_vite(config, "apps/native").unwrap();
+        assert_eq!(updated.matches("'**/apps/native/**'").count(), 3, "{updated}");
+        assert!(updated.contains("fmt: { ignorePatterns: ['**/*.md', '**/apps/native/**'] }"), "{updated}");
+        assert_eq!(ignore_native_in_vite(&updated, "apps/native"), None);
     }
 }

@@ -13,4 +13,5 @@ pub mod screenshot;
 pub mod starter_kit;
 pub mod submit;
 pub mod sync;
+pub mod upgrade;
 pub mod verify;

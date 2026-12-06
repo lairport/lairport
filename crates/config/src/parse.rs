@@ -7,10 +7,10 @@ use serde_json::Value;
 use toml_edit::{Document, Item, TableLike};
 
 use crate::diagnostic::{ConfigError, Issue, KeyPath, Segment, closest};
-use crate::{MobileConfig, validate};
+use crate::{Config, validate};
 
-impl MobileConfig {
-    /// Parses and validates `mobile.toml`. `name` labels the file in error output.
+impl Config {
+    /// Parses and validates `lairport.toml`. `name` labels the file in error output.
     ///
     /// The error lists every problem it finds, not only the first: every unknown key, or else
     /// the first type error, or else every rule the values break.
@@ -31,7 +31,7 @@ impl MobileConfig {
         let document = match Document::parse(source.to_owned()) {
             Ok(document) => document,
             Err(error) => {
-                let mut issue = Issue::new("mobile_toml::syntax", KeyPath::default(), "invalid TOML syntax")
+                let mut issue = Issue::new("lairport_toml::syntax", KeyPath::default(), "invalid TOML syntax")
                     .label(error.message().trim().to_owned());
                 issue.span = error.span();
                 return Err(fail(vec![issue], None));
@@ -45,7 +45,7 @@ impl MobileConfig {
             return Err(fail(issues, Some(&document)));
         }
 
-        let config: MobileConfig = match toml::from_str(source) {
+        let config: Config = match toml::from_str(source) {
             Ok(config) => config,
             Err(error) => {
                 let mut issue = type_issue(error.message());
@@ -70,8 +70,8 @@ fn check_keys(table: &dyn TableLike, node: &Value, root: &Value, path: &mut KeyP
         let Some(child) = properties.get(key) else {
             let known: Vec<&str> = properties.keys().map(String::as_str).collect();
             let full = path.clone().key(key);
-            let mut issue = Issue::new("mobile_toml::unknown_key", full.clone(), format!("unknown key `{full}`"))
-                .label("not a mobile.toml key");
+            let mut issue = Issue::new("lairport_toml::unknown_key", full.clone(), format!("unknown key `{full}`"))
+                .label("not a lairport.toml key");
             issue = match closest(key, known.iter().copied()) {
                 Some(suggestion) => issue.help(format!("did you mean `{suggestion}`?")),
                 None => issue.help(format!("valid keys here: {}", known.join(", "))),
@@ -163,7 +163,7 @@ static UNKNOWN_VARIANT: LazyLock<Regex> =
 
 fn type_issue(message: &str) -> Issue {
     let message = message.trim();
-    let mut issue = Issue::new("mobile_toml::invalid_type", KeyPath::default(), message).label(message);
+    let mut issue = Issue::new("lairport_toml::invalid_type", KeyPath::default(), message).label(message);
     if let Some(captures) = UNKNOWN_VARIANT.captures(message) {
         let expected: Vec<&str> = captures[2].split(", ").map(|v| v.trim_matches(|c| c == '`' || c == ' ')).collect();
         issue = issue.label(format!("`{}` is not a valid value", &captures[1]));

@@ -1,6 +1,6 @@
 //! Push notifications, sent as a notification channel.
 //!
-//! The app registers for push with `mobile.push.register()` and posts the [`Device`] it returns
+//! The app registers for push with `native.push.register()` and posts the [`Device`] it returns
 //! to your server. A user receives push on the devices you stored for them:
 //!
 //! ```ignore
@@ -33,7 +33,7 @@
 //!
 //! - `FIREBASE_CREDENTIALS`: the Firebase service account's JSON key.
 //! - `APNS_KEY`, `APNS_KEY_ID`: the `.p8` key from Apple, and its ID.
-//! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `mobile.toml`.
+//! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `native.toml`.
 //! - `APNS_PRODUCTION=true` sends to App Store and TestFlight builds rather than development
 //!   builds.
 
@@ -58,7 +58,7 @@ const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 #[derive(Debug, Clone, Copy)]
 pub struct Push;
 
-/// A phone that registered for push, as `mobile.push.register()` returns it.
+/// A phone that registered for push, as `native.push.register()` returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     /// The token Firebase or Apple gave the app.
@@ -159,10 +159,10 @@ pub struct PushSettings {
     pub apns_key: Option<String>,
     #[env("APNS_KEY_ID")]
     pub apns_key_id: Option<String>,
-    /// Defaults to `ios.team_id` in `mobile.toml`.
+    /// Defaults to `ios.team_id` in `native.toml`.
     #[env("APNS_TEAM_ID")]
     pub apns_team_id: Option<String>,
-    /// Defaults to `app.id` in `mobile.toml`.
+    /// Defaults to `app.id` in `native.toml`.
     #[env("APNS_TOPIC")]
     pub apns_topic: Option<String>,
     /// Send to App Store and TestFlight builds rather than development builds.
@@ -170,8 +170,8 @@ pub struct PushSettings {
     pub apns_production: bool,
 }
 
-/// Reads the settings from `.env`, with the APNs team and topic from `mobile.toml`.
-pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairport_config::MobileConfig>) {
+/// Reads the settings from `.env`, with the APNs team and topic from `native.toml`.
+pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairport_config::Config>) {
     config.discover(env!("CARGO_CRATE_NAME"), env);
     let Some(manifest) = manifest else { return };
     let settings = config.section_mut::<PushSettings>();
@@ -347,8 +347,8 @@ async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> R
     let key = settings.apns_key.as_deref().ok_or_else(|| missing("APNS_KEY"))?;
     let key_id = settings.apns_key_id.as_deref().ok_or_else(|| missing("APNS_KEY_ID"))?;
     let team_id =
-        settings.apns_team_id.as_deref().ok_or_else(|| missing("APNS_TEAM_ID or ios.team_id in mobile.toml"))?;
-    let topic = settings.apns_topic.as_deref().ok_or_else(|| missing("APNS_TOPIC or app.id in mobile.toml"))?;
+        settings.apns_team_id.as_deref().ok_or_else(|| missing("APNS_TEAM_ID or ios.team_id in lairport.toml"))?;
+    let topic = settings.apns_topic.as_deref().ok_or_else(|| missing("APNS_TOPIC or app.id in lairport.toml"))?;
     // A one-line key in `.env` writes its line breaks as `\n`.
     let key = contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?.replace("\\n", "\n");
     let bearer = apple_token(&key, key_id, team_id)?;

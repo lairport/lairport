@@ -12,7 +12,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use lairport_config::MobileConfig;
+use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -26,7 +26,7 @@ const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
 const UPLOAD_THREADS: usize = 4;
 /// Never uploaded, whatever .gitignore says: Cargo's build output at the project root,
 /// dependencies and Git's folder anywhere, and the generated native projects.
-const ROOT_SKIP: &[&str] = &["target", "apps/mobile/gen"];
+const ROOT_SKIP: &[&str] = &["target", "apps/native/gen", "apps/mobile/gen"];
 const ALWAYS_SKIP: &[&str] = &["node_modules", ".git"];
 const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key"];
 /// Where downloaded builds go, relative to the project.
@@ -112,7 +112,7 @@ impl Cloud {
 /// `build android --cloud`: `apk` for a phone, `aab` for Google Play.
 pub fn build_android(
     project: &Project,
-    config: &MobileConfig,
+    config: &Config,
     format: &str,
     build_number: Option<u32>,
     environment: Option<&str>,
@@ -475,7 +475,7 @@ fn commit(root: &Path) -> Value {
 
 /// `credentials android push`: sends this machine's upload key to Lairport Cloud, so cloud builds
 /// of the app are signed with it.
-pub fn push_android_key(config: &MobileConfig) -> Result<u8> {
+pub fn push_android_key(config: &Config) -> Result<u8> {
     let home = std::env::home_dir().unwrap_or_default();
     let key_file = home.join(config.android_key_file());
     let properties = lairport_config::parse_properties(&std::fs::read_to_string(&key_file).unwrap_or_default());
@@ -510,7 +510,7 @@ pub fn push_android_key(config: &MobileConfig) -> Result<u8> {
 
 /// `credentials android create --cloud`: creates an upload key that lives only in Lairport Cloud,
 /// for an app Google Play has never seen. The dashboard offers a backup.
-pub fn create_android_key(config: &MobileConfig) -> Result<u8> {
+pub fn create_android_key(config: &Config) -> Result<u8> {
     ui::step(format!("Creating an upload key for {} in Lairport Cloud...", config.app.id));
     let created = Cloud::connect()?.call(
         "POST",
@@ -591,7 +591,7 @@ mod tests {
         for file in [
             "Cargo.toml",
             "src/main.rs",
-            "apps/mobile/src/lib.rs",
+            "apps/native/src/lib.rs",
             ".env.example",
             ".env",
             ".env.production",
@@ -602,7 +602,7 @@ mod tests {
             "storage/oauth-private.key",
             "target/debug/app",
             "node_modules/vite/index.js",
-            "apps/mobile/gen/android/build.gradle.kts",
+            "apps/native/gen/android/build.gradle.kts",
             "public/build/app.js",
             "src/target/mod.rs",
             "resources/js/node_modules/x.js",
@@ -626,7 +626,7 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            [".env.example", ".gitignore", "Cargo.toml", "apps/mobile/src/lib.rs", "src/main.rs", "src/target/mod.rs"]
+            [".env.example", ".gitignore", "Cargo.toml", "apps/native/src/lib.rs", "src/main.rs", "src/target/mod.rs"]
         );
 
         // Touching a file changes nothing in the tarball, so an interrupted upload resumes.

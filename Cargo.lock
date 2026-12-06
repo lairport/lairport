@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "lairport"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "jsonwebtoken",
  "lairport-config",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "assert_cmd",
  "base64 0.22.1",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-config"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "indoc",
  "miette",

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use lairport_config::{ANDROID_SIGNING_ENV, FILE_NAME, MobileConfig};
+use lairport_config::{ANDROID_SIGNING_ENV, Config};
 use miette::{Result, miette};
 
 use crate::commands::sync;
@@ -14,7 +14,7 @@ use crate::project::{DevState, Project};
 use crate::{BuildArgs, Platform, native, tauri, ui};
 
 /// `build android --cloud`: checks what the cloud can't fix for the developer, then builds there.
-fn cloud(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<u8> {
+fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     if args.platform != Platform::Android {
         return Err(miette!(
             code = "build::cloud_android_only",
@@ -40,7 +40,7 @@ fn cloud(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<u
     if host == "localhost" || host == "127.0.0.1" {
         return Err(miette!(
             code = "build::local_server_url",
-            help = format!("set server.url in {FILE_NAME} to your production URL"),
+            help = format!("set server.url in {} to your production URL", project.config_file()),
             "server.url is {}, which a phone cannot reach",
             config.server.url
         ));
@@ -73,7 +73,7 @@ fn cloud(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<u
 }
 
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
-pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -> Result<Process> {
+pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Result<Process> {
     let usage =
         |message: String, help: &str| miette!(code = "build::invalid_flags", help = help.to_owned(), "{message}");
     match args.platform {
@@ -103,7 +103,10 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
         let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
         return Err(miette!(
             code = "build::local_server_url",
-            help = format!("set server.url in {FILE_NAME} to your production URL, or pass --debug for a test build"),
+            help = format!(
+                "set server.url in {} to your production URL, or pass --debug for a test build",
+                project.config_file()
+            ),
             "server.url is {}, which {who} cannot reach",
             config.server.url
         ));
@@ -114,8 +117,9 @@ pub fn tauri_build(project: &Project, config: &MobileConfig, args: &BuildArgs) -
         return Err(miette!(
             code = "build::no_team_id",
             help = format!(
-                "set ios.team_id in {FILE_NAME} to your 10-character Apple team ID (Membership details at \
-                 https://developer.apple.com/account), or pass --simulator to build for the simulator"
+                "set ios.team_id in {} to your 10-character Apple team ID (Membership details at \
+                 https://developer.apple.com/account), or pass --simulator to build for the simulator",
+                project.config_file()
             ),
             "iOS device builds must be signed by an Apple developer team"
         ));
@@ -246,7 +250,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     build.run(&project)?;
 
     let outputs = match native::gen_dir(args.platform) {
-        Some(dir) => outputs(&project.mobile_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
+        Some(dir) => outputs(&project.native_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
         None => {
             let dir = bundle_dir(&project, &args);
             let mut found = outputs(&dir, started, &DESKTOP_BUNDLES);
@@ -307,7 +311,7 @@ fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
 /// the upload key the same way the Gradle block `sync` writes does: the key file in the home
 /// directory, overridden by `ANDROID_KEYSTORE` and friends.
-pub(crate) fn check_upload_key(config: &MobileConfig) -> Result<()> {
+pub(crate) fn check_upload_key(config: &Config) -> Result<()> {
     // `HOME`, or `USERPROFILE` on Windows, like the Gradle block's `user.home`.
     let home = std::env::home_dir().unwrap_or_default();
     let key_file = home.join(config.android_key_file());

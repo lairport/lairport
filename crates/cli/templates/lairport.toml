@@ -1,5 +1,5 @@
-#:schema ./apps/mobile/mobile.schema.json
-# Your mobile app's configuration. After editing it, run `lairport sync`;
+#:schema ./apps/native/lairport.schema.json
+# Your app's iOS, Android, and desktop configuration. After editing it, run `lairport sync`;
 # `lairport dev` syncs for you. Check it with `lairport config check`.
 
 [app]

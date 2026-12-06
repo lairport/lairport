@@ -10,13 +10,13 @@ use miette::{Result, miette};
 use serde_json::Value;
 
 use crate::process::Process;
-use crate::project::{MOBILE_DIR, Project};
+use crate::project::Project;
 
 /// The npm package and the version range `init` adds.
 pub const PACKAGE: &str = "@tauri-apps/cli";
 pub const VERSION: &str = "^2";
 
-/// The project's Tauri binary, relative to `apps/mobile`, where every Tauri command runs.
+/// The project's Tauri binary, relative to `apps/native`, where every Tauri command runs.
 const LOCAL_BIN: &str =
     if cfg!(windows) { "../../node_modules/.bin/tauri.cmd" } else { "../../node_modules/.bin/tauri" };
 
@@ -30,7 +30,7 @@ pub enum Source {
 }
 
 pub fn source(project: &Project) -> Source {
-    if declared(project) || project.mobile_dir().join(LOCAL_BIN).exists() { Source::Package } else { Source::Cargo }
+    if declared(project) || project.native_dir().join(LOCAL_BIN).exists() { Source::Package } else { Source::Cargo }
 }
 
 /// Whether `package.json` lists `@tauri-apps/cli`.
@@ -48,7 +48,7 @@ pub fn declared(project: &Project) -> bool {
 /// Where Cargo keeps the app's intermediate build files, relative to the project root.
 pub const BUILD_DIR: &str = "target/mobile-build";
 
-/// `tauri <args>`, run in `apps/mobile` with the project's binary, or `cargo tauri` without one.
+/// `tauri <args>`, run in `apps/native` with the project's binary, or `cargo tauri` without one.
 ///
 /// Laravel Rust's skeleton shares one Cargo `build-dir` between every app on the machine. Tauri's
 /// build script writes `TauriActivity.kt` into the app as a side effect, so when Cargo finds it
@@ -57,9 +57,9 @@ pub const BUILD_DIR: &str = "target/mobile-build";
 /// unless `CARGO_BUILD_BUILD_DIR` is already set.
 pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process {
     let mut process = match source(project) {
-        Source::Package => Process::new(name, LOCAL_BIN, args, MOBILE_DIR),
+        Source::Package => Process::new(name, LOCAL_BIN, args, project.native_dir_name()),
         Source::Cargo => {
-            let mut process = Process::new(name, "cargo", &["tauri"], MOBILE_DIR);
+            let mut process = Process::new(name, "cargo", &["tauri"], project.native_dir_name());
             process.args.extend(args.iter().map(|arg| (*arg).to_owned()));
             process
         }
@@ -228,7 +228,7 @@ pub const CORE_PACKAGE: &str = "@lairport/core";
 
 /// What `init` adds to `package.json`: the table, the package, and its version range.
 const ADDED: [(&str, &str, &str); 2] =
-    [("dependencies", CORE_PACKAGE, "^0.2.0"), ("devDependencies", PACKAGE, VERSION)];
+    [("dependencies", CORE_PACKAGE, "^0.3.0"), ("devDependencies", PACKAGE, VERSION)];
 
 /// `package.json` with `@lairport/core` in `dependencies` and `@tauri-apps/cli` in
 /// `devDependencies`, keeping its key order and indentation, and the packages it added; `None`
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(added, ["@lairport/core", "@tauri-apps/cli"]);
         assert_eq!(
             updated,
-            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@lairport/core\": \"^0.2.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
+            "{\n    \"private\": true,\n    \"scripts\": {\n        \"dev\": \"vite\"\n    },\n    \"dependencies\": {\n        \"@lairport/core\": \"^0.3.0\",\n        \"react\": \"^19.0.0\"\n    },\n    \"devDependencies\": {\n        \"@inertiajs/react\": \"^2.0.0\",\n        \"@tauri-apps/cli\": \"^2\",\n        \"vite\": \"^7.0.0\"\n    }\n}\n"
         );
         assert_eq!(add_to_package_json(&updated).unwrap(), None, "adding them again changes nothing");
     }

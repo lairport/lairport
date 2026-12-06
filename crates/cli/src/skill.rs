@@ -1,5 +1,5 @@
-//! The `building-mobile-apps` agent skill, which teaches coding agents this app's mobile
-//! conventions. `init` installs it where agents look for skills, next to the ones a Laravel Rust
+//! The `building-native-apps` agent skill, which teaches coding agents this app's iOS, Android,
+//! and desktop conventions. `init` installs it where agents look for skills, next to the ones a Laravel Rust
 //! app ships with, and `sync` keeps it in step with this version of the CLI.
 
 use std::path::PathBuf;
@@ -11,13 +11,16 @@ const SKILL: &str = include_str!("../templates/skill.md");
 /// Where agents find skills: `.agents/skills` for Amp, Codex, Cursor, and most others, and
 /// `.claude/skills` for Claude Code.
 pub const PATHS: [&str; 2] =
-    [".agents/skills/building-mobile-apps/SKILL.md", ".claude/skills/building-mobile-apps/SKILL.md"];
+    [".agents/skills/building-native-apps/SKILL.md", ".claude/skills/building-native-apps/SKILL.md"];
 
-/// The script older versions installed to find the docs; `lairport docs --path` replaced it.
-const OLD_DOCS_SCRIPT: &str = ".agents/skills/building-mobile-apps/scripts/docs-path.sh";
+/// The skill's directories before Lairport 0.5, when it was `building-mobile-apps`.
+const OLD_DIRS: [&str; 2] = [".agents/skills/building-mobile-apps", ".claude/skills/building-mobile-apps"];
 
 /// The skill's line in the `## Skills` list of `AGENTS.md`.
-const LINE: &str = "- `building-mobile-apps` — The iOS, Android, and desktop apps: `mobile.toml`, native pages, plugins and permissions, `apps/mobile`, `crates/shared`, and `lairport` commands.";
+const LINE: &str = "- `building-native-apps` — The iOS, Android, and desktop apps: `lairport.toml`, native pages, plugins and permissions, `apps/native`, `crates/shared`, and `lairport` commands.";
+
+/// The start of the skill's line before Lairport 0.5.
+const OLD_LINE: &str = "- `building-mobile-apps`";
 
 /// Every copy of the skill, to write on `init`.
 pub fn files() -> Vec<(&'static str, &'static [u8])> {
@@ -34,22 +37,23 @@ pub fn outdated(project: &Project) -> Vec<(PathBuf, Vec<u8>)> {
         .collect()
 }
 
-/// Deletes what older versions of the skill had and this one doesn't.
+/// Deletes the skill's copies from before Lairport 0.5, which `outdated` replaces with the
+/// current ones.
 pub fn remove_old_files(project: &Project) {
-    let script = project.path(OLD_DOCS_SCRIPT);
-    if script.exists() {
-        std::fs::remove_file(&script).ok();
-        if let Some(dir) = script.parent() {
-            std::fs::remove_dir(dir).ok();
-        }
+    for dir in OLD_DIRS {
+        std::fs::remove_dir_all(project.path(dir)).ok();
     }
 }
 
 /// `AGENTS.md` with the skill in its `## Skills` list, adding the list when it has none, or
 /// `None` when the skill is already listed.
 pub fn list_in_agents(agents: &str) -> Option<String> {
-    if agents.contains("`building-mobile-apps`") {
+    if agents.contains("`building-native-apps`") {
         return None;
+    }
+    if let Some(at) = agents.find(OLD_LINE) {
+        let end = agents[at..].find('\n').map_or(agents.len(), |end| at + end);
+        return Some(format!("{}{LINE}{}", &agents[..at], &agents[end..]));
     }
     let Some(heading) = agents.find("\n## Skills") else {
         let section = format!(
@@ -86,5 +90,8 @@ mod tests {
         assert!(added.starts_with("# App without skills\n\n## Skills\n"), "{added}");
         assert!(added.ends_with(&format!("{LINE}\n")));
         assert_eq!(list_in_agents(&added), None);
+
+        let old = "## Skills\n\n- `building-mobile-apps` — The apps: `mobile.toml`.\n- `b` — B.\n";
+        assert_eq!(list_in_agents(old).unwrap(), format!("## Skills\n\n{LINE}\n- `b` — B.\n"));
     }
 }

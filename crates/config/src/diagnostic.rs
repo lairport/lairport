@@ -3,14 +3,14 @@ use std::ops::Range;
 
 use miette::{Diagnostic, LabeledSpan, NamedSource, SourceSpan};
 
-/// One step in a path to a value in `mobile.toml`, such as `tabs`, `[1]`, `icon`.
+/// One step in a path to a value in `lairport.toml`, such as `tabs`, `[1]`, `icon`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment {
     Key(String),
     Index(usize),
 }
 
-/// A path to a value in `mobile.toml`, displayed as `tabs[1].icon`.
+/// A path to a value in `lairport.toml`, displayed as `tabs[1].icon`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyPath(pub Vec<Segment>);
 
@@ -44,7 +44,7 @@ impl fmt::Display for KeyPath {
     }
 }
 
-/// One problem in `mobile.toml`, pointing at the line it is on.
+/// One problem in `lairport.toml`, pointing at the line it is on.
 #[derive(Debug, Clone)]
 pub struct Issue {
     pub(crate) code: &'static str,
@@ -81,7 +81,7 @@ impl Issue {
         self
     }
 
-    /// A stable identifier for the kind of problem, such as `mobile_toml::unknown_key`.
+    /// A stable identifier for the kind of problem, such as `lairport_toml::unknown_key`.
     pub fn code(&self) -> &'static str {
         self.code
     }
@@ -142,7 +142,7 @@ impl Diagnostic for Issue {
     }
 }
 
-/// Every problem found in a `mobile.toml`. Its [`Diagnostic`] output shows each problem with the
+/// Every problem found in a `lairport.toml`. Its [`Diagnostic`] output shows each problem with the
 /// lines it is on, so print it with `miette`.
 #[derive(Debug, Clone)]
 pub struct ConfigError {
@@ -173,7 +173,7 @@ impl std::error::Error for ConfigError {}
 
 impl Diagnostic for ConfigError {
     fn code<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Some(Box::new("mobile_toml::invalid"))
+        Some(Box::new("lairport_toml::invalid"))
     }
 
     fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
