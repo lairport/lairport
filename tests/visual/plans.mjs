@@ -1,7 +1,7 @@
 // The screens each starter kit's check takes, in order. A step can switch the device to dark mode,
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
-// page must match `expect`.
+// page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps.
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -27,13 +27,14 @@ export const plans = {
         // Update: the profile form saves to the server.
         { fill: { name: 'Ada King' }, stay: true },
         { query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server' },
-        // Log out: in the app, Settings has the button the tab bar hides from the sidebar. After it, a
-        // signed-in page sends the app back to log in; then sign in again for the rest of the plan.
-        { visit: '/settings/profile' },
-        { click: 'Log out' },
-        { visit: '/dashboard', expectPath: '/login', label: "Settings' Log out signs the app out" },
-        { visit: '/login' },
-        { fill: { email: user.email, password: user.password } },
+        // Log out: on phones, Settings has the button the tab bar hides from the sidebar (desktops keep
+        // the sidebar's user menu). After it, a signed-in page sends the app back to log in; then
+        // sign in again for the rest of the plan.
+        { phone: true, visit: '/settings/profile' },
+        { phone: true, click: 'Log out' },
+        { phone: true, visit: '/dashboard', expectPath: '/login', label: "Settings' Log out signs the app out" },
+        { phone: true, visit: '/login' },
+        { phone: true, fill: { email: user.email, password: user.password } },
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { visit: '/settings/appearance', screen: 'appearance-dark', label: 'Appearance settings in dark mode', expect: '^/settings/appearance$' },
