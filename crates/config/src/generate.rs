@@ -2532,6 +2532,21 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .on_page_load(|webview, payload| {
             let url = payload.url().clone();
             let host = url.host_str().unwrap_or_default();
+            // On Android a page whose server accepts the connection but never answers, as on a
+            // network with no data, ends on Chromium's error page; it goes to the offline page.
+            if cfg!(target_os = "android")
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+                && matches!(url.scheme(), "http" | "https")
+                && !host.ends_with(".localhost")
+            {
+                if let Ok(mut page) = tauri::Url::parse(offline_page()) {
+                    page.query_pairs_mut().append_pair("to", url.as_str());
+                    let to = serde_json::Value::from(page.as_str());
+                    let script = format!("if (document.getElementById('main-frame-error')) location.replace({to});");
+                    let _ = webview.eval(script);
+                }
+                return;
+            }
             // On iOS a page that can't reach the server never starts; the app's own plugin hears it fail.
             if cfg!(target_os = "ios")
                 || payload.event() != tauri::webview::PageLoadEvent::Started
