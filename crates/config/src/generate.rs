@@ -2641,12 +2641,18 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
             await fetch('reachable?to=' + encodeURIComponent(to), { cache: 'no-store' }).catch(() => {});
             retry();
         } catch {
-            setTimeout(check, 2000);
+            timer = setTimeout(check, 2000);
         }
     };
-    if (to && /^https?:/.test(to)) setTimeout(check, 2000);
+    let timer;
+    if (to && /^https?:/.test(to)) timer = setTimeout(check, 2000);
     document.getElementById('retry').addEventListener('click', retry);
-    addEventListener('online', retry);
+    // A connection coming back doesn't mean the server answers, as on a network with no data,
+    // so it checks at once rather than leaving.
+    addEventListener('online', () => {
+        clearTimeout(timer);
+        if (to && /^https?:/.test(to)) check();
+    });
 </script>
 </body>
 </html>
