@@ -5,8 +5,9 @@
 # visual-checks branch.
 #
 # Where it runs, all on GitHub's runners, which are free on the public repo:
-# - lairport/lairport `dev` (work in progress, exported from private main every night): every
-#   platform, the cloud build and the deployed server, dispatched by the nightly schedule.
+# - lairport/lairport `dev` (work in progress, exported from private main when meir or an agent he
+#   asks pushes it, with scripts/publish-public --dev): every platform, the cloud build and the
+#   deployed server, on each push.
 # - lairport/lairport `main` (mirrors stable): every platform on each push, which is each release;
 #   every night a lighter run, the kits, Android and the Linux desktop, catches outside changes
 #   such as a new laravel/rust or npm release.
@@ -15,15 +16,13 @@ name: Starter kits
 
 on:
   push:
-    # dev's full run comes from the nightly dispatch, not from each export.
-    branches-ignore: [visual-checks, dev]
+    branches-ignore: [visual-checks]
   schedule:
     - cron: "0 7 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: starter-kits-${{ github.ref }}
@@ -213,7 +212,8 @@ jobs:
       - name: Screenshots against the deployed server
         if: >-
           !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && github.repository == 'lairport/lairport' &&
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch'
+          (github.ref == 'refs/heads/dev' && github.event_name == 'push' ||
+           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch')
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -284,13 +284,14 @@ jobs:
   # developer, then screenshots the signed release APK it returns on the emulator. The build is
   # charged to the CI's own cloud account, whose token lives in the cloud-build environment, which
   # only main and dev can use. Forks and pull requests never get it, so the job runs only for this
-  # repository's main and dev, when dispatched: by hand, or by the nightly for dev.
+  # repository's main and dev: on each push to dev, and by hand on either.
   cloud:
     name: hybrid · Android cloud build
     needs: make
     if: >-
-      github.repository == 'lairport/lairport' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
-      github.event_name == 'workflow_dispatch'
+      github.repository == 'lairport/lairport' &&
+      (github.ref == 'refs/heads/dev' && github.event_name == 'push' ||
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch')
     environment: cloud-build
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -391,23 +392,6 @@ jobs:
           name: screens-hybrid-android-cloud
           path: screens
           if-no-files-found: warn
-
-  # The nightly: the light check above on main, and every platform on dev. A scheduled run only
-  # runs on the default branch, so it starts dev's run itself.
-  dev:
-    name: Start the full run on dev
-    if: github.repository == 'lairport/lairport' && github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - run: |
-          if gh api "repos/$GITHUB_REPOSITORY/branches/dev" > /dev/null 2>&1; then
-            gh workflow run starter-kits.yml -R "$GITHUB_REPOSITORY" --ref dev
-          else
-            echo "No dev branch yet."
-          fi
 
   report:
     name: Gallery
