@@ -42,7 +42,7 @@ jobs:
           plugins/browser/tests/make-app /tmp/browser-app
           (cd /tmp/browser-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
           mkdir -p plugins/browser/tests/out
-          cp "$(find /tmp/browser-app/apps/mobile/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/browser/tests/out/browser.apk
+          cp "$(find /tmp/browser-app/apps/native/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/browser/tests/out/browser.apk
           rm -rf /tmp/browser-app/target
 
       - name: Enable KVM

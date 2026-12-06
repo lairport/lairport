@@ -1,7 +1,7 @@
 //! Photos and videos for Lairport apps: the phone's camera, and its photo library through the
 //! system picker, which needs no permission.
 //!
-//! Pages call it through `mobile.camera` and `mobile.gallery` in `@lairport/core`. The native
+//! Pages call it through `native.camera` and `native.gallery` in `@lairport/core`. The native
 //! code under `android/` and `ios/` opens the camera or the picker and saves what the user chose
 //! in the app's cache. `read` then hands each file to the page once, as bytes, and deletes it.
 
@@ -12,7 +12,7 @@ use tauri::Runtime;
 tauri::ios_plugin_binding!(init_plugin_camera);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `camera = true`
-/// is under `[plugins]` in mobile.toml.
+/// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     let builder = Builder::new("camera");
 

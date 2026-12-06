@@ -51,7 +51,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com/"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Created mobile.toml, apps/mobile, and crates/shared"))
+        .stderr(predicate::str::contains("Created lairport.toml, apps/native, and crates/shared"))
         .stderr(predicate::str::contains(
             "Added @lairport/core and @tauri-apps/cli to package.json. Run `npm install` to install them.",
         ))
@@ -61,43 +61,43 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
-    assert_eq!(package["dependencies"]["@lairport/core"], "^0.2.0", "device APIs work in pages right away");
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.3.0", "device APIs work in pages right away");
     assert_eq!(package["scripts"]["dev:server"], "cargo run", "the rest of package.json is kept");
 
-    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(mobile.contains("name = \"Acme\""), "APP_NAME from .env: {mobile}");
     assert!(mobile.contains("url = \"https://acme.com\""), "trailing slash trimmed: {mobile}");
 
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("# Keep `app` as the library name."));
-    assert!(cargo.contains("members = [\"apps/mobile\", \"crates/shared\"]"));
+    assert!(cargo.contains("members = [\"apps/native\", \"crates/shared\"]"));
     assert!(!cargo.contains("shared ="), "an unused dependency warns on every build: {cargo}");
 
     for file in [
-        "apps/mobile/tauri.conf.json",
-        "apps/mobile/capabilities/mobile.json",
-        "apps/mobile/src/plugins.rs",
-        "apps/mobile/icons/icon.png",
+        "apps/native/tauri.conf.json",
+        "apps/native/capabilities/mobile.json",
+        "apps/native/src/plugins.rs",
+        "apps/native/icons/icon.png",
         "crates/shared/src/lib.rs",
-        "resources/mobile/icon.png",
-        ".agents/skills/building-mobile-apps/SKILL.md",
-        ".claude/skills/building-mobile-apps/SKILL.md",
+        "resources/native/icon.png",
+        ".agents/skills/building-native-apps/SKILL.md",
+        ".claude/skills/building-native-apps/SKILL.md",
         ".github/workflows/lairport.yml",
-        "apps/mobile/ios/LairportPlugin.swift",
+        "apps/native/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
     }
-    let manifest = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
+    let manifest = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
     assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
-    assert!(agents.contains("- `inertia-frontend` — Pages.\n- `building-mobile-apps` —"), "{agents}");
+    assert!(agents.contains("- `inertia-frontend` — Pages.\n- `building-native-apps` —"), "{agents}");
 
     cli(root).args(["sync", "--check"]).assert().success();
     cli(root)
         .args(["init", "--yes", "--no-install"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("already has mobile.toml"));
+        .stderr(predicate::str::contains("already has lairport.toml"));
 }
 
 #[test]
@@ -128,19 +128,19 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Registered MobileServiceProvider in crates/server/src/app.rs."));
+        .stderr(predicate::str::contains("Registered NativeServiceProvider in crates/server/src/app.rs."));
 
     let workspace: toml_edit::DocumentMut = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
     assert!(workspace.get("dependencies").is_none(), "a virtual manifest can't have [dependencies]");
-    assert_eq!(workspace["workspace"]["dependencies"]["lairport"].as_str(), Some("0.2"));
+    assert_eq!(workspace["workspace"]["dependencies"]["lairport"].as_str(), Some("0.3"));
     let members: Vec<&str> =
         workspace["workspace"]["members"].as_array().unwrap().iter().filter_map(|member| member.as_str()).collect();
-    assert_eq!(members, ["crates/*", "apps/mobile", "crates/shared"]);
+    assert_eq!(members, ["crates/*", "apps/native", "crates/shared"]);
     let server = std::fs::read_to_string(root.join("crates/server/Cargo.toml")).unwrap();
     assert!(server.contains("lairport = { workspace = true }"), "{server}");
     let billing = std::fs::read_to_string(root.join("crates/billing/Cargo.toml")).unwrap();
     assert!(!billing.contains("lairport"), "only the server's crate uses it");
-    assert!(std::fs::read_to_string(root.join("crates/server/src/app.rs")).unwrap().contains("MobileServiceProvider"));
+    assert!(std::fs::read_to_string(root.join("crates/server/src/app.rs")).unwrap().contains("NativeServiceProvider"));
     assert!(!root.join("src/app.rs").exists());
 }
 
@@ -157,8 +157,8 @@ fn init_fails_when_the_package_install_fails_after_setting_everything_else_up() 
         .failure()
         .stderr(predicate::str::contains("init::install_failed"))
         .stderr(predicate::str::contains("everything else is set up"));
-    assert!(root.join("mobile.toml").exists());
-    assert!(root.join("apps/mobile/src/plugins.rs").exists());
+    assert!(root.join("lairport.toml").exists());
+    assert!(root.join("apps/native/src/plugins.rs").exists());
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn init_shortens_a_long_app_name_from_env_to_fit_the_stores() {
     let root = app.path();
     std::fs::write(root.join(".env"), "APP_NAME=\"Acme Expense Receipts and Mileage Tracker\"\n").unwrap();
     init(root);
-    let config = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(config.contains("name = \"Acme Expense Receipts and\""), "{config}");
 }
 
@@ -205,10 +205,10 @@ fn init_dry_run_writes_nothing() {
         .args(["init", "--yes", "--no-install", "--dry-run", "--url", "https://acme.com"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("create apps/mobile/Cargo.toml"))
+        .stderr(predicate::str::contains("create apps/native/Cargo.toml"))
         .stderr(predicate::str::contains("update package.json: add @lairport/core and @tauri-apps/cli"))
-        .stderr(predicate::str::contains("generate apps/mobile/tauri.conf.json"));
-    assert!(!app.path().join("mobile.toml").exists());
+        .stderr(predicate::str::contains("generate apps/native/tauri.conf.json"));
+    assert!(!app.path().join("lairport.toml").exists());
 }
 
 #[test]
@@ -226,16 +226,16 @@ fn init_rejects_an_invalid_flag_value_with_the_fix() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("try `com.example.endobaddie`"));
-    assert!(!app.path().join("mobile.toml").exists());
+    assert!(!app.path().join("lairport.toml").exists());
 }
 
 #[test]
-fn editing_mobile_toml_makes_sync_check_fail_until_sync_runs() {
+fn editing_lairport_toml_makes_sync_check_fail_until_sync_runs() {
     let app = laravel_app();
     let root = app.path();
     init(root);
 
-    let path = root.join("mobile.toml");
+    let path = root.join("lairport.toml");
     let edited = std::fs::read_to_string(&path).unwrap().replace("haptics = true", "haptics = true\nstore = true");
     std::fs::write(&path, edited).unwrap();
 
@@ -243,11 +243,11 @@ fn editing_mobile_toml_makes_sync_check_fail_until_sync_runs() {
         .args(["sync", "--check"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("apps/mobile/Cargo.toml"))
-        .stderr(predicate::str::contains("apps/mobile/src/plugins.rs"));
+        .stderr(predicate::str::contains("apps/native/Cargo.toml"))
+        .stderr(predicate::str::contains("apps/native/src/plugins.rs"));
     cli(root).arg("sync").assert().success();
     cli(root).args(["sync", "--check"]).assert().success();
-    let plugins = std::fs::read_to_string(root.join("apps/mobile/src/plugins.rs")).unwrap();
+    let plugins = std::fs::read_to_string(root.join("apps/native/src/plugins.rs")).unwrap();
     assert!(plugins.contains("tauri_plugin_store::Builder::default().build()"));
 }
 
@@ -275,14 +275,14 @@ fn syncing_twice_changes_no_file() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    // Every table mobile.toml has, so every generator runs.
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/tests/full.toml"), root.join("mobile.toml"))
+    // Every table lairport.toml has, so every generator runs.
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/tests/full.toml"), root.join("lairport.toml"))
         .unwrap();
     cli(root).arg("sync").assert().success();
-    let synced = snapshot(root, &["apps", "mobile.toml"]);
+    let synced = snapshot(root, &["apps", "lairport.toml"]);
 
     cli(root).arg("sync").assert().success().stderr(predicate::str::contains("Native files are already up to date."));
-    assert!(snapshot(root, &["apps", "mobile.toml"]) == synced, "the second sync changed a file");
+    assert!(snapshot(root, &["apps", "lairport.toml"]) == synced, "the second sync changed a file");
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn dev_leaves_every_file_as_it_found_it() {
         r#"{ "scripts": { "dev:server": "node -e 0", "dev:queue": "node -e 0", "dev:vite": "node -e 0" } }"#,
     )
     .unwrap();
-    let files = ["apps", "mobile.toml", ".env", "Cargo.toml", "package.json"];
+    let files = ["apps", "lairport.toml", ".env", "Cargo.toml", "package.json"];
     let before = snapshot(root, &files);
 
     // dev points the app at this machine through Tauri's --config, never by writing the LAN
@@ -317,7 +317,7 @@ fn generated_files_checked_out_with_crlf_line_endings_are_up_to_date() {
     init(root);
 
     // As Git for Windows checks them out.
-    for file in ["apps/mobile/tauri.conf.json", "apps/mobile/src/plugins.rs", "apps/mobile/Cargo.toml"] {
+    for file in ["apps/native/tauri.conf.json", "apps/native/src/plugins.rs", "apps/native/Cargo.toml"] {
         let path = root.join(file);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains('\r'));
@@ -332,7 +332,7 @@ fn config_errors_show_the_line_and_suggestion() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let path = root.join("mobile.toml");
+    let path = root.join("lairport.toml");
     let edited = std::fs::read_to_string(&path).unwrap().replace("[plugins]", "[plugin]");
     std::fs::write(&path, edited).unwrap();
 
@@ -340,10 +340,10 @@ fn config_errors_show_the_line_and_suggestion() {
         .args(["config", "check"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("mobile.toml has a problem"))
+        .stderr(predicate::str::contains("lairport.toml has a problem"))
         .stderr(predicate::str::contains("unknown key `plugin`"))
         .stderr(predicate::str::contains("did you mean `plugins`?"))
-        .stderr(predicate::str::contains("[mobile.toml:20:2]"));
+        .stderr(predicate::str::contains("[lairport.toml:20:2]"));
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn doctor_json_reports_project_checks() {
             .find(|check| check["name"] == name)
             .map(|check| check["status"].clone())
     };
-    assert_eq!(status("mobile.toml"), Some("ok".into()));
+    assert_eq!(status("lairport.toml"), Some("ok".into()));
     assert_eq!(status("Cargo workspace"), Some("ok".into()));
     assert_eq!(status("Native files"), Some("ok".into()));
     assert_eq!(status("Xcode"), None, "--platform android skips iOS checks");
@@ -480,7 +480,7 @@ fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
         .failure()
         .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport needs 0.2 or newer"))
         .stderr(predicate::str::contains("cargo update -p laravel-rust"));
-    assert!(!root.join("mobile.toml").exists(), "init writes nothing for a 0.1 app");
+    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.1 app");
 
     // After lairport joined a 0.1 app, its lock holds both versions; the app's own is the old one.
     let package = |version: &str| format!("[[package]]\nname = \"laravel-rust\"\nversion = \"{version}\"\n\n");
@@ -522,7 +522,7 @@ fn generated_docs_are_up_to_date() {
     schema.push('\n');
 
     let mut stale = Vec::new();
-    for (name, contents) in [("cli.md", cli), ("mobile.schema.json", schema)] {
+    for (name, contents) in [("cli.md", cli), ("lairport.schema.json", schema)] {
         let path = docs.join(name);
         if std::env::var_os("UPDATE_DOCS").is_some() {
             std::fs::create_dir_all(&docs).unwrap();
@@ -552,7 +552,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         // Each app builds in its own Cargo build dir; the skeleton's shared one skips Tauri's
         // build script for the second app on a machine, so TauriActivity.kt goes missing.
         .stderr(predicate::str::contains(format!(
-            "cd apps/mobile && CARGO_BUILD_BUILD_DIR={}/target/mobile-build ../../node_modules/.bin/tauri android init --ci",
+            "cd apps/native && CARGO_BUILD_BUILD_DIR={}/target/mobile-build ../../node_modules/.bin/tauri android init --ci",
             resolved.display()
         )))
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
@@ -560,17 +560,17 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
 
     // An Android project generated for `cargo tauri` makes Gradle call cargo, which fails where
     // only @tauri-apps/cli is installed, so it is recreated.
-    let task = root.join("apps/mobile/gen/android/buildSrc/src/main/kotlin");
+    let task = root.join("apps/native/gen/android/buildSrc/src/main/kotlin");
     std::fs::create_dir_all(&task).unwrap();
     std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"cargo\"\"\";\n").unwrap();
-    let activity = root.join("apps/mobile/gen/android/app/src/main/java/com/acme/app");
+    let activity = root.join("apps/native/gen/android/app/src/main/java/com/acme/app");
     std::fs::create_dir_all(&activity).unwrap();
     std::fs::write(activity.join("MainActivity.kt"), "class MainActivity : TauriActivity()\n").unwrap();
     cli(root)
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("remove apps/mobile/gen/android, which calls another Tauri CLI"))
+        .stderr(predicate::str::contains("remove apps/native/gen/android, which calls another Tauri CLI"))
         .stderr(predicate::str::contains("../../node_modules/.bin/tauri android init --ci"));
     std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"node\"\"\";\n").unwrap();
     cli(root)
@@ -608,7 +608,7 @@ fn build_explains_flags_and_settings_that_cannot_work() {
         .stderr(predicate::str::contains("--simulator is for iOS"));
     cli(root).args(["build", "ios", "--simulator", "--dry-run"]).assert().success();
 
-    let path = root.join("mobile.toml");
+    let path = root.join("lairport.toml");
     let local = std::fs::read_to_string(&path).unwrap().replace("https://acme.com", "http://localhost:8000");
     std::fs::write(&path, local).unwrap();
     cli(root)
@@ -665,7 +665,7 @@ fn release_builds_target_the_stores() {
             r#"../../node_modules/.bin/tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
         ));
 
-    let path = root.join("mobile.toml");
+    let path = root.join("lairport.toml");
     let config = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{config}\n[release]\nandroid_targets = [\"aarch64\"]\n")).unwrap();
     android(&[])
@@ -770,7 +770,7 @@ fn doctor_finds_emulators_hidden_under_xdg_config_home() {
 }
 
 #[test]
-fn doctor_reports_the_mobile_build_folder_and_fix_never_deletes_it() {
+fn doctor_reports_the_native_build_folder_and_fix_never_deletes_it() {
     let app = laravel_app();
     let root = app.path();
     init(root);
@@ -780,7 +780,7 @@ fn doctor_reports_the_mobile_build_folder_and_fix_never_deletes_it() {
     cli(root)
         .args(["doctor", "--platform", "android"])
         .assert()
-        .stderr(predicate::str::contains("Mobile build folder  0.0 GB in target/mobile-build"))
+        .stderr(predicate::str::contains("Native build folder  0.0 GB in target/mobile-build"))
         .stderr(predicate::str::contains("delete target/mobile-build").not());
 
     // A sparse file reports its full length without using the disk.
@@ -789,7 +789,7 @@ fn doctor_reports_the_mobile_build_folder_and_fix_never_deletes_it() {
     cli(root)
         .args(["doctor", "--platform", "android"])
         .assert()
-        .stderr(predicate::str::contains("Mobile build folder  11.8 GB in target/mobile-build"))
+        .stderr(predicate::str::contains("Native build folder  11.8 GB in target/mobile-build"))
         .stderr(predicate::str::contains("delete target/mobile-build to free the space"));
     // Other checks (no Android SDK here) may still fail, so only the folder is asserted.
     let fixed = cli(root).args(["doctor", "--platform", "android", "--fix", "--yes", "--json"]).output().unwrap();
@@ -959,7 +959,7 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
     let root = app.path();
     init(root);
     // An app made before the template listed serde_json, as with 0.1.1.
-    let manifest = root.join("apps/mobile/Cargo.toml");
+    let manifest = root.join("apps/native/Cargo.toml");
     let old = std::fs::read_to_string(&manifest).unwrap().replace(
         "# tauri::generate_context! calls serde_json when tauri.conf.json has plugin settings, such as\n# the deep links sync writes.\nserde_json = \"1\"\n",
         "",
@@ -973,7 +973,7 @@ fn deep_links_bring_serde_json_for_tauris_generated_context() {
     assert!(!old.contains("serde_json") && !old.contains("tauri-utils"));
 
     // Deep links put plugin settings in tauri.conf.json, which generate_context! reads with serde_json.
-    let mobile = root.join("mobile.toml");
+    let mobile = root.join("lairport.toml");
     let config = std::fs::read_to_string(&mobile).unwrap();
     std::fs::write(&mobile, format!("{config}\n[deep_links]\nschemes = [\"acme\"]\n")).unwrap();
     cli(root).args(["sync"]).assert().success();
@@ -995,7 +995,7 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
     let root = app.path();
     init(root);
     // An app made before the desktop app had every plugin in the phone table, with a pinned version.
-    let manifest = root.join("apps/mobile/Cargo.toml");
+    let manifest = root.join("apps/native/Cargo.toml");
     let old = std::fs::read_to_string(&manifest)
         .unwrap()
         .replace("tauri-plugin-opener = \"2\"\n", "")
@@ -1201,7 +1201,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let root = app.path();
     init(root);
     let home = root.join("home");
-    let bundles = root.join("apps/mobile/gen/android/app/build/outputs/bundle/universalRelease");
+    let bundles = root.join("apps/native/gen/android/app/build/outputs/bundle/universalRelease");
     std::fs::create_dir_all(&bundles).unwrap();
     std::fs::write(bundles.join("app-universal-release.aab"), b"signed bundle").unwrap();
     let run = |server: &str| {
@@ -1409,8 +1409,8 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
     .claims;
     assert!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap() <= 1200);
 
-    // A team ID in mobile.toml that is not the bundle ID's team is named, with the right one.
-    let toml = root.join("mobile.toml");
+    // A team ID in lairport.toml that is not the bundle ID's team is named, with the right one.
+    let toml = root.join("lairport.toml");
     let config = std::fs::read_to_string(&toml).unwrap();
     std::fs::write(&toml, format!("{config}\n[ios]\nteam_id = \"FGHIJ67890\"\n")).unwrap();
     apps.remove();
@@ -1423,7 +1423,7 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains(
-            "com.acme.app belongs to team ABCDE12345, but ios.team_id in mobile.toml is FGHIJ67890.",
+            "com.acme.app belongs to team ABCDE12345, but ios.team_id in lairport.toml is FGHIJ67890.",
         ))
         .stderr(predicate::str::contains("App Store Connect has the app Acme"));
     bundles.assert();
@@ -1472,7 +1472,7 @@ fn doctor_release_checks_what_the_stores_need() {
     assert_eq!(release("Apple team"), None, "--platform android skips iOS release checks");
 
     // Google Play rejects targets below API 36.
-    let gradle = root.join("apps/mobile/gen/android/app/build.gradle.kts");
+    let gradle = root.join("apps/native/gen/android/app/build.gradle.kts");
     std::fs::create_dir_all(gradle.parent().unwrap()).unwrap();
     std::fs::write(&gradle, "android {\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n").unwrap();
     assert!(
@@ -1481,7 +1481,7 @@ fn doctor_release_checks_what_the_stores_need() {
     let hint = release("Android targetSdk").unwrap()["hint"].as_str().unwrap().to_owned();
     assert!(hint.contains("set `target_sdk = 36` under [android]"), "{hint}");
     // `android.target_sdk` overrides the template's value, and doctor reads the one that wins.
-    let mobile = root.join("mobile.toml");
+    let mobile = root.join("lairport.toml");
     let config = std::fs::read_to_string(&mobile).unwrap();
     std::fs::write(&mobile, format!("{config}\n[android]\ntarget_sdk = 36\n")).unwrap();
     cli(root).arg("sync").assert().success();
@@ -1508,8 +1508,8 @@ fn doctor_release_checks_what_the_stores_need() {
     assert_eq!(release("Google Play service account").unwrap()["detail"], "release@acme.iam.gserviceaccount.com");
 
     // Release builds load server.url, so a local one fails.
-    let toml = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
-    std::fs::write(root.join("mobile.toml"), toml.replace("https://acme.com", "http://localhost:8000")).unwrap();
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), toml.replace("https://acme.com", "http://localhost:8000")).unwrap();
     assert_eq!(release("server.url").unwrap()["status"], "fail");
 }
 
@@ -1633,7 +1633,7 @@ fn changing_app_id_remakes_the_android_project() {
     let root = app.path();
     init(root);
     // An Android project made for the first app.id.
-    let activity = root.join("apps/mobile/gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
+    let activity = root.join("apps/native/gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
     std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
     std::fs::write(&activity, "class MainActivity : TauriActivity()\n").unwrap();
     let dry_run = || {
@@ -1644,12 +1644,12 @@ fn changing_app_id_remakes_the_android_project() {
     dry_run().assert().success().stderr(predicate::str::contains("android init").not());
 
     // Its MainActivity.kt now sits under the old ID, where sync no longer looks (catalog SET-08).
-    let toml = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
-    std::fs::write(root.join("mobile.toml"), toml.replace("com.acme.app", "com.acme.notes")).unwrap();
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), toml.replace("com.acme.app", "com.acme.notes")).unwrap();
     dry_run()
         .assert()
         .success()
-        .stderr(predicate::str::contains("remove apps/mobile/gen/android, which was made for another app.id"))
+        .stderr(predicate::str::contains("remove apps/native/gen/android, which was made for another app.id"))
         .stderr(predicate::str::contains("android init --ci"));
 }
 
@@ -1664,7 +1664,7 @@ fn the_first_android_project_gets_the_insets_block() {
         .success();
     // What `tauri android init` (Tauri CLI 2.13) writes on the first build, after init's sync ran
     // with no Android project to patch.
-    let activity = root.join("apps/mobile/gen/android/app/src/main/java/test/acme/fieldnotes/MainActivity.kt");
+    let activity = root.join("apps/native/gen/android/app/src/main/java/test/acme/fieldnotes/MainActivity.kt");
     std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
     std::fs::write(
         &activity,
@@ -1685,13 +1685,13 @@ fn an_apps_own_offline_page_replaces_the_generated_one() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let generated = std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap();
+    let generated = std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap();
     assert!(generated.contains("can't reach its server"));
 
-    std::fs::write(root.join("resources/mobile/offline.html"), "<h1>Back soon</h1>").unwrap();
+    std::fs::write(root.join("resources/native/offline.html"), "<h1>Back soon</h1>").unwrap();
     cli(root).args(["sync", "--check"]).assert().failure();
     cli(root).args(["sync"]).assert().success();
-    assert_eq!(std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap(), "<h1>Back soon</h1>");
+    assert_eq!(std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap(), "<h1>Back soon</h1>");
     cli(root).args(["sync", "--check"]).assert().success();
 }
 
@@ -1701,10 +1701,10 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     let root = app.path();
     init(root);
     // The Android project as `cargo tauri android init` leaves it.
-    let manifest = root.join("apps/mobile/gen/android/app/src/main/AndroidManifest.xml");
+    let manifest = root.join("apps/native/gen/android/app/src/main/AndroidManifest.xml");
     std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
     std::fs::write(&manifest, include_str!("../../config/tests/AndroidManifest.xml")).unwrap();
-    let mobile = root.join("mobile.toml");
+    let mobile = root.join("lairport.toml");
     let config = std::fs::read_to_string(&mobile).unwrap();
     std::fs::write(
         &mobile,
@@ -1717,7 +1717,9 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
         .env_remove("GOOGLE_MAPS_KEY")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("`android.meta_data` in mobile.toml uses `GOOGLE_MAPS_KEY`, which is not set"))
+        .stderr(predicate::str::contains(
+            "`android.meta_data` in lairport.toml uses `GOOGLE_MAPS_KEY`, which is not set",
+        ))
         .stderr(predicate::str::contains("add `GOOGLE_MAPS_KEY=` to .env"));
 
     let env = std::fs::read_to_string(root.join(".env")).unwrap();
@@ -1732,7 +1734,7 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     // The environment wins over .env, as in Laravel, and the key never reaches a committed file.
     cli(root).arg("sync").env("GOOGLE_MAPS_KEY", "from-environment").assert().success();
     assert!(std::fs::read_to_string(&manifest).unwrap().contains(r#"android:value="from-environment""#));
-    assert!(!std::fs::read_to_string(root.join("apps/mobile/Info.ios.plist")).unwrap().contains("from-"));
+    assert!(!std::fs::read_to_string(root.join("apps/native/Info.ios.plist")).unwrap().contains("from-"));
 }
 
 #[test]
@@ -1740,7 +1742,7 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let mobile = || std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    let mobile = || std::fs::read_to_string(root.join("lairport.toml")).unwrap();
 
     cli(root)
         .args(["install", "tabs"])
@@ -1766,23 +1768,23 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
 
     // The offline page to edit, which sync then bundles instead of its own.
     cli(root).args(["install", "offline-page"]).assert().success();
-    let page = std::fs::read_to_string(root.join("resources/mobile/offline.html")).unwrap();
+    let page = std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap();
     assert!(page.contains("You're offline"));
-    std::fs::write(root.join("resources/mobile/offline.html"), "<p>Ours</p>").unwrap();
+    std::fs::write(root.join("resources/native/offline.html"), "<p>Ours</p>").unwrap();
     cli(root).arg("sync").assert().success();
-    assert_eq!(std::fs::read_to_string(root.join("apps/mobile/offline.html")).unwrap(), "<p>Ours</p>");
+    assert_eq!(std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap(), "<p>Ours</p>");
     cli(root)
         .args(["install", "offline-page"])
         .assert()
         .success()
         .stderr(predicate::str::contains("already has offline-page"));
-    assert_eq!(std::fs::read_to_string(root.join("resources/mobile/offline.html")).unwrap(), "<p>Ours</p>");
+    assert_eq!(std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap(), "<p>Ours</p>");
 
     cli(root)
         .args(["install", "push-notifications"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("save it as resources/mobile/google-services.json"))
+        .stderr(predicate::str::contains("save it as resources/native/google-services.json"))
         .stderr(predicate::str::contains("paid plugin").not());
     assert!(mobile().contains("push-notifications = true") && mobile().contains("notifications = true"));
     cli(root).args(["sync", "--check"]).assert().success();
@@ -1809,7 +1811,7 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         .assert()
         .success()
         .stderr(predicate::str::contains("lairport install tabs").not());
-    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]") && mobile.contains("sqlite = true"), "{mobile}");
 
     let plain = laravel_app();
@@ -1818,7 +1820,7 @@ fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
         .assert()
         .success()
         .stderr(predicate::str::contains("lairport install tabs"))
-        .stderr(predicate::str::contains("Review this app for mobile with the building-mobile-apps skill"));
+        .stderr(predicate::str::contains("Review this app for native features with the building-native-apps skill"));
 }
 
 #[test]
@@ -1826,11 +1828,11 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let android = root.join("apps/mobile/gen/android");
+    let android = root.join("apps/native/gen/android");
     std::fs::create_dir_all(android.join("app")).unwrap();
     std::fs::write(android.join("build.gradle.kts"), "        classpath(\"com.android.tools.build:gradle:9.5.2\")\n")
         .unwrap();
-    let mobile = root.join("mobile.toml");
+    let mobile = root.join("lairport.toml");
     let config = std::fs::read_to_string(&mobile).unwrap();
     std::fs::write(
         &mobile,
@@ -1840,25 +1842,25 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
     .unwrap();
 
     cli(root).arg("sync").assert().success().stderr(predicate::str::contains(
-        "Push notifications need your Firebase project's google-services.json at resources/mobile/google-services.json",
+        "Push notifications need your Firebase project's google-services.json at resources/native/google-services.json",
     ));
-    let cargo = std::fs::read_to_string(root.join("apps/mobile/Cargo.toml")).unwrap();
+    let cargo = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
     assert!(
         cargo.contains("tauri-plugin-notifications = { version = \"0.4.6\", features = [\"push-notifications\"] }"),
         "{cargo}"
     );
     assert!(std::fs::read_to_string(android.join("build.gradle.kts")).unwrap().contains("google-services:4.6.0"));
-    let capability = std::fs::read_to_string(root.join("apps/mobile/capabilities/mobile.json")).unwrap();
+    let capability = std::fs::read_to_string(root.join("apps/native/capabilities/mobile.json")).unwrap();
     assert!(capability.contains("notifications:default"), "{capability}");
 
     // A Firebase file for another app is reported; the right one is copied into the Android project.
-    std::fs::write(root.join("resources/mobile/google-services.json"), r#"{"package_name": "com.other.app"}"#).unwrap();
+    std::fs::write(root.join("resources/native/google-services.json"), r#"{"package_name": "com.other.app"}"#).unwrap();
     cli(root)
         .arg("sync")
         .assert()
         .success()
         .stderr(predicate::str::contains("no Android app with the package name `com.acme.app`"));
-    std::fs::write(root.join("resources/mobile/google-services.json"), r#"{"package_name": "com.acme.app"}"#).unwrap();
+    std::fs::write(root.join("resources/native/google-services.json"), r#"{"package_name": "com.acme.app"}"#).unwrap();
     cli(root).arg("sync").assert().success().stderr(predicate::str::contains("no Android app").not());
     assert!(std::fs::read_to_string(android.join("app/google-services.json")).unwrap().contains("com.acme.app"));
     cli(root).args(["sync", "--check"]).assert().success();
@@ -1957,12 +1959,9 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
     std::fs::create_dir_all(&keys).unwrap();
     std::fs::write(keys.join("upload.jks"), "KEY").unwrap();
     let key_file = home.path().join(
-        lairport_config::MobileConfig::parse(
-            &std::fs::read_to_string(root.join("mobile.toml")).unwrap(),
-            "mobile.toml",
-        )
-        .unwrap()
-        .android_key_file(),
+        lairport_config::Config::parse(&std::fs::read_to_string(root.join("lairport.toml")).unwrap(), "lairport.toml")
+            .unwrap()
+            .android_key_file(),
     );
     std::fs::create_dir_all(key_file.parent().unwrap()).unwrap();
     std::fs::write(
@@ -2107,15 +2106,17 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         .args(["init", "--yes", "--no-install", "--starter-kit"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Added the hybrid starter kit's"));
+        .stderr(predicate::str::contains("Added the hybrid starter kit's"))
+        .stderr(predicate::str::contains("Added a Home tab for /dashboard"))
+        .stderr(predicate::str::contains("Point each tab").not());
     let routes = std::fs::read_to_string(root.join("src/routes/web.rs")).unwrap();
     assert!(routes.contains("route.get(\"/login\", sessions::create);"), "{routes}");
     assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["dependencies"]["@ui-sdk/react"], "^0.1.0-beta.24");
-    assert_eq!(package["dependencies"]["@lairport/core"], "^0.2.0", "init's own packages still go in");
-    let mobile = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    assert_eq!(package["dependencies"]["@lairport/core"], "^0.3.0", "init's own packages still go in");
+    let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(mobile.contains("[[tabs]]"), "the tab bar replaces the kit's sidebar: {mobile}");
     assert!(mobile.contains("\n[header]\n"), "the native header replaces the kit's own in the app: {mobile}");
     assert!(mobile.contains("start_path = \"/dashboard\""), "the app opens on the dashboard: {mobile}");
@@ -2140,10 +2141,10 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         .args(["init", "--yes", "--no-install", "--starter-kit=native"])
         .assert()
         .success();
-    for screen in ["apps/mobile/ios/Screens/LoginScreen.swift", "apps/mobile/android/screens/LoginScreen.kt"] {
+    for screen in ["apps/native/ios/Screens/LoginScreen.swift", "apps/native/android/screens/LoginScreen.kt"] {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }
-    let mobile = std::fs::read_to_string(native.path().join("mobile.toml")).unwrap();
+    let mobile = std::fs::read_to_string(native.path().join("lairport.toml")).unwrap();
     // The last matching rule decides everything, so login's native rule, after the guest rule,
     // keeps the header off.
     let guest = mobile.find("\"^/login\", \"^/register\"").unwrap();
@@ -2161,6 +2162,56 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("init::not_a_new_app"));
-    assert!(!existing.path().join("mobile.toml").exists());
+    assert!(!existing.path().join("lairport.toml").exists());
     assert!(!existing.path().join("src/routes/web.rs").exists());
+}
+
+#[test]
+fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // The layout `init` wrote before Lairport 0.5.
+    std::fs::rename(root.join("lairport.toml"), root.join("mobile.toml")).unwrap();
+    std::fs::rename(root.join("apps/native"), root.join("apps/mobile")).unwrap();
+    std::fs::rename(root.join("resources/native"), root.join("resources/mobile")).unwrap();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), cargo.replace("apps/native", "apps/mobile").replace("\"0.3\"", "\"0.2\""))
+        .unwrap();
+    let app_rs = root.join("src/app.rs");
+    std::fs::write(
+        &app_rs,
+        "Application::configure().with_providers(|p| { p.add(lairport::MobileServiceProvider); })\n",
+    )
+    .unwrap();
+
+    cli(root)
+        .args(["config", "check"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("mobile.toml is valid."))
+        .stderr(predicate::str::contains(
+            "This app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5. Run `lairport upgrade`",
+        ));
+    cli(root)
+        .args(["upgrade", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("move apps/mobile to apps/native"));
+    assert!(root.join("mobile.toml").exists(), "--dry-run writes nothing");
+
+    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("Moved mobile.toml to lairport.toml."));
+    assert!(root.join("lairport.toml").exists() && !root.join("mobile.toml").exists());
+    assert!(root.join("apps/native/Cargo.toml").exists() && root.join("resources/native/icon.png").exists());
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("\"apps/native\"") && cargo.contains("lairport = \"0.3\""), "{cargo}");
+    assert!(std::fs::read_to_string(&app_rs).unwrap().contains("lairport::NativeServiceProvider"));
+
+    cli(root)
+        .args(["config", "check"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lairport.toml is valid."))
+        .stderr(predicate::str::contains("names from before").not());
+    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("already uses the Lairport 0.5 names"));
 }

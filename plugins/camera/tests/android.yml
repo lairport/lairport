@@ -42,7 +42,7 @@ jobs:
           plugins/camera/tests/make-app /tmp/camera-app
           (cd /tmp/camera-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
           mkdir -p plugins/camera/tests/out
-          cp "$(find /tmp/camera-app/apps/mobile/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/camera/tests/out/camera.apk
+          cp "$(find /tmp/camera-app/apps/native/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/camera/tests/out/camera.apk
           rm -rf /tmp/camera-app/target
 
       - name: Enable KVM

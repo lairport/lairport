@@ -8,7 +8,7 @@ use regex::Regex;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, path};
-use crate::{MobileConfig, plugins::PLUGINS};
+use crate::{Config, plugins::PLUGINS};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -36,10 +36,10 @@ pub(crate) fn is_local(url: &Url) -> bool {
     }
 }
 
-pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
+pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
-        let mut issue = Issue::new("mobile_toml::invalid_value", path, message).label(label);
+        let mut issue = Issue::new("lairport_toml::invalid_value", path, message).label(label);
         issue.help = help;
         issues.push(issue);
     };
@@ -214,7 +214,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
         );
     }
 
-    // Keys `mobile.toml` already sets elsewhere, so a second value can't silently win.
+    // Keys `lairport.toml` already sets elsewhere, so a second value can't silently win.
     let owned_keys = [
         ("CFBundleIdentifier", "app.id"),
         ("CFBundleShortVersionString", "app.version"),
@@ -234,7 +234,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
             invalid(
                 path("ios.info_plist").key(key),
                 format!("`{key}` comes from `{instead}`"),
-                "set elsewhere in mobile.toml",
+                "set elsewhere in lairport.toml",
                 Some(format!("remove it here and set `{instead}` instead")),
             );
         }
@@ -417,7 +417,7 @@ pub(crate) fn validate(config: &MobileConfig) -> Vec<Issue> {
 
 type Report<'a> = dyn FnMut(KeyPath, String, &str, Option<String>) + 'a;
 
-fn validate_server(config: &MobileConfig, invalid: &mut Report<'_>) {
+fn validate_server(config: &Config, invalid: &mut Report<'_>) {
     let server = &config.server;
     match Url::parse(&server.url) {
         Err(error) => invalid(
@@ -475,7 +475,7 @@ fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
     }
 }
 
-fn validate_oauth(config: &MobileConfig, invalid: &mut Report<'_>) {
+fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
     if config.plugins.oauth && config.deep_links.schemes.is_empty() {
         invalid(
             path("plugins").key("oauth"),
@@ -486,13 +486,13 @@ fn validate_oauth(config: &MobileConfig, invalid: &mut Report<'_>) {
     }
 }
 
-fn validate_menu(config: &MobileConfig, invalid: &mut Report<'_>) {
+fn validate_menu(config: &Config, invalid: &mut Report<'_>) {
     if !config.menu.is_empty() && config.header.is_none() {
         invalid(
             path("menu").index(0),
             "the menu opens from the native header, which is off".into(),
             "menu without a header",
-            Some("add `[header]` to mobile.toml".into()),
+            Some("add `[header]` to lairport.toml".into()),
         );
     }
     for (index, item) in config.menu.iter().enumerate() {
@@ -511,12 +511,12 @@ fn validate_menu(config: &MobileConfig, invalid: &mut Report<'_>) {
     }
 }
 
-fn validate_tabs(config: &MobileConfig, invalid: &mut Report<'_>) {
+fn validate_tabs(config: &Config, invalid: &mut Report<'_>) {
     let tabs = &config.tabs;
     if tabs.len() == 1 || tabs.len() > 5 {
         invalid(
             path("tabs").index(if tabs.len() == 1 { 0 } else { 5 }),
-            format!("a tab bar needs 2 to 5 tabs, but mobile.toml has {}", tabs.len()),
+            format!("a tab bar needs 2 to 5 tabs, but lairport.toml has {}", tabs.len()),
             if tabs.len() == 1 { "only tab" } else { "sixth tab" },
             Some(if tabs.len() == 1 {
                 "add another [[tabs]] entry, or remove the tab bar".into()

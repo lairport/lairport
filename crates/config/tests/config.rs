@@ -1,5 +1,5 @@
 use indoc::indoc;
-use lairport_config::{AndroidTarget, Category, ConfigError, MobileConfig, PlayTrack, Presentation, TabIcon};
+use lairport_config::{AndroidTarget, Category, Config, ConfigError, PlayTrack, Presentation, TabIcon};
 use serde_json::json;
 
 const FULL: &str = include_str!("full.toml");
@@ -14,7 +14,7 @@ const MINIMAL: &str = indoc! {r#"
 "#};
 
 fn errors(source: &str) -> ConfigError {
-    MobileConfig::parse(source, "mobile.toml").expect_err("expected mobile.toml to be invalid")
+    Config::parse(source, "lairport.toml").expect_err("expected lairport.toml to be invalid")
 }
 
 /// `(path, line, message, help)` for every issue, for compact assertions.
@@ -28,7 +28,7 @@ fn summary(error: &ConfigError) -> Vec<(String, Option<usize>, String, Option<St
 
 #[test]
 fn a_minimal_config_fills_in_defaults() {
-    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
 
     assert_eq!(config.app.version, "1.0.0");
     assert_eq!(config.app.build, 1);
@@ -46,7 +46,7 @@ fn a_minimal_config_fills_in_defaults() {
     assert_eq!(bundle.get("license"), None, "Linux packages say `unknown` rather than guess");
 
     // A server on this machine is no homepage for a package.
-    let local = MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "mobile.toml");
+    let local = Config::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "lairport.toml");
     assert_eq!(local.unwrap().tauri_config()["bundle"].get("homepage"), None);
 }
 
@@ -59,7 +59,7 @@ fn the_description_is_one_short_line_the_license_is_spdx_and_a_misspelled_catego
         assert_eq!(error.issues()[0].line(), Some(3));
     }
     let exactly_80 = MINIMAL.replace("id = ", &format!("description = \"{}\"\nid = ", "x".repeat(80)));
-    assert!(MobileConfig::parse(&exactly_80, "mobile.toml").is_ok());
+    assert!(Config::parse(&exactly_80, "lairport.toml").is_ok());
 
     for license in ["MIT License, 2026", "MIT\\n", " MIT", "MIT ", "", "GPL-3.0-or-later'"] {
         let error = errors(&MINIMAL.replace("id = ", &format!("license = \"{license}\"\nid = ")));
@@ -70,35 +70,35 @@ fn the_description_is_one_short_line_the_license_is_spdx_and_a_misspelled_catego
     assert_eq!(error.issues()[0].help_text(), Some("try `MIT OR Apache-2.0`"));
     for license in ["MIT", "Apache-2.0 OR MIT", "(MIT AND BSD-3-Clause)", "GPL-2.0+", "LicenseRef-Proprietary"] {
         let config =
-            MobileConfig::parse(&MINIMAL.replace("id = ", &format!("license = \"{license}\"\nid = ")), "mobile.toml");
+            Config::parse(&MINIMAL.replace("id = ", &format!("license = \"{license}\"\nid = ")), "lairport.toml");
         assert_eq!(config.unwrap().tauri_config()["bundle"]["license"], license);
     }
 
     let error = errors(&MINIMAL.replace("id = ", "category = \"finanse\"\nid = "));
     assert_eq!(error.issues()[0].line(), Some(3));
     assert_eq!(error.issues()[0].help_text(), Some("did you mean `finance`?"));
-    let tool = MobileConfig::parse(&MINIMAL.replace("id = ", "category = \"developer-tool\"\nid = "), "mobile.toml");
+    let tool = Config::parse(&MINIMAL.replace("id = ", "category = \"developer-tool\"\nid = "), "lairport.toml");
     assert_eq!(tool.unwrap().app.category, Category::DeveloperTool);
 }
 
 #[test]
 fn the_full_example_parses() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
 
     assert_eq!(config.app.build, 7);
     assert_eq!(config.tabs[1].icon, TabIcon::Settings);
     assert_eq!(config.rules[0].presentation, Presentation::Modal);
-    let native = MobileConfig::parse(
+    let native = Config::parse(
         &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n"),
-        "mobile.toml",
+        "lairport.toml",
     )
     .unwrap();
     assert_eq!(native.rules[0].presentation, Presentation::Native);
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
     // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
-    let external = MobileConfig::parse(
+    let external = Config::parse(
         &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/docs\"]\npresentation = \"external\"\n"),
-        "mobile.toml",
+        "lairport.toml",
     );
     assert!(external.is_err());
     let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
@@ -144,12 +144,12 @@ fn every_unknown_key_is_reported_with_its_line_and_a_suggestion() {
             ),
         ]
     );
-    assert_eq!(error.to_string(), "mobile.toml has 3 problems");
+    assert_eq!(error.to_string(), "lairport.toml has 3 problems");
 }
 
 #[test]
 fn release_settings_default_to_phones_and_the_internal_track() {
-    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(config.release.android_targets, [AndroidTarget::Aarch64, AndroidTarget::Armv7]);
     assert_eq!(config.release.play_track, PlayTrack::Internal);
 
@@ -181,7 +181,7 @@ fn unknown_plugins_are_unknown_keys() {
 fn syntax_errors_point_at_the_line() {
     let error = errors("[app]\nname = \"Acme\nid = \"x\"\n");
 
-    assert_eq!(error.issues()[0].code(), "mobile_toml::syntax");
+    assert_eq!(error.issues()[0].code(), "lairport_toml::syntax");
     assert_eq!(error.issues()[0].line(), Some(2));
 }
 
@@ -189,7 +189,7 @@ fn syntax_errors_point_at_the_line() {
 fn a_missing_required_key_is_reported() {
     let error = errors("[app]\nname = \"Acme\"\n\n[server]\nurl = \"https://acme.com\"\n");
 
-    assert_eq!(error.issues()[0].code(), "mobile_toml::invalid_type");
+    assert_eq!(error.issues()[0].code(), "lairport_toml::invalid_type");
     assert!(error.issues()[0].message().contains("missing field `id`"), "{error:?}");
 }
 
@@ -282,9 +282,9 @@ fn a_server_url_with_a_path_suggests_start_path() {
 
 #[test]
 fn http_is_allowed_for_localhost_only() {
-    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "m").is_ok());
-    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://127.0.0.1:8000"), "m").is_ok());
-    assert!(MobileConfig::parse(&MINIMAL.replace("https://acme.com", "http://192.168.1.2:8000"), "m").is_err());
+    assert!(Config::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "m").is_ok());
+    assert!(Config::parse(&MINIMAL.replace("https://acme.com", "http://127.0.0.1:8000"), "m").is_ok());
+    assert!(Config::parse(&MINIMAL.replace("https://acme.com", "http://192.168.1.2:8000"), "m").is_err());
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn tab_bars_need_two_to_five_unique_tabs() {
 
     let one = errors(&format!("{MINIMAL}{}", tab("/")));
     assert_eq!(one.issues()[0].path(), "tabs[0]");
-    assert_eq!(one.issues()[0].message(), "a tab bar needs 2 to 5 tabs, but mobile.toml has 1");
+    assert_eq!(one.issues()[0].message(), "a tab bar needs 2 to 5 tabs, but lairport.toml has 1");
 
     let six: String = (0..6).map(|i| tab(&format!("/{i}"))).collect();
     let six = errors(&format!("{MINIMAL}{six}"));
@@ -304,7 +304,7 @@ fn tab_bars_need_two_to_five_unique_tabs() {
     assert_eq!(duplicate.issues()[0].path(), "tabs[1].path");
     assert_eq!(duplicate.issues()[0].line(), Some(15));
 
-    assert!(MobileConfig::parse(&format!("{MINIMAL}{}{}", tab("/a"), tab("/b")), "m").is_ok());
+    assert!(Config::parse(&format!("{MINIMAL}{}{}", tab("/a"), tab("/b")), "m").is_ok());
 }
 
 #[test]
@@ -323,15 +323,15 @@ fn the_rendered_report_shows_the_line_label_and_help() {
         .render_report(&mut rendered, &error)
         .unwrap();
 
-    assert!(rendered.contains("mobile.toml has a problem"), "{rendered}");
-    assert!(rendered.contains("[mobile.toml:3:6]"), "{rendered}");
+    assert!(rendered.contains("lairport.toml has a problem"), "{rendered}");
+    assert!(rendered.contains("[lairport.toml:3:6]"), "{rendered}");
     assert!(rendered.contains("invalid app ID"), "{rendered}");
     assert!(rendered.contains("try `com.acmecorp.app`"), "{rendered}");
 }
 
 #[test]
 fn path_configuration_merges_defaults_tabs_and_rules() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
 
     assert_eq!(
         config.path_configuration(),
@@ -363,7 +363,7 @@ fn path_configuration_merges_defaults_tabs_and_rules() {
 
 #[test]
 fn native_files_carry_the_config() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
 
     let tauri = config.tauri_config();
     assert_eq!(tauri["identifier"], "com.acme.app");
@@ -432,7 +432,7 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains("\"Content-Security-Policy\""), "{plugins}");
     // Links that leave the app reach the system only as web, mail, and phone links.
     assert!(plugins.contains(r#"if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {"#), "{plugins}");
-    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
+    let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
     assert!(minimal.contains("builder.plugin(lairport())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
     assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
@@ -440,7 +440,7 @@ fn native_files_carry_the_config() {
 
 #[test]
 fn the_ios_tab_bar_comes_from_tabs_and_rules() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
     let plugin = config.ios_plugin();
     assert!(plugin.contains(r#"        Tab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
@@ -457,7 +457,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
 
 #[test]
 fn the_android_tab_bar_comes_from_tabs_and_rules() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
     let plugin = config.android_plugin();
     assert!(plugin.contains(r#"        Tab("Home", "/dashboard", R.drawable.lairport_tab_home),"#), "{plugin}");
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
@@ -468,7 +468,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
     assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
-    let light_only = MobileConfig::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "mobile.toml").unwrap();
+    let light_only = Config::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "lairport.toml").unwrap();
     assert!(
         light_only.android_plugin().contains(r##"if (night) "#FFFFFF" else "#FFFFFF""##),
         "dark mode keeps the background"
@@ -486,7 +486,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(icons[0].contents.contains("android:pathData=\"M240-200h120v-240"), "{}", icons[0].contents);
 
     // An app without tabs keeps one full-height WebView, and pull to refresh everywhere.
-    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(minimal.android_plugin().contains("private val tabs = listOf<Tab>(\n    )"));
     assert!(minimal.android_tab_icons().is_empty());
 }
@@ -498,7 +498,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
          [[rules]]\npatterns = [\"^/login$\"]\nheader = false\n\n\
          [[rules]]\npatterns = [\"^/dashboard$\"]\nlarge_title = true\n"
     );
-    let config = MobileConfig::parse(&toml, "mobile.toml").unwrap();
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
 
     let paths = config.path_configuration();
     assert_eq!(paths["settings"]["header"], true);
@@ -530,9 +530,9 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
     assert!(ios.contains("dark ? UIColor.systemBackground : color(\"#FFFFFF\")"), "{ios}");
     assert!(ios.contains("dark ? UIColor.label : color(\"#18181B\")"), "{ios}");
-    let themed = MobileConfig::parse(
+    let themed = Config::parse(
         &toml.replace("[header]", "[splash]\ndark_background = \"#0A0A0A\"\n\n[header]"),
-        "mobile.toml",
+        "lairport.toml",
     )
     .unwrap();
     assert!(themed.ios_plugin().contains("dark ? color(\"#0A0A0A\") : color(\"#FFFFFF\")"));
@@ -542,20 +542,20 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(config.user_agent_marker("android").ends_with("(android; header)"));
 
     // Without [header], there is no header and no titles are sent.
-    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(minimal.android_plugin().contains("private val hasHeader = false"));
     assert!(minimal.ios_plugin().contains("private let hasHeader = false"));
     assert!(!minimal.plugins_rs().contains("plugin:lairport|title"));
     assert!(minimal.user_agent_marker("android").ends_with("(android; none)"));
 
     // The menu opens from the header, so it needs one.
-    let error = MobileConfig::parse(&toml.replace("[header]\n", ""), "mobile.toml").unwrap_err();
-    assert!(format!("{error:?}").contains("add `[header]` to mobile.toml"), "{error:?}");
+    let error = Config::parse(&toml.replace("[header]\n", ""), "lairport.toml").unwrap_err();
+    assert!(format!("{error:?}").contains("add `[header]` to lairport.toml"), "{error:?}");
 }
 
 #[test]
 fn well_known_files_verify_app_links() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
     let links = config.asset_links().unwrap();
     assert_eq!(links[0]["target"]["package_name"], "com.acme.app");
     assert_eq!(links[0]["target"]["sha256_cert_fingerprints"][0].as_str().unwrap().len(), 95);
@@ -565,12 +565,12 @@ fn well_known_files_verify_app_links() {
     );
 
     // Without app link hosts there is nothing for Android or iOS to verify.
-    let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(minimal.asset_links(), None);
     assert_eq!(minimal.apple_app_site_association(), None);
 
     let error =
-        MobileConfig::parse(&format!("{MINIMAL}\n[deep_links]\nandroid_fingerprints = [\"14:6D\"]\n"), "mobile.toml")
+        Config::parse(&format!("{MINIMAL}\n[deep_links]\nandroid_fingerprints = [\"14:6D\"]\n"), "lairport.toml")
             .unwrap_err();
     assert!(format!("{error:?}").contains("`14:6D` is not a SHA-256 fingerprint"), "{error:?}");
 }
@@ -604,9 +604,9 @@ fn the_schema_documents_every_table() {
 }
 
 #[test]
-fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
+fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
     let template = include_str!("AndroidManifest.xml");
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
 
     let patched = config.patch_android_manifest(template);
     let block_start = patched.find("<!-- lairport: permissions").expect("block inserted");
@@ -643,8 +643,8 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
     }
     assert!(config.android_backup_rules()[1].contents.contains("<device-transfer>"));
 
-    // Removing every permission from mobile.toml removes the block; the activity keeps its changes.
-    let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    // Removing every permission from lairport.toml removes the block; the activity keeps its changes.
+    let none = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(
         none.patch_android_manifest(&patched),
         template
@@ -660,8 +660,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
 fn names_with_file_name_characters_still_build_and_show_in_full() {
     // Tauri refuses `/ \ : * ? " < > |` in productName, which also names files (catalog GEN-01).
     let config =
-        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = 'Say "Hi": Bikes'"#, 1), "mobile.toml")
-            .unwrap();
+        Config::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = 'Say "Hi": Bikes'"#, 1), "lairport.toml").unwrap();
     assert_eq!(config.tauri_config()["productName"], "Say Hi Bikes");
     assert_eq!(config.binary_name(), "say-hi-bikes");
     assert!(
@@ -673,18 +672,17 @@ fn names_with_file_name_characters_still_build_and_show_in_full() {
             .contains(r#""Say \&quot;Hi\&quot;: Bikes""#)
     );
     let only_symbols =
-        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = "???""#, 1), "mobile.toml").unwrap();
+        Config::parse(&MINIMAL.replacen("name = \"Acme\"", r#"name = "???""#, 1), "lairport.toml").unwrap();
     assert_eq!(only_symbols.product_name(), "app");
     assert_eq!(only_symbols.binary_name(), "app");
 }
 
 #[test]
-fn the_android_app_name_follows_mobile_toml_after_a_rename() {
+fn the_android_app_name_follows_lairport_toml_after_a_rename() {
     // What `cargo tauri android init` wrote for the app's first name (catalog GEN-01).
     let template = "<resources>\n    <string name=\"app_name\">\"Laravel Rust Skeleton\"</string>\n    <string name=\"main_activity_title\">\"Laravel Rust Skeleton\"</string>\n</resources>\n";
     let named = |name: &str| {
-        MobileConfig::parse(&MINIMAL.replacen("name = \"Acme\"", &format!("name = {name:?}"), 1), "mobile.toml")
-            .unwrap()
+        Config::parse(&MINIMAL.replacen("name = \"Acme\"", &format!("name = {name:?}"), 1), "lairport.toml").unwrap()
     };
     let patched = named("Bob's Bikes & Co").patch_android_strings(template);
     assert_eq!(
@@ -700,7 +698,7 @@ fn the_android_app_name_follows_mobile_toml_after_a_rename() {
 
 #[test]
 fn the_desktop_app_leaves_out_phone_only_plugins() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
 
     let capability = config.desktop_capability("desktop", &[config.origin_pattern()]);
     assert_eq!(capability["platforms"], json!(["linux", "macOS", "windows"]));
@@ -765,7 +763,7 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
 
 #[test]
 fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsecure-storage = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nsecure-storage = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "secure-storage").unwrap();
     assert_eq!(plugin.registry, Some("lairport"));
 
@@ -786,14 +784,14 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
         );
     }
 
-    let without = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let without = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(!without.android_backup_rules()[0].contents.contains("sharedpref"));
 }
 
 #[test]
 fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.1"));
     assert!(!plugin.desktop);
@@ -806,7 +804,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
 
 #[test]
 fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "0.1.0-alpha.1"));
     assert!(!plugin.desktop);
@@ -818,7 +816,7 @@ fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
 
 #[test]
 fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "browser").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "0.1.0-alpha.1"));
     assert!(!plugin.desktop);
@@ -832,7 +830,7 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
 
 #[test]
 fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "0.1.0-alpha.1"));
     assert!(!plugin.desktop);
@@ -846,15 +844,15 @@ fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
 
 #[test]
 fn biometric_login_needs_the_biometrics_reason() {
-    let without = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "mobile.toml");
+    let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "lairport.toml");
     let error = format!("{:?}", without.unwrap_err());
     assert!(error.contains("biometrics"), "{error}");
 
-    let config = MobileConfig::parse(
+    let config = Config::parse(
         &format!(
             "{MINIMAL}\n[permissions]\nbiometrics = \"Log in with Face ID.\"\n\n[plugins]\nbiometric-login = true\n"
         ),
-        "mobile.toml",
+        "lairport.toml",
     )
     .unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -865,7 +863,7 @@ fn biometric_login_needs_the_biometrics_reason() {
 
 #[test]
 fn sqlite_is_granted_and_its_database_stays_in_backups() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "lairport.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("sqlite:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_sqlite::init())"));
@@ -874,7 +872,7 @@ fn sqlite_is_granted_and_its_database_stays_in_backups() {
 
 #[test]
 fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
-    let config = MobileConfig::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "mobile.toml").unwrap();
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "lairport.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("offline:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_offline::init())"));
@@ -885,7 +883,7 @@ fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
 
 #[test]
 fn android_release_signing_is_appended_to_the_gradle_build_once() {
-    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     let template = "import java.util.Properties\n\nplugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.acme.app\"\n}\n";
 
     let patched = config.patch_android_gradle(template);
@@ -908,7 +906,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     assert_eq!(config.patch_android_gradle(&patched), patched, "patching again changes nothing");
 
     // A changed app ID replaces the block rather than adding a second one.
-    let renamed = MobileConfig::parse(&MINIMAL.replace("com.acme.app", "com.acme.mobile"), "mobile.toml").unwrap();
+    let renamed = Config::parse(&MINIMAL.replace("com.acme.app", "com.acme.mobile"), "lairport.toml").unwrap();
     let repatched = renamed.patch_android_gradle(&patched);
     assert_eq!(repatched.matches("lairportSigning = ").count(), 1);
     assert!(repatched.contains("com.acme.mobile.properties") && !repatched.contains("com.acme.app.properties"));
@@ -918,7 +916,7 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
 fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
     // Tauri's MainActivity.kt template, which turns on edge-to-edge.
     let template = "package com.acme.app\n\nimport android.os.Bundle\nimport androidx.activity.enableEdgeToEdge\n\nclass MainActivity : TauriActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    enableEdgeToEdge()\n    super.onCreate(savedInstanceState)\n  }\n}\n";
-    let config = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(config.android_activity_path(), "gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
 
     let patched = config.patch_android_activity(template);
@@ -947,15 +945,14 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
 
 #[test]
 fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
-    let config = MobileConfig::parse(FULL, "mobile.toml").unwrap();
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
     let page = config.offline_page();
     // A white background gets dark text, and dark mode's near-black background light text.
     assert!(page.contains("--background: #FFFFFF; --text: #18181B;"), "{page}");
     assert!(page.contains("--background: #0B0B0F; --text: #FAFAFA;"), "{page}");
     assert!(page.contains("Acme can't reach its server."));
 
-    let named =
-        MobileConfig::parse(&FULL.replace("name = \"Acme\"", "name = \"Tom & <Jerry>\""), "mobile.toml").unwrap();
+    let named = Config::parse(&FULL.replace("name = \"Acme\"", "name = \"Tom & <Jerry>\""), "lairport.toml").unwrap();
     assert!(named.offline_page().contains("Tom &amp; &lt;Jerry&gt; can't reach"));
 
     let plugins = config.plugins_rs();
@@ -964,7 +961,7 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
 }
 
 #[test]
-fn ios_info_plist_and_android_meta_data_reach_settings_mobile_toml_has_no_key_for() {
+fn ios_info_plist_and_android_meta_data_reach_settings_lairport_toml_has_no_key_for() {
     let source = format!(
         "{MINIMAL}{}",
         indoc! {r#"
@@ -980,7 +977,7 @@ fn ios_info_plist_and_android_meta_data_reach_settings_mobile_toml_has_no_key_fo
             "com.example.config" = "@xml/example_config"
         "#}
     );
-    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+    let config = Config::parse(&source, "lairport.toml").unwrap();
 
     let plist = config.info_plist();
     assert!(plist.contains(&indent(indoc! {"
@@ -1015,13 +1012,13 @@ fn ios_info_plist_and_android_meta_data_reach_settings_mobile_toml_has_no_key_fo
     assert!(patched.find("<activity").unwrap() > meta.unwrap(), "before the activity");
     assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
 
-    // Removing them from mobile.toml removes them from the manifest.
-    let none = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    // Removing them from lairport.toml removes them from the manifest.
+    let none = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(none.patch_android_manifest(&patched), none.patch_android_manifest(template));
 }
 
 #[test]
-fn info_plist_keys_mobile_toml_already_sets_point_at_their_own_key() {
+fn info_plist_keys_lairport_toml_already_sets_point_at_their_own_key() {
     let error = errors(&format!(
         "{MINIMAL}{}",
         indoc! {r#"
@@ -1086,7 +1083,7 @@ fn variables_only_work_in_android_meta_data_and_must_be_well_formed() {
     );
 
     let source = format!("{MINIMAL}[android.meta_data]\n\"com.example.key\" = \"${{KEY}}-${{REGION}}-${{KEY}}\"\n");
-    let mut config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+    let mut config = Config::parse(&source, "lairport.toml").unwrap();
     let missing = config.fill_env(|name| (name == "KEY").then(|| "abc".to_owned()));
     assert_eq!(missing, ["REGION"]);
     assert_eq!(config.android.meta_data["com.example.key"], "abc--abc");
@@ -1095,15 +1092,14 @@ fn variables_only_work_in_android_meta_data_and_must_be_well_formed() {
 #[test]
 fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
     let config =
-        MobileConfig::parse(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 37\n"), "mobile.toml")
-            .unwrap();
+        Config::parse(&format!("{MINIMAL}[android]\ntarget_sdk = 36\ncompile_sdk = 37\n"), "lairport.toml").unwrap();
     let template = "android {\n    compileSdk = 34\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n";
     let gradle = config.patch_android_gradle(template);
     let block = &gradle[gradle.find("lairport").unwrap()..];
     assert!(block.contains("android {\n    compileSdk = 37\n    defaultConfig { targetSdk = 36 }\n}\n"), "{gradle}");
     assert_eq!(config.patch_android_gradle(&gradle), gradle, "patching again changes nothing");
     // Without them, Tauri's values stand.
-    let tauri = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().patch_android_gradle(template);
+    let tauri = Config::parse(MINIMAL, "lairport.toml").unwrap().patch_android_gradle(template);
     assert!(!tauri[tauri.find("lairport").unwrap()..].contains("Sdk ="), "{tauri}");
 
     let error = errors(&format!("{MINIMAL}[android]\nmin_sdk = 28\ntarget_sdk = 26\ncompile_sdk = 25\n"));
@@ -1153,7 +1149,7 @@ fn sync_keeps_what_plugin_build_scripts_add_to_the_manifest() {
         FULL.to_owned(),
         format!("{MINIMAL}[android.meta_data]\n\"com.example.key\" = \"value\"\n"),
     ] {
-        let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+        let config = Config::parse(&source, "lairport.toml").unwrap();
         let patched = config.patch_android_manifest(&template);
         assert!(patched.contains(plugin_block), "{patched}");
         assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
@@ -1165,12 +1161,12 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
     let error = errors(&format!("{MINIMAL}[plugins]\npush-notifications = true\n"));
     assert!(summary(&error)[0].2.contains("notifications"), "{:?}", summary(&error));
 
-    let on = MobileConfig::parse(
+    let on = Config::parse(
         &format!("{MINIMAL}[plugins]\npush-notifications = true\n\n[permissions]\nnotifications = true\n"),
-        "mobile.toml",
+        "lairport.toml",
     )
     .unwrap();
-    let off = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let off = Config::parse(MINIMAL, "lairport.toml").unwrap();
 
     // Tauri's template, with the Google Services classpath after the Android Gradle plugin's.
     let root = "buildscript {\n    dependencies {\n        classpath(\"com.android.tools.build:gradle:9.5.2\")\n        classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10\")\n    }\n}\n";
@@ -1220,7 +1216,7 @@ fn push_shows_background_notifications_with_the_small_icon_on_the_default_channe
             "com.google.firebase.messaging.default_notification_channel_id" = "receipts"
         "#}
     );
-    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+    let config = Config::parse(&source, "lairport.toml").unwrap();
 
     let patched = config.patch_android_manifest(include_str!("AndroidManifest.xml"));
     assert!(patched.contains(
@@ -1234,7 +1230,7 @@ fn push_shows_background_notifications_with_the_small_icon_on_the_default_channe
     // The push plugin takes no settings, and any it is given stops the app at launch.
     assert_eq!(config.tauri_config()["plugins"].get("notifications"), None);
 
-    let without_push = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap();
+    let without_push = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(!without_push.patch_android_manifest(include_str!("AndroidManifest.xml")).contains("firebase"));
 }
 
@@ -1253,7 +1249,7 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
             .concat()
             + "notifications = true\n"
     );
-    let config = MobileConfig::parse(&source, "mobile.toml").unwrap();
+    let config = Config::parse(&source, "lairport.toml").unwrap();
 
     let configured: Vec<String> = config.tauri_config()["plugins"]
         .as_object()
@@ -1268,7 +1264,7 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 fn generated_rust_is_already_formatted() {
     let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned()];
     for app in apps {
-        let config = MobileConfig::parse(&app, "mobile.toml").unwrap();
+        let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);
         for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
             for width in [100, 120] {

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use clap::ValueEnum;
-use lairport_config::{FILE_NAME, MobileConfig, OFFLINE_PAGE_PATH};
+use lairport_config::{Config, OFFLINE_PAGE_PATH};
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
@@ -21,23 +21,23 @@ pub enum Feature {
     Tabs,
     /// A native header with each page's title and a back button.
     Header,
-    /// Your own copy of the offline page, at resources/mobile/offline.html, to edit.
+    /// Your own copy of the offline page, at resources/native/offline.html, to edit.
     OfflinePage,
-    /// Push notifications through Firebase and APNs, with `mobile.push`.
+    /// Push notifications through Firebase and APNs, with `native.push`.
     PushNotifications,
-    /// Vibration and haptic feedback, with `mobile.haptics`.
+    /// Vibration and haptic feedback, with `native.haptics`.
     Haptics,
-    /// Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`.
+    /// Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`.
     Biometric,
-    /// QR and barcode scanning with the camera, with `mobile.scanner`.
+    /// QR and barcode scanning with the camera, with `native.scanner`.
     BarcodeScanner,
-    /// The device's location, with `mobile.location`.
+    /// The device's location, with `native.location`.
     Geolocation,
-    /// Read and write the clipboard, with `mobile.clipboard`.
+    /// Read and write the clipboard, with `native.clipboard`.
     ClipboardManager,
-    /// A key-value store on the device, with `mobile.storage`.
+    /// A key-value store on the device, with `native.storage`.
     Store,
-    /// Local notifications scheduled on the device, with `mobile.notifications`.
+    /// Local notifications scheduled on the device, with `native.notifications`.
     Notification,
     /// Native alert, confirm, and file dialogs.
     Dialog,
@@ -70,7 +70,7 @@ impl Feature {
         self.to_possible_value().and_then(|value| value.get_help().map(|help| help.to_string())).unwrap_or_default()
     }
 
-    /// The `[permissions]` entry the feature's plugin needs, when `mobile.toml` has none.
+    /// The `[permissions]` entry the feature's plugin needs, when `lairport.toml` has none.
     fn permission(self) -> Option<(&'static str, Item)> {
         match self {
             Feature::BiometricLogin => Some(("biometrics", value("Sign you back in with Face ID."))),
@@ -90,7 +90,7 @@ struct Installed {
     feature: String,
     /// False when the app already had it.
     added: bool,
-    /// The `mobile.toml` changes, such as `[plugins] haptics = true`.
+    /// The `lairport.toml` changes, such as `[plugins] haptics = true`.
     changes: Vec<String>,
     /// Files created, relative to the project root.
     files: Vec<String>,
@@ -104,21 +104,23 @@ pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
     Ok(0)
 }
 
-/// Adds `feature` to the project's `mobile.toml` and files, then regenerates the native files.
+/// Adds `feature` to the project's `lairport.toml` and files, then regenerates the native files.
 pub fn add(project: &Project, feature: Feature) -> Result<()> {
     install(project, &[feature], false)
 }
 
-/// Adds every feature to `mobile.toml` and its files, checks the result once, then regenerates
+/// Adds every feature to `lairport.toml` and its files, checks the result once, then regenerates
 /// the native files once. With `dry_run`, only says what would change.
 fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()> {
     let source = project.config_source()?;
-    // Check mobile.toml first, so its own problems aren't blamed on a feature.
-    let config = MobileConfig::parse(&source, FILE_NAME)?;
+    // Check lairport.toml first, so its own problems aren't blamed on a feature.
+    let config = Config::parse(&source, project.config_file())?;
     let mut document: DocumentMut = source.parse().into_diagnostic()?;
 
     let mut results = Vec::new();
-    let mut files: Vec<(&str, String)> = Vec::new();
+    let config_file = project.config_file();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let own_offline_page = project.resource(OWN_OFFLINE_PAGE);
     for &feature in features {
         let name = feature.name();
         let mut changes = Vec::new();
@@ -136,14 +138,14 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                 }
             }
             Feature::OfflinePage => {
-                if !project.path(OWN_OFFLINE_PAGE).exists() {
+                if !project.path(&own_offline_page).exists() {
                     let page = config
                         .generated_files(&[])
                         .into_iter()
                         .find(|file| file.path == OFFLINE_PAGE_PATH)
                         .expect("sync generates the offline page");
-                    files.push((OWN_OFFLINE_PAGE, page.contents));
-                    created.push(OWN_OFFLINE_PAGE.to_owned());
+                    files.push((own_offline_page.clone(), page.contents));
+                    created.push(own_offline_page.clone());
                 }
             }
             _ => changes.extend(add_plugin(&mut document, &name, feature.permission())),
@@ -156,8 +158,8 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     }
 
     let updated = document.to_string();
-    // Every problem the features leave in mobile.toml, before anything is written.
-    MobileConfig::parse(&updated, FILE_NAME)?;
+    // Every problem the features leave in lairport.toml, before anything is written.
+    Config::parse(&updated, project.config_file())?;
     ui::data("features", results.iter().map(|(_, installed)| installed).collect::<Vec<_>>());
     ui::data("dry_run", dry_run);
 
@@ -167,7 +169,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                 eprintln!("  skip {}: this app already has it", installed.feature);
             }
             for change in &installed.changes {
-                eprintln!("  update {FILE_NAME}: {change}");
+                eprintln!("  update {config_file}: {change}");
             }
             for file in &installed.files {
                 eprintln!("  create {file}");
@@ -185,7 +187,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         std::fs::write(&full, contents).into_diagnostic()?;
     }
     if updated != source {
-        std::fs::write(project.path(FILE_NAME), &updated).into_diagnostic()?;
+        std::fs::write(project.path(project.config_file()), &updated).into_diagnostic()?;
     }
     if results.iter().any(|(_, installed)| installed.added) {
         let config = project.config()?;
@@ -199,27 +201,36 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             continue;
         }
         match feature {
-            Feature::Tabs => ui::success(format!(
-                "Added a Home and a Settings tab to {FILE_NAME}. Point each tab's `path` at a page your app has."
-            )),
+            Feature::Tabs => {
+                // A starter kit's routes already have both pages; only other apps need to point the tabs.
+                let routes = std::fs::read_to_string(project.server_path("src/routes/web.rs")).unwrap_or_default();
+                let has_pages = ["\"/dashboard\"", "\"/settings\""].iter().all(|path| routes.contains(path));
+                ui::success(if has_pages {
+                    format!("Added a Home tab for /dashboard and a Settings tab for /settings to {config_file}.")
+                } else {
+                    format!(
+                        "Added a Home and a Settings tab to {config_file}. Point each tab's `path` at a page your app has."
+                    )
+                })
+            }
             Feature::Header => ui::success(format!(
-                "Added [header] to {FILE_NAME}. It shows each page's <title> and a back button; add [[menu]] items for its menu."
+                "Added [header] to {config_file}. It shows each page's <title> and a back button; add [[menu]] items for its menu."
             )),
             Feature::OfflinePage => ui::success(format!(
-                "Copied the offline page to {OWN_OFFLINE_PAGE}. Edit it there; `sync` bundles it in the app."
+                "Copied the offline page to {own_offline_page}. Edit it there; `sync` bundles it in the app."
             )),
-            _ => ui::success(format!("Added `{name} = true` to [plugins] in {FILE_NAME}.")),
+            _ => ui::success(format!("Added `{name} = true` to [plugins] in {config_file}.")),
         }
         for change in installed.changes.iter().filter(|change| change.starts_with("[deep_links]")) {
             ui::success(format!(
-                "Added {change} to {FILE_NAME}. Register `{}://lairport/oauth` as the redirect URL with your provider.",
+                "Added {change} to {config_file}. Register `{}://lairport/oauth` as the redirect URL with your provider.",
                 config.app.id.to_lowercase()
             ));
         }
-        if *feature == Feature::PushNotifications && !project.path(sync::GOOGLE_SERVICES).exists() {
+        let google_services = project.resource(sync::GOOGLE_SERVICES);
+        if *feature == Feature::PushNotifications && !project.path(&google_services).exists() {
             ui::info(format!(
-                "Download google-services.json from your Firebase project's Android app and save it as {}, then call `mobile.push.register()` after login.",
-                sync::GOOGLE_SERVICES
+                "Download google-services.json from your Firebase project's Android app and save it as {google_services}, then call `native.push.register()` after login.",
             ));
         }
         if *feature == Feature::Offline {
@@ -232,7 +243,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     Ok(())
 }
 
-/// Two tabs, when `mobile.toml` has none.
+/// Two tabs, when `lairport.toml` has none.
 fn add_tabs(document: &mut DocumentMut) -> bool {
     if document.contains_key("tabs") {
         return false;

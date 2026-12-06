@@ -13,5 +13,5 @@ cd "$dir"
 # The tarball install of @lairport/core: point at the copy inside the app.
 perl -pi -e 's|"file:[^"]*/(lairport-core-[^"/]*\.tgz)"|"file:$1"|g' package.json package-lock.json
 REPO="$repo" perl -pi -e 's/\Q$ENV{REPO}\E/\@\@REPO\@\@/g' Cargo.toml
-tar -czf "$archive" --exclude=./node_modules --exclude=./target --exclude=./apps/mobile/gen .
+tar -czf "$archive" --exclude=./node_modules --exclude=./target --exclude=./apps/native/gen .
 echo "Packed $dir into $archive."

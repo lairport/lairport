@@ -58,7 +58,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Regenerated {} native files from mobile.toml.", plan.writes.len()));
+        ui::success(format!("Regenerated {} native files from lairport.toml.", plan.writes.len()));
     }
     check_node()?;
 

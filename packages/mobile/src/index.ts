@@ -7,11 +7,11 @@
  * desktop, phone-only features such as haptics and the barcode scanner do nothing, as in a browser.
  *
  * ```ts
- * import { mobile } from '@lairport/core';
+ * import { native } from '@lairport/core';
  *
- * await mobile.haptics.success();
+ * await native.haptics.success();
  *
- * if (await mobile.biometrics.authenticate('Unlock your wallet')) {
+ * if (await native.biometrics.authenticate('Unlock your wallet')) {
  *     router.visit('/wallet');
  * }
  * ```
@@ -19,8 +19,8 @@
 
 export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'web';
 
-/** The `mobile` prop that `lairport::Mobile` shares with every page. */
-export interface MobileProp {
+/** The `native` prop that `lairport::Native` shares with every page. */
+export interface NativeProp {
     is_app: boolean;
     platform?: 'ios' | 'android' | null;
     version?: string | null;
@@ -34,12 +34,15 @@ export interface NativeChrome {
     tabs: boolean;
 }
 
+/** @deprecated Renamed to `NativeProp`. Lairport 0.6 removes this name. */
+export type MobileProp = NativeProp;
+
 /**
- * The chrome the app draws natively for a request, read from its `mobile` prop. In a browser,
+ * The chrome the app draws natively for a request, read from its `native` prop. In a browser,
  * both are false. Apps that don't report their chrome yet have no native header, and a native
  * tab bar in place of the page's own navigation.
  */
-export function nativeChrome(prop: MobileProp | null | undefined): NativeChrome {
+export function nativeChrome(prop: NativeProp | null | undefined): NativeChrome {
     return {
         header: prop?.chrome?.header ?? false,
         tabs: prop?.chrome?.tabs ?? prop?.is_app ?? false,
@@ -54,7 +57,7 @@ export interface ShareData {
     title?: string;
     text?: string;
     url?: string;
-    /** Files to share, such as a photo from `mobile.camera` or a PDF. On a phone, needs `share = true` under [plugins]. */
+    /** Files to share, such as a photo from `native.camera` or a PDF. On a phone, needs `share = true` under [plugins]. */
     files?: File[];
 }
 
@@ -95,7 +98,7 @@ async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
 
         if (files.length) {
             throw new Error(
-                `${message}. Sharing files needs \`share = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
+                `${message}. Sharing files needs \`share = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -130,7 +133,7 @@ function internals(): TauriInternals | undefined {
 
 /** The phone's native APIs, or `undefined` in a browser and in the desktop app. */
 function phone(): TauriInternals | undefined {
-    return mobile.isDesktop() ? undefined : internals();
+    return native.isDesktop() ? undefined : internals();
 }
 
 /** The platform the app names, or one read from the WebView's user agent in apps synced before it did. */
@@ -181,7 +184,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
             const plugin = command.slice('plugin:'.length).split('|')[0];
 
             throw new Error(
-                `${message}. Enable it with \`${plugin} = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
+                `${message}. Enable it with \`${plugin} = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -221,7 +224,7 @@ const haptics = {
     },
 };
 
-/** How `mobile.biometrics.authenticate` checks it's the user. */
+/** How `native.biometrics.authenticate` checks it's the user. */
 export type VerificationMethod = 'face' | 'fingerprint' | 'iris' | 'passcode';
 
 interface BiometricStatus {
@@ -289,7 +292,7 @@ const biometrics = {
  * the biometric status; Android's WebView can't tell, so the app's own plugin asks the system.
  */
 async function hasPasscode(status: BiometricStatus | undefined): Promise<boolean> {
-    if (mobile.platform() === 'ios') {
+    if (native.platform() === 'ios') {
         return status !== undefined && status.errorCode !== 'passcodeNotSet';
     }
 
@@ -420,7 +423,7 @@ const browser = {
             return;
         }
 
-        if (mobile.isNative()) {
+        if (native.isNative()) {
             await call('plugin:opener|open_url', { url });
 
             return;
@@ -454,7 +457,7 @@ const clipboard = {
             try {
                 return (await call<string>('plugin:clipboard-manager|read_text')) ?? null;
             } catch (error) {
-                if (error instanceof Error && error.message.includes('mobile.toml')) {
+                if (error instanceof Error && error.message.includes('lairport.toml')) {
                     throw error;
                 }
 
@@ -500,7 +503,7 @@ const geolocation = {
 
                 return position ? pick(position.coords) : null;
             } catch (error) {
-                if (error instanceof Error && error.message.includes('mobile.toml')) {
+                if (error instanceof Error && error.message.includes('lairport.toml')) {
                     throw error;
                 }
 
@@ -555,7 +558,7 @@ const scanner = {
 
             return scanned?.content ?? null;
         } catch (error) {
-            if (error instanceof Error && error.message.includes('mobile.toml')) {
+            if (error instanceof Error && error.message.includes('lairport.toml')) {
                 throw error;
             }
 
@@ -693,7 +696,7 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
     await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
 
-/** The on-screen keyboard, as `mobile.keyboard.onChange` reports it. */
+/** The on-screen keyboard, as `native.keyboard.onChange` reports it. */
 export interface KeyboardState {
     open: boolean;
     /** The keyboard's height in CSS pixels, or 0 when it's closed. */
@@ -728,7 +731,7 @@ const keyboard = {
         if (phone()) {
             listen<KeyboardState>('keyboard', 'change', (state) => listening && callback(state)).catch((error) =>
                 console.error(
-                    `${error instanceof Error ? error.message : String(error)}. The keyboard needs \`keyboard = true\` under [plugins] in mobile.toml, then run \`lairport sync\` and rebuild the app.`,
+                    `${error instanceof Error ? error.message : String(error)}. The keyboard needs \`keyboard = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
                 ),
             );
         }
@@ -740,7 +743,7 @@ const keyboard = {
 
     /** Shows or hides the bar of arrows and Done above the keyboard on iOS. Android has none. */
     async accessoryBar(visible: boolean): Promise<void> {
-        if (mobile.platform() === 'ios') {
+        if (native.platform() === 'ios') {
             await call('plugin:keyboard|accessory_bar', { visible });
         }
     },
@@ -797,7 +800,7 @@ const push = {
         await listenForTaps();
         const token = await call<string>('plugin:notifications|register_for_push_notifications');
 
-        return token ? { token, platform: mobile.platform() as 'ios' | 'android' } : null;
+        return token ? { token, platform: native.platform() as 'ios' | 'android' } : null;
     },
 
     /** Stops push notifications to this phone, such as when the user logs out. */
@@ -809,7 +812,7 @@ const push = {
      * Calls `callback` when the user taps a notification, including the tap that launched the
      * app, instead of opening its `url`. Returns a function that stops listening.
      *
-     *     mobile.push.onTap(({ data }) => router.visit(data.url ?? '/inbox'));
+     *     native.push.onTap(({ data }) => router.visit(data.url ?? '/inbox'));
      */
     onTap(callback: (notification: PushNotification) => void): () => void {
         tapCallbacks.add(callback);
@@ -864,7 +867,7 @@ async function listenForPushes(): Promise<void> {
     listeningForPushes = true;
 
     // Android names the event `push-message`; iOS shows a push in the open app as `notification`.
-    const event = mobile.platform() === 'android' ? 'push-message' : 'notification';
+    const event = native.platform() === 'android' ? 'push-message' : 'notification';
     await listen<PushPayload>('notifications', event, (received) => {
         if (received?.source !== 'local') {
             receiveCallbacks.forEach((callback) => callback(pushNotification(received)));
@@ -877,11 +880,11 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
     try {
         return await callPhone<T>(command, args);
     } catch (error) {
-        if (error instanceof Error && error.message.includes('mobile.toml')) {
+        if (error instanceof Error && error.message.includes('lairport.toml')) {
             const plugin = command.slice('plugin:'.length).split('|')[0];
 
             throw new Error(
-                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in mobile.toml and the \`lairport\` registry to .cargo/config.toml, then run \`lairport sync\` and rebuild the app.`,
+                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in lairport.toml and the \`lairport\` registry to .cargo/config.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -892,7 +895,7 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
 /**
  * Secrets the app keeps on this phone, such as an API token: in the iOS Keychain, and on Android
  * encrypted with a key in the Keystore. They never leave the device, not even in backups, and
- * are gone when the app is deleted. Values are JSON, like `mobile.storage`.
+ * are gone when the app is deleted. Values are JSON, like `native.storage`.
  *
  * A paid plugin: enable it with `secure-storage = true` under [plugins]. A browser and the
  * desktop app have nowhere safe to keep them, so there `get` returns the fallback and `put`
@@ -955,7 +958,7 @@ interface BiometricLoginResult {
  *
  * ```ts
  * // On the login page:
- * if (await mobile.biometricLogin.login('Log in to Acme')) {
+ * if (await native.biometricLogin.login('Log in to Acme')) {
  *     router.visit('/dashboard');
  * }
  * ```
@@ -1022,11 +1025,11 @@ export interface PrivacyScreenState {
  * until you change them, so call them once, such as after login.
  *
  * ```ts
- * await mobile.privacyScreen.enable();
- * await mobile.privacyScreen.lockAfter(5 * 60);
+ * await native.privacyScreen.enable();
+ * await native.privacyScreen.lockAfter(5 * 60);
  *
  * // With biometric login, sign back in if the session ended while the app was locked:
- * mobile.privacyScreen.onUnlock(() => mobile.biometricLogin.login('Log in to Acme'));
+ * native.privacyScreen.onUnlock(() => native.biometricLogin.login('Log in to Acme'));
  * ```
  *
  * A paid plugin: enable it with `privacy-screen = true` under [plugins]. Outside the phone app
@@ -1101,7 +1104,7 @@ function onPrivacyScreen(event: 'lock' | 'unlock', callback: (state: PrivacyScre
     };
 }
 
-/** An OAuth provider for `mobile.oauth`, from its dashboard, with the app registered as a native or public client. */
+/** An OAuth provider for `native.oauth`, from its dashboard, with the app registered as a native or public client. */
 export interface OAuthProvider {
     /** The provider's authorization endpoint, such as `https://acme.us.auth0.com/authorize`. */
     authorizeUrl: string;
@@ -1116,7 +1119,7 @@ export interface OAuthProvider {
     ephemeral?: boolean;
 }
 
-/** The tokens the provider returns. Send them to your server, or keep them in `mobile.secureStorage`. */
+/** The tokens the provider returns. Send them to your server, or keep them in `native.secureStorage`. */
 export interface OAuthTokens {
     accessToken: string;
     tokenType: string;
@@ -1150,11 +1153,11 @@ function oauthTokens(response: TokenResponse): OAuthTokens {
 /**
  * Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in
  * sheet (ASWebAuthenticationSession on iOS, Custom Tabs on Android), with PKCE. The provider
- * sends people back to `mobile.oauth.redirectUri()`, such as `acme://lairport/oauth`, which you
+ * sends people back to `native.oauth.redirectUri()`, such as `acme://lairport/oauth`, which you
  * add to its allowed callback URLs.
  *
  * ```ts
- * const tokens = await mobile.oauth.signIn({
+ * const tokens = await native.oauth.signIn({
  *     authorizeUrl: 'https://acme.us.auth0.com/authorize',
  *     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
  *     clientId: 'k3Yb…',
@@ -1215,7 +1218,7 @@ interface Outcome {
 /** Calls the database plugin, which only the phone app has. */
 async function database<T>(command: string, args: Record<string, unknown>): Promise<T> {
     if (!phone()) {
-        throw new Error('mobile.db needs the phone app, where the database lives. Check mobile.isNative() first.');
+        throw new Error('native.db needs the phone app, where the database lives. Check native.isNative() first.');
     }
 
     return (await callPaid<T>('SQLite', `plugin:sqlite|${command}`, args)) as T;
@@ -1224,15 +1227,15 @@ async function database<T>(command: string, args: Record<string, unknown>): Prom
 /**
  * A SQLite database on the phone, like Laravel's `DB` facade: rows the app keeps between
  * launches and while offline, such as drafts. It lives in the app's data folder and goes with
- * the app's backups, so keep secrets in `mobile.secureStorage`.
+ * the app's backups, so keep secrets in `native.secureStorage`.
  *
  * ```ts
- * await mobile.db.migrate({
+ * await native.db.migrate({
  *     '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT NOT NULL)',
  * });
  *
- * const id = await mobile.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch']);
- * const drafts = await mobile.db.select<Draft>('SELECT * FROM drafts WHERE id = :id', { id });
+ * const id = await native.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch']);
+ * const drafts = await native.db.select<Draft>('SELECT * FROM drafts WHERE id = :id', { id });
  * ```
  *
  * A paid plugin: enable it with `sqlite = true` under [plugins]. In a browser and the desktop
@@ -1302,7 +1305,7 @@ export interface OfflineRequest {
     response: { status: number; body: unknown } | null;
 }
 
-/** What `mobile.offline.post()` and the other methods did: sent the request now, or queued it. */
+/** What `native.offline.post()` and the other methods did: sent the request now, or queued it. */
 export type OfflineResult = { status: 'sent'; response: Response } | { status: 'queued'; id: string };
 
 /** What a sync did, and how many requests still wait. */
@@ -1432,7 +1435,7 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
     // Requests already waiting go first, so the server sees them in order.
     const waiting = (await offline.queued()).some((request) => request.status === 'pending');
 
-    if (!waiting && mobile.network.online()) {
+    if (!waiting && native.network.online()) {
         try {
             const response = await deliver(method, url, data, id);
 
@@ -1451,7 +1454,7 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
         entry: { id, method, url: absolute(url), data: data ?? null },
     });
 
-    if (waiting && mobile.network.online()) {
+    if (waiting && native.network.online()) {
         offline.sync().catch(() => {});
     }
 
@@ -1671,14 +1674,14 @@ const gallery = {
  * and a request resent after a lost response runs once.
  *
  * ```ts
- * const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+ * const result = await native.offline.post('/drafts', { title: 'Lunch' });
  *
  * if (result.status === 'queued') {
  *     toast('Saved. It will sync when you are back online.');
  * }
  * ```
  *
- * Call `mobile.offline.sync()` once when the app starts, to send what an earlier launch queued.
+ * Call `native.offline.sync()` once when the app starts, to send what an earlier launch queued.
  * A server that refuses a queued request, such as with validation errors, marks it `failed`, and
  * `queued()` keeps it with the server's answer until you `forget()` it. A paid plugin: enable it
  * with `offline = true` under [plugins]. In a browser the requests are sent right away and never
@@ -1736,20 +1739,27 @@ const offline = {
     },
 };
 
-export const mobile = {
-    /** Whether this page is running inside the native app. */
+export const native = {
+    /** Whether this page is running inside the native app, on a phone or the desktop. */
     isNative(): boolean {
         return internals() !== undefined;
     },
 
     /** The platform this page is running on: a phone's, the desktop app's, or `'web'` in a browser. */
     platform(): Platform {
-        return mobile.isNative() ? nativePlatform() : 'web';
+        return native.isNative() ? nativePlatform() : 'web';
     },
 
     /** Whether this page is running in the desktop app on macOS, Windows, or Linux. */
     isDesktop(): boolean {
-        return DESKTOPS.includes(mobile.platform());
+        return DESKTOPS.includes(native.platform());
+    },
+
+    /** Whether this page is running in the app on an iPhone, iPad, or Android device. */
+    isMobile(): boolean {
+        const platform = native.platform();
+
+        return platform === 'ios' || platform === 'android';
     },
 
     haptics,
@@ -1789,7 +1799,7 @@ export const mobile = {
 
         // Without the share plugin, Android's WebView has no Web Share API, so the app's own
         // plugin opens the system sheet for text and links.
-        if (mobile.platform() === 'android') {
+        if (native.platform() === 'android') {
             try {
                 await call('plugin:lairport|share', { ...data });
 
@@ -1818,21 +1828,50 @@ export const mobile = {
     },
 
     /**
-     * Calls one of your own Tauri commands from `apps/mobile/src/lib.rs`. Throws outside the
+     * Calls one of your own Tauri commands from `apps/native/src/lib.rs`. Throws outside the
      * native app, because there is nothing to call.
      */
     async invoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
         const tauri = internals();
 
         if (!tauri) {
-            throw new Error(`Cannot invoke "${command}" outside the native app. Check mobile.isNative() first.`);
+            throw new Error(`Cannot invoke "${command}" outside the native app. Check native.isNative() first.`);
         }
 
         return tauri.invoke<T>(command, args);
     },
 };
 
-export type Mobile = typeof mobile;
+export type Native = typeof native;
+
+/** @deprecated Renamed to `Native`. Lairport 0.6 removes this name. */
+export type Mobile = Native;
+
+let warnedAboutRename = false;
+
+/** @internal Says once per page load that a name from before Lairport 0.5 is in use. */
+export function warnRenamed(old: string, current: string): void {
+    if (warnedAboutRename) {
+        return;
+    }
+
+    warnedAboutRename = true;
+    console.warn(
+        `[lairport] \`${old}\` is now \`${current}\`, and Lairport 0.6 removes the old name. Run \`lairport upgrade\`, then rename it in your pages.`,
+    );
+}
+
+/**
+ * @deprecated Renamed to `native`, as in `import { native } from '@lairport/core'`. Lairport
+ * 0.6 removes this name.
+ */
+export const mobile: Native = new Proxy(native, {
+    get(target, key, receiver) {
+        warnRenamed('mobile', 'native');
+
+        return Reflect.get(target, key, receiver);
+    },
+});
 
 // The answer the user gave on an earlier launch, so `notifications.granted()` knows it without asking again.
 if (throughPush()) {

@@ -1,17 +1,17 @@
-//! Preparing the Xcode and Gradle projects in `apps/mobile/gen` before `dev` or `build` hands
+//! Preparing the Xcode and Gradle projects in `apps/native/gen` before `dev` or `build` hands
 //! off to Tauri: create them if missing, generate every icon size, and patch them from
-//! `mobile.toml`. They are generated and gitignored, so a fresh clone builds the same way. The
+//! `lairport.toml`. They are generated and gitignored, so a fresh clone builds the same way. The
 //! desktop app has no generated project; it needs only the icon sizes.
 
-use lairport_config::MobileConfig;
+use lairport_config::Config;
 use miette::{Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{MOBILE_DIR, Project};
+use crate::project::Project;
 use crate::{Platform, tauri, ui};
 
-/// The generated native project, relative to `apps/mobile`. The desktop app has none.
+/// The generated native project, relative to `apps/native`. The desktop app has none.
 pub fn gen_dir(platform: Platform) -> Option<&'static str> {
     match platform {
         Platform::Ios => Some("gen/apple"),
@@ -27,7 +27,7 @@ pub fn calls_other_tauri(project: &Project, platform: Platform) -> bool {
     if platform != Platform::Android {
         return false;
     }
-    let task = project.mobile_dir().join("gen/android/buildSrc/src/main/kotlin/BuildTask.kt");
+    let task = project.native_dir().join("gen/android/buildSrc/src/main/kotlin/BuildTask.kt");
     let Ok(source) = std::fs::read_to_string(task) else { return false };
     let Some(executable) = source.split("val executable = \"\"\"").nth(1).and_then(|rest| rest.split("\"\"\"").next())
     else {
@@ -37,15 +37,15 @@ pub fn calls_other_tauri(project: &Project, platform: Platform) -> bool {
 }
 
 /// Why the generated native project must be made again, if it must.
-fn outdated(project: &Project, config: &MobileConfig, platform: Platform) -> Option<&'static str> {
+fn outdated(project: &Project, config: &Config, platform: Platform) -> Option<&'static str> {
     if calls_other_tauri(project, platform) {
         return Some("calls another Tauri CLI than this project uses");
     }
     // `app.id` changed since it was made: its MainActivity.kt sits under the old ID, so the patch
     // that keeps pages clear of the system bars would be skipped (catalog SET-08).
     if platform == Platform::Android
-        && project.mobile_dir().join("gen/android").exists()
-        && !project.mobile_dir().join(config.android_activity_path()).exists()
+        && project.native_dir().join("gen/android").exists()
+        && !project.native_dir().join(config.android_activity_path()).exists()
     {
         return Some("was made for another app.id");
     }
@@ -53,10 +53,10 @@ fn outdated(project: &Project, config: &MobileConfig, platform: Platform) -> Opt
 }
 
 /// The commands `prepare` runs, in order.
-pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Vec<Process> {
+pub fn steps(project: &Project, config: &Config, platform: Platform) -> Vec<Process> {
     let mut steps = Vec::new();
     if let Some(dir) = gen_dir(platform)
-        && (!project.mobile_dir().join(dir).exists() || outdated(project, config, platform).is_some())
+        && (!project.native_dir().join(dir).exists() || outdated(project, config, platform).is_some())
     {
         steps.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
     }
@@ -81,15 +81,15 @@ pub fn steps(project: &Project, config: &MobileConfig, platform: Platform) -> Ve
 }
 
 /// Checks the toolchain `platform` needs, runs [`steps`], and syncs again so the new native
-/// project gets `mobile.toml`'s permissions and `icons/icon.png` stays the 1024px source.
-pub fn prepare(project: &Project, config: &MobileConfig, platform: Platform) -> Result<()> {
+/// project gets `lairport.toml`'s permissions and `icons/icon.png` stays the 1024px source.
+pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result<()> {
     check_toolchain(project, platform)?;
     if let Some(reason) = outdated(project, config, platform)
         && let Some(dir) = gen_dir(platform)
     {
-        let dir = project.mobile_dir().join(dir);
+        let dir = project.native_dir().join(dir);
         ui::step(format!(
-            "{} {reason}. Recreating it; it is generated from mobile.toml.",
+            "{} {reason}. Recreating it; it is generated from lairport.toml.",
             ui::relative(&dir, &project.root)
         ));
         std::fs::remove_dir_all(&dir).map_err(|error| miette!("cannot remove {}: {error}", dir.display()))?;
@@ -108,8 +108,8 @@ pub fn prepare(project: &Project, config: &MobileConfig, platform: Platform) -> 
 /// The App Store refuses an app icon with an alpha channel, which `tauri icon` keeps from a
 /// transparent source. Each icon in the Xcode icon set is saved without one, its transparent
 /// parts filled with `splash.background`, the color the launch screen already shows.
-fn flatten_ios_icons(project: &Project, config: &MobileConfig) -> Result<()> {
-    let dir = project.mobile_dir().join("gen/apple/Assets.xcassets/AppIcon.appiconset");
+fn flatten_ios_icons(project: &Project, config: &Config) -> Result<()> {
+    let dir = project.native_dir().join("gen/apple/Assets.xcassets/AppIcon.appiconset");
     let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(()) };
     let background = rgb(&config.splash.background);
     for path in
@@ -142,7 +142,7 @@ fn flatten(png: &[u8], background: [u8; 3]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// A validated `#RRGGBB` color from mobile.toml.
+/// A validated `#RRGGBB` color from lairport.toml.
 fn rgb(hex: &str) -> [u8; 3] {
     let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2).unwrap_or("ff"), 16).unwrap_or(255);
     [channel(1), channel(3), channel(5)]
@@ -183,9 +183,9 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
 }
 
 /// Prints the prepare steps for `--dry-run`.
-pub fn print_steps(project: &Project, config: &MobileConfig, platform: Platform) {
+pub fn print_steps(project: &Project, config: &Config, platform: Platform) {
     if let (Some(reason), Some(dir)) = (outdated(project, config, platform), gen_dir(platform)) {
-        eprintln!("  remove {MOBILE_DIR}/{dir}, which {reason}");
+        eprintln!("  remove {}/{dir}, which {reason}", project.native_dir_name());
     }
     for step in steps(project, config, platform) {
         eprintln!("  {}", step.display());

@@ -8,7 +8,7 @@ export default function AuthSimpleLayout({
     description,
 }: AuthLayoutProps) {
     // The app has no welcome page, so its logo goes straight to the dashboard (or login).
-    const home = usePage().props.mobile?.is_app ? '/dashboard' : '/';
+    const home = usePage().props.native?.is_app ? '/dashboard' : '/';
 
     return (
         <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">

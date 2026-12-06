@@ -242,7 +242,7 @@ async function command(body, seconds = 60) {
 // Each platform's way to install, launch, switch to dark mode, and take a screenshot.
 const adb = (...list) => run('adb', list, { allowFailure: true });
 const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: true });
-const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'utf8'))?.[1];
+const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
 let desktopApp;
 let iosRtl = false;
 // Demo mode: a fixed clock, full battery and signal, and no notification icons. The status bar
@@ -441,8 +441,8 @@ if (!device) {
 }
 
 const results = { kit: args.kit, platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
-// The app's own deep link scheme, from mobile.toml, which make-app sets.
-const scheme = /\nschemes = \["([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'utf8'))?.[1];
+// The app's own deep link scheme, from lairport.toml, which make-app sets.
+const scheme = /\nschemes = \["([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
 const check = (label, ok, expected, got) => {
     results.checks.push({ label, status: ok ? 'pass' : 'fail', expected, got });
     log(`${label}: ${ok ? 'pass' : 'fail'} (expected ${expected}, got ${got})`);

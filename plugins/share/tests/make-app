@@ -32,12 +32,12 @@ echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
 # The page is static, so the server-side crate isn't needed.
 perl -ni -e 'print unless /^lairport/' Cargo.toml
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\nshare = true/' mobile.toml
-grep -q '^share = true' mobile.toml
+perl -pi -e 's/^\[plugins\]$/[plugins]\nshare = true/' lairport.toml
+grep -q '^share = true' lairport.toml
 "$lairport" sync
 # Build the plugin from this repository rather than crates.io.
-REPO="$repo" perl -pi -e 's|^lairport-share = .*|lairport-share = { path = "$ENV{REPO}/plugins/share" }|' apps/mobile/Cargo.toml
-grep -q 'plugins/share' apps/mobile/Cargo.toml
+REPO="$repo" perl -pi -e 's|^lairport-share = .*|lairport-share = { path = "$ENV{REPO}/plugins/share" }|' apps/native/Cargo.toml
+grep -q 'plugins/share' apps/native/Cargo.toml
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

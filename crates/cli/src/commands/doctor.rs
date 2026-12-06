@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::process::Command;
 
-use lairport_config::MobileConfig;
+use lairport_config::Config;
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
-use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
+use crate::project::{Project, SHARED_DIR};
 use crate::tauri::{self, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
 
@@ -90,28 +90,34 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         (None, None) => {}
     }
 
+    let config_file = project.config_file();
     match project.config() {
-        Ok(_) => checks.push(Check::ok(G, "mobile.toml", "valid")),
+        Ok(_) => checks.push(Check::ok(G, config_file, "valid")),
         Err(error) if project.config_source().is_err() => {
-            checks.push(Check::fail(G, "mobile.toml", error.to_string()).fix("lairport init"));
+            checks.push(Check::fail(G, config_file, error.to_string()).fix("lairport init"));
             return checks;
         }
         Err(error) => {
             checks.push(
-                Check::fail(G, "mobile.toml", error.to_string())
+                Check::fail(G, config_file, error.to_string())
                     .hint("run `lairport config check` to see each problem on its line, and how to fix it"),
             );
         }
     }
+    if let Some(warning) = crate::commands::upgrade::warning(&project) {
+        checks.push(Check::warn(G, "Lairport 0.5 names", warning).fix("lairport upgrade"));
+    }
 
     let members = project.workspace_members();
-    let missing: Vec<&str> = [MOBILE_DIR, SHARED_DIR].into_iter().filter(|m| !members.iter().any(|x| x == m)).collect();
-    if missing.is_empty() && project.mobile_dir().join("Cargo.toml").exists() {
-        checks.push(Check::ok(G, "Cargo workspace", format!("{MOBILE_DIR} and {SHARED_DIR} are members")));
+    let native_dir = project.native_dir_name();
+    let missing: Vec<&str> = [native_dir, SHARED_DIR].into_iter().filter(|m| !members.iter().any(|x| x == m)).collect();
+    if missing.is_empty() && project.native_dir().join("Cargo.toml").exists() {
+        checks.push(Check::ok(G, "Cargo workspace", format!("{native_dir} and {SHARED_DIR} are members")));
     } else if missing.is_empty() {
-        // Not `init --force`, which would also replace mobile.toml and crates/shared.
-        checks.push(Check::fail(G, "Cargo workspace", format!("{MOBILE_DIR}/Cargo.toml is missing")).hint(format!(
-            "restore {MOBILE_DIR} from version control, or move mobile.toml aside, run `lairport init`, and move it back"
+        // Not `init --force`, which would also replace lairport.toml and crates/shared.
+        checks.push(Check::fail(G, "Cargo workspace", format!("{native_dir}/Cargo.toml is missing")).hint(format!(
+            "restore {native_dir} from version control, or move {} aside, run `lairport init`, and move it back",
+            project.config_file()
         )));
     } else {
         checks.push(
@@ -121,18 +127,18 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     }
 
     if let Ok(config) = project.config()
-        && project.mobile_dir().join("Cargo.toml").exists()
+        && project.native_dir().join("Cargo.toml").exists()
     {
         match crate::commands::sync::plan(&project, &config) {
             Ok(plan) if plan.writes.is_empty() => {
-                checks.push(Check::ok(G, "Native files", "up to date with mobile.toml"))
+                checks.push(Check::ok(G, "Native files", "up to date with lairport.toml"))
             }
             Ok(plan) => {
                 let names: Vec<String> =
-                    plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.mobile_dir())).collect();
+                    plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.native_dir())).collect();
                 let detail = match names.as_slice() {
-                    [one] => format!("{one} is out of date with mobile.toml"),
-                    many => format!("{} are out of date with mobile.toml", many.join(", ")),
+                    [one] => format!("{one} is out of date with lairport.toml"),
+                    many => format!("{} are out of date with lairport.toml", many.join(", ")),
                 };
                 checks.push(Check::warn(G, "Native files", detail).fix("lairport sync"));
             }
@@ -178,7 +184,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     checks
 }
 
-/// Above this, the mobile build folder gets a warning that says it can be emptied.
+/// Above this, the native build folder gets a warning that says it can be emptied.
 const BUILD_DIR_WARN_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 /// The size of `target/mobile-build`, where Tauri builds each app apart from Laravel Rust's
@@ -193,12 +199,12 @@ fn build_dir_check(project: &Project) -> Option<Check> {
     let size = format!("{:.1} GB", bytes as f64 / 1e9);
     // A hint, not a fix: `--fix` never deletes anything.
     let check = if bytes > BUILD_DIR_WARN_BYTES {
-        Check::warn(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR)).hint(format!(
-            "delete {} to free the space; the next mobile build recompiles from scratch, which takes a few minutes",
+        Check::warn(G, "Native build folder", format!("{size} in {}", tauri::BUILD_DIR)).hint(format!(
+            "delete {} to free the space; the next native build recompiles from scratch, which takes a few minutes",
             tauri::BUILD_DIR
         ))
     } else {
-        Check::ok(G, "Mobile build folder", format!("{size} in {}", tauri::BUILD_DIR))
+        Check::ok(G, "Native build folder", format!("{size} in {}", tauri::BUILD_DIR))
     };
     Some(check)
 }
@@ -517,7 +523,7 @@ const PLAY_TARGET_SDK: u32 = 36;
 
 /// What `build --release` and `submit` need, so a release fails here in a second rather than
 /// after a long build.
-fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Platform>) -> Vec<Check> {
+fn release_checks(project: &Project, config: &Config, platform: Option<Platform>) -> Vec<Check> {
     const G: &str = "Release";
     let from_error = |name: &str, error: miette::Report| {
         let check = Check::fail(G, name, error.to_string());
@@ -532,7 +538,7 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
     if config.server.url.starts_with("http://") || ["localhost", "127.0.0.1"].contains(&host.as_str()) {
         checks.push(
             Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url))
-                .hint("release builds load server.url, so set it to your app's https URL in mobile.toml"),
+                .hint("release builds load server.url, so set it to your app's https URL in lairport.toml"),
         );
     } else {
         checks.push(Check::ok(G, "server.url", config.server.url.clone()));
@@ -552,7 +558,7 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
             Err(error) => checks.push(from_error("Google Play service account", error)),
         }
-        let gradle = project.mobile_dir().join(lairport_config::ANDROID_GRADLE);
+        let gradle = project.native_dir().join(lairport_config::ANDROID_GRADLE);
         // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
         let target = std::fs::read_to_string(&gradle).ok().and_then(|text| {
             text.lines()
@@ -564,7 +570,7 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
             Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
                 Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}")).hint(
                     format!(
-                        "set `target_sdk = {PLAY_TARGET_SDK}` under [android] in mobile.toml, then run `lairport sync`"
+                        "set `target_sdk = {PLAY_TARGET_SDK}` under [android] in lairport.toml, then run `lairport sync`"
                     ),
                 ),
             ),
@@ -577,7 +583,7 @@ fn release_checks(project: &Project, config: &MobileConfig, platform: Option<Pla
         match config.ios.team_id.clone().or_else(|| std::env::var("APPLE_DEVELOPMENT_TEAM").ok()) {
             Some(team) => checks.push(Check::ok(G, "Apple team", team)),
             None => checks.push(Check::fail(G, "Apple team", "ios.team_id is not set").hint(
-                "set ios.team_id in mobile.toml to your 10-character team ID from https://developer.apple.com/account",
+                "set ios.team_id in lairport.toml to your 10-character team ID from https://developer.apple.com/account",
             )),
         }
         let key = std::env::var("APPLE_API_KEY").ok().filter(|key| !key.is_empty());

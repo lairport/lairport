@@ -18,7 +18,7 @@ h1 { font-size: 20px; }
 <script type="module">
 // Runs each step in order. The emulator script waits for each `step` line in the server's log,
 // then works the share sheet the step opened.
-import { mobile } from './core.js';
+import { native } from './core.js';
 
 const list = document.getElementById('results');
 
@@ -47,21 +47,21 @@ function receipt() {
     return new File([pdf], 'Receipt 42.pdf', { type: 'application/pdf' });
 }
 
-await step('runs in the app', async () => [mobile.isNative() && mobile.platform() === 'android', mobile.platform()]);
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
 
 await step('cancel a link', async () => {
-    const shared = await mobile.share({ title: 'Acme', url: 'https://acme.com/receipts/42' });
+    const shared = await native.share({ title: 'Acme', url: 'https://acme.com/receipts/42' });
     return [shared === false, String(shared)];
 });
 
 await step('share a file', async () => {
-    const shared = await mobile.share({ title: 'Receipt 42', text: 'Your receipt', files: [receipt()] });
+    const shared = await native.share({ title: 'Receipt 42', text: 'Your receipt', files: [receipt()] });
     return [shared === true, String(shared)];
 });
 
 await step('cancel two files', async () => {
     const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'photo.jpg', { type: 'image/jpeg' });
-    const shared = await mobile.share({ files: [receipt(), photo] });
+    const shared = await native.share({ files: [receipt(), photo] });
     return [shared === false, String(shared)];
 });
 

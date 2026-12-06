@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use lairport_config::MobileConfig;
+use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
@@ -33,7 +33,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     };
     let build = match &args.path {
         Some(path) => std::path::absolute(path).unwrap_or_else(|_| path.clone()),
-        None => newest(&project.mobile_dir().join(outputs), extension).ok_or_else(|| {
+        None => newest(&project.native_dir().join(outputs), extension).ok_or_else(|| {
             miette!(
                 code = "submit::no_build",
                 help = format!(
@@ -41,7 +41,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                     args.platform.tauri()
                 ),
                 "there is no release .{extension} in {}/{outputs}",
-                crate::project::MOBILE_DIR
+                project.native_dir_name()
             )
         })?,
     };
@@ -175,7 +175,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.
-fn add_to_testflight_groups(key: &ApiKey, config: &MobileConfig) -> Result<()> {
+fn add_to_testflight_groups(key: &ApiKey, config: &Config) -> Result<()> {
     let groups = &config.release.testflight_groups;
     let store = AppStore::sign_in(key)?;
     let app = store.app_id(&config.app.id)?.ok_or_else(|| {

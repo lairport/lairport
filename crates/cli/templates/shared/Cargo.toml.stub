@@ -1,4 +1,4 @@
-# Rust shared by your Laravel Rust server and your mobile app, such as validation rules
+# Rust shared by your Laravel Rust server and your native app, such as validation rules
 # and domain types. Both depend on it, so it compiles into the server binary and the app.
 [package]
 name = "shared"

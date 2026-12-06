@@ -1,7 +1,7 @@
 //! An in-app browser for Lairport apps: a web page over the app, such as your terms or a help
 //! article, that the user closes to come straight back.
 //!
-//! Pages call it through `mobile.browser` in `@lairport/core`. Android opens a Custom Tab and iOS
+//! Pages call it through `native.browser` in `@lairport/core`. Android opens a Custom Tab and iOS
 //! a Safari view, so the page has the browser's own cookies, password autofill, and reader mode,
 //! and the app never sees what the user types there. The call resolves once the user closes it.
 
@@ -12,7 +12,7 @@ use tauri::Runtime;
 tauri::ios_plugin_binding!(init_plugin_browser);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `browser = true`
-/// is under `[plugins]` in mobile.toml.
+/// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     let builder = Builder::new("browser");
 

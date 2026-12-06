@@ -20,7 +20,7 @@ input { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; }
 <script type="module">
 // Runs each step in order. The emulator script waits for each `step` line in the server's log,
 // then taps the field when the step needs the keyboard open.
-import { mobile } from './core.js';
+import { native } from './core.js';
 
 const list = document.getElementById('results');
 
@@ -46,7 +46,7 @@ async function step(name, run) {
 /** The next keyboard change that `matches`, or `null` after `seconds`. */
 function next(matches, seconds = 45) {
     return new Promise((resolve) => {
-        const stop = mobile.keyboard.onChange((keyboard) => {
+        const stop = native.keyboard.onChange((keyboard) => {
             if (matches(keyboard)) {
                 stop();
                 resolve(keyboard);
@@ -61,7 +61,7 @@ function next(matches, seconds = 45) {
 
 const describe = (keyboard) => (keyboard ? `open=${keyboard.open} height=${keyboard.height}` : 'no change');
 
-await step('runs in the app', async () => [mobile.isNative() && mobile.platform() === 'android', mobile.platform()]);
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
 
 await step('open the keyboard', async () => {
     const keyboard = await next((keyboard) => keyboard.open);
@@ -70,7 +70,7 @@ await step('open the keyboard', async () => {
 
 await step('hide the keyboard', async () => {
     const closed = next((keyboard) => !keyboard.open, 10);
-    await mobile.keyboard.hide();
+    await native.keyboard.hide();
     const keyboard = await closed;
     return [keyboard?.open === false && keyboard.height === 0, describe(keyboard)];
 });
@@ -78,10 +78,10 @@ await step('hide the keyboard', async () => {
 // A listener that stopped hears nothing, while one still listening hears the keyboard open.
 await step('stop listening', async () => {
     let heard = 0;
-    const stop = mobile.keyboard.onChange(() => heard++);
+    const stop = native.keyboard.onChange(() => heard++);
     stop();
     const keyboard = await next((keyboard) => keyboard.open);
-    await mobile.keyboard.hide();
+    await native.keyboard.hide();
     return [keyboard?.open === true && heard === 0, `${describe(keyboard)}, stopped listener heard ${heard}`];
 });
 

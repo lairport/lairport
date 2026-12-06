@@ -14,16 +14,16 @@ pub enum Platform {
 ///
 /// ```ignore
 /// props! {
-///     mobile => lairport::Mobile::from(request),
+///     native => lairport::Native::from(request),
 /// }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Mobile {
+pub struct Native {
     /// Whether the request came from the app rather than a browser.
     pub is_app: bool,
     /// The app's platform, such as `"android"`.
     pub platform: Option<Platform>,
-    /// The app's `app.version` from `mobile.toml`, such as `"1.2.0"`.
+    /// The app's `app.version` from `lairport.toml`, such as `"1.2.0"`.
     pub version: Option<String>,
     /// What the installed app draws natively, so layouts hide their own header or navigation
     /// only when the app draws one. `None` for apps built before they reported it.
@@ -31,7 +31,7 @@ pub struct Mobile {
 }
 
 /// The chrome the installed app draws natively, from `[header]` and `[[tabs]]` in the
-/// `mobile.toml` it was built with.
+/// `lairport.toml` it was built with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Chrome {
     /// A native header with the page's title and a back button.
@@ -40,7 +40,7 @@ pub struct Chrome {
     pub tabs: bool,
 }
 
-impl Mobile {
+impl Native {
     /// Reads the app's marker from a user agent, such as
     /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android; tabs)`.
     pub fn from_user_agent(user_agent: &str) -> Self {
@@ -61,7 +61,7 @@ impl Mobile {
     }
 }
 
-impl From<&Request> for Mobile {
+impl From<&Request> for Native {
     fn from(request: &Request) -> Self {
         Self::from_user_agent(request.header("user-agent").unwrap_or_default())
     }
@@ -70,33 +70,61 @@ impl From<&Request> for Mobile {
 /// Tells the app's requests from a browser's.
 ///
 /// ```ignore
-/// use lairport::MobileRequest as _;
+/// use lairport::NativeRequest as _;
 ///
-/// if request.is_mobile_app() {
+/// if request.is_native_app() {
 ///     return Ok(inertia::render("Receipts/Camera", ()));
 /// }
 /// ```
-pub trait MobileRequest {
+pub trait NativeRequest {
     /// Whether the request came from the app.
-    fn is_mobile_app(&self) -> bool;
+    fn is_native_app(&self) -> bool;
 
     /// The app's platform, or `None` for a browser.
-    fn mobile_platform(&self) -> Option<Platform>;
+    fn native_platform(&self) -> Option<Platform>;
 
     /// The app's version, such as `"1.2.0"`, or `None` for a browser.
+    fn native_app_version(&self) -> Option<String>;
+}
+
+impl NativeRequest for Request {
+    fn is_native_app(&self) -> bool {
+        Native::from(self).is_app
+    }
+
+    fn native_platform(&self) -> Option<Platform> {
+        Native::from(self).platform
+    }
+
+    fn native_app_version(&self) -> Option<String> {
+        Native::from(self).version
+    }
+}
+
+#[deprecated(since = "0.3.0", note = "renamed to `lairport::Native`; run `lairport upgrade`")]
+pub type Mobile = Native;
+
+#[deprecated(
+    since = "0.3.0",
+    note = "renamed to `lairport::NativeRequest`, with `is_native_app`, `native_platform`, and `native_app_version`"
+)]
+pub trait MobileRequest {
+    fn is_mobile_app(&self) -> bool;
+    fn mobile_platform(&self) -> Option<Platform>;
     fn mobile_app_version(&self) -> Option<String>;
 }
 
+#[allow(deprecated)]
 impl MobileRequest for Request {
     fn is_mobile_app(&self) -> bool {
-        Mobile::from(self).is_app
+        self.is_native_app()
     }
 
     fn mobile_platform(&self) -> Option<Platform> {
-        Mobile::from(self).platform
+        self.native_platform()
     }
 
     fn mobile_app_version(&self) -> Option<String> {
-        Mobile::from(self).version
+        self.native_app_version()
     }
 }

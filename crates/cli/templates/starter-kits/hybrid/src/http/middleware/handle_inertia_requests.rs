@@ -11,7 +11,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         let user: Option<User> = request.user().await?;
 
         Ok(props! {
-            mobile => lairport::Mobile::from(request),
+            native => lairport::Native::from(request),
             name => laravel::config().app.name.clone(),
             auth => json!({ "user": user }),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),

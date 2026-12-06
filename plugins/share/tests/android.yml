@@ -42,7 +42,7 @@ jobs:
           plugins/share/tests/make-app /tmp/share-app
           (cd /tmp/share-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
           mkdir -p plugins/share/tests/out
-          cp "$(find /tmp/share-app/apps/mobile/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/share/tests/out/share.apk
+          cp "$(find /tmp/share-app/apps/native/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/share/tests/out/share.apk
           rm -rf /tmp/share-app/target
 
       - name: Enable KVM

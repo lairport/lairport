@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Your app's native screens. A route with `presentation = "native"` in mobile.toml's [[rules]]
+// Your app's native screens. A route with `presentation = "native"` in lairport.toml's [[rules]]
 // opens the screen registered here for the Inertia component its handler renders, with the same
 // props the web page gets. Add a screen by adding a case.
 //

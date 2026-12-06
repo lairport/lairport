@@ -141,7 +141,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     private fun withCamera(invoke: Invoke, callback: String) {
         if (!isPermissionDeclared("camera")) {
             fail(invoke,
-                "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in mobile.toml, then run `lairport sync` and rebuild the app."
+                "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
             )
         } else if (getPermissionState("camera") == PermissionState.GRANTED) {
             if (callback == "photoAllowed") photoAllowed(invoke) else videoAllowed(invoke)

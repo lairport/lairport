@@ -56,7 +56,7 @@ class CameraPlugin: Plugin {
     // Recording asks for the microphone too, and iOS ends an app that has no reason for it.
     guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
       invoke.reject(
-        "Recording video needs a reason to show your users for the microphone. Add microphone = \"...\" under [permissions] in mobile.toml, then run `lairport sync` and rebuild the app."
+        "Recording video needs a reason to show your users for the microphone. Add microphone = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
       )
       return
     }
@@ -99,7 +99,7 @@ class CameraPlugin: Plugin {
     let invoke = call.invoke
     guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
       invoke.reject(
-        "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in mobile.toml, then run `lairport sync` and rebuild the app."
+        "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
       )
       return
     }

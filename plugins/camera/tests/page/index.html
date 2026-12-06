@@ -21,7 +21,7 @@ h1 { font-size: 20px; }
 <script type="module">
 // Runs each step in order. The emulator script waits for each `step` line in the server's log,
 // then works the camera app or the picker the step opened.
-import { mobile } from './core.js';
+import { native } from './core.js';
 
 const list = document.getElementById('results');
 const photos = document.getElementById('photos');
@@ -67,10 +67,10 @@ async function upload(files) {
     return (await fetch('/upload', { method: 'POST', body: form })).text();
 }
 
-await step('runs in the app', async () => [mobile.isNative() && mobile.platform() === 'android', mobile.platform()]);
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
 
 await step('take a photo', async () => {
-    const photo = await mobile.camera.takePhoto({ maxSize: 800 });
+    const photo = await native.camera.takePhoto({ maxSize: 800 });
     if (!photo) return [false, 'resolved null'];
     const size = await show(photo, false);
     const sent = await upload([photo]);
@@ -79,12 +79,12 @@ await step('take a photo', async () => {
 });
 
 await step('cancel the camera', async () => {
-    const photo = await mobile.camera.takePhoto();
+    const photo = await native.camera.takePhoto();
     return [photo === null, String(photo)];
 });
 
 await step('pick two photos', async () => {
-    const files = await mobile.gallery.pick({ limit: 2, maxSize: 100 });
+    const files = await native.gallery.pick({ limit: 2, maxSize: 100 });
     const sizes = [];
     for (const file of files) sizes.push(await show(file));
     const sent = await upload(files);
@@ -93,7 +93,7 @@ await step('pick two photos', async () => {
 });
 
 await step('pick one at full size', async () => {
-    const file = await mobile.gallery.pickOne();
+    const file = await native.gallery.pickOne();
     if (!file) return [false, 'resolved null'];
     const size = await show(file);
     // Without maxSize, the picked file is the original, EXIF and all, which the WebView turns upright.
@@ -101,13 +101,13 @@ await step('pick one at full size', async () => {
 });
 
 await step('cancel the picker', async () => {
-    const file = await mobile.gallery.pickOne();
+    const file = await native.gallery.pickOne();
     return [file === null, String(file)];
 });
 
 await step('read a file only once', async () => {
     try {
-        await mobile.invoke('plugin:camera|read', { id: '0' });
+        await native.invoke('plugin:camera|read', { id: '0' });
         return [false, 'read it again'];
     } catch (error) {
         return [String(error).includes('can be read once'), String(error)];

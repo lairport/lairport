@@ -1,6 +1,6 @@
 //! The system share sheet for Lairport apps: text, links, and files such as a photo or a PDF.
 //!
-//! Pages call it through `mobile.share` in `@lairport/core`. Files arrive from the page as
+//! Pages call it through `native.share` in `@lairport/core`. Files arrive from the page as
 //! base64, as Android's WebView can't send raw bytes, and are written to the app's cache under
 //! their own names, so the app they're shared to sees `receipt.pdf`, not a random name. The native
 //! code under `android/` and `ios/` opens the sheet and says whether the user shared.
@@ -12,7 +12,7 @@ use tauri::Runtime;
 tauri::ios_plugin_binding!(init_plugin_share);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `share = true`
-/// is under `[plugins]` in mobile.toml.
+/// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     let builder = Builder::new("share");
 

@@ -1,8 +1,7 @@
-//! `lairport config`: check `mobile.toml` and print what it generates.
+//! `lairport config`: check `lairport.toml` and print what it generates.
 
 use std::path::Path;
 
-use lairport_config::FILE_NAME;
 use miette::Result;
 
 use crate::ConfigCommand;
@@ -21,8 +20,9 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
             }
         }
         ConfigCommand::Check => {
-            let config = Project::find(cwd)?.config()?;
-            ui::success(format!("{FILE_NAME} is valid."));
+            let project = Project::find(cwd)?;
+            let config = project.config()?;
+            ui::success(format!("{} is valid.", project.config_file()));
             ui::data("config", &config);
             let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
             let rows = [

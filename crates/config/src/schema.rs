@@ -1,13 +1,14 @@
-//! The `mobile.toml` types. Doc comments here become the JSON Schema descriptions that editors
+//! The `lairport.toml` types. Doc comments here become the JSON Schema descriptions that editors
 //! and the docs site show, so write them for app developers.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The configuration of a Laravel Rust mobile app, read from `mobile.toml` at the project root.
+/// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
+/// `lairport.toml` at the project root.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[schemars(title = "mobile.toml")]
-pub struct MobileConfig {
+#[schemars(title = "lairport.toml")]
+pub struct Config {
     /// The app's name, identifier, and version.
     pub app: App,
     /// The Laravel Rust server the app loads.
@@ -33,7 +34,7 @@ pub struct MobileConfig {
     /// Device permissions the app asks for.
     #[serde(default)]
     pub permissions: Permissions,
-    /// Official Tauri mobile plugins to install, such as `haptics = true`.
+    /// Official Tauri plugins to install, such as `haptics = true`.
     #[serde(default)]
     pub plugins: Plugins,
     /// The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides
@@ -185,7 +186,7 @@ pub struct Android {
     pub compile_sdk: Option<u32>,
     /// `<meta-data>` entries for the app's manifest, such as
     /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
-    /// environment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`,
+    /// environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,
     /// such as `@xml/config`, refers to a resource.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub meta_data: std::collections::BTreeMap<String, String>,
@@ -278,7 +279,7 @@ pub struct Permissions {
     pub notifications: bool,
 }
 
-/// Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync`
+/// Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 /// adds its crate, registers it, and grants its default permissions.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -290,16 +291,16 @@ pub struct Plugins {
     #[serde(default)]
     pub biometric: bool,
     /// Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for
-    /// `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the
+    /// `native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the
     /// `lairport` Cargo registry.
     #[serde(default)]
     pub biometric_login: bool,
-    /// An in-app browser for `mobile.browser`: web pages such as your terms open over the app, in
+    /// An in-app browser for `native.browser`: web pages such as your terms open over the app, in
     /// a Custom Tab on Android and a Safari view on iOS. Alpha.
     #[serde(default)]
     pub browser: bool,
-    /// Photos and videos from the camera and the photo library, for `mobile.camera` and
-    /// `mobile.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
+    /// Photos and videos from the camera and the photo library, for `native.camera` and
+    /// `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
     /// `permissions.microphone`. The photo library needs no permission. Alpha.
     #[serde(default)]
     pub camera: bool,
@@ -318,24 +319,24 @@ pub struct Plugins {
     /// Vibration and haptic feedback.
     #[serde(default)]
     pub haptics: bool,
-    /// The on-screen keyboard for `mobile.keyboard`: when it opens and closes, its height, hiding
+    /// The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding
     /// it, and the bar above it on iOS. Alpha.
     #[serde(default)]
     pub keyboard: bool,
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
-    /// Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs
+    /// Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs
     /// `permissions.notifications`, and on Android your Firebase project's
-    /// `resources/mobile/google-services.json`.
+    /// `resources/native/google-services.json`.
     #[serde(default)]
     pub push_notifications: bool,
     /// Requests made offline wait on the phone and are sent once it is back online, for
-    /// `mobile.offline`. A paid plugin, from the `lairport` Cargo registry.
+    /// `native.offline`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub offline: bool,
     /// Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's
-    /// sign-in sheet, for `mobile.oauth`. The provider sends people back to
+    /// sign-in sheet, for `native.oauth`. The provider sends people back to
     /// `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the
     /// `lairport` Cargo registry.
     #[serde(default)]
@@ -347,19 +348,19 @@ pub struct Plugins {
     #[serde(default)]
     pub os: bool,
     /// Hides the app in the app switcher, and on Android in screenshots, and locks it after time
-    /// away until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`.
+    /// away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.
     /// Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub privacy_screen: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
-    /// `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
+    /// `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub secure_storage: bool,
-    /// The system share sheet for text, links, and files, for `mobile.share`. Without it,
-    /// `mobile.share` still shares text and links. Alpha.
+    /// The system share sheet for text, links, and files, for `native.share`. Without it,
+    /// `native.share` still shares text and links. Alpha.
     #[serde(default)]
     pub share: bool,
-    /// A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups.
+    /// A local SQLite database with migrations, for `native.db`. It goes with the app's backups.
     /// A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub sqlite: bool,
@@ -572,7 +573,7 @@ fn default_min_sdk() -> u32 {
     24
 }
 fn default_icon() -> String {
-    "resources/mobile/icon.png".into()
+    crate::DEFAULT_ICON.into()
 }
 fn default_background() -> String {
     "#FFFFFF".into()

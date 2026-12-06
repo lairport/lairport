@@ -3,7 +3,7 @@
 
 use clap::ValueEnum;
 use include_dir::{Dir, include_dir};
-use lairport_config::{FILE_NAME, MobileConfig};
+use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -62,7 +62,7 @@ impl StarterKit {
 
     /// Turns on the native header, hides it on the guest pages, which keep their own branding,
     /// and points the native kit's pages at its native screens, once init has written
-    /// mobile.toml. Then syncs.
+    /// lairport.toml. Then syncs.
     pub fn configure(self, project: &Project) -> Result<()> {
         let source = project.config_source()?;
         let mut document: DocumentMut = source.parse().into_diagnostic()?;
@@ -101,8 +101,8 @@ impl StarterKit {
             existing.push(rule);
         }
         let updated = document.to_string();
-        MobileConfig::parse(&updated, FILE_NAME)?;
-        std::fs::write(project.path(FILE_NAME), updated).into_diagnostic()?;
+        Config::parse(&updated, project.config_file())?;
+        std::fs::write(project.path(project.config_file()), updated).into_diagnostic()?;
         sync::write(&sync::plan(project, &project.config()?)?)
     }
 

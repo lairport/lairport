@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
-use lairport_config::MobileConfig;
+use lairport_config::Config;
 use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
@@ -69,7 +69,7 @@ impl Endpoints {
 /// address with `--tunnel`.
 pub fn plan(
     project: &Project,
-    config: &MobileConfig,
+    config: &Config,
     args: &DevArgs,
     public_url: Option<&str>,
 ) -> Result<(Endpoints, Vec<Process>)> {
@@ -263,7 +263,7 @@ pub fn plan(
 /// Adds the Tauri dev loop for `dev <platform>`, which opens the app at `endpoints`.
 fn finish(
     project: &Project,
-    config: &MobileConfig,
+    config: &Config,
     args: &DevArgs,
     endpoints: Endpoints,
     mut processes: Vec<Process>,
@@ -537,7 +537,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Synced {} native files from mobile.toml.", plan.writes.len()));
+        ui::success(format!("Synced {} native files from lairport.toml.", plan.writes.len()));
     }
     if let Some(platform) = args.platform {
         crate::native::prepare(&project, &config, platform)?;
@@ -546,7 +546,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
         if tunnel.is_none() {
-            ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in mobile.toml")?;
+            ensure_free(endpoints.vite_port, "Vite dev server", "dev.vite_port in lairport.toml")?;
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;

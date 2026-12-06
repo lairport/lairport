@@ -42,7 +42,7 @@ jobs:
           plugins/keyboard/tests/make-app /tmp/keyboard-app
           (cd /tmp/keyboard-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
           mkdir -p plugins/keyboard/tests/out
-          cp "$(find /tmp/keyboard-app/apps/mobile/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/keyboard/tests/out/keyboard.apk
+          cp "$(find /tmp/keyboard-app/apps/native/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/keyboard/tests/out/keyboard.apk
           rm -rf /tmp/keyboard-app/target
 
       - name: Enable KVM

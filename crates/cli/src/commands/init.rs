@@ -1,10 +1,10 @@
-//! `lairport init`: adds `mobile.toml`, `apps/mobile`, and `crates/shared` to a Laravel
+//! `lairport init`: adds `lairport.toml`, `apps/native`, and `crates/shared` to a Laravel
 //! Rust app and joins them into its Cargo workspace.
 
 use std::path::Path;
 
 use clap::ValueEnum as _;
-use lairport_config::{FILE_NAME, MobileConfig};
+use lairport_config::{Config, FILE_NAME};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
@@ -12,34 +12,34 @@ use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::sync;
-use crate::project::{MOBILE_DIR, Project, SHARED_DIR};
+use crate::project::{NATIVE_DIR, Project, RENAMED, SHARED_DIR};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
 
-const MOBILE_TOML: &str = include_str!("../../templates/mobile.toml");
+const LAIRPORT_TOML: &str = include_str!("../../templates/lairport.toml");
 const ICON: &[u8] = include_bytes!("../../templates/icon.png");
-const ICON_PATH: &str = "resources/mobile/icon.png";
+const ICON_PATH: &str = lairport_config::DEFAULT_ICON;
 /// The CI that checks the native apps, next to the one a `laravel new --rust` app ships with.
 const WORKFLOW: &str = include_str!("../../templates/workflow.yml");
 const WORKFLOW_PATH: &str = ".github/workflows/lairport.yml";
 
 /// The starter files, relative to the project root.
 const TEMPLATES: &[(&str, &[u8])] = &[
-    ("apps/mobile/Cargo.toml", include_bytes!("../../templates/mobile/Cargo.toml.stub")),
-    ("apps/mobile/src/main.rs", include_bytes!("../../templates/mobile/src/main.rs")),
-    ("apps/mobile/src/lib.rs", include_bytes!("../../templates/mobile/src/lib.rs")),
-    ("apps/mobile/.gitignore", include_bytes!("../../templates/mobile/gitignore.txt")),
+    ("apps/native/Cargo.toml", include_bytes!("../../templates/native/Cargo.toml.stub")),
+    ("apps/native/src/main.rs", include_bytes!("../../templates/native/src/main.rs")),
+    ("apps/native/src/lib.rs", include_bytes!("../../templates/native/src/lib.rs")),
+    ("apps/native/.gitignore", include_bytes!("../../templates/native/gitignore.txt")),
     ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml.stub")),
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
 const PACKAGE: &str = "lairport";
-const PACKAGE_VERSION: &str = "0.2";
+const PACKAGE_VERSION: &str = "0.3";
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
-const PROVIDER: &str = "providers.add(lairport::MobileServiceProvider);";
-const MOBILE_PROP: &str = "mobile => lairport::Mobile::from(request),";
+const PROVIDER: &str = "providers.add(lairport::NativeServiceProvider);";
+const NATIVE_PROP: &str = "native => lairport::Native::from(request),";
 
 #[derive(Debug, Clone)]
 struct Answers {
@@ -51,7 +51,7 @@ struct Answers {
 impl Answers {
     fn render(&self) -> String {
         let quote = |text: &str| toml_edit::Value::from(text).to_string();
-        MOBILE_TOML
+        LAIRPORT_TOML
             .replace("{{name}}", &quote(&self.name))
             .replace("{{id}}", &quote(&self.id))
             .replace("{{url}}", &quote(&self.url))
@@ -59,7 +59,7 @@ impl Answers {
 
     /// The problem with the answer at `path`, such as `app.id`, as one line.
     fn problem(&self, path: &str) -> Option<String> {
-        let error = MobileConfig::parse(&self.render(), FILE_NAME).err()?;
+        let error = Config::parse(&self.render(), FILE_NAME).err()?;
         let issue = error.issues().iter().find(|issue| issue.path() == path)?;
         Some(match issue.help_text() {
             Some(help) => format!("{}: {help}", issue.message()),
@@ -81,8 +81,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    let existing: Vec<&str> =
-        [FILE_NAME, MOBILE_DIR, SHARED_DIR].into_iter().filter(|path| project.path(path).exists()).collect();
+    let existing: Vec<&str> = [FILE_NAME, NATIVE_DIR, SHARED_DIR]
+        .into_iter()
+        .chain(RENAMED.iter().take(2).map(|(old, _)| *old))
+        .filter(|path| project.path(path).exists())
+        .collect();
     if !existing.is_empty() && !args.force {
         return Err(miette!(
             code = "init::already_initialized",
@@ -144,11 +147,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         None => None,
     };
     let manager = PackageManager::detect(&project.root);
-    // The Laravel package: its provider in src/app.rs and the `mobile` prop on every page.
+    // The Laravel package: its provider in src/app.rs and the `native` prop on every page.
     let app_rs = std::fs::read_to_string(project.path(&app_path)).unwrap_or_default();
     let new_app_rs = register_provider(&app_rs);
     let inertia_rs = std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default();
-    let new_inertia_rs = share_mobile_prop(&inertia_rs);
+    let new_inertia_rs = share_native_prop(&inertia_rs);
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
     if args.dry_run {
@@ -164,16 +167,16 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
+            eprintln!("  update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
         }
         if server_cargo.is_some() {
             eprintln!("  update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace");
         }
         if new_app_rs.is_some() {
-            eprintln!("  update {app_path}: add MobileServiceProvider");
+            eprintln!("  update {app_path}: add NativeServiceProvider");
         }
         if new_inertia_rs.is_some() {
-            eprintln!("  update {inertia_path}: share the mobile prop");
+            eprintln!("  update {inertia_path}: share the native prop");
         }
         if new_package.is_some() {
             eprintln!("  update package.json: add {added}");
@@ -186,11 +189,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             .and_then(|agents| skill::list_in_agents(&agents))
             .is_some()
         {
-            eprintln!("  update AGENTS.md: list the building-mobile-apps skill");
+            eprintln!("  update AGENTS.md: list the building-native-apps skill");
         }
-        let config = MobileConfig::parse(&answers.render(), FILE_NAME)?;
+        let config = Config::parse(&answers.render(), FILE_NAME)?;
         for file in config.generated_files(&[]) {
-            eprintln!("  generate {MOBILE_DIR}/{}", file.path);
+            eprintln!("  generate {NATIVE_DIR}/{}", file.path);
         }
         for feature in &features {
             eprintln!("  install {}", feature.name());
@@ -233,25 +236,29 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     sync::write(&plan)?;
 
-    ui::success(format!("Created {FILE_NAME}, {MOBILE_DIR}, and {SHARED_DIR}."));
+    ui::success(format!("Created {FILE_NAME}, {NATIVE_DIR}, and {SHARED_DIR}."));
     if new_cargo != cargo {
         ui::success(format!(
-            "Added {MOBILE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies."
+            "Added {NATIVE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies."
         ));
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
     match new_app_rs {
-        Some(_) => ui::success(format!("Registered MobileServiceProvider in {app_path}.")),
-        None if !app_rs.contains("MobileServiceProvider") => ui::warn(format!(
-            "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {app_path} did not match the skeleton's."
-        )),
+        Some(_) => ui::success(format!("Registered NativeServiceProvider in {app_path}.")),
+        None if !app_rs.contains("NativeServiceProvider") && !app_rs.contains("MobileServiceProvider") => {
+            ui::warn(format!(
+                "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {app_path} did not match the skeleton's."
+            ))
+        }
         None => {}
     }
     match new_inertia_rs {
-        Some(_) => ui::success(format!("Shared the mobile prop from {inertia_path}.")),
-        None if !inertia_rs.contains("lairport::Mobile") => ui::warn(format!(
-            "Add `{MOBILE_PROP}` to the props your HandleInertiaRequests shares, so pages know when they run in the app."
-        )),
+        Some(_) => ui::success(format!("Shared the native prop from {inertia_path}.")),
+        None if !inertia_rs.contains("lairport::Native") && !inertia_rs.contains("lairport::Mobile") => {
+            ui::warn(format!(
+                "Add `{NATIVE_PROP}` to the props your HandleInertiaRequests shares, so pages know when they run in the app."
+            ))
+        }
         None => {}
     }
     let mut install_failed = false;
@@ -320,7 +327,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     ui::next_steps(&steps);
 
     if review
-        && cliclack::confirm("Have your coding agent review the app and suggest mobile features?")
+        && cliclack::confirm("Have your coding agent review the app and suggest native features?")
             .initial_value(true)
             .interact()
             .into_diagnostic()?
@@ -342,8 +349,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     Ok(0)
 }
 
-/// What to ask a coding agent, whose `building-mobile-apps` skill knows how to review the app.
-const REVIEW_PROMPT: &str = "Review this app for mobile with the building-mobile-apps skill";
+/// What to ask a coding agent, whose `building-native-apps` skill knows how to review the app.
+const REVIEW_PROMPT: &str = "Review this app for native features with the building-native-apps skill";
 
 /// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`,
 /// the features to add, and the starter kit, if any.
@@ -424,7 +431,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
             }
             features = prompt.interact().into_diagnostic()?;
         }
-        cliclack::outro("Writing your mobile app").into_diagnostic()?;
+        cliclack::outro("Writing your iOS, Android, and desktop apps").into_diagnostic()?;
     }
 
     let problems: Vec<String> = [("app.name", "--name"), ("app.id", "--id"), ("server.url", "--url")]
@@ -510,7 +517,7 @@ fn id_segment(package: &str) -> String {
     }
 }
 
-/// Adds `apps/mobile` and `crates/shared` to `[workspace] members` and the Laravel package to the
+/// Adds `apps/native` and `crates/shared` to `[workspace] members` and the Laravel package to the
 /// server's dependencies, keeping the file's comments and formatting. `shared` is not declared as a
 /// dependency anywhere until a crate uses it, because Cargo warns on every build about a dependency
 /// nothing uses.
@@ -531,7 +538,7 @@ fn add_to_workspace(text: &str) -> Result<String> {
     let members = workspace.entry("members").or_insert(value(Array::new())).as_array_mut().ok_or_else(|| {
         miette!(code = "init::invalid_cargo_toml", "`workspace.members` in Cargo.toml must be an array")
     })?;
-    for member in [MOBILE_DIR, SHARED_DIR] {
+    for member in [NATIVE_DIR, SHARED_DIR] {
         if !members.iter().any(|existing| existing.as_str() == Some(member)) {
             members.push(member);
         }
@@ -565,11 +572,11 @@ fn use_workspace_package(text: &str, dir: &str) -> Result<String> {
     Ok(doc.to_string())
 }
 
-/// Registers `MobileServiceProvider` in the skeleton's `src/app.rs`. `None` when it already is,
+/// Registers `NativeServiceProvider` in the skeleton's `src/app.rs`. `None` when it already is,
 /// or when the file doesn't look like the skeleton's, so `init` says what to add instead.
 fn register_provider(app: &str) -> Option<String> {
     let code = crate::source::without_comments(app, b"\"");
-    if code.contains("MobileServiceProvider") {
+    if code.contains("NativeServiceProvider") || code.contains("MobileServiceProvider") {
         return None;
     }
     if let Some(at) = code.find(".with_providers(|providers| {") {
@@ -590,11 +597,11 @@ fn register_provider(app: &str) -> Option<String> {
     Some(format!("{}.with_providers(|providers| {{ {PROVIDER} }}){}", &app[..after], &app[after..]))
 }
 
-/// Shares the `mobile` prop from the skeleton's `HandleInertiaRequests`, so every page knows
+/// Shares the `native` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
-fn share_mobile_prop(middleware: &str) -> Option<String> {
+fn share_native_prop(middleware: &str) -> Option<String> {
     let code = crate::source::without_comments(middleware, b"\"");
-    if code.contains("lairport::Mobile") || !code.contains(", request: &Request") {
+    if code.contains("lairport::Native") || code.contains("lairport::Mobile") || !code.contains(", request: &Request") {
         return None;
     }
     let after = code.find("props! {")? + "props! {".len();
@@ -603,7 +610,7 @@ fn share_mobile_prop(middleware: &str) -> Option<String> {
     // The props' own indent, from the line after `props! {`, when they are on their own lines.
     let indent =
         if middleware[after..next].trim().is_empty() { indent_of(middleware, next + 1) } else { indent + "    " };
-    Some(insert_after(middleware, after, MOBILE_PROP, &indent))
+    Some(insert_after(middleware, after, NATIVE_PROP, &indent))
 }
 
 /// `text` with `line` added right after byte `at`, the end of an opening `{`: on a line of its
@@ -664,10 +671,10 @@ mod tests {
         let once = add_to_workspace(original).unwrap();
         assert!(once.starts_with("# My app\n"));
         assert!(once.contains("laravel-rust = \"0.1\" # pinned"));
-        assert!(once.contains("[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]"));
+        assert!(once.contains("[workspace]\nmembers = [\"apps/native\", \"crates/shared\"]"));
         // Nothing depends on `shared` until a crate uses it, or Cargo warns on every build.
         assert!(!once.contains("shared ="), "{once}");
-        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlairport = \"0.2\"\n"), "{once}");
+        assert!(once.contains("laravel-rust = \"0.1\" # pinned\nlairport = \"0.3\"\n"), "{once}");
         assert_eq!(add_to_workspace(&once).unwrap(), once);
     }
 
@@ -677,38 +684,38 @@ mod tests {
         let registered = register_provider(app).unwrap();
         assert_eq!(
             registered,
-            "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_providers(|providers| {\n            providers.add(lairport::MobileServiceProvider);\n        })\n        .with_migrations(migrations())\n}\n"
+            "pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_providers(|providers| {\n            providers.add(lairport::NativeServiceProvider);\n        })\n        .with_migrations(migrations())\n}\n"
         );
         assert_eq!(register_provider(&registered), None);
 
         // An app that already adds providers gets one more line in its closure.
         let with_providers = "    Application::configure()\n        .with_providers(|providers| {\n            providers.add(Stripe);\n        })\n";
         assert!(register_provider(with_providers).unwrap().contains(
-            ".with_providers(|providers| {\n            providers.add(lairport::MobileServiceProvider);\n            providers.add(Stripe);"
+            ".with_providers(|providers| {\n            providers.add(lairport::NativeServiceProvider);\n            providers.add(Stripe);"
         ));
         assert_eq!(register_provider("fn main() {}\n"), None);
 
         let middleware = "    async fn share(&self, request: &Request) -> laravel::Result<Props> {\n        Ok(props! {\n            name => laravel::config().app.name.clone(),\n        })\n";
-        let shared = share_mobile_prop(middleware).unwrap();
+        let shared = share_native_prop(middleware).unwrap();
         assert!(
-            shared.contains("Ok(props! {\n            mobile => lairport::Mobile::from(request),\n            name =>"),
+            shared.contains("Ok(props! {\n            native => lairport::Native::from(request),\n            name =>"),
             "{shared}"
         );
-        assert_eq!(share_mobile_prop(&shared), None);
-        assert_eq!(share_mobile_prop(&middleware.replace("request: &Request", "_request: &Request")), None);
+        assert_eq!(share_native_prop(&shared), None);
+        assert_eq!(share_native_prop(&middleware.replace("request: &Request", "_request: &Request")), None);
 
         // On one line, the edits stay on that line instead of breaking it.
         assert_eq!(
             register_provider("fn app() -> Application { Application::configure().create() }\n").unwrap(),
-            "fn app() -> Application { Application::configure().with_providers(|providers| { providers.add(lairport::MobileServiceProvider); }).create() }\n"
+            "fn app() -> Application { Application::configure().with_providers(|providers| { providers.add(lairport::NativeServiceProvider); }).create() }\n"
         );
         assert_eq!(
-            share_mobile_prop("fn share(&self, request: &Request) -> Props { props! { name => n } }\n").unwrap(),
-            "fn share(&self, request: &Request) -> Props { props! { mobile => lairport::Mobile::from(request), name => n } }\n"
+            share_native_prop("fn share(&self, request: &Request) -> Props { props! { name => n } }\n").unwrap(),
+            "fn share(&self, request: &Request) -> Props { props! { native => lairport::Native::from(request), name => n } }\n"
         );
         // A name in a comment is not a registration.
         assert!(
-            register_provider("// TODO: MobileServiceProvider\nApplication::configure()\n    .create()\n").is_some()
+            register_provider("// TODO: NativeServiceProvider\nApplication::configure()\n    .create()\n").is_some()
         );
     }
 }

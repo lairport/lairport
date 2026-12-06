@@ -32,13 +32,13 @@ echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
 # The page is static, so the server-side crate isn't needed.
 perl -ni -e 'print unless /^lairport/' Cargo.toml
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true/' mobile.toml
-printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\n' >> mobile.toml
-grep -q '^camera = true' mobile.toml && grep -q '^camera = "' mobile.toml
+perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true/' lairport.toml
+printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\n' >> lairport.toml
+grep -q '^camera = true' lairport.toml && grep -q '^camera = "' lairport.toml
 "$lairport" sync
 # Build the plugin from this repository rather than crates.io.
-REPO="$repo" perl -pi -e 's|^lairport-camera = .*|lairport-camera = { path = "$ENV{REPO}/plugins/camera" }|' apps/mobile/Cargo.toml
-grep -q 'plugins/camera' apps/mobile/Cargo.toml
+REPO="$repo" perl -pi -e 's|^lairport-camera = .*|lairport-camera = { path = "$ENV{REPO}/plugins/camera" }|' apps/native/Cargo.toml
+grep -q 'plugins/camera' apps/native/Cargo.toml
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

@@ -1,7 +1,7 @@
 [package]
 name = "lairport-config"
-description = "The mobile.toml schema, validation and native config generators for Lairport."
-version = "0.3.1"
+description = "The lairport.toml schema, validation and native config generators for Lairport."
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"
@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 readme = "README.md"
-keywords = ["laravel", "mobile", "tauri", "config"]
+keywords = ["laravel", "mobile", "desktop", "tauri", "config"]
 categories = ["config", "development-tools::build-utils"]
 
 [dependencies]

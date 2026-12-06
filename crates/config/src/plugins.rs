@@ -1,6 +1,6 @@
-use crate::{MobileConfig, Plugins};
+use crate::{Config, Plugins};
 
-/// An official Tauri mobile plugin that `mobile.toml` can enable.
+/// An official Tauri plugin that `lairport.toml` can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
     /// The key in `[plugins]`, such as `barcode-scanner`.
@@ -104,7 +104,7 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
-    // Free and source-available, from crates.io. Pages use `mobile.browser`.
+    // Free and source-available, from crates.io. Pages use `native.browser`.
     Plugin {
         version: "0.1.0-alpha.1",
         ..plugin(
@@ -117,7 +117,7 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
-    // Free and source-available, from crates.io. Pages use `mobile.camera` and `mobile.gallery`.
+    // Free and source-available, from crates.io. Pages use `native.camera` and `native.gallery`.
     // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
     Plugin {
         version: "0.1.0-alpha.1",
@@ -187,7 +187,7 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         false,
     ),
-    // Free and source-available, from crates.io. Pages use `mobile.keyboard`.
+    // Free and source-available, from crates.io. Pages use `native.keyboard`.
     Plugin {
         version: "0.1.0-alpha.1",
         ..plugin(
@@ -210,7 +210,7 @@ pub const PLUGINS: &[Plugin] = &[
         true,
     ),
     // tauri-apps has no push plugin; this one handles FCM on Android and APNs on iOS, and is
-    // confirmed on real devices by other Tauri apps. Pages use `mobile.push`.
+    // confirmed on real devices by other Tauri apps. Pages use `native.push`.
     Plugin {
         version: "0.4.6",
         features: &["push-notifications"],
@@ -254,7 +254,7 @@ pub const PLUGINS: &[Plugin] = &[
         &["secure-storage:default"],
         &["sharedpref:lairport_secure_storage.xml"],
     ),
-    // Free and source-available, from crates.io. Pages use `mobile.share`.
+    // Free and source-available, from crates.io. Pages use `native.share`.
     Plugin {
         version: "0.1.0-alpha.1",
         ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
@@ -301,7 +301,7 @@ impl Plugins {
     }
 }
 
-impl MobileConfig {
+impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
     /// `[deep_links]` is set and `opener`, which opens links to other hosts in the browser.
     pub fn enabled_plugins(&self) -> Vec<&'static Plugin> {

@@ -18,7 +18,7 @@ h1 { font-size: 20px; }
 <script type="module">
 // Runs each step in order. The emulator script waits for each `step` line in the server's log,
 // then closes the page the step opened.
-import { mobile } from './core.js';
+import { native } from './core.js';
 
 const list = document.getElementById('results');
 
@@ -49,12 +49,12 @@ async function visits() {
 /** Opens the terms page, passing once it closes after the browser loaded it. */
 async function openTerms() {
     const before = await visits();
-    await mobile.browser.open(`${location.origin}/terms`);
+    await native.browser.open(`${location.origin}/terms`);
     const after = await visits();
     return [after > before, `loaded ${after - before} time(s)`];
 }
 
-await step('runs in the app', async () => [mobile.isNative() && mobile.platform() === 'android', mobile.platform()]);
+await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
 
 await step('open a page', openTerms);
 
@@ -63,7 +63,7 @@ await step('open another', openTerms);
 
 await step('refuse a file', async () => {
     try {
-        await mobile.browser.open('file:///data/data/app.lairport.browsercheck/shared_prefs/secrets.xml');
+        await native.browser.open('file:///data/data/app.lairport.browsercheck/shared_prefs/secrets.xml');
         return [false, 'opened'];
     } catch (error) {
         return [/http and https/.test(String(error?.message ?? error)), String(error?.message ?? error)];
