@@ -32,7 +32,10 @@ function start(name, program, args, env = {}) {
     child.stdout.pipe(log);
     child.stderr.pipe(log);
     child.exited = new Promise((done) => child.on('exit', (code) => done(code ?? 1)));
-    child.on('error', (error) => log.write(`${error}\n`));
+    child.on('error', (error) => {
+        child.failed = error.code === 'ENOENT' ? `\`${program}\` isn't installed or isn't on PATH.` : String(error);
+        log.write(`${error}\n`);
+    });
     children.push(child);
     return child;
 }
@@ -356,7 +359,7 @@ try {
         up = await fetch(`http://127.0.0.1:${serverPort}${settings.startPath}`, { redirect: 'manual' }).then(() => true, () => false);
         if (!up) await sleep(1000);
     }
-    if (!up) throw new Error(`The Laravel Rust server never answered on port ${serverPort}:\n${tail(join(out, 'server.log'))}`);
+    if (!up) throw new Error(server.failed ?? `The Laravel Rust server never answered on port ${serverPort}:\n${tail(join(out, 'server.log'))}`);
 
     emit('step', target === 'browser' ? 'Opening the pages in Chrome at phone size...' : `Opening the app on ${device.name}; the first build takes a few minutes...`);
     opened = await app();
