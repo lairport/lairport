@@ -34,10 +34,11 @@ screenshot() {
     adb exec-out screencap -p > "$out/$1.png"
 }
 
-# Waits for the share sheet to list its apps.
+# Waits for the share sheet to open and list its apps. Reads the focused window, not a uiautomator
+# dump, which on a small emulator can push Android to kill the app behind the sheet.
 wait_for_sheet() {
     for _ in $(seq 1 30); do
-        views | grep -q 'Nearby Share\|chooser' && { sleep 2; return 0; }
+        adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q ChooserActivity && { sleep 3; return 0; }
         sleep 1
     done
     echo "The share sheet never opened."
@@ -86,19 +87,15 @@ screenshot sheet-link
 adb shell input keyevent KEYCODE_BACK
 
 wait_for_step 'share a file'
-# The sheet opens once the PDF is written, and lists its apps a moment later.
-for _ in $(seq 1 30); do
-    views | grep -q 'Sharing 1 file' && break
-    sleep 1
-done
-sleep 3
+# The sheet opens once the PDF is written.
+wait_for_sheet
 screenshot sheet-file
 # Messages, an app the emulator image has. Sharing to it counts as shared; retry until the sheet closes.
 shared=false
 for _ in $(seq 1 10); do
     tap '^Messages$' || true
     sleep 3
-    if ! views | grep -q 'Sharing 1 file'; then
+    if ! adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q ChooserActivity; then
         shared=true
         break
     fi

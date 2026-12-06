@@ -58,6 +58,8 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          # The debug app is large; with less, Android may kill it behind the share sheet.
+          ram-size: 4096M
           script: plugins/share/tests/check-android plugins/share/tests/out/share.apk
 
       - name: Upload screenshots and logs
