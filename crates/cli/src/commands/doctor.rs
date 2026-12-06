@@ -391,15 +391,11 @@ fn ios_checks() -> Vec<Check> {
     checks
 }
 
-/// Xcode 27 hides the entry points of the app's Swift plugins from Rust, and the build restores
-/// them with llvm-objcopy from rustup's llvm-tools. Without it, linking fails with "Undefined
-/// symbols: _init_plugin_…".
+/// Xcode 27 needs rustup's llvm-tools to link the app's Swift plugins; see
+/// [`crate::native::needs_llvm_tools`]. `dev ios` and `build ios` add it themselves.
 fn llvm_tools_check() -> Check {
     const G: &str = "iOS";
-    let objcopy = version("rustc", &["--print", "sysroot"]).map(|sysroot| {
-        Path::new(&sysroot).join(format!("lib/rustlib/{}-apple-darwin/bin/llvm-objcopy", std::env::consts::ARCH))
-    });
-    if objcopy.is_some_and(|path| path.exists()) {
+    if !crate::native::needs_llvm_tools() {
         Check::ok(G, "llvm-tools", "installed")
     } else {
         Check::fail(G, "llvm-tools", "missing; Xcode 27 cannot link the app's Swift plugins without it")

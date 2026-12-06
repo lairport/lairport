@@ -173,6 +173,20 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
             missing.what
         ));
     }
+    if platform == Platform::Ios && needs_llvm_tools() {
+        ui::step("Adding rustup's llvm-tools, which Xcode 27 needs to link the app's Swift plugins.");
+        let added = std::process::Command::new("rustup")
+            .args(["component", "add", "llvm-tools"])
+            .status()
+            .is_ok_and(|status| status.success());
+        if !added || needs_llvm_tools() {
+            return Err(miette!(
+                code = "native::no_llvm_tools",
+                help = "run `rustup component add llvm-tools`; `lairport doctor --platform ios` checks again",
+                "Xcode 27 cannot link the app's Swift plugins without rustup's llvm-tools, which is not installed"
+            ));
+        }
+    }
     if platform == Platform::Android && crate::android::sdk().is_none() {
         return Err(miette!(
             code = "native::no_android_sdk",
@@ -183,10 +197,34 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
     Ok(())
 }
 
+/// Whether this Mac's Xcode needs rustup's llvm-tools and the toolchain lacks it. Xcode 27 hides
+/// the `@_cdecl` entry points of the app's Swift plugins from Rust, and swift-rs restores them with
+/// llvm-objcopy; without it, the build only warns, and linking fails later with "Undefined
+/// symbols: _init_plugin_…".
+pub fn needs_llvm_tools() -> bool {
+    let output = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program).args(args).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let xcode_major = output("xcodebuild", &["-version"])
+        .and_then(|v| v.trim_start_matches("Xcode ").split(['.', '\n']).next()?.trim().parse::<u32>().ok());
+    if !cfg!(target_os = "macos") || xcode_major.is_none_or(|major| major < 27) {
+        return false;
+    }
+    let objcopy = output("rustc", &["--print", "sysroot"]).map(|sysroot| {
+        std::path::Path::new(&sysroot)
+            .join(format!("lib/rustlib/{}-apple-darwin/bin/llvm-objcopy", std::env::consts::ARCH))
+    });
+    !objcopy.is_some_and(|path| path.exists())
+}
+
 /// Prints the prepare steps for `--dry-run`.
 pub fn print_steps(project: &Project, config: &Config, platform: Platform) {
     if let (Some(reason), Some(dir)) = (outdated(project, config, platform), gen_dir(platform)) {
         eprintln!("  remove {}/{dir}, which {reason}", project.native_dir_name());
+    }
+    if platform == Platform::Ios && needs_llvm_tools() {
+        eprintln!("  rustup component add llvm-tools");
     }
     for step in steps(project, config, platform) {
         eprintln!("  {}", step.display());
