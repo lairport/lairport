@@ -1502,9 +1502,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "lairport-browser"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "lairport-camera"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "lairport-keyboard"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "lairport-share"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "tauri",

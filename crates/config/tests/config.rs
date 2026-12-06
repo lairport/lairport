@@ -810,6 +810,7 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("browser:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_browser::init());")
+    );
 }
 
 #[test]
