@@ -288,12 +288,18 @@ fn finish(
         if platform == Platform::Desktop {
             window["userAgent"] = json!(config.desktop_user_agent(std::env::consts::OS));
         }
-        let overrides = json!({
+        let mut overrides = json!({
             "app": {
                 "windows": [window],
                 "security": { "capabilities": capabilities },
             },
         });
+        // Tauri merges tauri.<os>.conf.json after `--config`, so on the desktop the window keeps
+        // its `start_path` URL, which dev resolves against `devUrl`. The desktop WebView loads
+        // `devUrl` directly, without the phones' protocol and its dropped cookies.
+        if platform == Platform::Desktop {
+            overrides["build"] = json!({ "devUrl": url });
+        }
         let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
         match (device, &args.device) {
             (Some(device), _) => tauri.args.push(device.name.clone()),
