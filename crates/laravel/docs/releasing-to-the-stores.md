@@ -162,7 +162,7 @@ The command downloads the AAB to `target/mobile-cloud` and prints the `lairport 
 
 ### iOS Builds and Submission
 
-Cloud builds for iOS and submission from Lairport Cloud are Alpha. The CLI can't build iOS in the cloud yet: `lairport build ios --cloud` stops and says that cloud builds are for Android only for now. The Lairport Cloud dashboard also lists sending builds to a store as coming soon. Until both arrive, build on a Mac with `lairport build ios --release`, and upload with `lairport submit ios`. The [Lairport Cloud](/cloud-services/) page describes what is available on request.
+Cloud builds for iOS and submission from Lairport Cloud are coming soon. When they open, they'll be alpha. The CLI can't build iOS in the cloud yet: `lairport build ios --cloud` stops and says that cloud builds are for Android only for now. The Lairport Cloud dashboard also lists sending builds to a store as coming soon. Until both arrive, build on a Mac with `lairport build ios --release`, and upload with `lairport submit ios`. The [Lairport Cloud](/cloud-services/) page describes what is available today.
 
 ## Next Steps
 
