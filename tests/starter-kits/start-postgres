@@ -5,7 +5,8 @@ set -euo pipefail
 
 case "$(uname -s)" in
     Linux)
-        sudo systemctl start postgresql.service
+        # The omarchy runner's container has no systemd; its PostgreSQL starts with `service`.
+        sudo systemctl start postgresql.service 2>/dev/null || sudo service postgresql start
         sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'password';"
         ;;
     Darwin)

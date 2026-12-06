@@ -20,11 +20,10 @@ jobs:
     name: Rust · ${{ matrix.name }}
     strategy:
       fail-fast: false
+      # Private runs Linux only, on the self-hosted runner on omarchy (GitHub's billing refuses
+      # hosted jobs there); public runs all three on GitHub's runners.
       matrix:
-        include:
-          - { os: ubuntu-latest, name: Linux }
-          - { os: macos-latest, name: macOS }
-          - { os: windows-latest, name: Windows }
+        include: ${{ fromJSON(github.repository == 'lairport/lairport-private' && '[{"os":"omarchy","name":"Linux"}]' || '[{"os":"ubuntu-latest","name":"Linux"},{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -73,7 +72,7 @@ jobs:
 
   javascript:
     name: "@lairport/core"
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'lairport/lairport-private' && 'omarchy' || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
