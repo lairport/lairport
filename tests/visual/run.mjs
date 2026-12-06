@@ -225,6 +225,17 @@ const platforms = {
             adb('shell', 'cmd', 'uimode', 'night', on ? 'yes' : 'no');
         },
         screenshot() {
+            // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
+            // tap Wait until it's gone, so the screenshot shows the app.
+            for (let tries = 0; tries < 5; tries++) {
+                adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
+                const ui = adb('shell', 'cat', '/sdcard/ui.xml').stdout ?? '';
+                if (!ui.includes("isn't responding")) break;
+                const wait = /text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(ui);
+                log(`Dismissing a system "isn't responding" dialog.`);
+                if (wait) adb('shell', 'input', 'tap', String((+wait[1] + +wait[3]) >> 1), String((+wait[2] + +wait[4]) >> 1));
+                spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
+            }
             return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
         },
         finish() {
