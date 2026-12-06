@@ -17,7 +17,7 @@ Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app
 Examples:
 
 ```sh
-lairport init                        # Add a mobile app to this Laravel Rust project
+lairport init                        # Add iOS, Android, and desktop apps to this project
 lairport install tabs                # Add a native tab bar
 lairport doctor                      # Check the iOS, Android, and desktop toolchains
 lairport dev                         # Serve the app to phones on your network
@@ -29,21 +29,22 @@ lairport build desktop               # Build this computer's desktop installers
 lairport credentials android create  # Create the key Google Play builds are signed with
 lairport credentials ios check       # Check the App Store Connect key and app record
 lairport submit android              # Upload the latest release build to Google Play
-lairport sync                        # Regenerate native files after editing mobile.toml
+lairport sync                        # Regenerate native files after editing lairport.toml
 lairport verify                      # Open the app, visit its pages, and screenshot each one
 lairport docs tabs                   # Read the docs for this app's version of Lairport
 ```
 
 ### Subcommands
 
-* `init` — Add a mobile app to a Laravel Rust project
+* `init` — Add iOS, Android, and desktop apps to a Laravel Rust project
 * `install` — Add optional features to the app
 * `doctor` — Check that this machine can build and run the app
 * `dev` — Run the app on a phone, simulator, or emulator with live reload
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
-* `sync` — Regenerate the native files in apps/mobile from mobile.toml
-* `config` — Validate mobile.toml and print its schema or generated config
+* `sync` — Regenerate the native files in apps/native from lairport.toml
+* `upgrade` — Move an app made before Lairport 0.5 to the new names
+* `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
 * `screenshot` — Save a screenshot of the simulator, emulator, or phone the app is running on (alpha)
 * `verify` — Open the app, visit its pages, and check and screenshot each one (alpha)
@@ -60,9 +61,9 @@ lairport docs tabs                   # Read the docs for this app's version of L
 
 ## `lairport init`
 
-Add a mobile app to a Laravel Rust project.
+Add iOS, Android, and desktop apps to a Laravel Rust project.
 
-Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
+Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
 
 **Usage:** `lairport init [OPTIONS]`
 
@@ -72,7 +73,7 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 * `--id <ID>` — The bundle ID and Android application ID, such as com.acme.app
 * `--url <URL>` — The production URL the app loads, such as https://acme.com
 * `-y`, `--yes` — Accept the defaults instead of prompting
-* `--force` — Overwrite mobile.toml, apps/mobile, and crates/shared if they exist
+* `--force` — Overwrite lairport.toml, apps/native, and crates/shared if they exist
 * `--no-install` — Add the Tauri CLI to package.json without running `npm install`
 * `--dry-run` — Show the changes without writing anything
 * `--with <FEATURES>` — Also add these features, as `lairport install` does. In a terminal, init asks
@@ -83,23 +84,23 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
   - `header`:
     A native header with each page's title and a back button
   - `offline-page`:
-    Your own copy of the offline page, at resources/mobile/offline.html, to edit
+    Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
-    Push notifications through Firebase and APNs, with `mobile.push`
+    Push notifications through Firebase and APNs, with `native.push`
   - `haptics`:
-    Vibration and haptic feedback, with `mobile.haptics`
+    Vibration and haptic feedback, with `native.haptics`
   - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `mobile.scanner`
+    QR and barcode scanning with the camera, with `native.scanner`
   - `geolocation`:
-    The device's location, with `mobile.location`
+    The device's location, with `native.location`
   - `clipboard-manager`:
-    Read and write the clipboard, with `mobile.clipboard`
+    Read and write the clipboard, with `native.clipboard`
   - `store`:
-    A key-value store on the device, with `mobile.storage`
+    A key-value store on the device, with `native.storage`
   - `notification`:
-    Local notifications scheduled on the device, with `mobile.notifications`
+    Local notifications scheduled on the device, with `native.notifications`
   - `dialog`:
     Native alert, confirm, and file dialogs
   - `opener`:
@@ -129,7 +130,7 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
 
 Add optional features to the app.
 
-Updates mobile.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`.
+Updates lairport.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`.
 
 **Usage:** `lairport install [OPTIONS] <FEATURES>...`
 
@@ -143,23 +144,23 @@ Updates mobile.toml, adds each feature's files without replacing any you have, a
   - `header`:
     A native header with each page's title and a back button
   - `offline-page`:
-    Your own copy of the offline page, at resources/mobile/offline.html, to edit
+    Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
-    Push notifications through Firebase and APNs, with `mobile.push`
+    Push notifications through Firebase and APNs, with `native.push`
   - `haptics`:
-    Vibration and haptic feedback, with `mobile.haptics`
+    Vibration and haptic feedback, with `native.haptics`
   - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `mobile.biometrics`
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `mobile.scanner`
+    QR and barcode scanning with the camera, with `native.scanner`
   - `geolocation`:
-    The device's location, with `mobile.location`
+    The device's location, with `native.location`
   - `clipboard-manager`:
-    Read and write the clipboard, with `mobile.clipboard`
+    Read and write the clipboard, with `native.clipboard`
   - `store`:
-    A key-value store on the device, with `mobile.storage`
+    A key-value store on the device, with `native.storage`
   - `notification`:
-    Local notifications scheduled on the device, with `mobile.notifications`
+    Local notifications scheduled on the device, with `native.notifications`
   - `dialog`:
     Native alert, confirm, and file dialogs
   - `opener`:
@@ -187,7 +188,7 @@ Updates mobile.toml, adds each feature's files without replacing any you have, a
 
 Check that this machine can build and run the app.
 
-Checks mobile.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
 
 **Usage:** `lairport doctor [OPTIONS]`
 
@@ -243,7 +244,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 Build the app on this machine.
 
-Creates the Xcode or Gradle project in apps/mobile/gen if it is missing, generates every icon size from icon.source, applies mobile.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
+Creates the Xcode or Gradle project in apps/native/gen if it is missing, generates every icon size from icon.source, applies lairport.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
 
 **Usage:** `lairport build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 
@@ -301,9 +302,9 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 ## `lairport sync`
 
-Regenerate the native files in apps/mobile from mobile.toml.
+Regenerate the native files in apps/native from lairport.toml.
 
-Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/mobile/Cargo.toml. It also lets your server's pages call the commands you register with `tauri::generate_handler!`. Run it after editing mobile.toml or adding a command; dev runs it for you.
+Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/native/Cargo.toml. It also lets your server's pages call the commands you register with `tauri::generate_handler!`. Run it after editing lairport.toml or adding a command; dev runs it for you.
 
 **Usage:** `lairport sync [OPTIONS]`
 
@@ -311,33 +312,45 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 * `--check` — Fail if any generated file is out of date, without writing. For CI
 
+## `lairport upgrade`
+
+Move an app made before Lairport 0.5 to the new names.
+
+Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Until Lairport 0.6, the old names keep working with a warning.
+
+**Usage:** `lairport upgrade [OPTIONS]`
+
+### Options
+
+* `--dry-run` — Show the changes without writing anything
+
 ## `lairport config`
 
-Validate mobile.toml and print its schema or generated config
+Validate lairport.toml and print its schema or generated config
 
 **Usage:** `lairport config <COMMAND>`
 
 ### Subcommands
 
-* `check` — Check mobile.toml and report every problem
-* `schema` — Print the JSON Schema of mobile.toml, for editor completion
-* `path-config` — Print the path-configuration.json generated from mobile.toml
+* `check` — Check lairport.toml and report every problem
+* `schema` — Print the JSON Schema of lairport.toml, for editor completion
+* `path-config` — Print the path-configuration.json generated from lairport.toml
 
 ## `lairport config check`
 
-Check mobile.toml and report every problem
+Check lairport.toml and report every problem
 
 **Usage:** `lairport config check`
 
 ## `lairport config schema`
 
-Print the JSON Schema of mobile.toml, for editor completion
+Print the JSON Schema of lairport.toml, for editor completion
 
 **Usage:** `lairport config schema`
 
 ## `lairport config path-config`
 
-Print the path-configuration.json generated from mobile.toml
+Print the path-configuration.json generated from lairport.toml
 
 **Usage:** `lairport config path-config`
 

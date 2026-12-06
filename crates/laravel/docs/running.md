@@ -25,7 +25,7 @@ lairport dev
 
 The `dev` command starts your server, queue worker, and Vite on your network address, then prints a QR code. If your `.env` file broadcasts through a local Reverb server, `dev` starts that server too. See [troubleshooting](/troubleshooting/#reverb-doesnt-start-in-dev) for the conditions. Scan it with your phone's camera, and your app opens in the phone's browser. Your phone must be on the same network as your computer; if the page doesn't load, see [troubleshooting](/troubleshooting/#your-phone-cant-reach-the-dev-server).
 
-This preview needs nothing but a phone on the same network, so it's a great way to check layouts and flows on a real screen, even from Linux or Windows. However, it is a browser, not your native app. Native plugins aren't available, so `mobile.isNative()` returns `false` and each `@lairport/core` call uses its web fallback or does nothing.
+This preview needs nothing but a phone on the same network, so it's a great way to check layouts and flows on a real screen, even from Linux or Windows. However, it is a browser, not your native app. Native plugins aren't available, so `native.isNative()` returns `false` and each `@lairport/core` call uses its web fallback or does nothing.
 
 > **Note**
 >
@@ -69,7 +69,7 @@ lairport dev android
 
 The first run creates the Xcode or Gradle project and compiles the app, which can take several minutes. After that, the app opens in the iOS simulator or Android emulator, pointed at the server on your machine.
 
-From then on, changes to your Inertia pages appear within a few seconds through Vite, just as they do in a browser. If you change Rust code in `apps/mobile`, Tauri rebuilds and relaunches the app for you.
+From then on, changes to your Inertia pages appear within a few seconds through Vite, just as they do in a browser. If you change Rust code in `apps/native`, Tauri rebuilds and relaunches the app for you.
 
 Sessions, login, forms and file uploads all work in `dev` on a device, just as they do in a release build.
 
@@ -77,7 +77,7 @@ Sessions, login, forms and file uploads all work in `dev` on a device, just as t
 >
 > On an iPhone, `dev` loads your pages from your computer's network address over plain `http://`, which browsers don't treat as a secure context. So `getUserMedia`, which opens a live camera or microphone stream, is unavailable there. It works in release builds. An Android phone connected over USB doesn't have this limit, and a file input with `capture` works everywhere.
 
-Changes to your Laravel Rust server work a little differently. When you edit a Rust file, `dev` restarts the server, and the open page reloads through Laravel Rust's own `/_laravel/reload` stream. On a phone over USB, an edited route appeared about five seconds after the restart, without a full reload or a relaunch. If you change `mobile.toml`, such as enabling a plugin or adding a permission, stop `dev` and start it again so the native project picks up the change.
+Changes to your Laravel Rust server work a little differently. When you edit a Rust file, `dev` restarts the server, and the open page reloads through Laravel Rust's own `/_laravel/reload` stream. On a phone over USB, an edited route appeared about five seconds after the restart, without a full reload or a relaunch. If you change `lairport.toml`, such as enabling a plugin or adding a permission, stop `dev` and start it again so the native project picks up the change.
 
 The iOS simulator only runs on a Mac with Xcode. The Android emulator runs on macOS, Linux, and Windows, using the Android SDK's emulator.
 
@@ -99,9 +99,9 @@ When a phone or emulator is connected this way, `dev` forwards the server and Vi
 >
 > In `laravel-mobile-cli` 0.1.1, if two or more Android phones or emulators are connected and you run `dev android` without `--device`, Tauri's device prompt repeats forever, filling your disk with log output and ignoring Ctrl+C. In `lairport-cli` 0.2.0, `dev` stops at once and lists the devices instead, so pass `--device` with the one you want, such as `lairport dev android --device ZY22J64W7V`. Until you upgrade, disconnect the extra device. See [troubleshooting](/troubleshooting/#dev-android-loops-on-a-device-prompt).
 
-For an iPhone, you'll need a Mac and an Apple Developer team, since every app on an iPhone must be signed. Add your team ID to `mobile.toml`, then enable developer mode on the iPhone:
+For an iPhone, you'll need a Mac and an Apple Developer team, since every app on an iPhone must be signed. Add your team ID to `lairport.toml`, then enable developer mode on the iPhone:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [ios]
 team_id = "ABCDE12345"
 ```
@@ -122,7 +122,7 @@ To run your app as a desktop app on macOS, Windows, or Linux, run `dev desktop`.
 lairport dev desktop
 ```
 
-The app is served on `127.0.0.1`, so only this computer can reach it. The desktop uses the same `mobile.toml` and pages as your phone app. Plugins that also run on the desktop, such as the clipboard, dialog, and notification plugins, work as they do on a phone. Haptics, biometrics, and the scanner do nothing on the desktop, as in a browser. Check `mobile.isDesktop()` before you call them, or read `mobile.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
+The app is served on `127.0.0.1`, so only this computer can reach it. The desktop uses the same `lairport.toml` and pages as your phone app. Plugins that also run on the desktop, such as the clipboard, dialog, and notification plugins, work as they do on a phone. Haptics, biometrics, and the scanner do nothing on the desktop, as in a browser. Check `native.isDesktop()` before you call them, or read `native.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
 
 ## Developing Without a Mac
 

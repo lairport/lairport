@@ -13,22 +13,22 @@ When you run `lairport init` in an application that `laravel new --rust` created
 ```text
 my-app/
 ├── Cargo.toml                  # The server crate, and the workspace members
-├── mobile.toml                 # One config file for iOS, Android, and desktop
+├── lairport.toml               # One config file for iOS, Android, and desktop
 ├── package.json                # Adds @lairport/core and @tauri-apps/cli
 ├── src/                        # The Laravel Rust server, for every platform
 ├── resources/
 │   ├── js/                     # The Inertia frontend, for every platform
 │   ├── css/app.css             # Styles, including the phone's touch sizing
-│   └── mobile/                 # Your app's icon, offline page, and Google config
+│   └── native/                 # Your app's icon, offline page, and Google config
 ├── crates/
 │   └── shared/                 # Rust that the server and the app both compile
 └── apps/
-    └── mobile/                 # The Tauri shell for the phone and desktop apps
+    └── native/                 # The Tauri shell for the phone and desktop apps
 ```
 
-The directories fall into three groups. The server and the frontend are the parts you already had, and they serve every platform. The `crates/shared` directory holds Rust that both sides need, such as validation rules. The `apps/mobile` directory is the native shell, which loads your pages in the phone's own WebView and in the desktop window.
+The directories fall into three groups. The server and the frontend are the parts you already had, and they serve every platform. The `crates/shared` directory holds Rust that both sides need, such as validation rules. The `apps/native` directory is the native shell, which loads your pages in the phone's own WebView and in the desktop window.
 
-Most of `apps/mobile` is generated. You edit `src/lib.rs` to add your own Tauri commands, and you change everything else through `mobile.toml`. Run `lairport sync` after you change `mobile.toml`, as [Directory Structure](/structure/) explains.
+Most of `apps/native` is generated. You edit `src/lib.rs` to add your own Tauri commands, and you change everything else through `lairport.toml`. Run `lairport sync` after you change `lairport.toml`, as [Directory Structure](/structure/) explains.
 
 ## Building Only the Server
 
@@ -37,26 +37,27 @@ The root `Cargo.toml` is both a package and a workspace, and it does not set `de
 To build or test the native shell, name it explicitly:
 
 ```sh
-cargo test -p mobile
+cargo test -p native
 ```
 
+An app upgraded from an earlier version keeps the package name `mobile`, so there you run `cargo test -p mobile`.
 ## Adding Lairport to an Existing App
 
-Adding Lairport to an app that already works in the browser changes four existing files and `mobile.toml`. Each change is short, and none of them moves code.
+Adding Lairport to an app that already works in the browser changes four existing files and `lairport.toml`. Each change is short, and none of them moves code.
 
-First, register the service provider in `src/app.rs`. The provider serves the files that connect your app to the phone, such as the links for universal links, and it adds the `mobile:*` Artisan commands:
+First, register the service provider in `src/app.rs`. The provider serves the files that connect your app to the phone, such as the links for universal links, and it adds the `lairport:*` Artisan commands:
 
 ```rust
 .with_providers(|providers| {
-    providers.add(lairport::MobileServiceProvider);
+    providers.add(lairport::NativeServiceProvider);
 })
 ```
 
-Second, share the device's details with every page. Add a `mobile` prop in `src/http/middleware/handle_inertia_requests.rs`, next to your existing props. The prop reads the app's user agent, so a page can tell whether it runs in the app, and on which platform, without a flash of the wrong layout:
+Second, share the device's details with every page. Add a `native` prop in `src/http/middleware/handle_inertia_requests.rs`, next to your existing props. The prop reads the app's user agent, so a page can tell whether it runs in the app, and on which platform, without a flash of the wrong layout:
 
 ```rust
 Ok(props! {
-    mobile => lairport::Mobile::from(request),
+    native => lairport::Native::from(request),
     // ...your existing props, such as auth and status
 })
 ```
@@ -64,7 +65,7 @@ Ok(props! {
 Third, mark the phone in your frontend. In `resources/js/app.tsx`, set `data-app` on the `<html>` element when the page runs on a phone, and add a variant to `resources/css/app.css` that styles that attribute:
 
 ```ts
-if (typeof document !== 'undefined' && ['ios', 'android'].includes(mobile.platform())) {
+if (typeof document !== 'undefined' && ['ios', 'android'].includes(native.platform())) {
     document.documentElement.dataset.app = '';
 }
 ```
@@ -92,7 +93,7 @@ if (chrome.tabs) {
 // The web and desktop layout, unchanged.
 ```
 
-Last, describe the native shell in `mobile.toml`. Add a `[plugins]` section for the device features you use, and `[[tabs]]` if the app has a tab bar. The [configuration](/configuration/) reference lists every key.
+Last, describe the native shell in `lairport.toml`. Add a `[plugins]` section for the device features you use, and `[[tabs]]` if the app has a tab bar. The [configuration](/configuration/) reference lists every key.
 
 The hybrid starter kit already has all four changes, so you can read them working together. See [Starting from a Starter Kit](/installation/#starting-from-a-starter-kit).
 
@@ -120,18 +121,18 @@ Every screen falls into one of four levels. The further down the list you go, th
 | --- | --- | --- |
 | 1. One page, with small conditions | Your existing pages and layouts | The screen is the same on every platform, and you only hide a header or make a button larger on a phone. |
 | 2. One route, with a server-side branch | Your handlers and routes | A route should behave differently in the app, such as skipping a landing page, or existing only in the app. |
-| 3. Native shell settings and Rust commands | `mobile.toml`, `apps/mobile/src/lib.rs`, and `crates/shared` | The app needs a tab bar, a native header, local storage, or a device feature that `@lairport/core` doesn't provide. |
-| 4. Native SwiftUI and Compose screens | `apps/mobile/ios/Screens` and `apps/mobile/android/screens` | Not yet available. See the note below. |
+| 3. Native shell settings and Rust commands | `lairport.toml`, `apps/native/src/lib.rs`, and `crates/shared` | The app needs a tab bar, a native header, local storage, or a device feature that `@lairport/core` doesn't provide. |
+| 4. Native SwiftUI and Compose screens | `apps/native/ios/Screens` and `apps/native/android/screens` | Not yet available. See the note below. |
 
 Keep one page whenever the information on it is the same on every platform, such as a form, a list, or a settings page. Use `useNativeChrome()`, the `app:` variant, and the `@lairport/core` calls, which fall back to web APIs in a browser.
 
-Split a screen into a second Inertia page only when its layout is fundamentally different on a phone, such as a dense web table that becomes a card list on a phone. Both pages still share the same handler, validation, models, and TypeScript components. In your handler, choose the page with `request.is_mobile_app()`:
+Split a screen into a second Inertia page only when its layout is fundamentally different on a phone, such as a dense web table that becomes a card list on a phone. Both pages still share the same handler, validation, models, and TypeScript components. In your handler, choose the page with `request.is_native_app()`:
 
 ```rust
-inertia::render(if request.is_mobile_app() { "Mobile/Feed" } else { "Feed" }, props)
+inertia::render(if request.is_native_app() { "Mobile/Feed" } else { "Feed" }, props)
 ```
 
-Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/mobile/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `mobile.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
+Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
 
 > **Caution**
 >

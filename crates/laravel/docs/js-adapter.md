@@ -5,11 +5,11 @@
 The `@lairport/core` package lets your Inertia pages call native features, such as haptics or Face ID. Inside your iOS or Android app, each call uses the device. In a browser, or during server-side rendering, it does nothing or uses the matching web API, so the very same page works everywhere:
 
 ```ts
-import { mobile } from '@lairport/core';
+import { native } from '@lairport/core';
 
-await mobile.haptics.success();
+await native.haptics.success();
 
-if (await mobile.biometrics.authenticate('Unlock your wallet')) {
+if (await native.biometrics.authenticate('Unlock your wallet')) {
     router.visit('/wallet');
 }
 ```
@@ -24,9 +24,9 @@ npm install @lairport/core
 
 The package has no dependencies of its own. React and Vue are optional peer dependencies, so you only need the framework your app already uses.
 
-Each feature also needs its plugin enabled in `mobile.toml`. For example, to use haptics and Face ID:
+Each feature also needs its plugin enabled in `lairport.toml`. For example, to use haptics and Face ID:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [plugins]
 haptics = true
 biometric = true
@@ -37,33 +37,33 @@ biometrics = "Unlock your wallet with Face ID."
 
 ## Using It in Components
 
-In React components, you may use the `useMobile` hook from `@lairport/core/react`:
+In React components, you may use the `useNative` hook from `@lairport/core/react`:
 
 ```tsx
-import { useMobile } from '@lairport/core/react';
+import { useNative } from '@lairport/core/react';
 
 export default function SaveButton() {
-    const mobile = useMobile();
+    const mobile = useNative();
 
-    return <button onClick={() => mobile.haptics.success()}>Save</button>;
+    return <button onClick={() => native.haptics.success()}>Save</button>;
 }
 ```
 
-In Vue components, import `useMobile` from `@lairport/core/vue` instead, and call it in `<script setup>`:
+In Vue components, import `useNative` from `@lairport/core/vue` instead, and call it in `<script setup>`:
 
 ```vue
 <script setup lang="ts">
-import { useMobile } from '@lairport/core/vue';
+import { useNative } from '@lairport/core/vue';
 
-const mobile = useMobile();
+const mobile = useNative();
 </script>
 
 <template>
-    <button @click="mobile.haptics.success()">Save</button>
+    <button @click="native.haptics.success()">Save</button>
 </template>
 ```
 
-Both hooks return the same `mobile` object, so every method in the reference below works in either framework. The React helper also provides `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, which Vue does not have. In Vue, call `nativeChrome()` with the page's `mobile` prop instead.
+Both hooks return the same `native` object, so every method in the reference below works in either framework. The React helper also provides `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, which Vue does not have. In Vue, call `nativeChrome()` with the page's `native` prop instead.
 
 ## Using the Native Chrome
 
@@ -81,7 +81,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
 It returns `header` and `tabs`, and both are `false` in a browser. `header` is `true` only when the app draws its native header. `tabs` is `true` in an app that doesn't report its chrome, such as one built before apps reported it, and otherwise follows what the app reports.
 
-The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. Like the hook, they read the `mobile` prop, so the wrong content never flashes first:
+The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. Like the hook, they read the `native` prop, so the wrong content never flashes first:
 
 ```tsx
 import { AppOnly, WebOnly } from '@lairport/core/react';
@@ -105,13 +105,13 @@ type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'web';
 
 A phone reports `'ios'` or `'android'`, the desktop app reports the operating system it runs on, and a browser or server-side rendering reports `'web'`. The desktop app names its platform itself. Apps synced before it did have the platform read from the WebView's user agent instead.
 
-`mobile.isDesktop()` returns `true` only in the desktop app, which means `'macos'`, `'windows'`, or `'linux'`. On a phone, in a browser, and during server-side rendering, it returns `false`.
+`native.isDesktop()` returns `true` only in the desktop app, which means `'macos'`, `'windows'`, or `'linux'`. On a phone, in a browser, and during server-side rendering, it returns `false`.
 
-Most of the time, you can call the methods below without checking where your page is running. When the experience genuinely needs to differ, you may branch on `mobile.isNative()`, which is `true` in the phone and desktop apps:
+Most of the time, you can call the methods below without checking where your page is running. When the experience genuinely needs to differ, you may branch on `native.isNative()`, which is `true` in the phone and desktop apps:
 
 ```ts
-if (mobile.isNative()) {
-    await mobile.invoke('export_to_files', { id: report.id });
+if (native.isNative()) {
+    await native.invoke('export_to_files', { id: report.id });
 } else {
     window.location.href = `/reports/${report.id}/download`;
 }
@@ -125,33 +125,34 @@ Each method below takes the same arguments wherever your page runs. The tables s
 
 | Call | In your app | In a browser | Needs |
 | --- | --- | --- | --- |
-| `mobile.isNative()` | `true` in the phone and desktop apps. | `false` | Nothing. |
-| `mobile.platform()` | `'ios'`, `'android'`, `'macos'`, `'windows'`, or `'linux'`. | `'web'` | Nothing. |
-| `mobile.isDesktop()` | `true` in the desktop app. | `false` | Nothing. |
-| `mobile.haptics.impact(style?)` | A tap. `style` is `'light'`, `'medium'` (the default), `'heavy'`, `'soft'`, or `'rigid'`. | Does nothing. | `haptics = true`. Phones only. |
-| `mobile.haptics.success()`, `.warning()`, `.error()` | The haptic for a task that succeeded, needs attention, or failed. | Does nothing. | `haptics = true`. Phones only. |
-| `mobile.haptics.selection()` | The light tick of a changing selection, such as a picker value. | Does nothing. | `haptics = true`. Phones only. |
-| `mobile.haptics.vibrate(ms)` | Vibrates for `ms` milliseconds. | Does nothing. | `haptics = true`. Phones only. |
-| `mobile.biometrics.method()` | `'face'`, `'fingerprint'`, or `'iris'` when biometrics are set up. `'passcode'` when the phone has only a passcode, PIN, or pattern. `null` when it has none. | `null` | `biometric = true` and `permissions.biometrics`. |
-| `mobile.biometrics.available()` | `true` when `method()` is not `null`. | `false` | `biometric = true` and `permissions.biometrics`. |
-| `mobile.biometrics.authenticate(reason, options?)` | `true` once the user confirms, and `false` if they cancel or fail. `options` takes `title`, the Android prompt's title, which defaults to "Verify it's you". It also takes `allowDeviceCredential`, which defaults to `true` and falls back to the passcode, and `cancelTitle`, the cancel button's label. | `false` | `biometric = true` and `permissions.biometrics`. |
-| `mobile.notifications.requestPermission()` | Asks the user to allow notifications, and resolves `true` or `false`. | The browser's prompt, or `false` where the browser has no notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
-| `mobile.notifications.granted()` | Whether the user allows notifications. On a phone it is `false` until this page calls `requestPermission()`. | Whether the browser allows notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
-| `mobile.notifications.send(title, options?)` | Shows a local notification if the user allows them. `options.body` sets its text. | Shows a web notification if the user allows them. | `permissions.notifications`, and `push-notifications = true` on phones. |
-| `mobile.push.register()` | Asks the user to allow notifications, registers the phone, and resolves a `{ token, platform }` object to send to your server, or `null` if the user says no. Tapping a notification whose data has a `url` opens that page. | `null` | `push-notifications = true` and `permissions.notifications`. Android also needs `resources/mobile/google-services.json`. |
-| `mobile.push.unregister()` | Stops push notifications to this phone. | Does nothing. | `push-notifications = true`. |
-| `mobile.push.onTap(callback)` | Calls `callback` with each notification the user taps, including the tap that opened the app, instead of opening its `url`. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
-| `mobile.push.onReceive(callback)` | Calls `callback` with each push notification that arrives while the app is open, such as to reload the page. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
-| `mobile.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept on the device between launches, like Laravel's cache. Not for secrets. | JSON values in `localStorage`. | `store = true`. Also works in the desktop app. |
-| `mobile.clipboard.copy(text)` | Copies `text`, and resolves `true`. | Copies with the browser's clipboard, and resolves `false` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
-| `mobile.clipboard.read()` | The clipboard's text, or `null` when there is none. | The clipboard's text, or `null` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
-| `mobile.location.current()` | `{ latitude, longitude, accuracy }` after asking the user, or `null` if they say no or location is off. | The browser's location, or `null`. | `geolocation = true` and `permissions.location`. |
-| `mobile.scanner.scan(options?)` | The first barcode or QR code the camera reads, or `null` if the user cancels. `windowed` defaults to `true`, which shows the camera behind the page. `camera` is `'back'` (the default) or `'front'`. | `null` | `barcode-scanner = true` and `permissions.camera`. |
-| `mobile.scanner.cancel()` | Closes the camera, resolving a pending `scan()` with `null`. | Does nothing. | `barcode-scanner = true`. |
-| `mobile.network.online()` | Whether the device has a network connection. | The browser's `navigator.onLine`, and `true` during server-side rendering. | Nothing. |
-| `mobile.network.onChange(callback)` | Calls `callback` with `true` or `false` when the connection comes or goes. Returns a function that stops listening. | The same, using the browser's `online` and `offline` events. | Nothing. |
-| `mobile.share(data)` | Opens the system share sheet for `title`, `text`, and `url`. Resolves `true` once the user shares (on Android, once the sheet opens), and `false` if they cancel or no sheet opens. | The browser's Web Share API where it has one, or `false`, so you can fall back to copying the link. | Nothing. On Android, the app's own plugin opens the sheet. |
-| `mobile.invoke(command, args?)` | Calls one of your own Tauri commands in `apps/mobile/src/lib.rs`. | Throws, so check `mobile.isNative()` first. | `sync` allows every command you register with `tauri::generate_handler!`. |
+| `native.isNative()` | `true` in the phone and desktop apps. | `false` | Nothing. |
+| `native.isMobile()` | `true` on an iPhone or Android device. | `false` on the desktop app and in a browser. | Nothing. |
+| `native.platform()` | `'ios'`, `'android'`, `'macos'`, `'windows'`, or `'linux'`. | `'web'` | Nothing. |
+| `native.isDesktop()` | `true` in the desktop app. | `false` | Nothing. |
+| `native.haptics.impact(style?)` | A tap. `style` is `'light'`, `'medium'` (the default), `'heavy'`, `'soft'`, or `'rigid'`. | Does nothing. | `haptics = true`. Phones only. |
+| `native.haptics.success()`, `.warning()`, `.error()` | The haptic for a task that succeeded, needs attention, or failed. | Does nothing. | `haptics = true`. Phones only. |
+| `native.haptics.selection()` | The light tick of a changing selection, such as a picker value. | Does nothing. | `haptics = true`. Phones only. |
+| `native.haptics.vibrate(ms)` | Vibrates for `ms` milliseconds. | Does nothing. | `haptics = true`. Phones only. |
+| `native.biometrics.method()` | `'face'`, `'fingerprint'`, or `'iris'` when biometrics are set up. `'passcode'` when the phone has only a passcode, PIN, or pattern. `null` when it has none. | `null` | `biometric = true` and `permissions.biometrics`. |
+| `native.biometrics.available()` | `true` when `method()` is not `null`. | `false` | `biometric = true` and `permissions.biometrics`. |
+| `native.biometrics.authenticate(reason, options?)` | `true` once the user confirms, and `false` if they cancel or fail. `options` takes `title`, the Android prompt's title, which defaults to "Verify it's you". It also takes `allowDeviceCredential`, which defaults to `true` and falls back to the passcode, and `cancelTitle`, the cancel button's label. | `false` | `biometric = true` and `permissions.biometrics`. |
+| `native.notifications.requestPermission()` | Asks the user to allow notifications, and resolves `true` or `false`. | The browser's prompt, or `false` where the browser has no notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
+| `native.notifications.granted()` | Whether the user allows notifications. On a phone it is `false` until this page calls `requestPermission()`. | Whether the browser allows notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
+| `native.notifications.send(title, options?)` | Shows a local notification if the user allows them. `options.body` sets its text. | Shows a web notification if the user allows them. | `permissions.notifications`, and `push-notifications = true` on phones. |
+| `native.push.register()` | Asks the user to allow notifications, registers the phone, and resolves a `{ token, platform }` object to send to your server, or `null` if the user says no. Tapping a notification whose data has a `url` opens that page. | `null` | `push-notifications = true` and `permissions.notifications`. Android also needs `resources/native/google-services.json`. |
+| `native.push.unregister()` | Stops push notifications to this phone. | Does nothing. | `push-notifications = true`. |
+| `native.push.onTap(callback)` | Calls `callback` with each notification the user taps, including the tap that opened the app, instead of opening its `url`. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
+| `native.push.onReceive(callback)` | Calls `callback` with each push notification that arrives while the app is open, such as to reload the page. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
+| `native.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept on the device between launches, like Laravel's cache. Not for secrets. | JSON values in `localStorage`. | `store = true`. Also works in the desktop app. |
+| `native.clipboard.copy(text)` | Copies `text`, and resolves `true`. | Copies with the browser's clipboard, and resolves `false` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
+| `native.clipboard.read()` | The clipboard's text, or `null` when there is none. | The clipboard's text, or `null` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
+| `native.location.current()` | `{ latitude, longitude, accuracy }` after asking the user, or `null` if they say no or location is off. | The browser's location, or `null`. | `geolocation = true` and `permissions.location`. |
+| `native.scanner.scan(options?)` | The first barcode or QR code the camera reads, or `null` if the user cancels. `windowed` defaults to `true`, which shows the camera behind the page. `camera` is `'back'` (the default) or `'front'`. | `null` | `barcode-scanner = true` and `permissions.camera`. |
+| `native.scanner.cancel()` | Closes the camera, resolving a pending `scan()` with `null`. | Does nothing. | `barcode-scanner = true`. |
+| `native.network.online()` | Whether the device has a network connection. | The browser's `navigator.onLine`, and `true` during server-side rendering. | Nothing. |
+| `native.network.onChange(callback)` | Calls `callback` with `true` or `false` when the connection comes or goes. Returns a function that stops listening. | The same, using the browser's `online` and `offline` events. | Nothing. |
+| `native.share(data)` | Opens the system share sheet for `title`, `text`, and `url`. Resolves `true` once the user shares (on Android, once the sheet opens), and `false` if they cancel or no sheet opens. | The browser's Web Share API where it has one, or `false`, so you can fall back to copying the link. | Nothing. On Android, the app's own plugin opens the sheet. |
+| `native.invoke(command, args?)` | Calls one of your own Tauri commands in `apps/native/src/lib.rs`. | Throws, so check `native.isNative()` first. | `sync` allows every command you register with `tauri::generate_handler!`. |
 
 In the desktop app, the phone-only features act as they do in a browser. Haptics do nothing, `biometrics.method()` resolves `null`, `biometrics.available()` resolves `false`, `authenticate()` resolves `false`, and `scanner.scan()` resolves `null`. Storage, clipboard, and your own commands work as they do on phones. `location.current()` uses the WebView's location, `push.register()` resolves `null`, and notifications use the WebView's web Notification API.
 
@@ -161,33 +162,33 @@ The paid plugins are not in the desktop app, so the desktop app treats them as a
 
 | Call | In your app | In a browser | Needs |
 | --- | --- | --- | --- |
-| `mobile.secureStorage.get(key, fallback?)`, `.has(key)` | The JSON secret stored under `key`, or `fallback`. `has` says whether one is stored. Secrets live in the iOS Keychain or the Android Keystore, and stay off backups. | `fallback`, and `has` resolves `false`. | `secure-storage = true`. A paid plugin. |
-| `mobile.secureStorage.put(key, value)` | Stores `value`, which must be JSON, and resolves `true`. | Stores nothing, and resolves `false`. | `secure-storage = true`. A paid plugin. |
-| `mobile.secureStorage.forget(key)` | Removes the secret stored under `key`. | Does nothing. | `secure-storage = true`. A paid plugin. |
-| `mobile.biometricLogin.available()` | `true` when Face ID, Touch ID, or a fingerprint is enrolled. A phone with only a passcode resolves `false`. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.biometricLogin.enabled()` | `true` when a login is protected by biometrics on this phone. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.biometricLogin.enable(reason, options?)` | Protects the current login with biometrics once the user confirms, and resolves `true`. Resolves `false` if they cancel or the phone has no biometrics. `options.title` sets the Android prompt's title. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.biometricLogin.login(reason, options?)` | Logs the user back in once they confirm, and resolves `true` when the next request will be logged in. Resolves `false` if they cancel or biometric login is not enabled. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.biometricLogin.disable()` | Forgets the protected login. Call it when the user logs out. | Does nothing. | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.privacyScreen.enable()`, `.disable()` | Hides the app in the app switcher, and on Android in screenshots and recordings. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.privacyScreen.lockAfter(seconds)` | Locks the app when it comes back after `seconds` away, including after a restart. `null` or `0` turns the lock off. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.privacyScreen.status()` | `{ enabled, lockAfter, locked }`, describing the screen's current state. | `{ enabled: false, lockAfter: 0, locked: false }` | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.privacyScreen.unlock(reason?)` | Asks for Face ID, a fingerprint, or the passcode, and resolves `true` once the app is unlocked or when it wasn't locked. | `true` | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.privacyScreen.onLock(callback)`, `.onUnlock(callback)` | Calls `callback` each time the app locks after time away, or each time the user unlocks it. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
-| `mobile.oauth.redirectUri()` | The URL the provider sends people back to, such as `acme://lairport/oauth`, which you add to its allowed callback URLs. | `null` | `oauth = true` and `deep_links.schemes`. A paid plugin. |
-| `mobile.oauth.signIn(provider)` | Signs in through the system's sign-in sheet with PKCE, and resolves the provider's tokens, or `null` if the user closes the sheet. | `null`, so the page can sign in on the web instead. | `oauth = true` and `deep_links.schemes`. A paid plugin. |
-| `mobile.oauth.refresh(provider, refreshToken)` | Trades a refresh token for new tokens, without showing anything. | `null` | `oauth = true` and `deep_links.schemes`. A paid plugin. |
-| `mobile.db.select(sql, bindings?)`, `.selectOne(sql, bindings?)` | The rows a query returns, as objects keyed by column name, or for `selectOne` the first row, or `null`. `bindings` is an array for `?` placeholders or an object for named ones. | Throws, because there is no database there. | `sqlite = true`. A paid plugin. |
-| `mobile.db.insert(sql, bindings?)` | Runs an insert, and resolves the new row's ID. | Throws. | `sqlite = true`. A paid plugin. |
-| `mobile.db.update(sql, bindings?)`, `.delete(sql, bindings?)` | Runs the statement, and resolves how many rows it changed. | Throws. | `sqlite = true`. A paid plugin. |
-| `mobile.db.statement(sql, bindings?)` | Runs any other statement, such as `CREATE INDEX`. | Throws. | `sqlite = true`. A paid plugin. |
-| `mobile.db.transaction(queries)` | Runs every `[sql, bindings?]` pair in the list, or none of them. | Throws. | `sqlite = true`. A paid plugin. |
-| `mobile.db.migrate(migrations)` | Runs the migrations that have not run yet, in the order given, records them, and resolves their names. | Throws. | `sqlite = true`. A paid plugin. |
-| `mobile.offline.post(url, data?)`, `.put`, `.patch`, `.delete` | Sends a JSON request with the session cookie and CSRF token. When the phone is offline, it queues the request on the phone. Resolves `{ status: 'sent', response }` or `{ status: 'queued', id }`. | Sends right away and never queues. Resolves `{ status: 'sent', response }`. | `offline = true`. A paid plugin. |
-| `mobile.offline.queued()` | Every queued request, oldest first, including failed ones. | `[]` | `offline = true`. A paid plugin. |
-| `mobile.offline.sync()` | Sends the pending requests now, in order. Resolves `{ sent, failed, pending }`. | `{ sent: 0, failed: 0, pending: 0 }` | `offline = true`. A paid plugin. |
-| `mobile.offline.onSync(callback)` | Calls `callback` after every sync. Returns a function that stops listening. | Never called, since nothing is queued. | `offline = true`. A paid plugin. |
-| `mobile.offline.forget(id)` | Removes a queued request, such as a failed one the user dismissed. | Does nothing. | `offline = true`. A paid plugin. |
+| `native.secureStorage.get(key, fallback?)`, `.has(key)` | The JSON secret stored under `key`, or `fallback`. `has` says whether one is stored. Secrets live in the iOS Keychain or the Android Keystore, and stay off backups. | `fallback`, and `has` resolves `false`. | `secure-storage = true`. A paid plugin. |
+| `native.secureStorage.put(key, value)` | Stores `value`, which must be JSON, and resolves `true`. | Stores nothing, and resolves `false`. | `secure-storage = true`. A paid plugin. |
+| `native.secureStorage.forget(key)` | Removes the secret stored under `key`. | Does nothing. | `secure-storage = true`. A paid plugin. |
+| `native.biometricLogin.available()` | `true` when Face ID, Touch ID, or a fingerprint is enrolled. A phone with only a passcode resolves `false`. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
+| `native.biometricLogin.enabled()` | `true` when a login is protected by biometrics on this phone. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
+| `native.biometricLogin.enable(reason, options?)` | Protects the current login with biometrics once the user confirms, and resolves `true`. Resolves `false` if they cancel or the phone has no biometrics. `options.title` sets the Android prompt's title. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
+| `native.biometricLogin.login(reason, options?)` | Logs the user back in once they confirm, and resolves `true` when the next request will be logged in. Resolves `false` if they cancel or biometric login is not enabled. | `false` | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
+| `native.biometricLogin.disable()` | Forgets the protected login. Call it when the user logs out. | Does nothing. | `biometric-login = true` and `permissions.biometrics`. A paid plugin. |
+| `native.privacyScreen.enable()`, `.disable()` | Hides the app in the app switcher, and on Android in screenshots and recordings. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
+| `native.privacyScreen.lockAfter(seconds)` | Locks the app when it comes back after `seconds` away, including after a restart. `null` or `0` turns the lock off. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
+| `native.privacyScreen.status()` | `{ enabled, lockAfter, locked }`, describing the screen's current state. | `{ enabled: false, lockAfter: 0, locked: false }` | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
+| `native.privacyScreen.unlock(reason?)` | Asks for Face ID, a fingerprint, or the passcode, and resolves `true` once the app is unlocked or when it wasn't locked. | `true` | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
+| `native.privacyScreen.onLock(callback)`, `.onUnlock(callback)` | Calls `callback` each time the app locks after time away, or each time the user unlocks it. | Does nothing. | `privacy-screen = true` and `permissions.biometrics`. A paid plugin. |
+| `native.oauth.redirectUri()` | The URL the provider sends people back to, such as `acme://lairport/oauth`, which you add to its allowed callback URLs. | `null` | `oauth = true` and `deep_links.schemes`. A paid plugin. |
+| `native.oauth.signIn(provider)` | Signs in through the system's sign-in sheet with PKCE, and resolves the provider's tokens, or `null` if the user closes the sheet. | `null`, so the page can sign in on the web instead. | `oauth = true` and `deep_links.schemes`. A paid plugin. |
+| `native.oauth.refresh(provider, refreshToken)` | Trades a refresh token for new tokens, without showing anything. | `null` | `oauth = true` and `deep_links.schemes`. A paid plugin. |
+| `native.db.select(sql, bindings?)`, `.selectOne(sql, bindings?)` | The rows a query returns, as objects keyed by column name, or for `selectOne` the first row, or `null`. `bindings` is an array for `?` placeholders or an object for named ones. | Throws, because there is no database there. | `sqlite = true`. A paid plugin. |
+| `native.db.insert(sql, bindings?)` | Runs an insert, and resolves the new row's ID. | Throws. | `sqlite = true`. A paid plugin. |
+| `native.db.update(sql, bindings?)`, `.delete(sql, bindings?)` | Runs the statement, and resolves how many rows it changed. | Throws. | `sqlite = true`. A paid plugin. |
+| `native.db.statement(sql, bindings?)` | Runs any other statement, such as `CREATE INDEX`. | Throws. | `sqlite = true`. A paid plugin. |
+| `native.db.transaction(queries)` | Runs every `[sql, bindings?]` pair in the list, or none of them. | Throws. | `sqlite = true`. A paid plugin. |
+| `native.db.migrate(migrations)` | Runs the migrations that have not run yet, in the order given, records them, and resolves their names. | Throws. | `sqlite = true`. A paid plugin. |
+| `native.offline.post(url, data?)`, `.put`, `.patch`, `.delete` | Sends a JSON request with the session cookie and CSRF token. When the phone is offline, it queues the request on the phone. Resolves `{ status: 'sent', response }` or `{ status: 'queued', id }`. | Sends right away and never queues. Resolves `{ status: 'sent', response }`. | `offline = true`. A paid plugin. |
+| `native.offline.queued()` | Every queued request, oldest first, including failed ones. | `[]` | `offline = true`. A paid plugin. |
+| `native.offline.sync()` | Sends the pending requests now, in order. Resolves `{ sent, failed, pending }`. | `{ sent: 0, failed: 0, pending: 0 }` | `offline = true`. A paid plugin. |
+| `native.offline.onSync(callback)` | Calls `callback` after every sync. Returns a function that stops listening. | Never called, since nothing is queued. | `offline = true`. A paid plugin. |
+| `native.offline.forget(id)` | Removes a queued request, such as a failed one the user dismissed. | Does nothing. | `offline = true`. A paid plugin. |
 
 ## Using the Paid Plugins
 
@@ -199,7 +200,7 @@ The `offline` plugin also needs the free `idempotent` middleware in the `web` gr
 
 ## Calling a Plugin You Haven't Enabled
 
-If you call a feature whose plugin isn't enabled, the call throws an error that names the `[plugins]` line to add to `mobile.toml`. Add it, run `lairport sync`, and rebuild the app. The exceptions are `biometrics.authenticate()` and `share()` on Android, which resolve `false` instead.
+If you call a feature whose plugin isn't enabled, the call throws an error that names the `[plugins]` line to add to `lairport.toml`. Add it, run `lairport sync`, and rebuild the app. The exceptions are `biometrics.authenticate()` and `share()` on Android, which resolve `false` instead.
 
 The network calls use the browser's own events, so they need no plugin.
 
@@ -209,8 +210,8 @@ On Android, the page shrinks when the keyboard opens, so it stays above the keyb
 
 ## Exported Types
 
-The package also exports the TypeScript types for the values above: `Platform`, `MobileProp`, `NativeChrome`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `Bindings`, `OfflineRequest`, `OfflineResult`, `SyncSummary`, and `Mobile`. It also exports the `nativeChrome()` function, which reads a `mobile` prop and returns the same `header` and `tabs` values as `useNativeChrome()`.
+The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `Bindings`, `OfflineRequest`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `nativeChrome()` function, which reads a `native` prop and returns the same `header` and `tabs` values as `useNativeChrome()`.
 
 ## Next Steps
 
-Read the [Native Plugins](/native-plugins/) guide to see which features you can add to `mobile.toml`. The [Push Notifications](/push-notifications/) guide covers your server's side of `mobile.push`, and the [configuration](/configuration/#plugins) reference lists every plugin key.
+Read the [Native Plugins](/native-plugins/) guide to see which features you can add to `lairport.toml`. The [Push Notifications](/push-notifications/) guide covers your server's side of `native.push`, and the [configuration](/configuration/#plugins) reference lists every plugin key.

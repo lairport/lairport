@@ -6,6 +6,30 @@ Lairport has three parts that you upgrade together: the `lairport` CLI on your m
 
 Lairport has no migration command. Instead, the [changelog](/changelog/) lists what changed in each release, and this guide tells you which changes need action.
 
+## Upgrading to Lairport 0.5
+
+Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until Lairport 0.6, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
+
+The quickest path is the `upgrade` command. Run it with the `--dry-run` option first, which shows each change without making it:
+
+```sh
+lairport upgrade --dry-run
+lairport upgrade
+```
+
+The command moves `mobile.toml` to `lairport.toml`, `apps/mobile` to `apps/native`, and `resources/mobile` to `resources/native`. It updates `[workspace] members` and the `lairport` version in `Cargo.toml` to `0.3`, the `MobileServiceProvider` in `src/app.rs`, the `@lairport/core` version in `package.json` to `^0.3.0`, and the Vite config and `.gitignore`. It also deletes `apps/native/gen`, which the next `dev` or `build` recreates. Then run `lairport sync` to regenerate the native files.
+
+Some changes are yours to make, because they're in your own code. Rename these in your pages and server:
+
+- The Inertia prop. In `src/http/middleware/handle_inertia_requests.rs`, share `native => lairport::Native::from(request)` in place of `mobile => lairport::Mobile::from(request)`. Then read `props.native` in your pages instead of `props.mobile`.
+- The JavaScript. Import `native` from `@lairport/core` and call `native.haptics`, `native.share`, and the other methods in place of `mobile`. Replace `useMobile()` with `useNative()`, and `MobileProp` with `NativeProp`.
+- The server helpers. Replace `is_mobile_app()` with `is_native_app()`, `lairport::mobile` with `lairport::native` in your routes, and `Mobile` with `Native` in your code.
+- Your scripts. Replace `mobile:dev`, `mobile:build`, and the other `mobile:*` commands in your own scripts with `lairport:dev`, `lairport:build`, and so on.
+
+An app upgraded this way keeps its Tauri package name, `mobile`, so `cargo check -p mobile` still works for it. New apps use `native`, so they run `cargo check -p native`.
+
+The new `native.isMobile()` method returns `true` on an iPhone or Android device, and `false` on the desktop app and in a browser. Use it where a layout should differ between phones and desktops, and `native.isNative()` where it should differ between the app and a browser.
+
 ## Upgrading the CLI
 
 To upgrade the `lairport` command, install the latest `lairport-cli` crate again with `--force`, so Cargo replaces the copy it already has:
@@ -42,7 +66,7 @@ With pnpm, Yarn, or Bun, run `pnpm add @lairport/core@latest`, `yarn add @lairpo
 
 ## Regenerating the Native Files
 
-After you upgrade the CLI, run `sync` to regenerate the native files in `apps/mobile` from your `mobile.toml`:
+After you upgrade the CLI, run `sync` to regenerate the native files in `apps/native` from your `lairport.toml`:
 
 ```sh
 lairport sync
@@ -50,13 +74,13 @@ lairport sync
 
 The `dev` and `build` commands run `sync` for you, but running it yourself shows which files changed, so you can review them before you commit.
 
-`sync` rewrites the files it generates, which you should never edit by hand. These include `tauri.conf.json`, `capabilities/mobile.json`, `capabilities/desktop.json`, `Info.ios.plist`, `Info.plist`, `Entitlements.plist`, `path-configuration.json`, `mobile.schema.json`, `src/plugins.rs`, `permissions/app-commands.toml`, `build.rs`, `ios/LairportPlugin.swift`, `icons/icon.png`, and `offline.html`. The `build.rs` file is among them, so put your own Tauri setup in a plugin, not there.
+`sync` rewrites the files it generates, which you should never edit by hand. These include `tauri.conf.json`, `capabilities/mobile.json`, `capabilities/desktop.json`, `Info.ios.plist`, `Info.plist`, `Entitlements.plist`, `path-configuration.json`, `lairport.schema.json`, `src/plugins.rs`, `permissions/app-commands.toml`, `build.rs`, `ios/LairportPlugin.swift`, `icons/icon.png`, and `offline.html`. The `build.rs` file is among them, so put your own Tauri setup in a plugin, not there.
 
-The one exception is `offline.html`. If you have your own page at `resources/mobile/offline.html`, `sync` copies your page instead of generating one.
+The one exception is `offline.html`. If you have your own page at `resources/native/offline.html`, `sync` copies your page instead of generating one.
 
-`sync` also edits some files it doesn't generate, and it keeps your changes to them. It adds the plugin crates to `apps/mobile/Cargo.toml`, and leaves the rest of the file as it was. It adds `apps/mobile` to your Vite config's ignore lists. When a paid plugin is enabled, it adds the Lairport registry to `.cargo/config.toml`. It patches the Android project under `apps/mobile/gen` too, although `dev` and `build` regenerate that project when it was made by a different Tauri CLI.
+`sync` also edits some files it doesn't generate, and it keeps your changes to them. It adds the plugin crates to `apps/native/Cargo.toml`, and leaves the rest of the file as it was. It adds `apps/native` to your Vite config's ignore lists. When a paid plugin is enabled, it adds the Lairport registry to `.cargo/config.toml`. It patches the Android project under `apps/native/gen` too, although `dev` and `build` regenerate that project when it was made by a different Tauri CLI.
 
-You own the rest. Your `mobile.toml`, the `src/lib.rs` and `src/main.rs` files in `apps/mobile`, your icon and other files in `resources/mobile`, `crates/shared`, your Laravel code, and your `.env` file are never overwritten by `sync`.
+You own the rest. Your `lairport.toml`, the `src/lib.rs` and `src/main.rs` files in `apps/native`, your icon and other files in `resources/native`, `crates/shared`, your Laravel code, and your `.env` file are never overwritten by `sync`.
 
 To check a project in CI without changing it, run `sync` with the `--check` option. It fails when a generated file is out of date:
 
@@ -66,7 +90,7 @@ lairport sync --check
 
 ## Checking the Upgrade
 
-After you upgrade and sync, run `doctor` to check your toolchains, and `config check` to check `mobile.toml` against the new schema:
+After you upgrade and sync, run `doctor` to check your toolchains, and `config check` to check `lairport.toml` against the new schema:
 
 ```sh
 lairport doctor
@@ -81,7 +105,7 @@ Some releases need more than an upgrade and a sync. Read the [changelog](/change
 
 - Lairport needs Laravel Rust 0.2 or newer, as described above.
 - An app that adds `[header]` or `[[menu]]` needs `lairport` 0.2.1 on the server. Version 0.2.0 rejects those tables.
-- An app built before the native header reported its chrome has no `chrome` field on its `mobile` prop. `useNativeChrome()` treats such an app as having a tab bar and no native header.
+- An app built before the native header reported its chrome has no `chrome` field on its `native` prop. `useNativeChrome()` treats such an app as having a tab bar and no native header.
 
 The [status](/status/) page lists the latest release of each package, and the stage of each feature in it.
 

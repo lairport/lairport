@@ -4,17 +4,17 @@
 
 ## Introduction
 
-You configure your iOS and Android apps in one file, `mobile.toml`, at the root of your project. Only `[app]` and `[server]` are required; every other key has a default that suits most apps, listed next to it below.
+You configure your iOS and Android apps in one file, `lairport.toml`, at the root of your project. Only `[app]` and `[server]` are required; every other key has a default that suits most apps, listed next to it below.
 
-You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/mobile` from this file, and `dev` and `build` sync for you.
+You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/native` from this file, and `dev` and `build` sync for you.
 
-To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `mobile.toml` at `apps/mobile/mobile.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
+To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
 
 ## Example Configuration
 
-Here is a `mobile.toml` file that uses every section, so you can see how they fit together:
+Here is a `lairport.toml` file that uses every section, so you can see how they fit together:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [app]
 name = "Acme"
 id = "com.acme.app"
@@ -42,7 +42,7 @@ team_id = "ABCDE12345"
 min_sdk = 26
 
 [icon]
-source = "resources/mobile/icon.png"
+source = "resources/native/icon.png"
 
 [splash]
 background = "#FFFFFF"
@@ -131,7 +131,7 @@ Android settings.
 | `min_sdk` | integer | `24` | The oldest Android API level the app runs on, at least 24. |
 | `target_sdk` | integer | unset | The Android API level the app targets. Google Play requires a recent one for new uploads (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks. |
 | `compile_sdk` | integer | unset | The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's Android libraries need. Without it, the app uses Tauri's. |
-| `meta_data` | object | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `mobile.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
+| `meta_data` | object | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
 
 ## `[icon]`
 
@@ -139,7 +139,7 @@ The app icon.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string | `"resources/mobile/icon.png"` | A square PNG of at least 1024×1024, relative to the project root. |
+| `source` | string | `"resources/native/icon.png"` | A square PNG of at least 1024×1024, relative to the project root. |
 
 ## `[splash]`
 
@@ -178,29 +178,29 @@ Each text permission is the reason iOS shows in its permission prompt. Setting o
 
 ## `[plugins]`
 
-Official Tauri mobile plugins to install, such as `haptics = true`.
+Official Tauri plugins to install, such as `haptics = true`.
 
-Official Tauri v2 mobile plugins. Set a plugin to `true` to install it; `lairport sync` adds its crate, registers it, and grants its default permissions.
+Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync` adds its crate, registers it, and grants its default permissions.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `barcode-scanner` | boolean | `false` | QR and barcode scanning. Needs `permissions.camera`. |
 | `biometric` | boolean | `false` | Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`. |
-| `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
+| `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
 | `dialog` | boolean | `false` | Native alert, confirm, and file dialogs. |
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
-| `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `mobile.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/mobile/google-services.json`. |
-| `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `mobile.offline`. A paid plugin, from the `lairport` Cargo registry. |
-| `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `mobile.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
+| `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/native/google-services.json`. |
+| `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `native.offline`. A paid plugin, from the `lairport` Cargo registry. |
+| `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `native.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
 | `opener` | boolean | `false` | Open links and files in other apps. |
 | `os` | boolean | `false` | Information about the device's operating system. |
-| `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
-| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
-| `sqlite` | boolean | `false` | A local SQLite database with migrations, for `mobile.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
+| `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
+| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
+| `sqlite` | boolean | `false` | A local SQLite database with migrations, for `native.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
 
 ## `[[tabs]]`

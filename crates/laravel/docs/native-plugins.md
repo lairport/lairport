@@ -2,9 +2,9 @@
 
 ## Introduction
 
-Native features like haptics, Face ID, and notifications are provided by Tauri v2 plugins. Adding one to your app doesn't require any Swift, Kotlin, or JSON; you simply enable it in the `plugins` section of your `mobile.toml` file:
+Native features like haptics, Face ID, and notifications are provided by Tauri v2 plugins. Adding one to your app doesn't require any Swift, Kotlin, or JSON; you simply enable it in the `plugins` section of your `lairport.toml` file:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [plugins]
 haptics = true
 biometric = true
@@ -14,7 +14,7 @@ biometrics = "Unlock Acme with Face ID & Touch ID."
 ```
 
 
-The next time you run `lairport sync`, or `dev` or `build`, the plugin's crate is added to `apps/mobile/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
+The next time you run `lairport sync`, or `dev` or `build`, the plugin's crate is added to `apps/native/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
 
 For the paid features, you may skip the edit. `lairport install <feature>` adds the `[plugins]` line for you and runs `sync`, so you only add the permission text yourself.
 
@@ -42,7 +42,7 @@ The [configuration](/configuration/#plugins) documentation describes each of the
 
 Some plugins, such as `biometric`, `barcode-scanner`, `geolocation`, and `notification`, need a matching entry in the `permissions` section. Each permission's text is the sentence iOS shows your users when it asks, so you should explain plainly why your app needs it:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [permissions]
 camera = "Scan receipts to attach them to expenses."
 ```
@@ -71,7 +71,7 @@ Either way, add a `camera` entry to the `permissions` section. On iOS, its text 
 
 ## The Native Tab Bar
 
-Every app has a native tab bar on iOS and Android, which you define with `[[tabs]]` in your `mobile.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
+Every app has a native tab bar on iOS and Android, which you define with `[[tabs]]` in your `lairport.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
 
 To start with a tab bar, run `lairport install tabs`. It adds a Home tab at `/dashboard` and a Settings tab at `/settings`, and you point each tab's `path` at a page your app has.
 
@@ -79,7 +79,7 @@ To start with a tab bar, run `lairport install tabs`. It adds a Home tab at `/da
 
 The native header is a title bar that the app draws above each page, in the splash screen's colors. It shows the page's title, which you set with Inertia's `<Head title>`, and a back button on a page you reached from another page. A tab's own page has no back button.
 
-To turn the header on, add a `[header]` table to `mobile.toml`. The table has no keys yet, so an empty one is enough. Rules hide the header on individual pages, such as the login page, which has its own branding:
+To turn the header on, add a `[header]` table to `lairport.toml`. The table has no keys yet, so an empty one is enough. Rules hide the header on individual pages, such as the login page, which has its own branding:
 
 ```toml
 [header]
@@ -128,22 +128,22 @@ lairport login
 lairport install offline
 ```
 
-The `install` command turns the plugin on in `mobile.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
+The `install` command turns the plugin on in `lairport.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
 
-Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `mobile.biometricLogin` returns `true`.
+Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `native.biometricLogin` returns `true`.
 
 ### Secure Storage
 
-The `secure-storage` plugin keeps secrets in the Keychain and the Android Keystore. Store a token once, then read it back on the next launch, using the `mobile.secureStorage` methods:
+The `secure-storage` plugin keeps secrets in the Keychain and the Android Keystore. Store a token once, then read it back on the next launch, using the `native.secureStorage` methods:
 
 ```ts
-import { mobile } from '@lairport/core';
+import { native } from '@lairport/core';
 
-await mobile.secureStorage.put('api_token', { value: token });
+await native.secureStorage.put('api_token', { value: token });
 
-const saved = await mobile.secureStorage.get<{ value: string }>('api_token');
+const saved = await native.secureStorage.get<{ value: string }>('api_token');
 
-await mobile.secureStorage.forget('api_token');
+await native.secureStorage.forget('api_token');
 ```
 
 ### Biometric Login
@@ -152,17 +152,17 @@ The `biometric-login` plugin signs people back in with Face ID, Touch ID, or a f
 
 ```ts
 // After a login with "remember me":
-if (await mobile.biometricLogin.available()) {
-    await mobile.biometricLogin.enable('Use Face ID to log in to Acme');
+if (await native.biometricLogin.available()) {
+    await native.biometricLogin.enable('Use Face ID to log in to Acme');
 }
 
 // On the login page:
-if (await mobile.biometricLogin.login('Log in to Acme')) {
+if (await native.biometricLogin.login('Log in to Acme')) {
     router.visit('/dashboard');
 }
 
 // When the user logs out:
-await mobile.biometricLogin.disable();
+await native.biometricLogin.disable();
 ```
 
 ### Privacy Screen
@@ -170,10 +170,10 @@ await mobile.biometricLogin.disable();
 The `privacy-screen` plugin hides the app in the app switcher, and locks it after time away. Turn it on, choose how long the app may be away before it locks, and listen for the unlock:
 
 ```ts
-await mobile.privacyScreen.enable();
-await mobile.privacyScreen.lockAfter(5 * 60);
+await native.privacyScreen.enable();
+await native.privacyScreen.lockAfter(5 * 60);
 
-const stop = mobile.privacyScreen.onUnlock(() => router.reload());
+const stop = native.privacyScreen.onUnlock(() => router.reload());
 
 // Later, such as when the page unmounts:
 stop();
@@ -181,10 +181,10 @@ stop();
 
 ### OAuth Sign-In
 
-The `oauth` plugin signs people in with a provider such as Auth0, Cognito, or Entra ID, in the system browser. Name the provider's endpoints and your client ID, then send the identity token to your server. Add a scheme under `[deep_links]` in `mobile.toml` first, so the provider can send people back to the app:
+The `oauth` plugin signs people in with a provider such as Auth0, Cognito, or Entra ID, in the system browser. Name the provider's endpoints and your client ID, then send the identity token to your server. Add a scheme under `[deep_links]` in `lairport.toml` first, so the provider can send people back to the app:
 
 ```ts
-const tokens = await mobile.oauth.signIn({
+const tokens = await native.oauth.signIn({
     authorizeUrl: 'https://acme.us.auth0.com/authorize',
     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
     clientId: 'k3Yb…',
@@ -200,34 +200,34 @@ The provider's endpoints must use `https`. Plain `http` works only for `127.0.0.
 
 ### SQLite
 
-The `sqlite` plugin gives the phone a local database. Describe each schema change as a named migration, which runs once, then query the database with the `mobile.db` methods:
+The `sqlite` plugin gives the phone a local database. Describe each schema change as a named migration, which runs once, then query the database with the `native.db` methods:
 
 ```ts
-await mobile.db.migrate({
+await native.db.migrate({
     '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT NOT NULL)',
 });
 
-const id = await mobile.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch']);
-const draft = await mobile.db.selectOne<{ id: number; title: string }>('SELECT * FROM drafts WHERE id = :id', { id });
-const drafts = await mobile.db.select('SELECT * FROM drafts ORDER BY id DESC');
+const id = await native.db.insert('INSERT INTO drafts (title) VALUES (?)', ['Lunch']);
+const draft = await native.db.selectOne<{ id: number; title: string }>('SELECT * FROM drafts WHERE id = :id', { id });
+const drafts = await native.db.select('SELECT * FROM drafts ORDER BY id DESC');
 ```
 
 Pages can't attach other database files or write SQLite's own schema tables, so make every schema change with `migrate`.
 
 ### Sending Requests Offline
 
-The `offline` plugin holds the requests your pages make while the phone is offline, and sends them once it's back online. Send a request with `mobile.offline.post` or `put`, then check whether it went out or was queued. Call `sync()` once when the app starts, to send anything still waiting from the last launch:
+The `offline` plugin holds the requests your pages make while the phone is offline, and sends them once it's back online. Send a request with `native.offline.post` or `put`, then check whether it went out or was queued. Call `sync()` once when the app starts, to send anything still waiting from the last launch:
 
 ```ts
-mobile.offline.sync();
+native.offline.sync();
 
-const result = await mobile.offline.post('/drafts', { title: 'Lunch' });
+const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
 if (result.status === 'queued') {
     toast('Saved. It will sync when you are back online.');
 }
 
-const stop = mobile.offline.onSync(({ failed }) => {
+const stop = native.offline.onSync(({ failed }) => {
     if (failed > 0) router.visit('/drafts/failed');
 });
 ```

@@ -7,40 +7,40 @@ The `lairport init` command never moves your Laravel Rust files. Instead, it add
 ```text
 my-app/
 ├── Cargo.toml          # your app, plus the [workspace] init adds
-├── mobile.toml         # your mobile configuration
+├── lairport.toml         # your mobile configuration
 ├── src/                # your Laravel Rust server, unchanged
 ├── resources/js/       # your Inertia frontend, unchanged
-├── resources/mobile/icon.png
-├── apps/mobile/        # the Tauri v2 shell
+├── resources/native/icon.png
+├── apps/native/        # the Tauri v2 shell
 │   ├── src/lib.rs      # yours: add your own Tauri commands here
 │   ├── src/plugins.rs  # generated
 │   ├── permissions/    # generated, lets your pages call your commands
 │   ├── tauri.conf.json, capabilities/, Info.ios.plist   # generated
-│   ├── path-configuration.json, mobile.schema.json      # generated
-│   ├── icons/          # generated from resources/mobile/icon.png
+│   ├── path-configuration.json, lairport.schema.json      # generated
+│   ├── icons/          # generated from resources/native/icon.png
 │   └── gen/            # Xcode and Gradle projects, generated and gitignored
 ├── crates/shared/      # Rust your server and app share
-└── .agents/skills/building-mobile-apps/SKILL.md
+└── .agents/skills/building-native-apps/SKILL.md
 ```
 
 
 ## Your Server
 
-Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/mobile` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
+Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/native` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
 
 Your app talks to your server using ordinary Inertia requests, so there's no separate mobile API to write.
 
-## The `apps/mobile` Directory
+## The `apps/native` Directory
 
-The `apps/mobile` directory contains the Tauri v2 shell. It loads your Inertia pages in the phone's own WebView and registers your native plugins.
+The `apps/native` directory contains the Tauri v2 shell. It loads your Inertia pages in the phone's own WebView and registers your native plugins.
 
-Most of the files in this directory are generated from your `mobile.toml` file, so you should change `mobile.toml` rather than editing them. After you do, run the `sync` command to regenerate them:
+Most of the files in this directory are generated from your `lairport.toml` file, so you should change `lairport.toml` rather than editing them. After you do, run the `sync` command to regenerate them:
 
 ```sh
 lairport sync
 ```
 
-`sync` also makes one edit outside the generated folder. Your app's Vite config, `vite.config.ts` or its `.mts`, `.js` or `.mjs` variant, gets `'**/apps/mobile/**'` added to its `server.watch.ignored` list, and to Vite+'s `fmt` and `lint` `ignorePatterns`, so the formatter and linter leave the generated files alone. This keeps Vite's watcher out of the native build tree, so it doesn't watch the files that Tauri and Gradle write there. `sync` leaves a config alone when it has no `ignored` list or already mentions `apps/mobile`.
+`sync` also makes one edit outside the generated folder. Your app's Vite config, `vite.config.ts` or its `.mts`, `.js` or `.mjs` variant, gets `'**/apps/native/**'` added to its `server.watch.ignored` list, and to Vite+'s `fmt` and `lint` `ignorePatterns`, so the formatter and linter leave the generated files alone. This keeps Vite's watcher out of the native build tree, so it doesn't watch the files that Tauri and Gradle write there. `sync` leaves a config alone when it has no `ignored` list or already mentions `apps/native`.
 
 `sync` also reads the commands in your app's `tauri::generate_handler![...]` calls and writes them to `permissions/app-commands.toml`, so your server's pages may call them. Run it after you add a command.
 
@@ -58,6 +58,6 @@ The `crates/shared` directory holds Rust that both your server and your app comp
 
 ## The Agent Skill
 
-The `init` command also adds a `building-mobile-apps` skill to `.agents/skills` and lists it in your `AGENTS.md` file. This way, coding agents working on your application follow the same conventions you'll find in this documentation.
+The `init` command also adds a `building-native-apps` skill to `.agents/skills` and lists it in your `AGENTS.md` file. This way, coding agents working on your application follow the same conventions you'll find in this documentation.
 
-When you run `init` in a terminal, it asks whether to have your coding agent review the app and suggest mobile features. If you say yes, it prints this prompt to paste into your agent: "Review this app for mobile with the building-mobile-apps skill."
+When you run `init` in a terminal, it asks whether to have your coding agent review the app and suggest mobile features. If you say yes, it prints this prompt to paste into your agent: "Review this app for mobile with the building-native-apps skill."

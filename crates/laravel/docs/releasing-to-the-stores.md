@@ -10,9 +10,9 @@ Releasing to a store takes four steps: create your signing key, build a release,
 
 ## Configuring the Release Section
 
-The `[release]` table in `mobile.toml` controls what `build --release` produces and where `submit` sends it:
+The `[release]` table in `lairport.toml` controls what `build --release` produces and where `submit` sends it:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [release]
 android_targets = ["aarch64", "armv7"]
 play_track = "internal"
@@ -77,7 +77,7 @@ lairport build android --release
 
 Before it starts compiling, the command checks that your upload key is in place, so a missing key fails in seconds rather than after a long build.
 
-For iOS, `--release` exports an `.ipa` for App Store Connect. You need a Mac with Xcode, and your Apple team ID in `mobile.toml`, as [Building for Devices and the App Store](/building/#building-for-devices-and-the-app-store) explains:
+For iOS, `--release` exports an `.ipa` for App Store Connect. You need a Mac with Xcode, and your Apple team ID in `lairport.toml`, as [Building for Devices and the App Store](/building/#building-for-devices-and-the-app-store) explains:
 
 ```sh
 lairport build ios --release
@@ -93,9 +93,9 @@ Before you upload, run `doctor` with the `--release` option. It checks what a st
 lairport doctor --release --platform android
 ```
 
-For Android, the check confirms that `server.url` is a production URL, that your upload key is in place, that a Google Play service account is set up, and that the app targets API level 36 or higher. Google Play requires that level for new uploads. To target it, set `target_sdk` under `[android]` in `mobile.toml`, then run `lairport sync`:
+For Android, the check confirms that `server.url` is a production URL, that your upload key is in place, that a Google Play service account is set up, and that the app targets API level 36 or higher. Google Play requires that level for new uploads. To target it, set `target_sdk` under `[android]` in `lairport.toml`, then run `lairport sync`:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [android]
 target_sdk = 36
 ```

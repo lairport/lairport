@@ -37,7 +37,7 @@ You'll still need to allow the ports that the `dev` banner lists through your fi
 
 ## Server Changes Don't Appear
 
-When you change your Laravel Rust server's code, `dev` restarts the server, and the page open on your phone reloads by itself a few seconds later. If it still shows old content, pull down to refresh, or relaunch the app. Changes to your Inertia pages update through Vite, so they don't need this. A change to `mobile.toml` needs `dev` started again.
+When you change your Laravel Rust server's code, `dev` restarts the server, and the page open on your phone reloads by itself a few seconds later. If it still shows old content, pull down to refresh, or relaunch the app. Changes to your Inertia pages update through Vite, so they don't need this. A change to `lairport.toml` needs `dev` started again.
 
 ## A Port Is Already in Use
 
@@ -97,11 +97,11 @@ On an Android phone connected over USB, `dev android` loads the app from `127.0.
 
 ## The Camera Opens the Photo Picker
 
-On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `mobile.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `laravel-mobile-cli` 0.1.1 uses to declare them.
+On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `lairport.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `laravel-mobile-cli` 0.1.1 uses to declare them.
 
 ## Pages Can't Call Your Commands
 
-If `mobile.invoke` fails because Tauri refuses the command, the command isn't in your app's permissions. Check that it's in a `tauri::generate_handler![...]` call under `apps/mobile/src`, then run `lairport sync`. The command then appears in `permissions/app-commands.toml`, and you can rebuild the app.
+If `native.invoke` fails because Tauri refuses the command, the command isn't in your app's permissions. Check that it's in a `tauri::generate_handler![...]` call under `apps/native/src`, then run `lairport sync`. The command then appears in `permissions/app-commands.toml`, and you can rebuild the app.
 
 ## Reverb Doesn't Start in Dev
 
@@ -186,10 +186,10 @@ The `build::no_upload_key` error means `build android --release` couldn't find y
 
 ## The Server Rejects the Header
 
-If your server reports an error in `mobile.toml` for a `[header]` or `[[menu]]` table, the `lairport` crate in your application is older than the native header. The header needs `lairport` 0.2.1 or newer. Change the `lairport` line in your `Cargo.toml` file to `0.2.1`, then update the lock file:
+If your server reports an error in `lairport.toml` for a `[header]` or `[[menu]]` table, the `lairport` crate in your application is older than the native header. The header needs `lairport` 0.2.1 or newer. Change the `lairport` line in your `Cargo.toml` file to `0.2.1`, then update the lock file:
 
 ```sh
 cargo update -p lairport
 ```
 
-Any other error from the server points at the line in `mobile.toml` to fix. Run `lairport config check` to see the same errors on your machine, with the fix for each.
+Any other error from the server points at the line in `lairport.toml` to fix. Run `lairport config check` to see the same errors on your machine, with the fix for each.

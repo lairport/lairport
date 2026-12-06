@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The `lairport` crate is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `mobile:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser.
+The `lairport` crate is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `lairport:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser.
 
 This guide describes the crate as it is on the main branch today.
 
@@ -11,19 +11,19 @@ This guide describes the crate as it is on the main branch today.
 The crate works through a service provider. The `init` command registers it in `src/app.rs`, and you can see the line it adds there:
 
 ```rust
-use lairport::MobileServiceProvider;
+use lairport::NativeServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(MobileServiceProvider);
+        providers.add(NativeServiceProvider);
     })
 ```
 
-Without a `mobile.toml` file, the provider still registers the commands, but it serves no routes, because there is no app yet. If `mobile.toml` exists but is invalid, the application stops at boot, and the error names `lairport config check`, which shows the line to fix.
+Without a `lairport.toml` file, the provider still registers the commands, but it serves no routes, because there is no app yet. If `lairport.toml` exists but is invalid, the application stops at boot, and the error names `lairport config check`, which shows the line to fix.
 
-## Running the Mobile Commands
+## Running the Lairport Commands
 
-The provider registers six commands: `mobile:init`, `mobile:doctor`, `mobile:dev`, `mobile:sync`, `mobile:build`, and `mobile:submit`. Each one runs the `lairport` command of the same name in your application's folder, and passes along the arguments you give it. So `mobile:dev android` does what `lairport dev android` does.
+The provider registers six commands: `lairport:init`, `lairport:doctor`, `lairport:dev`, `lairport:sync`, `lairport:build`, and `lairport:submit`. Each one runs the `lairport` command of the same name in your application's folder, and passes along the arguments you give it. So `lairport:dev android` does what `lairport dev android` does.
 
 If the `lairport` CLI isn't installed, the command says so and tells you to install it with `cargo install lairport-cli`. The [CLI reference](/cli-reference/) lists every option that each command accepts.
 
@@ -33,7 +33,7 @@ The provider serves three files from your application's base path. You don't con
 
 | Route | Served when |
 | --- | --- |
-| `/.well-known/lairport/path-configuration.json` | `mobile.toml` is valid. It lists the app's tabs and navigation rules. The app doesn't read it yet, as the [navigation](/navigation/) guide explains. |
+| `/.well-known/lairport/path-configuration.json` | `lairport.toml` is valid. It lists the app's tabs and navigation rules. The app doesn't read it yet, as the [navigation](/navigation/) guide explains. |
 | `/.well-known/assetlinks.json` | `deep_links.hosts` and `deep_links.android_fingerprints` are both set. Android checks it before opening your links in the app. |
 | `/.well-known/apple-app-site-association` | `deep_links.hosts` and `ios.team_id` are both set. iOS checks it before opening your links in the app. |
 
@@ -41,34 +41,34 @@ The [configuration reference](/configuration/) describes the `deep_links` keys.
 
 ## Telling the App from a Browser
 
-Every request from the app says so in its user agent, and the crate reads that marker for you. The `Mobile` type holds what the marker says, and you share it with your pages as the `mobile` prop, as `lairport init` does in your Inertia middleware:
+Every request from the app says so in its user agent, and the crate reads that marker for you. The `Native` type holds what the marker says, and you share it with your pages as the `native` prop, as `lairport init` does in your Inertia middleware:
 
 ```rust
 props! {
-    mobile => lairport::Mobile::from(request),
+    native => lairport::Native::from(request),
 }
 ```
 
 The prop has four fields. The `is_app` field tells you whether the request came from the app, `platform` is `ios` or `android` for an app request, `version` is the app's `app.version`, and `chrome` says which parts of the navigation the app draws. The [navigation](/navigation/#reading-the-chrome-in-your-pages) guide describes `chrome` in full.
 
-To branch on a request in your handlers, use the `MobileRequest` trait. It adds three methods to the request:
+To branch on a request in your handlers, use the `NativeRequest` trait. It adds three methods to the request:
 
 ```rust
-use lairport::MobileRequest as _;
+use lairport::NativeRequest as _;
 
-if request.is_mobile_app() {
+if request.is_native_app() {
     return Ok(inertia::render("Receipts/Camera", ()));
 }
 ```
 
-The `mobile_platform()` method returns the app's `Platform`, or `None` for a browser. The `mobile_app_version()` method returns the app's version as a string, or `None` for a browser. Use these methods rather than reading the user agent yourself.
+The `native_platform()` method returns the app's `Platform`, or `None` for a browser. The `native_app_version()` method returns the app's version as a string, or `None` for a browser. Use these methods rather than reading the user agent yourself.
 
 ## Limiting a Route to the App
 
-The `lairport::mobile` middleware serves a route only to the app. A browser gets a `404`, as if the route did not exist. Attach it to a route with `middleware`:
+The `lairport::native` middleware serves a route only to the app. A browser gets a `404`, as if the route did not exist. Attach it to a route with `middleware`:
 
 ```rust
-route.get("/scan", receipts::scan).middleware(lairport::mobile);
+route.get("/scan", receipts::scan).middleware(lairport::native);
 ```
 
 Use it for pages that only make sense on a phone, such as a camera screen.
@@ -101,4 +101,4 @@ The `lairport::push` module sends push notifications to the phones that register
 
 ## Next Steps
 
-To see how your pages use the `mobile` prop, read [Navigation and Native Chrome](/navigation/). To send the app's device calls from your pages, read the [JavaScript Adapter](/js-adapter/). To check what the app protects with sessions and CSRF, read [Authentication and Security](/auth-and-security/).
+To see how your pages use the `native` prop, read [Navigation and Native Chrome](/navigation/). To send the app's device calls from your pages, read the [JavaScript Adapter](/js-adapter/). To check what the app protects with sessions and CSRF, read [Authentication and Security](/auth-and-security/).

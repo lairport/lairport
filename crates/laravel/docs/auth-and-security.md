@@ -9,7 +9,7 @@ Your app is simply another browser for your Laravel Rust server. It loads your p
 
 Your `server.url` must use `https`, unless it points to `localhost`. Pages on that host stay inside your app, and so do pages on the hosts in `allowed_hosts`. If your sign-in flow visits another host, such as an OAuth provider, you may keep it inside your app by adding it to the `allowed_hosts` option:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [server]
 url = "https://acme.com"
 allowed_hosts = ["auth.acme.com"]
@@ -21,7 +21,7 @@ On iOS, a page can embed content from other hosts in an iframe, such as a paymen
 
 ## Native Access From Remote Pages
 
-By default, Tauri v2 doesn't let remote pages call native code. The `sync` command writes `capabilities/mobile.json` from your `mobile.toml` file, and it grants native access only to the hosts you list.
+By default, Tauri v2 doesn't let remote pages call native code. The `sync` command writes `capabilities/mobile.json` from your `lairport.toml` file, and it grants native access only to the hosts you list.
 
 ## Sessions and Cookies
 
@@ -29,9 +29,9 @@ On Android, the app saves the WebView's cookies when it pauses, so a fresh login
 
 ## OAuth and Deep Links
 
-When a sign-in flow leaves your app, it returns through a deep link. To enable deep links, add a custom scheme or the hosts of your universal links to the `deep_links` section of your `mobile.toml` file. The `deep-link` plugin is enabled for you automatically:
+When a sign-in flow leaves your app, it returns through a deep link. To enable deep links, add a custom scheme or the hosts of your universal links to the `deep_links` section of your `lairport.toml` file. The `deep-link` plugin is enabled for you automatically:
 
-```toml title="mobile.toml"
+```toml title="lairport.toml"
 [deep_links]
 schemes = ["acme"]
 hosts = ["acme.com"]
@@ -41,4 +41,4 @@ A link opens on the matching page of your app's server, keeping its query and fr
 
 We confirmed this round trip on a phone: the sign-in page opened, and the callback returned the user to the app, signed in.
 
-`sync` doesn't write the app link intent filters into `apps/mobile/gen/AndroidManifest.xml`. Tauri adds them when it builds the app, so if they're missing from that file after `sync`, that's expected.
+`sync` doesn't write the app link intent filters into `apps/native/gen/AndroidManifest.xml`. Tauri adds them when it builds the app, so if they're missing from that file after `sync`, that's expected.
