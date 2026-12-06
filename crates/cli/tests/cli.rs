@@ -426,11 +426,8 @@ fn dev_runs_the_apps_own_package_manager_and_an_optional_queue() {
     init(root);
     std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
     // An app without queued jobs may drop dev:queue.
-    std::fs::write(
-        root.join("package.json"),
-        r#"{ "scripts": { "dev:server": "cargo run", "dev:vite": "vp dev" } }"#,
-    )
-    .unwrap();
+    std::fs::write(root.join("package.json"), r#"{ "scripts": { "dev:server": "cargo run", "dev:vite": "vp dev" } }"#)
+        .unwrap();
 
     cli(root)
         .args(["dev", "--dry-run", "--host", "192.168.1.20"])

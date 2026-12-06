@@ -12,6 +12,7 @@ mod play;
 mod process;
 mod project;
 mod signals;
+mod source;
 mod tauri;
 mod tunnel;
 mod ui;

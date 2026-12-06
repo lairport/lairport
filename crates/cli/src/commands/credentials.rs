@@ -194,7 +194,13 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         // Properties files treat `\` as an escape, as in a Windows path.
         store = keystore.display().to_string().replace('\\', "\\\\"),
     );
-    std::fs::write(&properties, contents).into_diagnostic()?;
+    // Created readable only by you, so the password is never readable by others, even briefly.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&properties).into_diagnostic()?, contents.as_bytes())
+        .into_diagnostic()?;
     restrict(&properties, 0o600)?;
 
     ui::success(format!("Created the upload key for {} in {}.", config.app.id, shown(&keystore)));
@@ -221,7 +227,7 @@ fn home() -> Result<PathBuf> {
 /// `$JAVA_HOME/bin/keytool` when JAVA_HOME is set, as Gradle uses that JDK, else `keytool`.
 fn keytool() -> PathBuf {
     std::env::var_os("JAVA_HOME")
-        .map(|java| PathBuf::from(java).join("bin/keytool"))
+        .map(|java| PathBuf::from(java).join("bin").join(if cfg!(windows) { "keytool.exe" } else { "keytool" }))
         .filter(|path| path.exists())
         .unwrap_or_else(|| "keytool".into())
 }

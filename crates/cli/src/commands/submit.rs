@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use miette::{Result, miette};
+use lairport_config::MobileConfig;
+use miette::{IntoDiagnostic, Result, miette};
 
-use crate::app_store::ApiKey;
+use crate::app_store::{ApiKey, AppStore};
 use crate::play::{Play, ServiceAccount};
 use crate::process::Process;
 use crate::project::Project;
@@ -107,7 +108,28 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 "",
             );
             // altool looks for AuthKey_<id>.p8 in ~/.appstoreconnect/private_keys, or this folder.
-            if let Some(dir) = key.path.parent() {
+            // A key saved under another name is copied, for this upload only, to a private
+            // folder under that name.
+            let named = format!("AuthKey_{}.p8", key.id);
+            let staged = match key.path.file_name().is_some_and(|name| name == named.as_str()) {
+                true => None,
+                false if args.dry_run => None,
+                false => {
+                    let dir = tempfile::tempdir().into_diagnostic()?;
+                    std::fs::copy(&key.path, dir.path().join(&named)).map_err(|error| {
+                        miette!(
+                            code = "app_store::no_key_file",
+                            help = "set APPLE_API_KEY_PATH to the .p8 file App Store Connect downloaded",
+                            "cannot read the private key at {}: {error}",
+                            key.path.display()
+                        )
+                    })?;
+                    Some(dir)
+                }
+            };
+            if let Some(dir) =
+                staged.as_ref().map(|dir| dir.path().to_path_buf()).or_else(|| key.path.parent().map(Path::to_path_buf))
+            {
                 altool.env.push(("API_PRIVATE_KEYS_DIR".into(), dir.display().to_string()));
             }
             if args.dry_run {
@@ -139,13 +161,56 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                     "App Store Connect did not accept the upload: {problem}"
                 ));
             }
+            drop(staged);
             ui::success(format!(
                 "Uploaded {shown} to App Store Connect. It reaches TestFlight once Apple finishes processing it, usually within 30 minutes."
             ));
+            if !config.release.testflight_groups.is_empty() {
+                add_to_testflight_groups(&key, &config)?;
+            }
             Ok(0)
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
     }
+}
+
+/// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.
+fn add_to_testflight_groups(key: &ApiKey, config: &MobileConfig) -> Result<()> {
+    let groups = &config.release.testflight_groups;
+    let store = AppStore::sign_in(key)?;
+    let app = store.app_id(&config.app.id)?.ok_or_else(|| {
+        miette!(
+            code = "submit::no_app",
+            help = "create the app in App Store Connect (Apps, then New App) with this bundle ID",
+            "App Store Connect has no app for {}",
+            config.app.id
+        )
+    })?;
+    // Checked before waiting, so a misspelled group fails now rather than half an hour later.
+    let ids = store.beta_groups(&app, groups)?;
+    ui::step(format!(
+        "Waiting for Apple to process build {} before adding it to {}. This usually takes 5 to 30 minutes...",
+        config.app.build,
+        groups.join(", ")
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60 * 60);
+    let build = loop {
+        if let Some(build) = store.processed_build(&app, &config.app.version, config.app.build)? {
+            break build;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(miette!(
+                code = "submit::still_processing",
+                help = "add it to the groups in App Store Connect under TestFlight once it is ready",
+                "build {} was still processing after an hour",
+                config.app.build
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    };
+    store.add_to_groups(&build, &ids)?;
+    ui::success(format!("Added build {} to {} on TestFlight.", config.app.build, groups.join(", ")));
+    Ok(())
 }
 
 /// The first line of altool's output that reports a failed upload. altool has exited 0 while
@@ -182,15 +247,20 @@ pub(crate) fn play_key() -> Result<PathBuf> {
 
 /// The newest file with this extension under `dir`, skipping debug builds.
 fn newest(dir: &Path, extension: &str) -> Option<PathBuf> {
-    fn walk(dir: &Path, extension: &str, best: &mut Option<(SystemTime, PathBuf)>) {
+    fn walk(root: &Path, dir: &Path, extension: &str, best: &mut Option<(SystemTime, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
+            // Only the build output's own folders say debug, such as `debug` or
+            // `Debug-iphoneos`; the project may live anywhere, such as in ~/debug.
+            let debug = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .components()
+                .any(|part| part.as_os_str().to_string_lossy().to_lowercase().contains("debug"));
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                walk(&path, extension, best);
-            } else if path.extension().is_some_and(|ext| ext == extension)
-                && !path.to_string_lossy().to_lowercase().contains("debug")
-            {
+                walk(root, &path, extension, best);
+            } else if path.extension().is_some_and(|ext| ext == extension) && !debug {
                 let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
                 if best.as_ref().is_none_or(|(time, _)| modified > *time) {
                     *best = Some((modified, path));
@@ -199,13 +269,24 @@ fn newest(dir: &Path, extension: &str) -> Option<PathBuf> {
         }
     }
     let mut best = None;
-    walk(dir, extension, &mut best);
+    walk(dir, dir, extension, &mut best);
     best.map(|(_, path)| path)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::altool_failure;
+    use super::{altool_failure, newest};
+
+    #[test]
+    fn the_newest_release_build_is_found_in_a_project_whose_path_says_debug() {
+        let home = tempfile::Builder::new().prefix("debug-tools").tempdir().unwrap();
+        let out = home.path().join("gen/android/app/build/outputs/bundle");
+        for build in ["universalRelease", "universalDebug"] {
+            std::fs::create_dir_all(out.join(build)).unwrap();
+            std::fs::write(out.join(build).join("app.aab"), "").unwrap();
+        }
+        assert_eq!(newest(&out, "aab"), Some(out.join("universalRelease/app.aab")));
+    }
 
     #[test]
     fn altool_output_decides_whether_the_upload_failed() {

@@ -581,34 +581,54 @@ fn use_workspace_package(text: &str, dir: &str) -> Result<String> {
 /// Registers `MobileServiceProvider` in the skeleton's `src/app.rs`. `None` when it already is,
 /// or when the file doesn't look like the skeleton's, so `init` says what to add instead.
 fn register_provider(app: &str) -> Option<String> {
-    if app.contains("MobileServiceProvider") {
+    let code = crate::source::without_comments(app, b"\"");
+    if code.contains("MobileServiceProvider") {
         return None;
     }
-    if let Some(at) = app.find(".with_providers(|providers| {") {
-        let line_end = at + app[at..].find('\n')?;
-        let indent = indent_of(app, at) + "    ";
-        return Some(format!("{}\n{indent}{PROVIDER}{}", &app[..line_end], &app[line_end..]));
+    if let Some(at) = code.find(".with_providers(|providers| {") {
+        let after = at + ".with_providers(|providers| {".len();
+        return Some(insert_after(app, after, PROVIDER, &(indent_of(app, at) + "    ")));
     }
-    let at = app.find("Application::configure()")?;
-    let line_end = at + app[at..].find('\n')?;
-    let indent = indent_of(app, line_end + 1);
-    Some(format!(
-        "{}\n{indent}.with_providers(|providers| {{\n{indent}    {PROVIDER}\n{indent}}}){}",
-        &app[..line_end],
-        &app[line_end..]
-    ))
+    let after = code.find("Application::configure()")? + "Application::configure()".len();
+    // On its own line, the chain continues on the next one; otherwise it stays on this one.
+    if app[after..].starts_with('\n') || app[after..].starts_with("\r\n") {
+        let line_end = after + app[after..].find('\n')?;
+        let indent = indent_of(app, line_end + 1);
+        return Some(format!(
+            "{}\n{indent}.with_providers(|providers| {{\n{indent}    {PROVIDER}\n{indent}}}){}",
+            &app[..line_end],
+            &app[line_end..]
+        ));
+    }
+    Some(format!("{}.with_providers(|providers| {{ {PROVIDER} }}){}", &app[..after], &app[after..]))
 }
 
 /// Shares the `mobile` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
 fn share_mobile_prop(middleware: &str) -> Option<String> {
-    if middleware.contains("lairport::Mobile") || !middleware.contains(", request: &Request") {
+    let code = crate::source::without_comments(middleware, b"\"");
+    if code.contains("lairport::Mobile") || !code.contains(", request: &Request") {
         return None;
     }
-    let at = middleware.find("props! {")?;
-    let line_end = at + middleware[at..].find('\n')?;
-    let indent = indent_of(middleware, line_end + 1);
-    Some(format!("{}\n{indent}{MOBILE_PROP}{}", &middleware[..line_end], &middleware[line_end..]))
+    let after = code.find("props! {")? + "props! {".len();
+    let indent = indent_of(middleware, after);
+    let next = middleware[after..].find('\n').map_or(middleware.len(), |end| after + end);
+    // The props' own indent, from the line after `props! {`, when they are on their own lines.
+    let indent =
+        if middleware[after..next].trim().is_empty() { indent_of(middleware, next + 1) } else { indent + "    " };
+    Some(insert_after(middleware, after, MOBILE_PROP, &indent))
+}
+
+/// `text` with `line` added right after byte `at`, the end of an opening `{`: on a line of its
+/// own at `indent` when the `{` ends its line, and inline when the block is on one line.
+fn insert_after(text: &str, at: usize, line: &str, indent: &str) -> String {
+    let rest = &text[at..];
+    let line_end = rest.find('\n').map_or(text.len(), |end| at + end);
+    if text[at..line_end].trim().is_empty() {
+        format!("{}\n{indent}{line}{}", &text[..line_end], &text[line_end..])
+    } else {
+        format!("{} {line}{}", &text[..at], &text[at..])
+    }
 }
 
 /// The whitespace that starts the line containing byte `at`.
@@ -701,5 +721,19 @@ mod tests {
         );
         assert_eq!(share_mobile_prop(&shared), None);
         assert_eq!(share_mobile_prop(&middleware.replace("request: &Request", "_request: &Request")), None);
+
+        // On one line, the edits stay on that line instead of breaking it.
+        assert_eq!(
+            register_provider("fn app() -> Application { Application::configure().create() }\n").unwrap(),
+            "fn app() -> Application { Application::configure().with_providers(|providers| { providers.add(lairport::MobileServiceProvider); }).create() }\n"
+        );
+        assert_eq!(
+            share_mobile_prop("fn share(&self, request: &Request) -> Props { props! { name => n } }\n").unwrap(),
+            "fn share(&self, request: &Request) -> Props { props! { mobile => lairport::Mobile::from(request), name => n } }\n"
+        );
+        // A name in a comment is not a registration.
+        assert!(
+            register_provider("// TODO: MobileServiceProvider\nApplication::configure()\n    .create()\n").is_some()
+        );
     }
 }
