@@ -4,7 +4,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, stable]
+    branches: [main, stable, dev]
   pull_request:
   workflow_dispatch:
 
@@ -15,15 +15,19 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# lairport/lairport-private runs it only when started by hand: GitHub bills private runs, and
+# private main is checked through the public dev branch instead.
 jobs:
   rust:
+    if: github.repository != 'lairport/lairport-private' || github.event_name == 'workflow_dispatch'
     name: Rust · ${{ matrix.name }}
     strategy:
       fail-fast: false
-      # Private runs Linux only, on the self-hosted runner on omarchy (GitHub's billing refuses
-      # hosted jobs there); public runs all three on GitHub's runners.
       matrix:
-        include: ${{ fromJSON(github.repository == 'lairport/lairport-private' && '[{"os":"omarchy","name":"Linux"}]' || '[{"os":"ubuntu-latest","name":"Linux"},{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
+        include:
+          - { os: ubuntu-latest, name: Linux }
+          - { os: macos-latest, name: macOS }
+          - { os: windows-latest, name: Windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -72,7 +76,8 @@ jobs:
 
   javascript:
     name: "@lairport/core"
-    runs-on: ${{ github.repository == 'lairport/lairport-private' && 'omarchy' || 'ubuntu-latest' }}
+    if: github.repository != 'lairport/lairport-private' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:

@@ -4,27 +4,26 @@
 # tests/visual/references, and the run's gallery is published to GitHub Pages from the
 # visual-checks branch.
 #
-# Where it runs:
-# - lairport/lairport-private (main, development): every night and by hand, on the self-hosted
-#   runner labelled `omarchy` (meir's laptop), for the Linux jobs only: the five kits, the Android
-#   emulator, the Linux desktop, the cloud build and the deployed server. No push runs: one laptop
-#   would queue every push behind the last.
-# - lairport/lairport (public, mirrors stable): every platform on each push, which is each release,
-#   and on Sundays. Monday to Saturday a lighter run, the kits, Android and the Linux desktop,
-#   catches outside changes such as a new laravel/rust or npm release.
+# Where it runs, all on GitHub's runners, which are free on the public repo:
+# - lairport/lairport `dev` (work in progress, exported from private main every night): every
+#   platform, the cloud build and the deployed server, dispatched by the nightly schedule.
+# - lairport/lairport `main` (mirrors stable): every platform on each push, which is each release;
+#   every night a lighter run, the kits, Android and the Linux desktop, catches outside changes
+#   such as a new laravel/rust or npm release.
+# - lairport/lairport-private: only when started by hand, since GitHub bills private runs.
 name: Starter kits
 
 on:
   push:
-    branches-ignore: [visual-checks]
+    # dev's full run comes from the nightly dispatch, not from each export.
+    branches-ignore: [visual-checks, dev]
   schedule:
-    # The lighter run, on the public repo; private runs every platform it has each night.
-    - cron: "0 7 * * 1-6"
-    - cron: "0 7 * * 0"
+    - cron: "0 7 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: starter-kits-${{ github.ref }}
@@ -37,8 +36,8 @@ env:
 jobs:
   make:
     name: Make · ${{ matrix.kit }}
-    if: github.repository != 'lairport/lairport-private' || github.event_name != 'push'
-    runs-on: ${{ github.repository == 'lairport/lairport-private' && 'omarchy' || 'ubuntu-latest' }}
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -80,10 +79,9 @@ jobs:
     needs: make
     strategy:
       fail-fast: false
-      # Private: the Linux platforms on omarchy. Public: every platform, or Android and the Linux
-      # desktop on the lighter weekday schedule.
+      # Every platform, or Android and the Linux desktop on the nightly check of main.
       matrix:
-        include: ${{ fromJSON(github.repository == 'lairport/lairport-private' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"omarchy"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"omarchy"}]' || github.event.schedule == '0 7 * * 1-6' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]' || '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-macos","name":"macOS desktop","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-windows","name":"Windows desktop","os":"windows-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]') }}
+        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]' || '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-macos","name":"macOS desktop","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-windows","name":"Windows desktop","os":"windows-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -115,9 +113,8 @@ jobs:
             ../app -> target
           key: ${{ matrix.platform }}
 
-      # GitHub's image only: omarchy's runner image has the room, KVM and the packages already.
       - name: Make room for the emulator, and enable KVM
-        if: matrix.platform == 'android' && runner.environment == 'github-hosted'
+        if: matrix.platform == 'android'
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -125,7 +122,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Install Linux desktop prerequisites
-        if: matrix.platform == 'desktop-linux' && runner.environment == 'github-hosted'
+        if: matrix.platform == 'desktop-linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
@@ -215,9 +212,8 @@ jobs:
       # signs in, saves and deletes on a real server. Only main's nightly and manual runs use it.
       - name: Screenshots against the deployed server
         if: >-
-          !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && github.ref == 'refs/heads/main' &&
-          (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' && github.event.schedule != '0 7 * * 1-6' ||
-           github.event_name == 'schedule' && github.repository == 'lairport/lairport-private')
+          !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && github.repository == 'lairport/lairport' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -287,18 +283,16 @@ jobs:
   # Builds the hybrid kit in Lairport Cloud, as `lairport build android --cloud` does for a
   # developer, then screenshots the signed release APK it returns on the emulator. The build is
   # charged to the CI's own cloud account, whose token lives in the cloud-build environment, which
-  # only main can use. Forks and pull requests never get it, so the job runs only for main, by hand
-  # and on the full scheduled runs: every night on private, on Sundays on public.
+  # only main and dev can use. Forks and pull requests never get it, so the job runs only for this
+  # repository's main and dev, when dispatched: by hand, or by the nightly for dev.
   cloud:
     name: hybrid · Android cloud build
     needs: make
     if: >-
-      (github.repository == 'lairport/lairport' || github.repository == 'lairport/lairport-private') &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' &&
-       (github.event.schedule != '0 7 * * 1-6' || github.repository == 'lairport/lairport-private'))
+      github.repository == 'lairport/lairport' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
+      github.event_name == 'workflow_dispatch'
     environment: cloud-build
-    runs-on: ${{ github.repository == 'lairport/lairport-private' && 'omarchy' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
       APP: ${{ github.workspace }}/../app
@@ -321,7 +315,6 @@ jobs:
           key: android-cloud
 
       - name: Make room for the emulator, and enable KVM
-        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -399,13 +392,30 @@ jobs:
           path: screens
           if-no-files-found: warn
 
+  # The nightly: the light check above on main, and every platform on dev. A scheduled run only
+  # runs on the default branch, so it starts dev's run itself.
+  dev:
+    name: Start the full run on dev
+    if: github.repository == 'lairport/lairport' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          if gh api "repos/$GITHUB_REPOSITORY/branches/dev" > /dev/null 2>&1; then
+            gh workflow run starter-kits.yml -R "$GITHUB_REPOSITORY" --ref dev
+          else
+            echo "No dev branch yet."
+          fi
+
   report:
     name: Gallery
     needs: [screens, cloud]
     # Not after a cancel, such as a newer run on the same branch replacing this one: there are no
     # results to show, and a red Gallery would read as a failure.
     if: ${{ !cancelled() && needs.screens.result != 'skipped' }}
-    runs-on: ${{ github.repository == 'lairport/lairport-private' && 'omarchy' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
@@ -427,14 +437,11 @@ jobs:
             (cd site && git checkout -q --orphan visual-checks && git rm -rqf . && touch .nojekyll)
           fi
 
-      # A private repository on the free plan has no Pages: its gallery is the run's artifact.
       - name: Build the gallery and the job summary
-        env:
-          GALLERY: ${{ github.repository == 'lairport/lairport-private' && format('{0}/{1}/actions/runs/{2}#artifacts', github.server_url, github.repository, github.run_id) || format('https://{0}.github.io/{1}/runs/{2}/', github.repository_owner, github.event.repository.name, github.run_id) }}
         run: |
           node tests/visual/report.mjs --results results --site site --run "$GITHUB_RUN_ID" \
             --images "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/visual-checks/runs/$GITHUB_RUN_ID" \
-            --gallery "$GALLERY" \
+            --gallery "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/runs/$GITHUB_RUN_ID/" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --commit "$GITHUB_SHA" --summary "$GITHUB_STEP_SUMMARY"
 
@@ -454,13 +461,6 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Screenshots from run $GITHUB_RUN_ID"
           for _ in 1 2 3; do git push -q origin HEAD:visual-checks && break; git pull -q --rebase origin visual-checks; done
-
-      - uses: actions/upload-artifact@v4
-        if: github.repository == 'lairport/lairport-private'
-        with:
-          name: gallery
-          path: site/runs/${{ github.run_id }}
-          retention-days: 14
 
       - name: Fail when a screen differs
         run: |
