@@ -104,6 +104,19 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
+    // Free and source-available, from crates.io. Pages use `mobile.browser`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "browser",
+            "lairport-browser",
+            "lairport_browser::init()",
+            &["browser:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     // Free and source-available, from crates.io. Pages use `mobile.camera` and `mobile.gallery`.
     // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
     Plugin {
@@ -251,6 +264,7 @@ impl Plugins {
             "barcode-scanner" => self.barcode_scanner,
             "biometric" => self.biometric,
             "biometric-login" => self.biometric_login,
+            "browser" => self.browser,
             "camera" => self.camera,
             "clipboard-manager" => self.clipboard_manager,
             "deep-link" => self.deep_link,

@@ -1,0 +1,73 @@
+# Builds the in-app browser plugin's check app and runs its check page on an Android emulator,
+# opening and closing a Custom Tab. plugins/browser/tests/export pushes it.
+name: In-app browser plugin on Android
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Make room for the app and the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
+
+      - name: Build the CLI and the JavaScript package
+        run: |
+          cargo build -p lairport-cli
+          (cd packages/mobile && npm ci)
+
+      - name: Build the check app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          plugins/browser/tests/make-app /tmp/browser-app
+          (cd /tmp/browser-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
+          mkdir -p plugins/browser/tests/out
+          cp "$(find /tmp/browser-app/apps/mobile/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" plugins/browser/tests/out/browser.apk
+          rm -rf /tmp/browser-app/target
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the check on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          # The debug app is large; with less, Android may kill it behind the browser.
+          ram-size: 4096M
+          script: plugins/browser/tests/check-android plugins/browser/tests/out/browser.apk
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-android
+          path: |
+            plugins/browser/tests/out/*.png
+            plugins/browser/tests/out/*.txt
+            plugins/browser/tests/out/*.log

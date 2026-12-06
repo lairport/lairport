@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Open web pages in the in-app browser."
+permissions = ["allow-open"]

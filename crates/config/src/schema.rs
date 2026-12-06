@@ -294,6 +294,10 @@ pub struct Plugins {
     /// `lairport` Cargo registry.
     #[serde(default)]
     pub biometric_login: bool,
+    /// An in-app browser for `mobile.browser`: web pages such as your terms open over the app, in
+    /// a Custom Tab on Android and a Safari view on iOS. Alpha.
+    #[serde(default)]
+    pub browser: bool,
     /// Photos and videos from the camera and the photo library, for `mobile.camera` and
     /// `mobile.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
     /// `permissions.microphone`. The photo library needs no permission. Alpha.

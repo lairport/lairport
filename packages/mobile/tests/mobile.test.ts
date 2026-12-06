@@ -305,6 +305,18 @@ describe('inside the app', () => {
         expect(await mobile.scanner.scan({ windowed: false })).toBeNull();
     });
 
+    it('opens pages in the in-app browser, and says how to enable it', async () => {
+        const invoke = inApp();
+
+        await mobile.browser.open('https://acme.com/terms');
+        expect(invoke).toHaveBeenCalledWith('plugin:browser|open', { url: 'https://acme.com/terms' });
+
+        invoke.mockRejectedValueOnce('plugin browser not found');
+        await expect(mobile.browser.open('https://acme.com/terms')).rejects.toThrow(
+            '`browser = true` under [plugins] in mobile.toml',
+        );
+    });
+
     it('copies and reads text on the native clipboard', async () => {
         const invoke = inApp(undefined, (command) =>
             command === 'plugin:clipboard-manager|read_text' ? 'ACME-42' : undefined,
@@ -743,6 +755,14 @@ describe('inside the desktop app', () => {
         return invoke;
     }
 
+    it('opens pages in the default browser, which the opener plugin every app has can do', async () => {
+        const invoke = onDesktop('macos');
+
+        await mobile.browser.open('https://acme.com/terms');
+        expect(invoke).toHaveBeenCalledWith('plugin:opener|open_url', { url: 'https://acme.com/terms' });
+        expect(invoke).not.toHaveBeenCalledWith('plugin:browser|open', expect.anything());
+    });
+
     it('takes the platform the app names over its user agent', () => {
         onDesktop('macos');
         expect(mobile.platform()).toBe('macos');
@@ -796,6 +816,14 @@ describe('inside the desktop app', () => {
 });
 
 describe('web APIs the app and browsers share', () => {
+    it('opens in-app browser pages in a new tab in a browser', async () => {
+        const open = vi.fn();
+        globals.window = { open };
+
+        await mobile.browser.open('https://acme.com/terms');
+        expect(open).toHaveBeenCalledWith('https://acme.com/terms', '_blank', 'noopener');
+    });
+
     it('keeps storage in localStorage in a browser', async () => {
         const items = new Map<string, string>();
         globals.localStorage = {
