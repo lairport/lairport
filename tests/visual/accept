@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Makes a run's screenshots the new references: downloads them from the visual-checks branch,
+# where the Starter kits workflow publishes each run, into tests/visual/references. Review the
+# images, then commit them.
+#
+#   tests/visual/accept <run-id> [kit/platform ...]
+#   tests/visual/accept 47592899629 hybrid/ios hybrid/android
+set -euo pipefail
+
+run="${1:?usage: tests/visual/accept <run-id> [kit/platform ...]}"
+shift
+repo="${GITHUB_REPOSITORY:-lairport/lairport}"
+here="$(cd "$(dirname "$0")" && pwd)"
+base="https://raw.githubusercontent.com/$repo/visual-checks/runs/$run"
+
+results="$(curl -fsSL "$base/results.json")" || { echo "No published run $run on the visual-checks branch." >&2; exit 1; }
+count=0
+while IFS=$'\t' read -r kit platform screen; do
+    if (( $# )) && [[ ! " $* " == *" $kit/$platform "* ]]; then continue; fi
+    mkdir -p "$here/references/$kit/$platform"
+    curl -fsSL -o "$here/references/$kit/$platform/$screen.png" "$base/$kit/$platform/$screen.png"
+    count=$((count + 1))
+done < <(node -e '
+    const r = JSON.parse(process.argv[1]);
+    for (const job of r.jobs) for (const s of job.screens) {
+        if (s.images?.actual) console.log([job.kit, job.platform, s.name].join("\t"));
+    }' "$results")
+echo "Saved $count screenshots from run $run as references. Review them, then commit tests/visual/references."

@@ -13,7 +13,8 @@ repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
 rm -rf "$dir"
 mkdir -p "$dir"
-tar -xzf "$archive" -C "$dir"
+# From stdin: Windows tar reads `D:\...` as a remote host.
+tar -xzf - -C "$dir" < "$archive"
 cd "$dir"
 REPO="$repo" perl -pi -e 's/\@\@REPO\@\@/$ENV{REPO}/g' Cargo.toml
 npm ci --silent
