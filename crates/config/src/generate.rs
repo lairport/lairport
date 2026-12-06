@@ -587,7 +587,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // again goes back to its page, or reloads it when already there.
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         if item.tag != currentTab, let last = stacks[item.tag]?.last {
-            visit(last.absoluteString, fromTab: true)
+            visit(last.absoluteString, fromTab: false)
         } else {
             open(tabs[item.tag].path, fromTab: true)
         }
@@ -730,7 +730,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private var sheetBar: MaterialToolbar? = null
     private var backdrop: ImageView? = null
     private var nextBackdrop: Pair<String, Bitmap>? = null
-    private var background = Color.WHITE
+    private var barColor = Color.WHITE
     private var onTabPage = false
     private var keyboardOpen = false
     private var webView: WebView? = null
@@ -781,7 +781,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                     // Another tab opens the page it last showed, as in other Android apps.
                     setOnItemSelectedListener { item ->
                         val last = stacks[item.itemId]?.lastOrNull()
-                        if (last != null) visit(webView, last, true) else open(webView, tabs[item.itemId])
+                        if (last != null) visit(webView, last, false) else open(webView, tabs[item.itemId])
                         true
                     }
                     // Tapping the current tab again goes back to its page, or reloads it when already there.
@@ -835,7 +835,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val background = Color.parseColor(if (night) "DARK_BACKGROUND" else "BACKGROUND")
         val light = ColorUtils.calculateLuminance(background) > 0.5
         val foreground = if (light) Color.BLACK else Color.WHITE
-        this.background = background
+        barColor = background
         activity.window.decorView.setBackgroundColor(background)
         paintSheet()
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
@@ -940,7 +940,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val parent = column.parent as? ViewGroup ?: return
         val backdrop = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setBackgroundColor(background)
+            setBackgroundColor(barColor)
             nextBackdrop?.takeIf { it.first == path }?.let { setImageBitmap(it.second) }
         }
         nextBackdrop = null
@@ -1005,14 +1005,14 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun paintSheet() {
-        val foreground = if (ColorUtils.calculateLuminance(background) > 0.5) Color.BLACK else Color.WHITE
+        val foreground = if (ColorUtils.calculateLuminance(barColor) > 0.5) Color.BLACK else Color.WHITE
         val radius = 16 * activity.resources.displayMetrics.density
         sheetCard?.background = GradientDrawable().apply {
-            setColor(background)
+            setColor(barColor)
             cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
         }
         sheetBar?.apply {
-            setBackgroundColor(background)
+            setBackgroundColor(barColor)
             setTitleTextColor(foreground)
             navigationIcon?.setTint(foreground)
         }
@@ -1069,7 +1069,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         }
         if (tab == 0) return false
         val first = stacks[0]?.lastOrNull()
-        if (first != null) visit(webView, first, true) else open(webView, tabs[0])
+        if (first != null) visit(webView, first, false) else open(webView, tabs[0])
         return true
     }
 
@@ -2606,7 +2606,13 @@ const HEADER_TITLES: &str = r"    // The native header shows the page's title, w
             sent = document.title;
             window.__TAURI_INTERNALS__.invoke('plugin:lairport|title', { title: sent }).catch(() => {});
         };
-        new MutationObserver(send).observe(document, { subtree: true, childList: true, characterData: true });
+        // Only the head holds the title, so the page's own changes go unwatched.
+        const watch = () => {
+            new MutationObserver(send).observe(document.head, { subtree: true, childList: true, characterData: true });
+            send();
+        };
+        if (document.head) watch();
+        else document.addEventListener('DOMContentLoaded', watch, { once: true });
     }
 ";
 

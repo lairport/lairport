@@ -1,10 +1,10 @@
 import { router } from '@inertiajs/vue3';
 
-import { connectRouter, native, warnRenamed, type Native } from './index';
+import { connectRouter, native, warnRenamed, type Native } from './index.js';
 
 connectRouter(router);
 
-export * from './index';
+export * from './index.js';
 
 /**
  * The native device APIs in a Vue component.
