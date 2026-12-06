@@ -390,7 +390,9 @@ jobs:
   report:
     name: Gallery
     needs: [screens, cloud]
-    if: always() && needs.screens.result != 'skipped'
+    # Not after a cancel, such as a newer run on the same branch replacing this one: there are no
+    # results to show, and a red Gallery would read as a failure.
+    if: ${{ !cancelled() && needs.screens.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
