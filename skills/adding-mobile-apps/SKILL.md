@@ -37,7 +37,7 @@ Keep it short, and ask whether to go ahead.
 Check for it with `lairport --version`. If it's missing, install it:
 
 ```sh
-cargo install lairport-cli
+cargo install lairport
 ```
 
 Read the installed CLI's own help before you rely on a flag: `lairport init --help`. It describes the version you just installed, which may be newer than this skill.
@@ -113,7 +113,7 @@ Run `lairport <command> --help` for the flags of the version installed. The [CLI
 
 | Command | What it does | Docs |
 | --- | --- | --- |
-| `cargo install lairport-cli` | Installs the `lairport` command | [Installation](https://docs.lairport.app/installation/) |
+| `cargo install lairport` | Installs the `lairport` command | [Installation](https://docs.lairport.app/installation/) |
 | `lairport init` | Adds `lairport.toml`, the native shell in `apps/native`, and `crates/shared` to the app | [Installation](https://docs.lairport.app/installation/) |
 | `lairport doctor` | Checks this machine for iOS, Android, and desktop builds; `--fix` runs the fixes | [Requirements](https://docs.lairport.app/requirements/) |
 | `lairport dev` | Previews the app on a phone on the network with a QR code; `dev android`, `dev ios`, or `dev desktop` runs the native app | [Running your app](https://docs.lairport.app/running/) |

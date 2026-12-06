@@ -12,7 +12,7 @@ If you would rather have your coding agent do the work, you may paste the [start
 Before you begin, make sure your machine meets the [requirements](/requirements/). Then, install the `lairport` CLI from crates.io using Cargo:
 
 ```sh
-cargo install lairport-cli
+cargo install lairport
 ```
 
 > **Caution**
@@ -82,6 +82,8 @@ The hybrid kit is the only one for now. It gives you login, registration, and se
 
 In a terminal, `init` asks whether to add the kit on a new application, and the answer defaults to no. The starter kit is alpha, so expect rough edges.
 
+A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
+
 ## Adding Lairport with Your Coding Agent
 
 Your coding agent can help at two points: setting Lairport up from scratch, and suggesting native features once it's in your app. Each has its own prompt.
@@ -99,7 +101,7 @@ native iOS and Android apps.
    .agents/skills directory, then follow that skill.
 2. Check this is a Laravel Rust app, review it, and tell me
    what a mobile app would add. Ask before you change anything.
-3. If `lairport` isn't installed, run `cargo install lairport-cli`.
+3. If `lairport` isn't installed, run `cargo install lairport`.
 4. Work out the app's name, bundle ID, and production URL
    from .env and Cargo.toml. Show me all three together, so
    I can accept them or change any of them.

@@ -63,7 +63,7 @@ const mobile = useNative();
 </template>
 ```
 
-Both hooks return the same `native` object, so every method in the reference below works in either framework. The React helper also provides `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, which Vue does not have. In Vue, call `nativeChrome()` with the page's `native` prop instead.
+Both hooks return the same `native` object, so every method in the reference below works in either framework. Both helpers also provide `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, which the next section describes.
 
 ## Using the Native Chrome
 
@@ -95,6 +95,24 @@ import { AppOnly, WebOnly } from '@lairport/core/react';
 </WebOnly>
 ```
 
+In Vue, import the same three from `@lairport/core/vue`. There, `useNativeChrome()` returns a computed ref, so it follows the page as Inertia visits, and the template reads it without `.value`:
+
+```vue title="resources/js/layouts/AppLayout.vue"
+<script setup lang="ts">
+import { AppOnly, useNativeChrome } from '@lairport/core/vue';
+
+const chrome = useNativeChrome();
+</script>
+
+<template>
+    <main v-if="chrome.tabs">
+        <slot />
+        <AppOnly><LogOutButton /></AppOnly>
+    </main>
+    <SidebarLayout v-else><slot /></SidebarLayout>
+</template>
+```
+
 ## Checking the Platform
 
 The `Platform` type names every platform a page can run on:
@@ -116,6 +134,33 @@ if (native.isNative()) {
     window.location.href = `/reports/${report.id}/download`;
 }
 ```
+
+## Listening for Changes
+
+A few methods call you back as things change, such as `native.location.watch`, which calls back each time the device moves. Each one returns a function that stops listening, so it fits neatly into a React effect. Here, a delivery page keeps the driver's position up to date while it's open:
+
+```tsx title="resources/js/pages/Deliveries/Show.tsx"
+import { native } from '@lairport/core';
+import { useEffect, useState } from 'react';
+
+export default function Show({ delivery }) {
+    const [here, setHere] = useState(null);
+
+    useEffect(() => native.location.watch(setHere), []);
+
+    return <Map destination={delivery.address} driver={here} />;
+}
+```
+
+The first call asks the user for their location. If they say no, the callback never runs, and the page works as it would without it.
+
+Links that open your app work the same way. The app already opens each link's page for you, so `native.deepLink.onOpen` is for the page that's open when a link arrives, such as closing a sheet before the new page loads:
+
+```tsx
+useEffect(() => native.deepLink.onOpen(() => setSheetOpen(false)), []);
+```
+
+The callback receives the link, such as `'acme://receipts/42'`. Links to `acme://lairport/`, which the app's own plugins use for things like OAuth sign-in, never reach it. To set up the links themselves, read [OAuth and Deep Links](/auth-and-security/#oauth-and-deep-links).
 
 ## Available Methods
 
@@ -147,6 +192,7 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.clipboard.copy(text)` | Copies `text`, and resolves `true`. | Copies with the browser's clipboard, and resolves `false` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
 | `native.clipboard.read()` | The clipboard's text, or `null` when there is none. | The clipboard's text, or `null` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
 | `native.location.current()` | `{ latitude, longitude, accuracy }` after asking the user, or `null` if they say no or location is off. | The browser's location, or `null`. | `geolocation = true` and `permissions.location`. |
+| `native.location.watch(callback)` | Calls `callback` with `{ latitude, longitude, accuracy }` each time the device moves, after asking the user. Returns a function that stops watching. If the user says no, it never calls back. | The browser's location, the same way. | `geolocation = true` and `permissions.location`. |
 | `native.scanner.scan(options?)` | The first barcode or QR code the camera reads, or `null` if the user cancels. `windowed` defaults to `true`, which shows the camera behind the page. `camera` is `'back'` (the default) or `'front'`. | `null` | `barcode-scanner = true` and `permissions.camera`. |
 | `native.scanner.cancel()` | Closes the camera, resolving a pending `scan()` with `null`. | Does nothing. | `barcode-scanner = true`. |
 | `native.browser.open(url)` | Opens an `http` or `https` page over the app, in a Custom Tab on Android and a Safari view on iOS, and resolves once the user closes it. See [In-App Browser](/in-app-browser/). | Opens the page in a new tab; the desktop app opens the default browser. | `browser = true`. |
@@ -158,6 +204,7 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.network.onChange(callback)` | Calls `callback` with `true` or `false` when the connection comes or goes. Returns a function that stops listening. | The same, using the browser's `online` and `offline` events. | Nothing. |
 | `native.dialog.alert(message, options?)` | Shows the system alert with an OK button, and resolves once the user closes it. `options` takes `title`, and `kind`, the icon on desktops: `'info'`, `'warning'`, or `'error'`. | `window.alert`. | `dialog = true`. Also works in the desktop app. |
 | `native.dialog.confirm(message, options?)` | Shows the system confirm dialog, and resolves `true` when the user presses OK. `options` also takes `okLabel` and `cancelLabel`, such as `'Delete'` and `'Keep'`. | `window.confirm`, and `false` during server-side rendering. | `dialog = true`. Also works in the desktop app. |
+| `native.deepLink.onOpen(callback)` | Calls `callback` with each link that opens the app while the page is open, such as `'acme://receipts/42'`. The app then opens the link's page itself. Links to `<scheme>://lairport/`, which the app's own plugins use, are left out. Returns a function that stops listening. Alpha. | Never calls back. | `[deep_links]`. Also works in the desktop app. |
 | `native.opener.open(url)` | Opens an `http`, `https`, `mailto:`, or `tel:` link in the browser, mail, or phone app, outside your app. | Web pages in a new tab, and the others in their app. | Nothing: every app has the `opener` plugin. |
 | `native.os.version()`, `.arch()` | The operating system's version in three parts, such as `'18.2.0'` or `'14.0.0'`, and the processor architecture, such as `'aarch64'`. | `null`. | `os = true`. Without it, `null` in the app too. |
 | `native.os.locale()` | The user's language and region, such as `'en-US'`, or `null`. | The browser's language. | `os = true`. |

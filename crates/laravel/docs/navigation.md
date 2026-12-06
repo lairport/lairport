@@ -141,7 +141,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
 The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. They read the same prop, so the wrong content never flashes first. The [JavaScript adapter](/js-adapter/#using-the-native-chrome) documents both in full.
 
-Vue has `useNative()` from `@lairport/core/vue`, but no chrome hook or `<AppOnly>` component yet. In a Vue page, read the `chrome` field from Inertia's `usePage().props.native` instead.
+In Vue, import `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>` from `@lairport/core/vue` instead. `useNativeChrome()` returns a computed ref there, which follows the page as Inertia visits.
 
 ## Where the Navigation Comes From
 

@@ -25,7 +25,7 @@ Without a `lairport.toml` file, the provider still registers the commands, but i
 
 The provider registers six commands: `lairport:init`, `lairport:doctor`, `lairport:dev`, `lairport:sync`, `lairport:build`, and `lairport:submit`. Each one runs the `lairport` command of the same name in your application's folder, and passes along the arguments you give it. So `lairport:dev android` does what `lairport dev android` does.
 
-If the `lairport` CLI isn't installed, the command says so and tells you to install it with `cargo install lairport-cli`. The [CLI reference](/cli-reference/) lists every option that each command accepts.
+If the `lairport` CLI isn't installed, the command says so and tells you to install it with `cargo install lairport`. The [CLI reference](/cli-reference/) lists every option that each command accepts.
 
 ## Serving the App's Files
 

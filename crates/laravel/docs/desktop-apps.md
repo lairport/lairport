@@ -102,7 +102,13 @@ The desktop app needs a WebView on your computer, and each system's build tools.
 lairport doctor --platform desktop
 ```
 
-On Linux, the app needs WebKitGTK 4.1. On macOS, it needs the Xcode Command Line Tools. On Windows, it needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 include.
+On Debian and Ubuntu, you may install the Linux packages with `apt`:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+Those packages provide WebKitGTK 4.1, the tray indicator, and the icon renderer. On macOS, it needs the Xcode Command Line Tools. On Windows, it needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 include.
 
 ## Next Steps
 

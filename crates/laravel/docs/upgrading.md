@@ -2,13 +2,34 @@
 
 ## Introduction
 
-Lairport has three parts that you upgrade together: the `lairport` CLI on your machine, the `lairport` crate in your app's `Cargo.toml`, and the `@lairport/core` package in your app's `package.json`. Keep them on matching releases, then run `lairport sync` to regenerate the native files for the new version.
+Lairport has three parts that you upgrade together: the `lairport` CLI on your machine, the `lairport-laravel` crate in your app's `Cargo.toml`, which your code imports as `lairport`, and the `@lairport/core` package in your app's `package.json`. Keep them on matching releases, then run `lairport sync` to regenerate the native files for the new version.
 
 Lairport has no migration command. Instead, the [changelog](/changelog/) lists what changed in each release, and this guide tells you which changes need action.
 
+## Upgrading to Lairport 0.6
+
+Lairport 0.6 changes which crates you install. The `lairport` crate is now the command-line tool, so `cargo install lairport` installs it, and `lairport-cli` still installs the same command. The library your app depends on moves to `lairport-laravel`. Your code still says `use lairport::…`, so only your `Cargo.toml` changes. The `mobile` names from 0.5 keep working through 0.6 and stop working in Lairport 0.7.
+
+The `upgrade` command updates the dependency for you. Run it with the `--dry-run` option first, as in the section on 0.5 below:
+
+```sh
+lairport upgrade --dry-run
+lairport upgrade
+```
+
+The command replaces an older `lairport` dependency, such as `lairport = "0.3"`, with one line that names the package it comes from. It makes that change in your root `Cargo.toml`, in `[workspace.dependencies]`, and in your server crate:
+
+```toml title="Cargo.toml"
+lairport = { package = "lairport-laravel", version = "0.6" }
+```
+
+It also moves `@lairport/core` in your `package.json` to `^0.6.0`. Then run `cargo update -p lairport-laravel`. Until you run `upgrade`, every command and `doctor` warn about the old dependency.
+
+To make the change by hand, replace the `lairport` line with that line. In a virtual workspace, put the line in `[workspace.dependencies]`, and leave `lairport = { workspace = true }` in your server crate.
+
 ## Upgrading to Lairport 0.5
 
-Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until Lairport 0.6, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
+Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until Lairport 0.7, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
 
 The quickest path is the `upgrade` command. Run it with the `--dry-run` option first, which shows each change without making it:
 
@@ -17,7 +38,7 @@ lairport upgrade --dry-run
 lairport upgrade
 ```
 
-The command moves `mobile.toml` to `lairport.toml`, `apps/mobile` to `apps/native`, and `resources/mobile` to `resources/native`. It updates `[workspace] members` and the `lairport` version in `Cargo.toml` to `0.3`, the `MobileServiceProvider` in `src/app.rs`, the `@lairport/core` version in `package.json` to `^0.3.0`, and the Vite config and `.gitignore`. It also deletes `apps/native/gen`, which the next `dev` or `build` recreates. Then run `lairport sync` to regenerate the native files.
+The command moves `mobile.toml` to `lairport.toml`, `apps/mobile` to `apps/native`, and `resources/mobile` to `resources/native`. It updates `[workspace] members` and the `lairport` dependency in `Cargo.toml`, as the 0.6 section describes, the `MobileServiceProvider` in `src/app.rs`, the `@lairport/core` version in `package.json`, and the Vite config and `.gitignore`. It also deletes `apps/native/gen`, which the next `dev` or `build` recreates. Then run `lairport sync` to regenerate the native files.
 
 Some changes are yours to make, because they're in your own code. Rename these in your pages and server:
 
@@ -32,10 +53,10 @@ The new `native.isMobile()` method returns `true` on an iPhone or Android device
 
 ## Upgrading the CLI
 
-To upgrade the `lairport` command, install the latest `lairport-cli` crate again with `--force`, so Cargo replaces the copy it already has:
+To upgrade the `lairport` command, install the latest `lairport` crate again with `--force`, so Cargo replaces the copy it already has:
 
 ```sh
-cargo install lairport-cli --force
+cargo install lairport --force
 ```
 
 Check the version with the `--version` option:
@@ -46,10 +67,10 @@ lairport --version
 
 ## Upgrading the Crate in Your App
 
-The `init` command added the `lairport` crate to your app's `Cargo.toml`. It brings in the configuration code the server needs, so you don't add `lairport-config` yourself. To move to the newest release that matches your requirement, update the crate in your lockfile:
+The `init` command added the `lairport-laravel` crate to your app's `Cargo.toml`, and your code imports it as `lairport`. It brings in the configuration code the server needs, so you don't add `lairport-config` yourself. To move to the newest release that matches your requirement, update the crate in your lockfile:
 
 ```sh
-cargo update -p lairport
+cargo update -p lairport-laravel
 ```
 
 The crate needs Laravel Rust 0.2 or newer. If your app still uses 0.1, `init` and `doctor` tell you so. To upgrade, set `laravel-rust = "0.2"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow Laravel Rust's upgrade guide for its code changes. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
