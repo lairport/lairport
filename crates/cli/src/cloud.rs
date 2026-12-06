@@ -27,7 +27,7 @@ const UPLOAD_THREADS: usize = 4;
 /// Never uploaded, whatever .gitignore says: build output, dependencies, the generated native
 /// projects, and secrets.
 const ALWAYS_SKIP: &[&str] = &["target", "node_modules", "apps/mobile/gen", ".git"];
-const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem"];
+const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key"];
 /// Where downloaded builds go, relative to the project.
 const OUTPUT_DIR: &str = "target/mobile-cloud";
 
@@ -475,7 +475,7 @@ fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
             let name = entry.file_name().to_string_lossy();
             !ALWAYS_SKIP.iter().any(|skip| entry.path().ends_with(skip))
                 && !(name.starts_with(".env") && name != ".env.example")
-                && !SECRET_EXTENSIONS.iter().any(|ext| name.ends_with(&format!(".{ext}")))
+                && !SECRET_EXTENSIONS.iter().any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")))
         })
         .build();
     for entry in walk {
@@ -506,6 +506,9 @@ mod tests {
             ".env.production",
             "upload.jks",
             "keys/release.keystore",
+            "keys/UPLOAD.JKS",
+            "keys/AuthKey_ABC123.P8",
+            "storage/oauth-private.key",
             "target/debug/app",
             "node_modules/vite/index.js",
             "apps/mobile/gen/android/build.gradle.kts",

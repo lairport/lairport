@@ -1928,6 +1928,31 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
 }
 
 #[test]
+fn login_refuses_a_plain_http_cloud_that_is_not_on_this_machine() {
+    let home = TempDir::new().unwrap();
+    Command::cargo_bin("lairport")
+        .unwrap()
+        .arg("login")
+        .env("HOME", home.path())
+        .env("LAIRPORT_CLOUD_URL", "http://cloud.example.com")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("login::insecure_url"))
+        .stderr(predicate::str::contains("plain http is only for localhost"));
+    // A cloud on this machine is fine over plain http, so the request goes out and fails to connect.
+    for url in ["http://localhost:9", "http://[::1]:9", "http://cloud.localhost:9"] {
+        Command::cargo_bin("lairport")
+            .unwrap()
+            .arg("login")
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", url)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("login::unreachable"));
+    }
+}
+
+#[test]
 fn logout_signs_out_when_the_cloud_cannot_revoke_the_token() {
     let home = TempDir::new().unwrap();
     let saved = home.path().join(".lairport/cloud.json");

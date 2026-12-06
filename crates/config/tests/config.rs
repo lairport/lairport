@@ -378,6 +378,7 @@ fn native_files_carry_the_config() {
     // OAuth host in allowed_hosts.
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
+    assert_eq!(capability["local"], json!(false), "pages bundled in the app get no native access");
     assert_eq!(
         capability["permissions"],
         json!([
@@ -417,8 +418,13 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
     // The app's own `lairport://` scheme serves only the offline page, whatever path a page asks
     // for, so no path, such as `lairport://localhost/../../databases`, reaches the app's files.
-    assert!(plugins.contains(".register_uri_scheme_protocol(\"lairport\", |_context, _request| {"), "{plugins}");
+    assert!(plugins.contains(".register_uri_scheme_protocol(\"lairport\", |context, request| {"), "{plugins}");
     assert!(plugins.contains(".body(include_bytes!(\"../offline.html\").to_vec())"), "{plugins}");
+    // It returns only to a page of the app, and loads nothing from elsewhere.
+    assert!(plugins.contains("stays_in_app(context.app_handle().config(), &to)"), "{plugins}");
+    assert!(plugins.contains("\"Content-Security-Policy\""), "{plugins}");
+    // Links that leave the app reach the system only as web, mail, and phone links.
+    assert!(plugins.contains(r#"if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {"#), "{plugins}");
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
     assert!(minimal.contains("builder.plugin(lairport())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");

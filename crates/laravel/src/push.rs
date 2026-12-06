@@ -179,11 +179,19 @@ impl Push {
         for device in devices {
             let sent = match device.platform {
                 Platform::Android => firebase(&settings, &device.token, &message).await,
+                // An APNs token is hex. Anything else would change the request's path, so it is
+                // never sent and the device is forgotten, as Apple would answer BadDeviceToken.
+                Platform::Ios if !is_apns_token(&device.token) => Err(SendError::BadToken),
                 Platform::Ios => apple(&settings, &device.token, &message).await,
             };
             match sent {
                 Ok(()) => {}
                 // The app was uninstalled, or the token replaced.
+                Err(SendError::BadToken) => {
+                    if let Err(error) = (DeviceGone { device }).dispatch().await {
+                        laravel::report(error);
+                    }
+                }
                 Err(SendError::Provider(error)) if gone(&error) => {
                     if let Err(error) = (DeviceGone { device }).dispatch().await {
                         laravel::report(error);
@@ -373,6 +381,12 @@ fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, SendErr
 enum SendError {
     Setup(String),
     Provider(client::Error),
+    BadToken,
+}
+
+/// Whether `token` looks like an APNs device token: 64 or more hex digits.
+fn is_apns_token(token: &str) -> bool {
+    (64..=200).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 impl From<String> for SendError {
@@ -390,5 +404,19 @@ impl From<&str> for SendError {
 impl From<client::Error> for SendError {
     fn from(error: client::Error) -> Self {
         Self::Provider(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_apns_token;
+
+    #[test]
+    fn only_hex_apns_tokens_reach_the_request_path() {
+        assert!(is_apns_token(&"a1".repeat(32)));
+        assert!(is_apns_token(&"A1".repeat(50)));
+        assert!(!is_apns_token(&format!("{}/../3/device", "a1".repeat(32))));
+        assert!(!is_apns_token(&"a1".repeat(31)), "too short to be a device token");
+        assert!(!is_apns_token(&format!("{}?x=1", "a1".repeat(32))));
     }
 }

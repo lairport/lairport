@@ -144,7 +144,30 @@ pub(crate) fn api_url(saved: &Value) -> Result<String> {
             "LAIRPORT_CLOUD_URL is `{url}`, which isn't a URL"
         ));
     }
+    // The token travels with every request, so plain HTTP is only for a cloud on this machine.
+    if url.starts_with("http://") && !on_this_machine(&url) {
+        return Err(miette!(
+            code = "login::insecure_url",
+            help = format!("use an https URL, such as {DEFAULT_URL}; plain http is only for localhost"),
+            "the cloud URL `{url}` uses plain http, which would send your token unencrypted"
+        ));
+    }
     Ok(url.trim_end_matches('/').to_owned())
+}
+
+/// Whether `url` names this machine: localhost, a `.localhost` name, or a loopback address.
+fn on_this_machine(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+    .to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
 }
 
 /// This machine's name, so the dashboard can tell sign-ins apart.
