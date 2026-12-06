@@ -235,7 +235,8 @@ pub fn write(plan: &Plan) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).into_diagnostic()?;
         }
-        std::fs::write(path, contents).map_err(|error| miette!("cannot write {}: {error}", path.display()))?;
+        std::fs::write(path, contents)
+            .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
     }
     Ok(())
 }
@@ -243,8 +244,9 @@ pub fn write(plan: &Plan) -> Result<()> {
 /// Adds the enabled plugin crates to `apps/native/Cargo.toml` and removes disabled ones,
 /// keeping the rest of the file and any version a developer pinned.
 pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
-    let mut doc: DocumentMut =
-        text.parse().map_err(|error| miette!("the native app's Cargo.toml is not valid TOML: {error}"))?;
+    let mut doc: DocumentMut = text.parse().map_err(|error| {
+        miette!(code = "sync::invalid_cargo_toml", "the native app's Cargo.toml is not valid TOML: {error}")
+    })?;
     let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
 
     // `generate_context!` calls serde_json when tauri.conf.json has plugin settings. Apps made
@@ -348,15 +350,16 @@ fn dependency(plugin: &Plugin) -> Item {
 
 /// `[dependencies]`.
 fn regular_dependencies(doc: &mut DocumentMut) -> Result<&mut Table> {
-    doc.entry("dependencies")
-        .or_insert(Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or_else(|| miette!("`dependencies` in the native app's Cargo.toml must be a table"))
+    doc.entry("dependencies").or_insert(Item::Table(Table::new())).as_table_mut().ok_or_else(|| {
+        miette!(code = "sync::invalid_cargo_toml", "`dependencies` in the native app's Cargo.toml must be a table")
+    })
 }
 
 /// `[target.'<cfg>'.dependencies]`.
 fn target_dependencies<'a>(doc: &'a mut DocumentMut, cfg: &str) -> Result<&'a mut Table> {
-    let invalid = |what: &str| miette!("`{what}` in the native app's Cargo.toml must be a table");
+    let invalid = |what: &str| {
+        miette!(code = "sync::invalid_cargo_toml", "`{what}` in the native app's Cargo.toml must be a table")
+    };
     let target = doc.entry("target").or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid("target"))?;
     let table = target.entry(cfg).or_insert(implicit_table()).as_table_mut().ok_or_else(|| invalid(cfg))?;
     table

@@ -84,8 +84,13 @@ impl AppStore {
         let claims = json!({ "iss": key.issuer, "iat": now, "exp": now + 1200, "aud": "appstoreconnect-v1" });
         let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
         header.kid = Some(key.id.clone());
-        let token = jsonwebtoken::encode(&header, &claims, &encoding)
-            .map_err(|error| miette!("cannot sign the App Store Connect token: {error}"))?;
+        let token = jsonwebtoken::encode(&header, &claims, &encoding).map_err(|error| {
+            miette!(
+                code = "app_store::bad_key",
+                help = "check that APPLE_API_KEY points to the .p8 key App Store Connect gave you",
+                "cannot sign the App Store Connect token: {error}"
+            )
+        })?;
         let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
         let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://api.appstoreconnect.apple.com".into());
         Ok(Self { agent, token, base })

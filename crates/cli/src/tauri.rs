@@ -242,7 +242,9 @@ pub fn add_to_package_json(text: &str) -> Result<Option<(String, Vec<&'static st
 pub fn add_packages<'a>(text: &str, packages: &[(&str, &'a str, &str)]) -> Result<Option<(String, Vec<&'a str>)>> {
     let mut json: Value = serde_json::from_str(text)
         .map_err(|error| miette!(code = "init::invalid_package_json", "package.json is not valid JSON: {error}"))?;
-    let object = json.as_object_mut().ok_or_else(|| miette!("package.json must be a JSON object"))?;
+    let object = json
+        .as_object_mut()
+        .ok_or_else(|| miette!(code = "tauri::invalid_package_json", "package.json must be a JSON object"))?;
     let mut added = Vec::new();
     for &(table, package, version) in packages {
         let listed = ["devDependencies", "dependencies"]
@@ -252,7 +254,9 @@ pub fn add_packages<'a>(text: &str, packages: &[(&str, &'a str, &str)]) -> Resul
             continue;
         }
         let deps = object.entry(table).or_insert_with(|| Value::Object(Default::default()));
-        let deps = deps.as_object_mut().ok_or_else(|| miette!("`{table}` in package.json must be an object"))?;
+        let deps = deps.as_object_mut().ok_or_else(|| {
+            miette!(code = "tauri::invalid_package_json", "`{table}` in package.json must be an object")
+        })?;
         deps.insert(package.into(), Value::String(version.into()));
         // Keep the dependencies sorted, as npm writes them.
         let mut sorted: Vec<(String, Value)> = std::mem::take(deps).into_iter().collect();

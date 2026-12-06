@@ -157,7 +157,7 @@ impl Project {
                     self.root.display()
                 )
             } else {
-                miette!("cannot read {}: {error}", path.display())
+                miette!(code = "project::cannot_read", "cannot read {}: {error}", path.display())
             }
         })
     }

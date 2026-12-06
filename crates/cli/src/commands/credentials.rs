@@ -177,7 +177,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
                 help = "install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME",
                 "keytool, which creates the key, is not installed"
             ),
-            _ => miette!("cannot run keytool: {error}"),
+            _ => miette!(code = "credentials::no_keytool", help = "install a JDK, such as the one Android Studio ships; `lairport doctor --platform android` checks it", "cannot run keytool: {error}"),
         })?;
     if !output.status.success() {
         eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
@@ -243,7 +243,8 @@ fn keytool() -> PathBuf {
 fn password() -> Result<String> {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(|error| miette!("cannot generate a password: {error}"))?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| miette!(code = "credentials::no_randomness", "cannot generate a password: {error}"))?;
     Ok(bytes.iter().map(|byte| ALPHABET[usize::from(*byte) % ALPHABET.len()] as char).collect())
 }
 

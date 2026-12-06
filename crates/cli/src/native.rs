@@ -93,7 +93,8 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
             ui::relative(&dir, &project.root),
             project.config_file()
         ));
-        std::fs::remove_dir_all(&dir).map_err(|error| miette!("cannot remove {}: {error}", dir.display()))?;
+        std::fs::remove_dir_all(&dir)
+            .map_err(|error| miette!(code = "native::cannot_remove", "cannot remove {}: {error}", dir.display()))?;
     }
     for step in steps(project, config, platform) {
         step.run(project)?;
@@ -116,9 +117,11 @@ fn flatten_ios_icons(project: &Project, config: &Config) -> Result<()> {
     for path in
         entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "png"))
     {
-        let png = std::fs::read(&path).map_err(|error| miette!("cannot read {}: {error}", path.display()))?;
+        let png = std::fs::read(&path)
+            .map_err(|error| miette!(code = "native::cannot_read", "cannot read {}: {error}", path.display()))?;
         if let Some(flat) = flatten(&png, background) {
-            std::fs::write(&path, flat).map_err(|error| miette!("cannot write {}: {error}", path.display()))?;
+            std::fs::write(&path, flat)
+                .map_err(|error| miette!(code = "native::cannot_write", "cannot write {}: {error}", path.display()))?;
         }
     }
     Ok(())

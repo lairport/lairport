@@ -149,7 +149,8 @@ impl StarterKit {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).into_diagnostic()?;
             }
-            std::fs::write(&full, contents).map_err(|error| miette!("cannot write {path}: {error}"))?;
+            std::fs::write(&full, contents)
+                .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)

@@ -206,7 +206,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).into_diagnostic()?;
         }
-        std::fs::write(&full, contents).map_err(|error| miette!("cannot write {path}: {error}"))?;
+        std::fs::write(&full, contents)
+            .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
     }
     ui::data("files", writes.iter().map(|(path, _)| path).collect::<Vec<_>>());
     if new_cargo != cargo {

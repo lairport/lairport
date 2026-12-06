@@ -119,7 +119,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         match change {
             Change::Move(old, new) => {
                 std::fs::rename(project.path(old), project.path(new))
-                    .map_err(|error| miette!("cannot move {old} to {new}: {error}"))?;
+                    .map_err(|error| miette!(code = "upgrade::cannot_move", "cannot move {old} to {new}: {error}"))?;
                 ui::success(format!("Moved {old} to {new}."));
             }
             Change::Edit(path, updated) => {

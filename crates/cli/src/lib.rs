@@ -49,9 +49,9 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
 
-    /// Run as if started in this directory.
-    #[arg(long, global = true, value_name = "DIR")]
-    pub cwd: Option<PathBuf>,
+    /// Run as if started in this directory, like Composer's `--working-dir`.
+    #[arg(long, global = true, value_name = "DIR", alias = "cwd")]
+    pub working_dir: Option<PathBuf>,
 
     /// Print the result as one JSON document on stdout, for scripts and coding agents. Messages
     /// still go to stderr, and nothing prompts.
@@ -630,13 +630,14 @@ fn alpha_warning(parts: &[String]) -> Option<String> {
 
 /// Runs the command and returns the process exit code.
 pub fn run(cli: Cli) -> miette::Result<u8> {
-    let cwd =
-        match cli.cwd {
-            Some(dir) => std::path::absolute(&dir)
-                .map_err(|error| miette::miette!("cannot use --cwd {}: {error}", dir.display()))?,
-            None => std::env::current_dir()
-                .map_err(|error| miette::miette!("cannot read the current directory: {error}"))?,
-        };
+    let cwd = match cli.working_dir {
+        Some(dir) => std::path::absolute(&dir).map_err(|error| {
+            miette::miette!(code = "cli::working_dir", "cannot use --working-dir {}: {error}", dir.display())
+        })?,
+        None => std::env::current_dir().map_err(|error| {
+            miette::miette!(code = "cli::current_dir", "cannot read the current directory: {error}")
+        })?,
+    };
     if cli.json {
         ui::use_json();
     }

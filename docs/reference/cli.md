@@ -79,7 +79,7 @@ Documentation: https://docs.lairport.app
 
 ###### **Options:**
 
-* `--cwd <DIR>` — Run as if started in this directory
+* `--working-dir <DIR>` — Run as if started in this directory, like Composer's `--working-dir`
 * `--json` — Print the result as one JSON document on stdout, for scripts and coding agents. Messages still go to stderr, and nothing prompts
 
 

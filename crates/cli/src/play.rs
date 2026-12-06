@@ -22,7 +22,15 @@ pub struct ServiceAccount {
 
 impl ServiceAccount {
     pub fn read(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).map_err(|error| miette!("cannot read {}: {error}", path.display()))?;
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            miette!(
+                code = "play::cannot_read_key",
+                help =
+                    "check the service account key in ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS",
+                "cannot read {}: {error}",
+                path.display()
+            )
+        })?;
         serde_json::from_str(&text).map_err(|_| {
             miette!(
                 code = "submit::invalid_service_account",
@@ -75,13 +83,24 @@ impl Play {
             )
         })?;
         let assertion = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256), &claims, &key)
-            .map_err(|error| miette!("cannot sign the Google sign-in request: {error}"))?;
+            .map_err(|error| {
+                miette!(
+                    code = "play::bad_key",
+                    help = "download a new JSON key for the service account in the Google Cloud console",
+                    "cannot sign the Google sign-in request: {error}"
+                )
+            })?;
         let response = agent
             .post(&token_uri)
             .send_form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &assertion)]);
         let body = read(response, "sign in to Google")?;
-        let token =
-            body["access_token"].as_str().ok_or_else(|| miette!("Google's sign-in answer has no access token"))?;
+        let token = body["access_token"].as_str().ok_or_else(|| {
+            miette!(
+                code = "play::no_token",
+                help = "check that the service account has access to your app in Google Play Console",
+                "Google's sign-in answer has no access token"
+            )
+        })?;
         Ok(Self { agent, token: token.to_owned(), base })
     }
 
@@ -94,9 +113,19 @@ impl Play {
             self.agent.post(&format!("{app}/edits")).header("Authorization", &auth).send_empty(),
             "start an edit",
         )?;
-        let edit = edit["id"].as_str().ok_or_else(|| miette!("Google Play's answer has no edit ID"))?.to_owned();
+        let edit = edit["id"]
+            .as_str()
+            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no edit ID"))?
+            .to_owned();
 
-        let file = std::fs::File::open(bundle).map_err(|error| miette!("cannot read {}: {error}", bundle.display()))?;
+        let file = std::fs::File::open(bundle).map_err(|error| {
+            miette!(
+                code = "play::cannot_read_bundle",
+                help = "build it again with `lairport build android --release`",
+                "cannot read {}: {error}",
+                bundle.display()
+            )
+        })?;
         let uploaded = read(
             self.agent
                 .post(&format!(
@@ -108,8 +137,9 @@ impl Play {
                 .send(ureq::SendBody::from_owned_reader(file)),
             "upload the bundle",
         )?;
-        let version_code =
-            uploaded["versionCode"].as_u64().ok_or_else(|| miette!("Google Play's answer has no versionCode"))?;
+        let version_code = uploaded["versionCode"]
+            .as_u64()
+            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no versionCode"))?;
 
         let release = |status: &str| json!({ "track": track, "releases": [{ "versionCodes": [version_code.to_string()], "status": status }] });
         let tracks = format!("{app}/edits/{edit}/tracks/{track}");
