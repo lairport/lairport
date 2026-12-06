@@ -283,8 +283,11 @@ fn finish(
         };
         let capabilities = vec![json!("mobile"), json!("desktop"), dev];
         // The whole window, since `--config` replaces the list: the desktop app keeps its size.
-        let mut window = config.tauri_config()["app"]["windows"][0].clone();
+        let mut window = config.main_window();
         window["url"] = json!(format!("{url}{}", config.server.start_path));
+        if platform == Platform::Desktop {
+            window["userAgent"] = json!(config.desktop_user_agent(std::env::consts::OS));
+        }
         let overrides = json!({
             "app": {
                 "windows": [window],

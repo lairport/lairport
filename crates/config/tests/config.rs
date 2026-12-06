@@ -1288,3 +1288,22 @@ fn generated_rust_is_already_formatted() {
         }
     }
 }
+
+#[test]
+fn the_desktop_app_names_itself_in_its_user_agent() {
+    let config = Config::parse(&(FULL.to_owned() + "\n[header]\n"), "lairport.toml").unwrap();
+    let files = config.generated_files(&[]);
+    for (os, system) in [("macos", "Macintosh"), ("windows", "Windows NT"), ("linux", "X11; Linux")] {
+        let file = files.iter().find(|file| file.path == format!("tauri.{os}.conf.json")).unwrap();
+        let window: serde_json::Value = serde_json::from_str(&file.contents).unwrap();
+        let window = &window["app"]["windows"][0];
+        let agent = window["userAgent"].as_str().unwrap();
+        assert!(agent.contains(system), "{agent}");
+        // The desktop app draws no header or tabs, even when the phones do.
+        assert!(agent.ends_with(&format!("Lairport/{} ({os}; none)", config.app.version)), "{agent}");
+        // Tauri replaces the window list, so the platform file keeps the whole window.
+        assert_eq!(window["url"], config.tauri_config()["app"]["windows"][0]["url"]);
+        assert_eq!(window["dragDropEnabled"], false);
+    }
+    assert!(config.user_agent_marker("ios").ends_with("(ios; header; tabs)"));
+}

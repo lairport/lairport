@@ -732,6 +732,18 @@ impl Config {
         vec![
             GeneratedFile { path: "tauri.conf.json".into(), contents: pretty(&self.tauri_config()) },
             GeneratedFile {
+                path: "tauri.macos.conf.json".into(),
+                contents: pretty(&self.desktop_tauri_config("macos")),
+            },
+            GeneratedFile {
+                path: "tauri.windows.conf.json".into(),
+                contents: pretty(&self.desktop_tauri_config("windows")),
+            },
+            GeneratedFile {
+                path: "tauri.linux.conf.json".into(),
+                contents: pretty(&self.desktop_tauri_config("linux")),
+            },
+            GeneratedFile {
                 path: "capabilities/mobile.json".into(),
                 contents: pretty(&self.capability("mobile", &[self.origin_pattern()])),
             },
@@ -762,6 +774,44 @@ impl Config {
         format!("{}/*", self.server.url.trim_end_matches('/'))
     }
 
+    /// The app's one window. Phones ignore its size.
+    pub fn main_window(&self) -> Value {
+        json!({
+            "label": MAIN_WINDOW,
+            "title": self.app.name,
+            "url": self.server.start_path,
+            "width": 1200,
+            "height": 800,
+            "minWidth": 360,
+            "minHeight": 480,
+            "center": true,
+            // Files dropped on the window reach the page, as in a browser, rather than Tauri.
+            "dragDropEnabled": false,
+        })
+    }
+
+    /// The desktop app's user agent on `os` (`macos`, `windows`, or `linux`), with its marker.
+    /// Tauri can only replace a desktop webview's user agent, not add to it, so this starts with
+    /// what that system's webview says without its version numbers, which never change on macOS
+    /// and would go stale on Windows and Linux.
+    pub fn desktop_user_agent(&self, os: &str) -> String {
+        // WebView2 on Windows is Chromium, which says 537.36; WebKit on macOS and Linux says 605.1.15.
+        let (system, engine) = match os {
+            "macos" => ("Macintosh; Intel Mac OS X 10_15_7", "605.1.15"),
+            "windows" => ("Windows NT 10.0; Win64; x64", "537.36"),
+            _ => ("X11; Linux x86_64", "605.1.15"),
+        };
+        format!("Mozilla/5.0 ({system}) AppleWebKit/{engine} (KHTML, like Gecko) {}", self.user_agent_marker(os))
+    }
+
+    /// `tauri.<os>.conf.json`, which Tauri merges into `tauri.conf.json` on that system: the
+    /// window with the desktop app's user agent.
+    pub fn desktop_tauri_config(&self, os: &str) -> Value {
+        let mut window = self.main_window();
+        window["userAgent"] = json!(self.desktop_user_agent(os));
+        json!({ "app": { "windows": [window] } })
+    }
+
     /// `tauri.conf.json`. The app loads the live server, so `frontendDist` is `server.url`;
     /// `lairport dev` points the window at this machine on the command line instead.
     /// Phones ignore the window's size, and the desktop app ignores the `iOS` and `android` tables.
@@ -774,18 +824,7 @@ impl Config {
             "identifier": self.app.id,
             "build": { "frontendDist": self.server.url },
             "app": {
-                "windows": [{
-                    "label": MAIN_WINDOW,
-                    "title": self.app.name,
-                    "url": self.server.start_path,
-                    "width": 1200,
-                    "height": 800,
-                    "minWidth": 360,
-                    "minHeight": 480,
-                    "center": true,
-                    // Files dropped on the window reach the page, as in a browser, rather than Tauri.
-                    "dragDropEnabled": false,
-                }],
+                "windows": [self.main_window()],
                 "security": { "capabilities": ["mobile", "desktop"] },
             },
             "bundle": {
@@ -879,17 +918,18 @@ impl Config {
         })
     }
 
-    /// `Info.ios.plist`, which Tauri merges into the Xcode project's `Info.plist`.
     /// What the app adds to its user agent on `platform`, such as
     /// `Lairport/1.2.0 (android; header; tabs)`, so the server can tell the app, its platform, its
     /// version, and the chrome it draws natively from a browser. An app that draws neither says
-    /// `none`, as apps from before the chrome was reported say only their platform.
+    /// `none`, as apps from before the chrome was reported say only their platform. The desktop
+    /// app, on `macos`, `windows`, or `linux`, draws no header or tab bar.
     pub fn user_agent_marker(&self, platform: &str) -> String {
         let mut parts = vec![platform];
-        if self.header.is_some() {
+        let phone = matches!(platform, "ios" | "android");
+        if phone && self.header.is_some() {
             parts.push("header");
         }
-        if !self.tabs.is_empty() {
+        if phone && !self.tabs.is_empty() {
             parts.push("tabs");
         }
         if parts.len() == 1 {
