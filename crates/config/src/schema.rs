@@ -294,6 +294,11 @@ pub struct Plugins {
     /// `lairport` Cargo registry.
     #[serde(default)]
     pub biometric_login: bool,
+    /// Photos and videos from the camera and the photo library, for `mobile.camera` and
+    /// `mobile.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
+    /// `permissions.microphone`. The photo library needs no permission. Alpha.
+    #[serde(default)]
+    pub camera: bool,
     /// Read and write the clipboard.
     #[serde(default)]
     pub clipboard_manager: bool,

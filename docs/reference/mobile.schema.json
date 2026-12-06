@@ -68,6 +68,7 @@
         "barcode-scanner": false,
         "biometric": false,
         "biometric-login": false,
+        "camera": false,
         "clipboard-manager": false,
         "deep-link": false,
         "dialog": false,
@@ -453,6 +454,11 @@
         "biometric-login": {
           "type": "boolean",
           "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
+          "default": false
+        },
+        "camera": {
+          "type": "boolean",
+          "description": "Photos and videos from the camera and the photo library, for `mobile.camera` and\n`mobile.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. The photo library needs no permission. Alpha.",
           "default": false
         },
         "clipboard-manager": {

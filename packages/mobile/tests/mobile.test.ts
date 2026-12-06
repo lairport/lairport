@@ -1061,3 +1061,135 @@ describe('mobile.oauth', () => {
         await expect(mobile.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
     });
 });
+
+describe('the camera and the photo library', () => {
+    /** The plugin's replies: the files each command saved, and the bytes of each by id. */
+    function withCamera(saved: Record<string, Array<{ id: string; name: string; type: string }>>) {
+        const bytes: Record<string, number[]> = { '1': [1, 2, 3], '2': [4, 5] };
+
+        return inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', (command, args) =>
+            command === 'plugin:camera|read' ? new Uint8Array(bytes[args?.id as string]).buffer : saved[command],
+        );
+    }
+
+    /** A browser page whose file chooser picks `files`, or cancels when there are none. */
+    function inBrowser(files: File[]) {
+        const inputs: Array<Record<string, unknown>> = [];
+        globals.document = {
+            body: { append: () => {} },
+            createElement: () => {
+                const listeners: Record<string, () => void> = {};
+                const attributes: Record<string, string> = {};
+                const input = {
+                    attributes,
+                    files,
+                    setAttribute: (name: string, value: string) => (attributes[name] = value),
+                    addEventListener: (event: string, listener: () => void) => (listeners[event] = listener),
+                    remove: () => {},
+                    click: () => (files.length ? listeners.change() : listeners.cancel()),
+                };
+                inputs.push(input);
+
+                return input;
+            },
+        };
+
+        return inputs;
+    }
+
+    afterEach(() => delete globals.document);
+
+    it('hands the page the photo the camera took as a File to upload', async () => {
+        const invoke = withCamera({ 'plugin:camera|take_photo': [{ id: '1', name: 'photo-1.jpg', type: 'image/jpeg' }] });
+
+        const photo = await mobile.camera.takePhoto({ maxSize: 1600, camera: 'front' });
+
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { maxSize: 1600, camera: 'front' } });
+        expect(photo).toBeInstanceOf(File);
+        expect([photo?.name, photo?.type, photo?.size]).toEqual(['photo-1.jpg', 'image/jpeg', 3]);
+        expect([...new Uint8Array(await photo!.arrayBuffer())]).toEqual([1, 2, 3]);
+    });
+
+    it('resolves null when the user cancels or does not allow the camera', async () => {
+        const invoke = withCamera({ 'plugin:camera|record_video': [] });
+
+        expect(await mobile.camera.recordVideo({ maxDuration: 30 })).toBeNull();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:camera|read', expect.anything());
+    });
+
+    it('keeps the order the user picked from the library in', async () => {
+        const invoke = withCamera({
+            'plugin:camera|pick': [
+                { id: '2', name: 'Beach.mov', type: 'video/quicktime' },
+                { id: '1', name: 'IMG_0001.jpg', type: 'image/jpeg' },
+            ],
+        });
+
+        const files = await mobile.gallery.pick({ type: 'any', limit: 2 });
+
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { type: 'any', limit: 2, multiple: true } });
+        expect(files.map((file) => [file.name, file.size])).toEqual([
+            ['Beach.mov', 2],
+            ['IMG_0001.jpg', 3],
+        ]);
+    });
+
+    it('picks a single item with pickOne', async () => {
+        const invoke = withCamera({ 'plugin:camera|pick': [] });
+
+        expect(await mobile.gallery.pickOne()).toBeNull();
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { multiple: false } });
+    });
+
+    it('says how to enable the plugin when the app does not have it', async () => {
+        inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', () => {
+            throw new Error('plugin camera not found');
+        });
+
+        await expect(mobile.camera.takePhoto()).rejects.toThrow('`camera = true` under [plugins] in mobile.toml');
+    });
+
+    it("opens the browser's file chooser outside the phone app, with the camera when taking a photo", async () => {
+        const photo = new File(['x'], 'selfie.jpg', { type: 'image/jpeg' });
+        const inputs = inBrowser([photo]);
+
+        expect(await mobile.camera.takePhoto({ camera: 'front' })).toBe(photo);
+        expect(inputs[0]).toMatchObject({ type: 'file', accept: 'image/*', multiple: false });
+        expect(inputs[0].attributes).toEqual({ capture: 'user' });
+    });
+
+    it('picks from the browser without the camera, up to the limit', async () => {
+        const files = ['a', 'b', 'c'].map((name) => new File([name], `${name}.png`, { type: 'image/png' }));
+        const inputs = inBrowser(files);
+
+        expect(await mobile.gallery.pick({ limit: 2 })).toEqual(files.slice(0, 2));
+        expect(inputs[0]).toMatchObject({ accept: 'image/*', multiple: true });
+        expect(inputs[0].attributes).toEqual({});
+
+        inBrowser([]);
+        expect(await mobile.gallery.pickOne({ type: 'video' })).toBeNull();
+    });
+
+    it('uses the file chooser in the desktop app, which has no camera plugin', async () => {
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform: 'macos' };
+        const photo = new File(['x'], 'desk.jpg', { type: 'image/jpeg' });
+        inBrowser([photo]);
+
+        expect(await mobile.gallery.pickOne()).toBe(photo);
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('refuses a maxSize or limit below 1 before opening anything', async () => {
+        const invoke = withCamera({});
+
+        await expect(mobile.camera.takePhoto({ maxSize: 0 })).rejects.toThrow('The maxSize option must be at least 1, but it was 0.');
+        await expect(mobile.gallery.pick({ limit: -2 })).rejects.toThrow('The limit option must be at least 1');
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('does nothing during server-side rendering', async () => {
+        expect(await mobile.camera.takePhoto()).toBeNull();
+        expect(await mobile.gallery.pick()).toEqual([]);
+    });
+});

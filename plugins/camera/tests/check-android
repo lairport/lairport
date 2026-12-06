@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
+# photo in the camera app, cancels it, picks two photos and then one in the system photo picker,
+# and cancels the picker. Takes a screenshot at each screen into out/, and exits non-zero unless
+# every check passes. With tests/visual in the tree, `results.mjs` then compares done.png with its
+# reference for the public screenshot runs.
+#
+#   plugins/camera/tests/check-android out/camera.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.cameracheck
+mkdir -p "$out"
+
+demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
+# Leaves the phone as it was found: its real clock back, and the server stopped.
+finish() {
+    demo exit || true
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+}
+trap finish EXIT
+adb logcat -c || true
+
+# Two photos for the picker, from fixtures/: sideways.jpg is 400x200 with EXIF orientation 6
+# (turn right), as a phone held upright writes, and square.jpg is 300x300. The page checks the
+# first comes back 50x100 at maxSize 100.
+# Straight into Pictures: right after boot, a folder made with mkdir can refuse its first write.
+for photo in sideways square; do
+    for _ in 1 2 3 4 5; do
+        adb push "$here/fixtures/$photo.jpg" "/sdcard/Pictures/check-$photo.jpg" > /dev/null && break
+        sleep 2
+    done
+done
+adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
+sleep 3
+
+# Demo mode, as tests/visual/run.mjs sets it: a fixed clock, full battery and signal, and no
+# notification icons, so done.png matches its reference.
+adb shell settings put global sysui_demo_allowed 1
+demo enter
+demo clock -e hhmm 0941
+demo battery -e level 100 -e plugged false
+demo network -e wifi show -e level 4
+demo network -e mobile show -e level 4 -e datatype none
+demo notifications -e visible false
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+# The app loads the page once, so wait until the server answers. Some machines take seconds to
+# start it, while Python looks up their own host name.
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+screenshot() {
+    adb exec-out screencap -p > "$out/$1.png"
+}
+
+# Waits for the page to start step $1.
+wait_for_step() {
+    for _ in $(seq 1 90); do
+        grep -q "step $1" "$log" && return 0
+        sleep 1
+    done
+    screenshot "stuck-$(tr ' ' - <<< "$1")"
+    echo "The page never started \"$1\"."
+    cat "$log"
+    return 1
+}
+
+# The screen's views, as uiautomator sees them.
+views() {
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml
+}
+
+# The middle of match number $2 (from 0) among the views whose text, description or id matches $1,
+# or of the unlabelled buttons in the lower half from the right when $1 is "unlabelled".
+find() {
+    views | python3 -c '
+import re, sys
+pattern, n = sys.argv[1], int(sys.argv[2])
+nodes = re.findall(r"<node [^>]*>", sys.stdin.read())
+bounds = lambda node: tuple(map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups()))
+height = max([bounds(node)[3] for node in nodes] or [0])
+found = []
+for node in nodes:
+    field = lambda name: (re.search(name + r"=\"([^\"]*)\"", node) or [None, ""])[1]
+    x1, y1, x2, y2 = bounds(node)
+    if pattern == "unlabelled":
+        if field("clickable") == "true" and not (field("text") or field("content-desc") or field("resource-id")) and y1 > height // 2:
+            found.append((-x1, (x1 + x2) // 2, (y1 + y2) // 2))
+    elif any(re.search(pattern, field(name), re.I) for name in ("text", "content-desc", "resource-id")):
+        found.append((0, (x1 + x2) // 2, (y1 + y2) // 2))
+found.sort(key=lambda match: match[0])
+if n < len(found):
+    print(found[n][1], found[n][2])
+' "$1" "${2:-0}"
+}
+
+# Taps match $2 (default the first) of $1. Returns non-zero when there is none.
+tap() {
+    local xy
+    xy="$(find "$1" "${2:-0}")"
+    [[ -n "$xy" ]] && adb shell input tap $xy
+}
+
+# Taps $1 once it holds still in two looks a second apart, so a sheet sliding up isn't missed.
+tap_steady() {
+    local before after
+    for _ in $(seq 1 20); do
+        before="$(find "$1" "${2:-0}")"
+        sleep 1
+        after="$(find "$1" "${2:-0}")"
+        [[ -n "$after" && "$after" == "$before" ]] && { adb shell input tap $after; return 0; }
+    done
+    echo "Couldn't find \"$1\" to tap."
+    return 1
+}
+
+# The window in front, such as the check app, the camera app or the photo picker.
+focus() {
+    adb shell dumpsys window | grep -m1 mCurrentFocus
+}
+
+in_app() {
+    focus | grep -q "$app/"
+}
+
+# Waits until another app's screen is in front of the check app and has settled.
+wait_away() {
+    for _ in $(seq 1 30); do
+        in_app || { sleep 2; return 0; }
+        sleep 1
+    done
+    screenshot "stuck-$1"
+    echo "The $1 never opened."
+    return 1
+}
+
+# Whether the page has reported step $1's result.
+logged() {
+    grep -qE "^(PASS|FAIL) $1( |\$)" "$log"
+}
+
+# Waits until the page has reported step $1's result. The page starts its next step at once, so
+# the script follows its log rather than which window is in front.
+wait_for_result() {
+    for _ in $(seq 1 "${2:-60}"); do
+        logged "$1" && return 0
+        sleep 1
+    done
+    screenshot "stuck-$(tr ' ' - <<< "$1")"
+    echo "The page never finished \"$1\"."
+    cat "$log"
+    return 1
+}
+
+# Presses Back until the page reports step $1's result, waiting after each press so a second one
+# can't close the next step's screen.
+back_until() {
+    for _ in $(seq 1 5); do
+        adb shell input keyevent KEYCODE_BACK
+        for _ in $(seq 1 8); do
+            logged "$1" && return 0
+            sleep 0.5
+        done
+    done
+    wait_for_result "$1" 10
+}
+
+# Taps the point $1 percent across and $2 percent down the screen.
+tap_at() {
+    local size
+    size="$(adb shell wm size | tail -1 | grep -o '[0-9]*x[0-9]*')"
+    adb shell input tap $(( ${size%x*} * $1 / 100 )) $(( ${size#*x} * $2 / 100 ))
+}
+
+wait_for_step 'take a photo'
+# The permission prompt, unless an earlier run allowed the camera, then the camera app's shutter.
+# The camera app's first launch may ask about saving locations first.
+for _ in $(seq 1 40); do
+    if [[ -n "$(find shutter)" ]]; then
+        screenshot camera
+        tap shutter
+        break
+    fi
+    tap '^(While using the app|Only this time|Allow)$' || tap '^(No thanks|Not now|Got it|Skip|Next|Deny)$' || true
+    sleep 1
+done
+sleep 3
+screenshot camera-review
+# The review screen's confirm button, until the page has the photo. Some camera apps label none of
+# their buttons, so try the unlabelled ones from the right; Motorola's has no tappable views at all,
+# so then tap where it draws its ✓. A button that throws the photo away brings the shutter back,
+# so take another.
+guess=0
+for _ in $(seq 1 10); do
+    logged 'take a photo' && break
+    if tap '^(Done|OK)$|done_button|btn_done'; then
+        :
+    elif tap unlabelled "$guess"; then
+        guess=$((guess + 1))
+    else
+        tap_at 59 70
+    fi
+    sleep 3
+    logged 'take a photo' && break
+    if tap shutter; then sleep 3; fi
+done
+wait_for_result 'take a photo'
+
+wait_for_step 'cancel the camera'
+wait_away camera
+back_until 'cancel the camera'
+
+wait_for_step 'pick two photos'
+wait_away picker
+screenshot picker
+tap_steady 'Photo taken on'
+sleep 1
+# The second photo: the next thumbnail along.
+tap_steady 'Photo taken on' 1
+sleep 1
+screenshot picker-two-chosen
+tap_steady '^Add'
+wait_for_result 'pick two photos'
+
+wait_for_step 'pick one at full size'
+screenshot photos-picked
+wait_away picker
+# On a phone this picker can be a sheet that slides up to half the screen.
+tap_steady 'Photo taken on'
+wait_for_result 'pick one at full size'
+
+wait_for_step 'cancel the picker'
+wait_away picker
+back_until 'cancel the picker'
+
+for _ in $(seq 1 60); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+screenshot done
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"
