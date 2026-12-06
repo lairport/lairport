@@ -1,0 +1,394 @@
+{
+  "run": "47601022072",
+  "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+  "totals": {
+    "pass": 19,
+    "fail": 0,
+    "new": 0,
+    "error": 0
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "ios",
+      "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/login.png",
+            "reference": "hybrid/ios/login.reference.png",
+            "diff": "hybrid/ios/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/dashboard.png",
+            "reference": "hybrid/ios/dashboard.reference.png",
+            "diff": "hybrid/ios/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/settings.png",
+            "reference": "hybrid/ios/settings.reference.png",
+            "diff": "hybrid/ios/settings.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/dashboard-dark.png",
+            "reference": "hybrid/ios/dashboard-dark.reference.png",
+            "diff": "hybrid/ios/dashboard-dark.diff.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/appearance-dark.png",
+            "reference": "hybrid/ios/appearance-dark.reference.png",
+            "diff": "hybrid/ios/appearance-dark.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "android",
+      "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0004358830146231721,
+          "images": {
+            "actual": "hybrid/android/login.png",
+            "reference": "hybrid/android/login.reference.png",
+            "diff": "hybrid/android/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0004358830146231721,
+          "images": {
+            "actual": "hybrid/android/dashboard.png",
+            "reference": "hybrid/android/dashboard.reference.png",
+            "diff": "hybrid/android/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0004358830146231721,
+          "images": {
+            "actual": "hybrid/android/settings.png",
+            "reference": "hybrid/android/settings.reference.png",
+            "diff": "hybrid/android/settings.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0006467941507311586,
+          "images": {
+            "actual": "hybrid/android/dashboard-dark.png",
+            "reference": "hybrid/android/dashboard-dark.reference.png",
+            "diff": "hybrid/android/dashboard-dark.diff.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0006467941507311586,
+          "images": {
+            "actual": "hybrid/android/appearance-dark.png",
+            "reference": "hybrid/android/appearance-dark.reference.png",
+            "diff": "hybrid/android/appearance-dark.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-macos",
+      "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/login.png",
+            "reference": "hybrid/desktop-macos/login.reference.png",
+            "diff": "hybrid/desktop-macos/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard.png",
+            "reference": "hybrid/desktop-macos/dashboard.reference.png",
+            "diff": "hybrid/desktop-macos/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/settings.png",
+            "reference": "hybrid/desktop-macos/settings.reference.png",
+            "diff": "hybrid/desktop-macos/settings.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-windows",
+      "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0038392857142857144,
+          "images": {
+            "actual": "hybrid/desktop-windows/login.png",
+            "reference": "hybrid/desktop-windows/login.reference.png",
+            "diff": "hybrid/desktop-windows/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0038482142857142855,
+          "images": {
+            "actual": "hybrid/desktop-windows/dashboard.png",
+            "reference": "hybrid/desktop-windows/dashboard.reference.png",
+            "diff": "hybrid/desktop-windows/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0038482142857142855,
+          "images": {
+            "actual": "hybrid/desktop-windows/settings.png",
+            "reference": "hybrid/desktop-windows/settings.reference.png",
+            "diff": "hybrid/desktop-windows/settings.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-linux",
+      "commit": "dfe7570e87110d1ee24cc1bdb4b94cd641b5517a",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/login.png",
+            "reference": "hybrid/desktop-linux/login.reference.png",
+            "diff": "hybrid/desktop-linux/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard.png",
+            "reference": "hybrid/desktop-linux/dashboard.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings.png",
+            "reference": "hybrid/desktop-linux/settings.reference.png",
+            "diff": "hybrid/desktop-linux/settings.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    }
+  ]
+}
