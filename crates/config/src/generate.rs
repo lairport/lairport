@@ -244,8 +244,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
     // before it, taken as `@lairport/core` starts the visit.
     private var sheet: UINavigationController?
-    private var backdrop: UIImageView?
-    private var nextBackdrop: (path: String, image: UIImage)?
+    private var backdrop: UIView?
+    private var nextBackdrop: (path: String, picture: UIView)?
     private var loadFailures: LoadFailures?
     private var onTabPage = false
     private var keyboardOpen = false
@@ -421,7 +421,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         guard let webview = webview, let path = webview.url?.path else { return }
         let page = path.isEmpty ? "/" : path
         let rule = rule(for: page)
-        webview.scrollView.refreshControl = rule?.pullToRefresh ?? true ? refresh : nil
+        // Tauri turns bouncing off, and without it a pull down never reaches the refresh control.
+        let pulls = rule?.pullToRefresh ?? true
+        webview.scrollView.refreshControl = pulls ? refresh : nil
+        webview.scrollView.bounces = pulls
+        webview.scrollView.alwaysBounceVertical = pulls
         if rule?.modal ?? false {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
             tabTapped = false
@@ -503,14 +507,19 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     @objc public func visiting(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(VisitArgs.self)
         invoke.resolve()
-        DispatchQueue.main.async {
+        // The picture is taken at once, from what is on screen: a visit to a nearby server can
+        // land before an asynchronous snapshot would finish.
+        let picture = {
             guard let webview = self.webview, self.sheet == nil,
                 let path = URL(string: args.url, relativeTo: webview.url)?.path,
-                self.rule(for: path)?.modal ?? false else { return }
-            let page = path.isEmpty ? "/" : path
-            webview.takeSnapshot(with: nil) { image, _ in
-                if let image = image { self.nextBackdrop = (page, image) }
-            }
+                self.rule(for: path)?.modal ?? false,
+                let view = webview.snapshotView(afterScreenUpdates: false) else { return }
+            self.nextBackdrop = (path.isEmpty ? "/" : path, view)
+        }
+        if Thread.isMainThread {
+            picture()
+        } else {
+            DispatchQueue.main.async(execute: picture)
         }
     }
 
@@ -524,10 +533,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         while let presented = host.presentedViewController {
             host = presented
         }
-        let backdrop = UIImageView(frame: webview.frame)
+        let backdrop = UIView(frame: webview.frame)
         backdrop.backgroundColor = webview.backgroundColor
         if let next = nextBackdrop, next.path == page {
-            backdrop.image = next.image
+            next.picture.frame = backdrop.bounds
+            next.picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.addSubview(next.picture)
         }
         nextBackdrop = nil
         parent.insertSubview(backdrop, aboveSubview: webview)
