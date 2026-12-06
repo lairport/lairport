@@ -1,0 +1,28 @@
+# Builds the in-app browser plugin's Swift for the iOS simulator, against the iOS SDK and Tauri's
+# own iOS API. plugins/browser/tests/export pushes it.
+name: In-app browser plugin on iOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Copy Tauri's iOS API to plugins/browser/.tauri, as a Tauri build does
+        run: |
+          cd plugins
+          cargo fetch
+          tauri="$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "tauri") | .manifest_path' | xargs dirname)"
+          mkdir -p browser/.tauri
+          cp -R "$tauri/mobile/ios-api" browser/.tauri/tauri-api
+
+      - name: Build the plugin for the iOS simulator
+        working-directory: plugins/browser/ios
+        run: xcodebuild -scheme lairport-browser -destination 'generic/platform=iOS Simulator' -quiet build

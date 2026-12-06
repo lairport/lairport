@@ -68,6 +68,7 @@
         "barcode-scanner": false,
         "biometric": false,
         "biometric-login": false,
+        "browser": false,
         "clipboard-manager": false,
         "deep-link": false,
         "dialog": false,
@@ -453,6 +454,11 @@
         "biometric-login": {
           "type": "boolean",
           "description": "Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for\n`mobile.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the\n`lairport` Cargo registry.",
+          "default": false
+        },
+        "browser": {
+          "type": "boolean",
+          "description": "An in-app browser for `mobile.browser`: web pages such as your terms open over the app, in\na Custom Tab on Android and a Safari view on iOS. Alpha.",
           "default": false
         },
         "clipboard-manager": {

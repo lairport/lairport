@@ -348,6 +348,32 @@ const storage = {
     },
 };
 
+/**
+ * An in-app browser: a web page over the app, such as your terms or a help article, in a Custom
+ * Tab on Android and a Safari view on iOS. Needs `browser = true` under [plugins]. Alpha.
+ */
+const browser = {
+    /**
+     * Opens `url`, an http or https page, resolving once the user closes it. The desktop app opens
+     * it in the default browser and a browser in a new tab, resolving straight away.
+     */
+    async open(url: string): Promise<void> {
+        if (phone()) {
+            await call('plugin:browser|open', { url });
+
+            return;
+        }
+
+        if (mobile.isNative()) {
+            await call('plugin:opener|open_url', { url });
+
+            return;
+        }
+
+        window.open(url, '_blank', 'noopener');
+    },
+};
+
 const clipboard = {
     /** Copies `text`, resolving whether it was copied. */
     async copy(text: string): Promise<boolean> {
@@ -1311,6 +1337,7 @@ export const mobile = {
 
     haptics,
     biometrics,
+    browser,
     notifications,
     push,
     storage,
