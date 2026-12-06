@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Hide the keyboard, show or hide its accessory bar on iOS, and hear when it opens and closes."
+permissions = ["allow-hide", "allow-accessory-bar", "allow-register-listener"]

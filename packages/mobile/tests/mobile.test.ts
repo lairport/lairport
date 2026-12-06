@@ -317,6 +317,41 @@ describe('inside the app', () => {
         );
     });
 
+    it('hears the keyboard open and close until the page stops listening', async () => {
+        const invoke = inApp();
+        const handler = vi.fn();
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => {
+                handler.mockImplementation(callback);
+                return 7;
+            },
+        };
+        const changes: unknown[] = [];
+
+        const stop = mobile.keyboard.onChange((keyboard) => changes.push(keyboard));
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|register_listener', { event: 'change', handler: '__CHANNEL__:7' });
+
+        handler({ index: 0, message: { open: true, height: 291 } });
+        stop();
+        handler({ index: 1, message: { open: false, height: 0 } });
+        expect(changes).toEqual([{ open: true, height: 291 }]);
+    });
+
+    it('hides the keyboard, and its accessory bar only on iOS', async () => {
+        const invoke = inApp();
+
+        await mobile.keyboard.hide();
+        await mobile.keyboard.accessoryBar(false);
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|hide', undefined);
+        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
+
+        const android = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
+        await mobile.keyboard.accessoryBar(false);
+        expect(android).not.toHaveBeenCalled();
+    });
+
     it('copies and reads text on the native clipboard', async () => {
         const invoke = inApp(undefined, (command) =>
             command === 'plugin:clipboard-manager|read_text' ? 'ACME-42' : undefined,
@@ -822,6 +857,16 @@ describe('web APIs the app and browsers share', () => {
 
         await mobile.browser.open('https://acme.com/terms');
         expect(open).toHaveBeenCalledWith('https://acme.com/terms', '_blank', 'noopener');
+    });
+
+    it('hides the keyboard in a browser by taking the focus off the field', async () => {
+        const blur = vi.fn();
+        globals.document = { activeElement: { blur } };
+
+        await mobile.keyboard.hide();
+        expect(blur).toHaveBeenCalled();
+        expect(mobile.keyboard.onChange(() => {})).toBeTypeOf('function');
+        delete globals.document;
     });
 
     it('keeps storage in localStorage in a browser', async () => {

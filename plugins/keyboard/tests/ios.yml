@@ -1,0 +1,28 @@
+# Builds the keyboard plugin's Swift for the iOS simulator, against the iOS SDK and Tauri's
+# own iOS API. plugins/keyboard/tests/export pushes it.
+name: Keyboard plugin on iOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Copy Tauri's iOS API to plugins/keyboard/.tauri, as a Tauri build does
+        run: |
+          cd plugins
+          cargo fetch
+          tauri="$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "tauri") | .manifest_path' | xargs dirname)"
+          mkdir -p keyboard/.tauri
+          cp -R "$tauri/mobile/ios-api" keyboard/.tauri/tauri-api
+
+      - name: Build the plugin for the iOS simulator
+        working-directory: plugins/keyboard/ios
+        run: xcodebuild -scheme lairport-keyboard -destination 'generic/platform=iOS Simulator' -quiet build

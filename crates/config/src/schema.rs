@@ -318,6 +318,10 @@ pub struct Plugins {
     /// Vibration and haptic feedback.
     #[serde(default)]
     pub haptics: bool,
+    /// The on-screen keyboard for `mobile.keyboard`: when it opens and closes, its height, hiding
+    /// it, and the bar above it on iOS. Alpha.
+    #[serde(default)]
+    pub keyboard: bool,
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
