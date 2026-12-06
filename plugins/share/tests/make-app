@@ -31,6 +31,15 @@ echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
 "$lairport" init --yes --name "Share Check" --id app.lairport.sharecheck --url http://127.0.0.1:8000 --no-install
 # The page is static, so the server-side crate isn't needed.
 perl -ni -e 'print unless /^lairport/' Cargo.toml
+# @lairport/core from this repository, since init pins the version about to be released.
+REPO="$repo" node -e '
+const fs = require("fs");
+const app = JSON.parse(fs.readFileSync("package.json"));
+for (const deps of [app.dependencies, app.devDependencies]) {
+    if (deps?.["@lairport/core"]) deps["@lairport/core"] = `file:${process.env.REPO}/packages/mobile`;
+}
+fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
+'
 npm install --no-audit --no-fund --loglevel=error
 perl -pi -e 's/^\[plugins\]$/[plugins]\nshare = true/' lairport.toml
 grep -q '^share = true' lairport.toml
