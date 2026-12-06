@@ -307,6 +307,8 @@ describe('secure storage, a paid plugin', () => {
         expect(await mobile.secureStorage.has('token')).toBe(true);
         await mobile.secureStorage.put('empty', '');
         expect(await mobile.secureStorage.get('empty', 'fallback')).toBe('');
+        secrets.set('broken', '{"value":');
+        expect(await mobile.secureStorage.get('broken', 'fallback')).toBe('fallback');
         await mobile.secureStorage.forget('token');
         expect(await mobile.secureStorage.has('token')).toBe(false);
         expect(invoke).toHaveBeenCalledWith('plugin:secure-storage|put', { key: 'token', value: '{"value":"abc","expires":3}' });
@@ -987,10 +989,19 @@ describe('mobile.privacyScreen', () => {
         expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|unlock', { reason: 'Unlock Acme' });
 
         const locked = vi.fn();
-        await mobile.privacyScreen.onLock(locked);
-        expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|register_listener', { event: 'lock', handler: '__CHANNEL__:0' });
+        const alsoLocked = vi.fn();
+        const stop = mobile.privacyScreen.onLock(locked);
+        mobile.privacyScreen.onLock(alsoLocked);
+        const registered = invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|register_listener');
+        expect(registered.map(([, args]) => args)).toEqual([{ event: 'lock', handler: '__CHANNEL__:0' }]);
         callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 0 });
         expect(locked).toHaveBeenCalledWith({ enabled: true, lockAfter: 90, locked: true });
+
+        // After stopping, only the other callback hears the next lock.
+        stop();
+        callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 1 });
+        expect(locked).toHaveBeenCalledTimes(1);
+        expect(alsoLocked).toHaveBeenCalledTimes(2);
     });
 });
 

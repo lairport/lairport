@@ -777,7 +777,16 @@ const secureStorage = {
     async get<T>(key: string, fallback?: T): Promise<T | undefined> {
         const stored = await callPaid<{ value?: string }>('Secure storage', 'plugin:secure-storage|get', { key });
 
-        return stored?.value === undefined ? fallback : (JSON.parse(stored.value) as T);
+        if (stored?.value === undefined) {
+            return fallback;
+        }
+
+        // A value cut short, or one stored by other native code, isn't JSON; it reads as missing.
+        try {
+            return JSON.parse(stored.value) as T;
+        } catch {
+            return fallback;
+        }
     },
 
     /** Stores `value`, which must be JSON, under `key`. Resolves `false` where nothing is stored, as in a browser. */
@@ -935,20 +944,36 @@ const privacyScreen = {
         return result?.unlocked ?? true;
     },
 
-    /** Calls `callback` each time the app locks after time away. */
-    async onLock(callback: (state: PrivacyScreenState) => void): Promise<void> {
-        if (phone()) {
-            await listen<PrivacyScreenState>('privacy-screen', 'lock', callback);
-        }
+    /** Calls `callback` each time the app locks after time away. Returns a function that stops listening. */
+    onLock(callback: (state: PrivacyScreenState) => void): () => void {
+        return onPrivacyScreen('lock', callback);
     },
 
-    /** Calls `callback` each time the user unlocks the app. */
-    async onUnlock(callback: (state: PrivacyScreenState) => void): Promise<void> {
-        if (phone()) {
-            await listen<PrivacyScreenState>('privacy-screen', 'unlock', callback);
-        }
+    /** Calls `callback` each time the user unlocks the app. Returns a function that stops listening. */
+    onUnlock(callback: (state: PrivacyScreenState) => void): () => void {
+        return onPrivacyScreen('unlock', callback);
     },
 };
+
+const privacyScreenCallbacks = {
+    lock: new Set<(state: PrivacyScreenState) => void>(),
+    unlock: new Set<(state: PrivacyScreenState) => void>(),
+};
+const privacyScreenListening = new Set<string>();
+
+/** Adds `callback` to the event's callbacks, listening to the plugin once per event. */
+function onPrivacyScreen(event: 'lock' | 'unlock', callback: (state: PrivacyScreenState) => void): () => void {
+    privacyScreenCallbacks[event].add(callback);
+
+    if (phone() && !privacyScreenListening.has(event)) {
+        privacyScreenListening.add(event);
+        void listen<PrivacyScreenState>('privacy-screen', event, (state) => privacyScreenCallbacks[event].forEach((each) => each(state)));
+    }
+
+    return () => {
+        privacyScreenCallbacks[event].delete(callback);
+    };
+}
 
 /** An OAuth provider for `mobile.oauth`, from its dashboard, with the app registered as a native or public client. */
 export interface OAuthProvider {
