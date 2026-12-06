@@ -1207,3 +1207,34 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
         .unwrap_or_default();
     assert_eq!(configured, ["deep-link"]);
 }
+
+/// Apps run `cargo fmt --check` beside `lairport sync --check`, so the Rust that `sync` writes
+/// must already be formatted, at rustfmt's default width and at the 120 the starter kits use.
+#[test]
+fn generated_rust_is_already_formatted() {
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned()];
+    for app in apps {
+        let config = MobileConfig::parse(&app, "mobile.toml").unwrap();
+        let files = config.generated_files(&["greet".to_owned()]);
+        for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
+            for width in [100, 120] {
+                let mut rustfmt = std::process::Command::new("rustfmt")
+                    .args(["--edition", "2024", "--check", "--config", &format!("max_width={width}")])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("rustfmt is installed");
+                use std::io::Write as _;
+                rustfmt.stdin.take().unwrap().write_all(file.contents.as_bytes()).unwrap();
+                let output = rustfmt.wait_with_output().unwrap();
+                // With stdin, `--check` prints the diff but still exits 0.
+                assert!(
+                    output.status.success() && output.stdout.is_empty(),
+                    "{} at max_width = {width}:\n{}",
+                    file.path,
+                    String::from_utf8_lossy(&output.stdout)
+                );
+            }
+        }
+    }
+}

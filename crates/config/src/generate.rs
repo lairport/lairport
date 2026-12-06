@@ -109,10 +109,11 @@ fn link_ios_plugin() {
     use std::path::{Path, PathBuf};
 
     fn copy(from: &Path, to: &Path) {
+        let skipped = [".build", "Package.resolved", "Tests"];
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap().flatten() {
             let name = entry.file_name();
-            if [".build", "Package.resolved", "Tests"].iter().any(|skip| name == *skip) {
+            if skipped.iter().any(|skip| name == *skip) {
                 continue;
             }
             if entry.file_type().unwrap().is_dir() {
@@ -125,17 +126,12 @@ fn link_ios_plugin() {
 
     println!("cargo:rerun-if-changed=ios/LairportPlugin.swift");
     let package = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lairport-ios");
-    copy(
-        Path::new(&std::env::var("DEP_TAURI_IOS_LIBRARY_PATH").unwrap()),
-        &package.join("tauri-api"),
-    );
+    let library = std::env::var("DEP_TAURI_IOS_LIBRARY_PATH").unwrap();
+    copy(Path::new(&library), &package.join("tauri-api"));
     let sources = package.join("Sources/lairport");
     std::fs::create_dir_all(&sources).unwrap();
-    std::fs::copy(
-        "ios/LairportPlugin.swift",
-        sources.join("LairportPlugin.swift"),
-    )
-    .unwrap();
+    let plugin = sources.join("LairportPlugin.swift");
+    std::fs::copy("ios/LairportPlugin.swift", plugin).unwrap();
     std::fs::write(package.join("Package.swift"), PACKAGE_SWIFT).unwrap();
     tauri_utils::build::link_apple_library("lairport", &package);
 }
@@ -1828,7 +1824,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                         return;
                     }
                 }
-                if let (Some(page), Some(webview)) = (page_for(handle.config(), &link), handle.get_webview_window("main")) {
+                let page = page_for(handle.config(), &link);
+                if let (Some(page), Some(webview)) = (page, handle.get_webview_window("main")) {
                     let _ = webview.navigate(page);
                 }
             });
@@ -1854,7 +1851,9 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     launch.opened = link.clone();
                     link
                 };
-                let Some(page) = link.and_then(|link| page_for(webview.config(), &link)) else { return };
+                let Some(page) = link.and_then(|link| page_for(webview.config(), &link)) else {
+                    return;
+                };
                 if webview.url().ok().as_ref() != Some(&page) {
                     let _ = webview.navigate(page);
                 }
@@ -1870,17 +1869,19 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 fn unquote_link_handler<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager as _;
 
-    let (Ok(exe), Ok(data)) = (tauri::utils::platform::current_exe(), app.path().data_dir()) else { return };
+    let (Ok(exe), Ok(data)) = (tauri::utils::platform::current_exe(), app.path().data_dir()) else {
+        return;
+    };
     let Some(name) = exe.file_name() else { return };
-    let handler = data.join("applications").join(format!("{}-handler.desktop", name.to_string_lossy()));
+    let file = format!("{}-handler.desktop", name.to_string_lossy());
+    let handler = data.join("applications").join(file);
     let Ok(text) = std::fs::read_to_string(&handler) else { return };
+    // The characters the Desktop Entry spec requires quotes for.
+    let needs_quotes = |path: &str| path.contains(|c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c));
     let unquoted: String = text
         .lines()
         .map(|line| match line.strip_prefix("Exec=\"").and_then(|rest| rest.split_once("\" ")) {
-            // The characters the Desktop Entry spec requires quotes for.
-            Some((path, args)) if !path.contains(|c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c)) => {
-                format!("Exec={path} {args}\n")
-            }
+            Some((path, args)) if !needs_quotes(path) => format!("Exec={path} {args}\n"),
             _ => format!("{line}\n"),
         })
         .collect();
@@ -1902,13 +1903,14 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     })?;
     // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
     // Anything else, such as a shared `file://` URL, is not a page of the app.
+    let ours = |scheme: &str| SCHEMES.contains(&scheme);
+    let plugins = |host: &str| host.eq_ignore_ascii_case("lairport");
+    let app_link = |host: &str| LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host));
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
-        (scheme, Some(host)) if SCHEMES.contains(&scheme) && host.eq_ignore_ascii_case("lairport") => return None,
-        ("https", Some(host)) if LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) => {
-            link.path().to_owned()
-        }
-        (scheme, host) if SCHEMES.contains(&scheme) => match host {
+        (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
+        ("https", Some(host)) if app_link(host) => link.path().to_owned(),
+        (scheme, host) if ours(scheme) => match host {
             Some(host) => format!("/{host}{}", link.path()),
             None => link.path().to_owned(),
         },
@@ -2018,9 +2020,8 @@ fn reachable(url: &tauri::Url) -> bool {
     let Ok(addresses) = (host, port).to_socket_addrs() else {
         return false;
     };
-    addresses.into_iter().any(|address| {
-        TcpStream::connect_timeout(&address, std::time::Duration::from_secs(5)).is_ok()
-    })
+    let timeout = std::time::Duration::from_secs(5);
+    addresses.into_iter().any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
 }
 "#;
 
