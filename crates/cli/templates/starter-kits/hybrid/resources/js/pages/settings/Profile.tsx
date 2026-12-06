@@ -1,4 +1,5 @@
 import { Form, Head, usePage } from '@inertiajs/react';
+import { mobile } from '@lairport/core';
 import { Link } from '@inertiajs/react';
 import DeleteUser from '@/components/delete-user';
 import Heading from '@/components/heading';
@@ -33,6 +34,9 @@ export default function Profile() {
                     options={{
                         preserveScroll: true,
                     }}
+                    // A tap on the phone confirms the save; in a browser these do nothing.
+                    onSuccess={() => mobile.haptics.success()}
+                    onError={() => mobile.haptics.error()}
                     className="space-y-6"
                 >
                     {({ processing, errors }) => (

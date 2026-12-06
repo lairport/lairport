@@ -1,4 +1,6 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
+import { AppOnly } from '@lairport/core/react';
+import { LogOut } from 'lucide-react';
 import type { PropsWithChildren } from 'react';
 import Heading from '@/components/heading';
 import { Button } from '@/components/ui/button';
@@ -56,6 +58,27 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                             </Button>
                         ))}
                     </nav>
+
+                    {/* In the app, the tab bar replaces the sidebar and its user menu, so log out lives here. */}
+                    <AppOnly>
+                        <Separator className="my-4" />
+                        <Button
+                            variant="ghost"
+                            className="w-full justify-start text-destructive"
+                            render={
+                                <Link
+                                    href="/logout"
+                                    method="post"
+                                    as="button"
+                                    onClick={() => router.flushAll()}
+                                    data-test="app-logout-button"
+                                />
+                            }
+                        >
+                            <LogOut className="h-4 w-4" />
+                            Log out
+                        </Button>
+                    </AppOnly>
                 </aside>
 
                 <Separator className="my-6 lg:hidden" />
