@@ -50,7 +50,7 @@ The `description` key is one line, at most 80 characters. The `category` key def
 
 The installers aren't signed with a Developer ID or a Windows code signing certificate, so macOS and Windows ask once before they open a downloaded copy.
 
-On macOS, `build desktop` signs the app ad-hoc, which is what lets macOS open it at all. The first time someone opens it, macOS says it can't verify the app. They choose **Done**, then click **Open Anyway** next to your app's name in **System Settings**, under **Privacy & Security**.
+On macOS, `build desktop` signs the app ad-hoc, which is what lets macOS open it at all. The first time someone opens it, macOS says it couldn't verify the app. They choose **Done**, then click **Open Anyway** next to your app's name in **System Settings**, under **Privacy & Security**. macOS asks once more: they click **Open Anyway** again and enter an administrator's name and password.
 
 On Windows, SmartScreen says "Windows protected your PC". They click **More info**, then **Run anyway**. Linux packages open without asking.
 
