@@ -334,6 +334,9 @@ async function screen(step, landed) {
         if (!landed) {
             entry.status = 'error';
             entry.message = 'The page never reported it had loaded, so this screenshot may show it part drawn.';
+        } else if (landed.wrongMode) {
+            entry.status = 'error';
+            entry.message = `The device never switched to ${landed.dark ? 'light' : 'dark'} mode.`;
         } else if (step.expect && !new RegExp(step.expect).test(landed.path)) {
             entry.status = 'error';
             entry.message = `Expected ${step.expect}, but the app showed ${landed.path}.`;
@@ -364,7 +367,18 @@ try {
             continue;
         }
         if (dark && !device.dark) continue;
-        if (step.visit) landed = await command({ type: 'visit', path: step.visit });
+        if (step.visit) {
+            landed = await command({ type: 'visit', path: step.visit });
+            // The simulator and emulator switch appearance a moment after asked; wait until the
+            // page sees it, so a screenshot never shows the wrong mode.
+            for (let tries = 0; device.dark && landed && step.screen && landed.dark !== dark && tries < 10; tries++) {
+                await sleep(1500);
+                landed = await command({ type: 'visit', path: step.visit });
+            }
+            if (device.dark && landed && step.screen && landed.dark !== dark) {
+                landed = { ...landed, wrongMode: true };
+            }
+        }
         if (step.click) landed = await command({ type: 'click', text: step.click });
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql) {

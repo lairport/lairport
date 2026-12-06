@@ -1,0 +1,2 @@
+# The tests compare these fixtures byte for byte, so Git on Windows must not add CRLF.
+* text eol=lf

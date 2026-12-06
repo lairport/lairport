@@ -8,13 +8,14 @@ set -euo pipefail
 archive="${1:?usage: unpack-app <archive> <dir>}"
 dir="${2:?usage: unpack-app <archive> <dir>}"
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-# Cargo reads forward slashes on Windows too.
-[[ "${OS:-}" == "Windows_NT" ]] && repo="$(cygpath -m "$repo")"
+if [[ "${OS:-}" == "Windows_NT" ]]; then
+    # Git Bash's tar can't read `D:\...` paths; Cargo reads forward slashes on Windows too.
+    archive="$(cygpath -u "$archive")" dir="$(cygpath -u "$dir")" repo="$(cygpath -m "$repo")"
+fi
 
 rm -rf "$dir"
 mkdir -p "$dir"
-# From stdin: Windows tar reads `D:\...` as a remote host.
-tar -xzf - -C "$dir" < "$archive"
+tar -xzf "$archive" -C "$dir"
 cd "$dir"
 REPO="$repo" perl -pi -e 's/\@\@REPO\@\@/$ENV{REPO}/g' Cargo.toml
 npm ci --silent
