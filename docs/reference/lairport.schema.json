@@ -355,7 +355,7 @@
             "string",
             "null"
           ],
-          "description": "The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.\nWithout it, dark mode keeps `background`."
+          "description": "The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and\nAndroid strips'. Without it, the launch screen keeps `background` in dark mode, and the\nheader, tab bar, and strips take the system's dark colors."
         }
       }
     },

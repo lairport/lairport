@@ -217,8 +217,9 @@ pub struct Splash {
     /// behind the status and navigation bars.
     #[serde(default = "default_background")]
     pub background: String,
-    /// The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.
-    /// Without it, dark mode keeps `background`.
+    /// The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and
+    /// Android strips'. Without it, the launch screen keeps `background` in dark mode, and the
+    /// header, tab bar, and strips take the system's dark colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark_background: Option<String>,
 }

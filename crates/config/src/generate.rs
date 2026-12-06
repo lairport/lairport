@@ -1628,7 +1628,8 @@ dependencies {{
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        MENU\n", &links.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())
-            .replace("DARK_BACKGROUND", self.splash.dark_background.as_ref().unwrap_or(&self.splash.background))
+            // Without `dark_background`, the bars take Material's dark surface, as iOS takes the system's.
+            .replace("DARK_BACKGROUND", self.splash.dark_background.as_deref().unwrap_or("#121212"))
             .replace("BACKGROUND", &self.splash.background)
     }
 

@@ -473,8 +473,8 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
     let light_only = Config::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "lairport.toml").unwrap();
     assert!(
-        light_only.android_plugin().contains(r##"if (night) "#FFFFFF" else "#FFFFFF""##),
-        "dark mode keeps the background"
+        light_only.android_plugin().contains(r##"if (night) "#121212" else "#FFFFFF""##),
+        "without dark_background, dark mode and setTheme('dark') still darken the bars"
     );
 
     let icons = config.android_tab_icons();
