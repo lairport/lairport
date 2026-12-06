@@ -189,7 +189,7 @@ The `build::no_upload_key` error means `build android --release` couldn't find y
 If your server reports an error in `lairport.toml` for a `[header]` or `[[menu]]` table, the `lairport` crate in your application is older than the native header. The header needs `lairport` 0.2.1 or newer. Change the `lairport` line in your `Cargo.toml` file to `0.2.1`, then update the lock file:
 
 ```sh
-cargo update -p lairport
+cargo update -p lairport-laravel
 ```
 
 Any other error from the server points at the line in `lairport.toml` to fix. Run `lairport config check` to see the same errors on your machine, with the fix for each.

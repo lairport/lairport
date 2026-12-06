@@ -38,7 +38,7 @@ lairport dev desktop           # or opens the desktop app on this computer
 The full reference is generated into [`docs/reference/cli.md`](docs/reference/cli.md), and the `lairport.toml` JSON Schema into [`docs/reference/lairport.schema.json`](docs/reference/lairport.schema.json). Both are checked by the test suite; regenerate them with:
 
 ```shell
-UPDATE_DOCS=1 cargo test -p lairport-cli
+UPDATE_DOCS=1 cargo test -p lairport
 ```
 
 ## The Laravel way
@@ -50,7 +50,8 @@ Every command, config key, message, and template here should feel like it shippe
 | Path | Crate | Purpose |
 | --- | --- | --- |
 | `crates/config` | `lairport-config` | `lairport.toml` types, validation with line-accurate errors, JSON Schema, and native file generators. |
-| `crates/cli` | `lairport-cli` (binary `lairport`) | The CLI and the `apps/native` and `crates/shared` starter templates. |
+| `crates/cli` | `lairport` (the CLI) | The CLI and the `apps/native` and `crates/shared` starter templates. |
+| `crates/cli-compat` | `lairport-cli` | A wrapper that installs the same `lairport` command. |
 | `packages/mobile` | `@lairport/core` (npm) | Device APIs for Inertia pages: haptics, biometrics, share, notifications, and your own commands. No-ops in a browser. |
 | `docs/reference` | | Generated CLI reference and schema for the docs site. |
 
