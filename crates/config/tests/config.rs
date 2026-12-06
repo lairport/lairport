@@ -212,6 +212,7 @@ fn every_broken_rule_is_reported_at_once() {
 
         [plugins]
         biometric = true
+        oauth = true
     "#});
 
     assert_eq!(
@@ -252,6 +253,12 @@ fn every_broken_rule_is_reported_at_once() {
                 Some(14),
                 "the `biometric` plugin needs `permissions.biometrics`".into(),
                 Some("add `biometrics = \"Why the app uses this.\"` under [permissions]".into())
+            ),
+            (
+                "plugins.oauth".into(),
+                Some(15),
+                "the `oauth` plugin needs `deep_links.schemes`, for the provider to send people back to the app".into(),
+                Some("add `schemes = [\"acme\"]` under [deep_links], with your app's own scheme".into())
             ),
         ]
     );
@@ -503,6 +510,16 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true),"#));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
+    // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
+    assert!(ios.contains("dark ? UIColor.systemBackground : color(\"#FFFFFF\")"), "{ios}");
+    assert!(ios.contains("dark ? UIColor.label : color(\"#18181B\")"), "{ios}");
+    let themed = MobileConfig::parse(
+        &toml.replace("[header]", "[splash]\ndark_background = \"#0A0A0A\"\n\n[header]"),
+        "mobile.toml",
+    )
+    .unwrap();
+    assert!(themed.ios_plugin().contains("dark ? color(\"#0A0A0A\") : color(\"#FFFFFF\")"));
+    assert!(themed.ios_plugin().contains("dark ? color(\"#FAFAFA\") : color(\"#18181B\")"));
     // Android only tells Tauri a page's title, so pages send it to the header themselves.
     assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
     assert!(config.user_agent_marker("android").ends_with("(android; header)"));

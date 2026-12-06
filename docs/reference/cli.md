@@ -102,6 +102,10 @@ Writes mobile.toml, the Tauri v2 shell in apps/mobile, and the crates/shared cra
     Paid: forms that wait for a connection and send once the phone is back online
   - `sqlite`:
     Paid: a SQLite database on the phone
+  - `privacy-screen`:
+    Paid: hide the app in the app switcher, and lock it after time away
+  - `oauth`:
+    Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
 
 * `--starter-kit <KIT>` — Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. In a terminal on a new app, init asks
 
@@ -139,6 +143,10 @@ Updates mobile.toml, adds the feature's files without replacing any you have, an
     Paid: forms that wait for a connection and send once the phone is back online
   - `sqlite`:
     Paid: a SQLite database on the phone
+  - `privacy-screen`:
+    Paid: hide the app in the app switcher, and lock it after time away
+  - `oauth`:
+    Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
 
 
 

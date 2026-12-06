@@ -321,12 +321,23 @@ pub struct Plugins {
     /// `mobile.offline`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub offline: bool,
+    /// Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's
+    /// sign-in sheet, for `mobile.oauth`. The provider sends people back to
+    /// `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the
+    /// `lairport` Cargo registry.
+    #[serde(default)]
+    pub oauth: bool,
     /// Open links and files in other apps.
     #[serde(default)]
     pub opener: bool,
     /// Information about the device's operating system.
     #[serde(default)]
     pub os: bool,
+    /// Hides the app in the app switcher, and on Android in screenshots, and locks it after time
+    /// away until Face ID, a fingerprint, or the passcode unlocks it, for `mobile.privacyScreen`.
+    /// Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.
+    #[serde(default)]
+    pub privacy_screen: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
     /// `mobile.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]

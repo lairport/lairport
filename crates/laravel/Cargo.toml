@@ -1,11 +1,16 @@
 [package]
 name = "lairport"
-description = "Laravel Rust's side of lairport: mobile:* commands, the app's well-known files, and request helpers that tell the app from a browser."
+description = "Lairport's Laravel Rust side: mobile:* commands, well-known files and request helpers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"
 repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+readme = "README.md"
+keywords = ["laravel", "mobile", "tauri", "inertia"]
+categories = ["web-programming"]
 
 [lib]
 name = "lairport"

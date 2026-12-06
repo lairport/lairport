@@ -184,6 +184,7 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
+    paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &[]),
     paid("offline", "lairport-offline", "lairport_offline::init()", &["offline:default"], &["root:lairport-outbox"]),
     plugin(
         "opener",
@@ -195,6 +196,17 @@ pub const PLUGINS: &[Plugin] = &[
         true,
     ),
     plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
+    // The lock asks for Face ID, which needs NSFaceIDUsageDescription.
+    Plugin {
+        requires: Some("biometrics"),
+        ..paid(
+            "privacy-screen",
+            "lairport-privacy-screen",
+            "lairport_privacy_screen::init()",
+            &["privacy-screen:default"],
+            &[],
+        )
+    },
     paid(
         "secure-storage",
         "lairport-secure-storage",
@@ -227,9 +239,11 @@ impl Plugins {
             "haptics" => self.haptics,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
+            "oauth" => self.oauth,
             "offline" => self.offline,
             "opener" => self.opener,
             "os" => self.os,
+            "privacy-screen" => self.privacy_screen,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
             "sqlite" => self.sqlite,

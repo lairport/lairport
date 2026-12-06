@@ -774,6 +774,190 @@ const biometricLogin = {
     },
 };
 
+/** What the privacy screen is doing on this phone. */
+export interface PrivacyScreenState {
+    /** Whether the app is hidden in the app switcher, and on Android in screenshots. */
+    enabled: boolean;
+    /** Seconds away before the app locks, or `0` when it never locks. */
+    lockAfter: number;
+    /** Whether the app is locked now. */
+    locked: boolean;
+}
+
+/**
+ * Keeps what's on screen private. `enable()` hides the app's pages in the app switcher, and on
+ * Android also in screenshots and screen recordings. `lockAfter(seconds)` locks the app when it
+ * comes back after that long away, including after a restart: the app stays covered until the
+ * user unlocks it with Face ID, a fingerprint, or the phone's passcode. Both settings stay on
+ * until you change them, so call them once, such as after login.
+ *
+ * ```ts
+ * await mobile.privacyScreen.enable();
+ * await mobile.privacyScreen.lockAfter(5 * 60);
+ *
+ * // With biometric login, sign back in if the session ended while the app was locked:
+ * mobile.privacyScreen.onUnlock(() => mobile.biometricLogin.login('Log in to Acme'));
+ * ```
+ *
+ * A paid plugin: enable it with `privacy-screen = true` under [plugins]. Outside the phone app
+ * it does nothing.
+ */
+const privacyScreen = {
+    /** Hides the app in the app switcher, and on Android in screenshots. */
+    async enable(): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: true });
+    },
+
+    /** Shows the app in the app switcher again. */
+    async disable(): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: false });
+    },
+
+    /** Locks the app after `seconds` away; `null` or `0` turns the lock off. */
+    async lockAfter(seconds: number | null): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { lockAfter: Math.max(0, Math.round(seconds ?? 0)) });
+    },
+
+    /** Whether the screen is hidden, when the app locks, and whether it is locked now. */
+    async status(): Promise<PrivacyScreenState> {
+        return (
+            (await callPaid<PrivacyScreenState>('Privacy screen', 'plugin:privacy-screen|status')) ?? {
+                enabled: false,
+                lockAfter: 0,
+                locked: false,
+            }
+        );
+    },
+
+    /**
+     * Asks for Face ID, a fingerprint, or the passcode, and unlocks the app. The app asks by itself
+     * when it locks, and again when the user taps the cover, so you rarely need this. Resolves
+     * `true` once the app is unlocked, or when it wasn't locked.
+     */
+    async unlock(reason?: string): Promise<boolean> {
+        const result = await callPaid<{ unlocked: boolean }>('Privacy screen', 'plugin:privacy-screen|unlock', { reason });
+
+        return result?.unlocked ?? true;
+    },
+
+    /** Calls `callback` each time the app locks after time away. */
+    async onLock(callback: (state: PrivacyScreenState) => void): Promise<void> {
+        if (phone()) {
+            await listen<PrivacyScreenState>('privacy-screen', 'lock', callback);
+        }
+    },
+
+    /** Calls `callback` each time the user unlocks the app. */
+    async onUnlock(callback: (state: PrivacyScreenState) => void): Promise<void> {
+        if (phone()) {
+            await listen<PrivacyScreenState>('privacy-screen', 'unlock', callback);
+        }
+    },
+};
+
+/** An OAuth provider for `mobile.oauth`, from its dashboard, with the app registered as a native or public client. */
+export interface OAuthProvider {
+    /** The provider's authorization endpoint, such as `https://acme.us.auth0.com/authorize`. */
+    authorizeUrl: string;
+    /** The provider's token endpoint, such as `https://acme.us.auth0.com/oauth/token`. */
+    tokenUrl: string;
+    clientId: string;
+    /** Such as `['openid', 'profile', 'email', 'offline_access']`. */
+    scopes?: string[];
+    /** Extra authorization parameters, such as Auth0's `audience` or `prompt: 'login'`. */
+    params?: Record<string, string>;
+    /** iOS: sign in without the browser's cookies, so the provider always asks. */
+    ephemeral?: boolean;
+}
+
+/** The tokens the provider returns. Send them to your server, or keep them in `mobile.secureStorage`. */
+export interface OAuthTokens {
+    accessToken: string;
+    tokenType: string;
+    idToken?: string;
+    refreshToken?: string;
+    /** Seconds until the access token expires. */
+    expiresIn?: number;
+    scope?: string;
+}
+
+/** The provider's token response, as the plugin passes it on. */
+interface TokenResponse {
+    access_token: string;
+    token_type?: string;
+    id_token?: string;
+    refresh_token?: string;
+    expires_in?: number | string;
+    scope?: string;
+}
+
+function oauthTokens(response: TokenResponse): OAuthTokens {
+    const tokens: OAuthTokens = { accessToken: response.access_token, tokenType: response.token_type ?? 'Bearer' };
+    if (response.id_token) tokens.idToken = response.id_token;
+    if (response.refresh_token) tokens.refreshToken = response.refresh_token;
+    if (response.expires_in !== undefined) tokens.expiresIn = Number(response.expires_in);
+    if (response.scope) tokens.scope = response.scope;
+
+    return tokens;
+}
+
+/**
+ * Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in
+ * sheet (ASWebAuthenticationSession on iOS, Custom Tabs on Android), with PKCE. The provider
+ * sends people back to `mobile.oauth.redirectUri()`, such as `acme://lairport/oauth`, which you
+ * add to its allowed callback URLs.
+ *
+ * ```ts
+ * const tokens = await mobile.oauth.signIn({
+ *     authorizeUrl: 'https://acme.us.auth0.com/authorize',
+ *     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
+ *     clientId: 'k3Yb…',
+ *     scopes: ['openid', 'profile', 'email', 'offline_access'],
+ * });
+ *
+ * if (tokens) {
+ *     router.post('/auth/mobile', { id_token: tokens.idToken });
+ * }
+ * ```
+ *
+ * A paid plugin: enable it with `oauth = true` under [plugins], and a scheme under [deep_links].
+ * Outside the phone app `signIn` resolves `null`, so the page can fall back to signing in on the web.
+ */
+const oauth = {
+    /** The URL the provider sends people back to, for its allowed callback URLs; `null` outside the phone app. */
+    async redirectUri(): Promise<string | null> {
+        return (await callPaid<string>('OAuth sign-in', 'plugin:oauth|redirect_uri')) ?? null;
+    },
+
+    /** Signs in, and resolves the provider's tokens, or `null` when the user closes the sheet. */
+    async signIn(provider: OAuthProvider): Promise<OAuthTokens | null> {
+        const redirectUri = await oauth.redirectUri();
+        if (!redirectUri) {
+            return null;
+        }
+        const result = await callPaid<{ tokens?: TokenResponse }>('OAuth sign-in', 'plugin:oauth|sign_in', {
+            ...provider,
+            scopes: provider.scopes ?? [],
+            params: provider.params ?? {},
+            ephemeral: provider.ephemeral ?? false,
+            redirectUri,
+        });
+
+        return result?.tokens ? oauthTokens(result.tokens) : null;
+    },
+
+    /** Trades a refresh token for new tokens, without showing anything. */
+    async refresh(provider: Pick<OAuthProvider, 'tokenUrl' | 'clientId'>, refreshToken: string): Promise<OAuthTokens | null> {
+        const result = await callPaid<{ tokens: TokenResponse }>('OAuth sign-in', 'plugin:oauth|refresh', {
+            tokenUrl: provider.tokenUrl,
+            clientId: provider.clientId,
+            refreshToken,
+        });
+
+        return result ? oauthTokens(result.tokens) : null;
+    },
+};
+
 /** Values for a query's placeholders: an array for `?`, or an object for named ones such as `:email`. */
 export type Bindings = unknown[] | Record<string, unknown>;
 
@@ -1136,6 +1320,8 @@ export const mobile = {
     network,
     secureStorage,
     biometricLogin,
+    privacyScreen,
+    oauth,
     db,
     offline,
 

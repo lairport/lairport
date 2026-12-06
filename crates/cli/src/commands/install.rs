@@ -30,6 +30,10 @@ pub enum Feature {
     Offline,
     /// Paid: a SQLite database on the phone.
     Sqlite,
+    /// Paid: hide the app in the app switcher, and lock it after time away.
+    PrivacyScreen,
+    /// Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser.
+    Oauth,
 }
 
 impl Feature {
@@ -51,6 +55,9 @@ impl Feature {
 
 /// The reason iOS shows before Face ID unlocks a login, when `[permissions] biometrics` has none.
 const BIOMETRICS_REASON: &str = "Sign you back in with Face ID.";
+
+/// The reason iOS shows before Face ID unlocks a locked app, when `[permissions] biometrics` has none.
+const UNLOCK_REASON: &str = "Unlock the app with Face ID.";
 
 /// Files a feature adds, relative to the project root. A file the app already has is kept.
 const STUBS: &[(Feature, &str, &[u8])] = &[];
@@ -87,6 +94,7 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
             }
         }
         Feature::BiometricLogin => add_plugin(&mut document, &name, Some(("biometrics", value(BIOMETRICS_REASON)))),
+        Feature::PrivacyScreen => add_plugin(&mut document, &name, Some(("biometrics", value(UNLOCK_REASON)))),
         Feature::PushNotifications => add_plugin(&mut document, &name, Some(("notifications", value(true)))),
         _ => add_plugin(&mut document, &name, None),
     };

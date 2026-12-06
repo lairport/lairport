@@ -424,7 +424,7 @@ pub fn desktop_name() -> &'static str {
 }
 
 /// The parts of the release in alpha that `command` uses on `host`. Android on Linux is the
-/// beta; iOS, desktop, other hosts, two paid plugins, and store submission are alpha.
+/// beta; iOS, desktop, other hosts, the newer paid plugins, and store submission are alpha.
 fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     use commands::install::Feature;
 
@@ -445,9 +445,12 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     match command {
         Command::Submit(_) => parts.push("store submission".to_owned()),
         Command::Doctor(args) if args.release => parts.push("the store release check".to_owned()),
-        Command::Install(args) if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage) => {
+        Command::Install(args)
+            if matches!(args.feature, Feature::BiometricLogin | Feature::SecureStorage | Feature::PrivacyScreen) =>
+        {
             parts.push(args.feature.name().replace('-', " "))
         }
+        Command::Install(args) if args.feature == Feature::Oauth => parts.push("OAuth sign-in".to_owned()),
         _ => {}
     }
     // Last, so "the CLI on macOS, iOS" can't read as "the CLI on macOS and on iOS".
