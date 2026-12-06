@@ -32,7 +32,12 @@ demo notifications -e visible false
 
 python3 -u "$here/server.py" > "$log" 2>&1 &
 server=$!
-sleep 1
+# The app loads the page once, so wait until the server answers. Some machines take seconds to
+# start it, while Python looks up their own host name.
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
 adb reverse tcp:8000 tcp:8000
 adb install -r "$apk" > /dev/null
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
