@@ -19,6 +19,9 @@ use crate::{skill, ui};
 const MOBILE_TOML: &str = include_str!("../../templates/mobile.toml");
 const ICON: &[u8] = include_bytes!("../../templates/icon.png");
 const ICON_PATH: &str = "resources/mobile/icon.png";
+/// The CI that checks the native apps, next to the one a `laravel new --rust` app ships with.
+const WORKFLOW: &str = include_str!("../../templates/workflow.yml");
+const WORKFLOW_PATH: &str = ".github/workflows/lairport.yml";
 
 /// The starter files, relative to the project root.
 const TEMPLATES: &[(&str, &[u8])] = &[
@@ -127,6 +130,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     writes.extend(skill::files().into_iter().map(|(path, contents)| (path.to_owned(), contents.to_vec())));
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
+    }
+    // Only for an app that already runs GitHub Actions, as a new Laravel Rust app does.
+    if project.path(".github/workflows").is_dir() && !project.path(WORKFLOW_PATH).exists() {
+        let workflow = WORKFLOW.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"));
+        writes.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
     }
     // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
     // like the rest of its tooling.

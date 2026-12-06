@@ -23,6 +23,8 @@ fn laravel_app() -> TempDir {
     )
     .unwrap();
     std::fs::write(root.join("AGENTS.md"), "# App\n\n## Skills\n\n- `inertia-frontend` — Pages.\n").unwrap();
+    std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    std::fs::write(root.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
     std::fs::write(root.join(".env"), "APP_NAME=Acme\nAPP_URL=http://localhost:8000\nSERVER_PORT=8080\n").unwrap();
     dir
 }
@@ -80,6 +82,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         "resources/mobile/icon.png",
         ".agents/skills/building-mobile-apps/SKILL.md",
         ".claude/skills/building-mobile-apps/SKILL.md",
+        ".github/workflows/lairport.yml",
         "apps/mobile/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");

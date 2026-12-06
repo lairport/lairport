@@ -1,0 +1,53 @@
+# Checks the iOS, Android, and desktop apps on every push and pull request, without a phone
+# toolchain: the native files match mobile.toml, crates/shared passes its tests, and the app's
+# Rust compiles. Written by `lairport init`; change it as you like.
+name: Lairport
+
+on:
+    push:
+        branches: [main, master]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    mobile:
+        name: Lairport
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            # Cargo downloads paid plugins with this; add it under Settings, Secrets if you use one.
+            LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            # The desktop app's WebView, which the app's Rust compiles against on Linux.
+            - name: Install the WebView
+              run: |
+                  sudo apt-get update -q
+                  sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+            - name: Install lairport
+              run: cargo install lairport-cli --version {{CLI_VERSION}} --locked
+
+            - name: Native files match mobile.toml
+              run: lairport sync --check
+
+            - name: Test crates/shared
+              run: cargo test -p shared
+
+            - name: Check the app's Rust
+              run: cargo check -p mobile
