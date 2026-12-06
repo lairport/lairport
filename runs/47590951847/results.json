@@ -1,0 +1,126 @@
+{
+  "run": "47590951847",
+  "commit": "530a1ca19c0a718c7b08aab2149e8fe7ee936d61",
+  "totals": {
+    "pass": 0,
+    "fail": 0,
+    "new": 6,
+    "error": 0
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "desktop-macos",
+      "commit": "530a1ca19c0a718c7b08aab2149e8fe7ee936d61",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-macos/login.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-macos/settings.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-linux",
+      "commit": "530a1ca19c0a718c7b08aab2149e8fe7ee936d61",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-linux/login.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/desktop-linux/settings.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    }
+  ]
+}
