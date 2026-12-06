@@ -37,9 +37,8 @@ jobs:
           (cd packages/mobile && npm ci)
 
       - name: Build the check app
-        env:
-          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           plugins/camera/tests/make-app /tmp/camera-app
           (cd /tmp/camera-app && "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64)
           mkdir -p plugins/camera/tests/out
