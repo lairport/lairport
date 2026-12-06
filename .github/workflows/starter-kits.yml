@@ -202,6 +202,23 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: node tests/visual/run.mjs --platform android --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
 
+      # The same app against a deployed copy of the hybrid kit on Laravel Cloud, so it registers,
+      # signs in, saves and deletes on a real server. Only main's nightly and manual runs use it.
+      - name: Screenshots against the deployed server
+        if: >-
+          !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' &&
+          github.repository == 'lairport/lairport' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: node tests/visual/run.mjs --platform android --kit hybrid --app "$APP" --bundle "$BUNDLE" --out "$OUT-server" --upstream https://lairport-hybrid-demo-production-lz21kf.laravel.cloud
+
       - name: Screenshots
         if: matrix.platform == 'ios' || matrix.platform == 'desktop-macos' || matrix.platform == 'desktop-windows'
         run: node tests/visual/run.mjs --platform ${{ matrix.platform }} --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
