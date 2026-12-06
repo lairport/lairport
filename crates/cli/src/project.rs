@@ -188,16 +188,46 @@ impl Project {
         self.path(&format!("{DEV_PID_DIR}/lairport-dev-{platform}.pid"))
     }
 
-    /// The features the root `Cargo.toml` turns on for `laravel-rust`.
+    /// The `Cargo.toml` in `dir`, relative to the root, such as `""` for the root's own.
+    fn manifest(&self, dir: &str) -> Option<DocumentMut> {
+        std::fs::read_to_string(self.root.join(dir).join("Cargo.toml")).ok()?.parse().ok()
+    }
+
+    /// The crate that runs the Laravel server, relative to the root: `""` for the root itself, or
+    /// in a virtual workspace the member that depends on `laravel-rust`, such as `app`.
+    pub fn server_dir(&self) -> String {
+        if self.manifest("").is_none_or(|root| root.get("package").is_some()) {
+            return String::new();
+        }
+        self.workspace_member_dirs()
+            .into_iter()
+            .find(|member| self.manifest(member).is_some_and(|doc| depends_on_laravel(&doc)))
+            .unwrap_or_default()
+    }
+
+    /// `path` inside the server's crate, such as `src/app.rs`, relative to the root.
+    pub fn server_path(&self, path: &str) -> String {
+        match self.server_dir().as_str() {
+            "" => path.to_owned(),
+            dir => format!("{dir}/{path}"),
+        }
+    }
+
+    /// The features the server turns on for `laravel-rust`, in its own `Cargo.toml` and in the
+    /// workspace's `[workspace.dependencies]`.
     pub fn laravel_features(&self) -> Vec<String> {
-        std::fs::read_to_string(self.path("Cargo.toml"))
-            .ok()
-            .and_then(|text| text.parse::<DocumentMut>().ok())
-            .and_then(|doc| {
-                let features = doc.get("dependencies")?.get("laravel-rust")?.get("features")?.as_array()?;
+        let features = |doc: Option<DocumentMut>, workspace: bool| -> Vec<String> {
+            doc.and_then(|doc| {
+                let dependencies =
+                    if workspace { doc.get("workspace")?.get("dependencies")? } else { doc.get("dependencies")? };
+                let features = dependencies.get("laravel-rust")?.get("features")?.as_array()?;
                 Some(features.iter().filter_map(|feature| feature.as_str().map(str::to_owned)).collect())
             })
             .unwrap_or_default()
+        };
+        let mut all = features(self.manifest(&self.server_dir()), false);
+        all.extend(features(self.manifest(""), true));
+        all
     }
 
     /// The `laravel-rust` version the app builds with: the oldest in `Cargo.lock`, which is the
@@ -215,8 +245,11 @@ impl Project {
                     .min_by_key(|version| minor_version(version))
             });
         locked.or_else(|| {
-            let text = std::fs::read_to_string(self.path("Cargo.toml")).ok()?;
-            let dep = text.parse::<DocumentMut>().ok()?.get("dependencies")?.get("laravel-rust")?.clone();
+            let root = self.manifest("")?;
+            let dep = root
+                .get("dependencies")
+                .and_then(|deps| deps.get("laravel-rust"))
+                .or_else(|| root.get("workspace")?.get("dependencies")?.get("laravel-rust"))?;
             let requirement = dep.as_str().or_else(|| dep.get("version")?.as_str())?.to_owned();
             Some(requirement.trim_start_matches(['^', '=', '~', '>', ' ']).to_owned())
         })
@@ -225,6 +258,26 @@ impl Project {
     /// The app's `laravel-rust` version when it is older than 0.2, which lairport needs.
     pub fn outdated_laravel_rust(&self) -> Option<String> {
         self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v < (0, 2)))
+    }
+
+    /// The directories of the workspace's members, with globs such as `crates/*` expanded.
+    fn workspace_member_dirs(&self) -> Vec<String> {
+        let mut dirs = Vec::new();
+        for member in self.workspace_members() {
+            let Some(parent) = member.strip_suffix("/*") else {
+                dirs.push(member);
+                continue;
+            };
+            let Ok(entries) = std::fs::read_dir(self.root.join(parent)) else { continue };
+            let mut found: Vec<String> = entries
+                .flatten()
+                .filter(|entry| entry.path().join("Cargo.toml").is_file())
+                .map(|entry| format!("{parent}/{}", entry.file_name().to_string_lossy()))
+                .collect();
+            found.sort();
+            dirs.extend(found);
+        }
+        dirs
     }
 
     /// The members of `[workspace]` in the root `Cargo.toml`.

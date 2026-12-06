@@ -105,6 +105,18 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let cargo_path = project.path("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
     let new_cargo = add_to_workspace(&cargo)?;
+    // In a virtual workspace, the server's own crate takes the package from the workspace.
+    let server_dir = project.server_dir();
+    let server_cargo_path = project.path(&format!("{server_dir}/Cargo.toml"));
+    let server_cargo = match server_dir.as_str() {
+        "" => None,
+        _ => {
+            let text = std::fs::read_to_string(&server_cargo_path).into_diagnostic()?;
+            let updated = use_workspace_package(&text, &server_dir)?;
+            (updated != text).then_some(updated)
+        }
+    };
+    let (app_path, inertia_path) = (project.server_path(APP_PATH), project.server_path(INERTIA_PATH));
     // The kit's own files go first, so the steps below see its package.json and middleware.
     if let Some(kit) = starter_kit {
         if !features.contains(&Feature::Tabs) {
@@ -133,9 +145,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     };
     let manager = PackageManager::detect(&project.root);
     // The Laravel package: its provider in src/app.rs and the `mobile` prop on every page.
-    let app_rs = std::fs::read_to_string(project.path(APP_PATH)).unwrap_or_default();
+    let app_rs = std::fs::read_to_string(project.path(&app_path)).unwrap_or_default();
     let new_app_rs = register_provider(&app_rs);
-    let inertia_rs = std::fs::read_to_string(project.path(INERTIA_PATH)).unwrap_or_default();
+    let inertia_rs = std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default();
     let new_inertia_rs = share_mobile_prop(&inertia_rs);
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
@@ -154,11 +166,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         if new_cargo != cargo {
             eprintln!("  update Cargo.toml: add {MOBILE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
         }
+        if server_cargo.is_some() {
+            eprintln!("  update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace");
+        }
         if new_app_rs.is_some() {
-            eprintln!("  update {APP_PATH}: add MobileServiceProvider");
+            eprintln!("  update {app_path}: add MobileServiceProvider");
         }
         if new_inertia_rs.is_some() {
-            eprintln!("  update {INERTIA_PATH}: share the mobile prop");
+            eprintln!("  update {inertia_path}: share the mobile prop");
         }
         if new_package.is_some() {
             eprintln!("  update package.json: add {added}");
@@ -194,11 +209,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
     }
+    if let Some(server_cargo) = &server_cargo {
+        std::fs::write(&server_cargo_path, server_cargo).into_diagnostic()?;
+    }
     if let Some(app_rs) = &new_app_rs {
-        std::fs::write(project.path(APP_PATH), app_rs).into_diagnostic()?;
+        std::fs::write(project.path(&app_path), app_rs).into_diagnostic()?;
     }
     if let Some(inertia_rs) = &new_inertia_rs {
-        std::fs::write(project.path(INERTIA_PATH), inertia_rs).into_diagnostic()?;
+        std::fs::write(project.path(&inertia_path), inertia_rs).into_diagnostic()?;
     }
     let agents_path = project.path("AGENTS.md");
     if let Ok(agents) = std::fs::read_to_string(&agents_path)
@@ -223,19 +241,20 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
     match new_app_rs {
-        Some(_) => ui::success(format!("Registered MobileServiceProvider in {APP_PATH}.")),
+        Some(_) => ui::success(format!("Registered MobileServiceProvider in {app_path}.")),
         None if !app_rs.contains("MobileServiceProvider") => ui::warn(format!(
-            "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {APP_PATH} did not match the skeleton's."
+            "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {app_path} did not match the skeleton's."
         )),
         None => {}
     }
     match new_inertia_rs {
-        Some(_) => ui::success(format!("Shared the mobile prop from {INERTIA_PATH}.")),
+        Some(_) => ui::success(format!("Shared the mobile prop from {inertia_path}.")),
         None if !inertia_rs.contains("lairport::Mobile") => ui::warn(format!(
             "Add `{MOBILE_PROP}` to the props your HandleInertiaRequests shares, so pages know when they run in the app."
         )),
         None => {}
     }
+    let mut install_failed = false;
     match (&new_package, package.is_some()) {
         (Some(_), _) if args.no_install => {
             ui::success(format!("Added {added} to package.json. Run `{}` to install them.", manager.install()))
@@ -250,10 +269,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
                     if let Ok(output) = result {
                         eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
                     }
-                    ui::warn(format!(
-                        "Added {added} to package.json, but `{}` failed. Run it yourself to install them.",
-                        manager.install()
-                    ));
+                    ui::error(format!("Added {added} to package.json, but `{}` failed.", manager.install()));
+                    install_failed = true;
                 }
             }
         }
@@ -283,8 +300,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let mut steps = vec![
         ("lairport doctor".to_owned(), "check the iOS and Android toolchains"),
         ("lairport dev".to_owned(), "open the app on a phone on your network"),
-        ("lairport dev ios".to_owned(), "or run it in the iOS simulator (dev android for Android)"),
     ];
+    // Only a Mac builds for iOS.
+    if cfg!(target_os = "macos") {
+        steps.push(("lairport dev ios".to_owned(), "or run it in the iOS simulator (dev android for Android)"));
+    } else {
+        steps.push(("lairport dev android".to_owned(), "or run it in the Android emulator"));
+    }
     if !features.contains(&Feature::Tabs) {
         steps.push(("lairport install tabs".to_owned(), "add a native tab bar when you're ready"));
     }
@@ -308,6 +330,15 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         eprintln!();
         eprintln!("  {}", ui::cyan(REVIEW_PROMPT));
     }
+    if install_failed {
+        return Err(miette!(
+            code = "init::install_failed",
+            help = format!("fix the error above, then run `{}`; everything else is set up", manager.install()),
+            "`{}` failed, so {} and the Tauri CLI are not installed",
+            manager.install(),
+            tauri::CORE_PACKAGE
+        ));
+    }
     Ok(0)
 }
 
@@ -322,7 +353,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
         name: args.name.clone().unwrap_or_else(|| {
             env.get("APP_NAME")
                 .filter(|name| !name.is_empty() && *name != "Laravel")
-                .cloned()
+                .map(|name| shorten(name))
                 .unwrap_or_else(|| title_case(&project.package_name))
         }),
         id: String::new(),
@@ -337,10 +368,11 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
 
     if ui::interactive() && !args.yes {
         cliclack::intro("lairport init").into_diagnostic()?;
+        // The URL comes before the bundle ID, which is suggested from it.
         let prompts: [(&str, &str, bool); 3] = [
             ("app.name", "App name, shown under its icon", args.name.is_none()),
-            ("app.id", "Bundle ID, used by the App Store and Google Play", args.id.is_none()),
             ("server.url", "Production URL the app loads", args.url.is_none()),
+            ("app.id", "Bundle ID, used by the App Store and Google Play", args.id.is_none()),
         ];
         let valid = ["app.name", "app.id", "server.url"].iter().all(|path| answers.problem(path).is_none());
         let accepted = valid && {
@@ -352,6 +384,9 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
         for (path, prompt, ask) in prompts {
             if accepted || !ask {
                 continue;
+            }
+            if path == "app.id" {
+                answers.id = suggested_id(&answers.url, &project.package_name);
             }
             let current = answers.clone();
             let default = match path {
@@ -415,7 +450,20 @@ fn set(answers: &mut Answers, path: &str, value: &str) {
     }
 }
 
-/// `my-app` → `My App`.
+/// `name` in whole words up to the stores' 30 characters, such as a long `APP_NAME` from `.env`.
+fn shorten(name: &str) -> String {
+    let mut short = String::new();
+    for word in name.split_whitespace() {
+        let separator = if short.is_empty() { "" } else { " " };
+        if short.chars().count() + separator.len() + word.chars().count() > 30 {
+            break;
+        }
+        short = format!("{short}{separator}{word}");
+    }
+    // A single word longer than that is cut.
+    if short.is_empty() { name.trim().chars().take(30).collect() } else { short }
+}
+
 /// The app name a package name suggests, such as `Laravel Rust Skeleton`, in whole words up to
 /// the App Store's 30 characters, so the default always passes validation.
 fn title_case(package: &str) -> String {
@@ -480,30 +528,52 @@ fn list_skill(agents: &str) -> Option<String> {
 /// dependency anywhere until a crate uses it, because Cargo warns on every build about a dependency
 /// nothing uses.
 fn add_to_workspace(text: &str) -> Result<String> {
-    let mut doc: DocumentMut = text.parse().map_err(|error| miette!("Cargo.toml is not valid TOML: {error}"))?;
+    let invalid = |what: &str| miette!(code = "init::invalid_cargo_toml", "{what} in Cargo.toml must be a table");
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|error| miette!(code = "init::invalid_cargo_toml", "Cargo.toml is not valid TOML: {error}"))?;
+    // A virtual workspace has no package of its own, so the version goes in
+    // `[workspace.dependencies]` and the server's crate takes it from there.
+    let virtual_workspace = !doc.contains_key("package");
 
     let workspace = doc
         .entry("workspace")
         .or_insert(Item::Table(Table::new()))
         .as_table_mut()
-        .ok_or_else(|| miette!("`workspace` in Cargo.toml must be a table"))?;
-    let members = workspace
-        .entry("members")
-        .or_insert(value(Array::new()))
-        .as_array_mut()
-        .ok_or_else(|| miette!("`workspace.members` in Cargo.toml must be an array"))?;
+        .ok_or_else(|| invalid("`workspace`"))?;
+    let members = workspace.entry("members").or_insert(value(Array::new())).as_array_mut().ok_or_else(|| {
+        miette!(code = "init::invalid_cargo_toml", "`workspace.members` in Cargo.toml must be an array")
+    })?;
     for member in [MOBILE_DIR, SHARED_DIR] {
         if !members.iter().any(|existing| existing.as_str() == Some(member)) {
             members.push(member);
         }
     }
-    let dependencies = doc
-        .entry("dependencies")
+    let dependencies = if virtual_workspace { workspace.entry("dependencies") } else { doc.entry("dependencies") };
+    let dependencies = dependencies
         .or_insert(Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or_else(|| miette!("`dependencies` in Cargo.toml must be a table"))?;
+        .as_table_like_mut()
+        .ok_or_else(|| invalid("the dependencies"))?;
     if !dependencies.contains_key(PACKAGE) {
         dependencies.insert(PACKAGE, value(PACKAGE_VERSION));
+    }
+    Ok(doc.to_string())
+}
+
+/// Adds `lairport = { workspace = true }` to the server crate's `Cargo.toml` in `dir`, in a
+/// virtual workspace.
+fn use_workspace_package(text: &str, dir: &str) -> Result<String> {
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|error| miette!(code = "init::invalid_cargo_toml", "{dir}/Cargo.toml is not valid TOML: {error}"))?;
+    let dependencies =
+        doc.entry("dependencies").or_insert(Item::Table(Table::new())).as_table_like_mut().ok_or_else(|| {
+            miette!(code = "init::invalid_cargo_toml", "`dependencies` in {dir}/Cargo.toml must be a table")
+        })?;
+    if !dependencies.contains_key(PACKAGE) {
+        let mut package = toml_edit::InlineTable::new();
+        package.insert("workspace", true.into());
+        dependencies.insert(PACKAGE, value(package));
     }
     Ok(doc.to_string())
 }
@@ -553,6 +623,9 @@ mod tests {
 
     #[test]
     fn package_names_become_names_and_ids() {
+        assert_eq!(shorten("Acme Expense Receipts and Mileage Tracker"), "Acme Expense Receipts and");
+        assert_eq!(shorten("Acme"), "Acme");
+        assert_eq!(shorten(&"x".repeat(40)).len(), 30);
         assert_eq!(title_case("laravel-rust-skeleton"), "Laravel Rust Skeleton");
         // 31 characters in full; the default drops the last word rather than fail validation.
         assert_eq!(title_case("laravel-rust-mobile-starter-kit"), "Laravel Rust Mobile Starter");

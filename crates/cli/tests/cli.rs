@@ -104,6 +104,104 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
 }
 
 #[test]
+fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
+    let dir = tempfile::Builder::new().prefix("acme-workspace").tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.2\", features = [\"reverb\"] }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("crates/billing/src")).unwrap();
+    std::fs::write(root.join("crates/billing/Cargo.toml"), "[package]\nname = \"billing\"\nversion = \"0.1.0\"\n")
+        .unwrap();
+    std::fs::create_dir_all(root.join("crates/server/src")).unwrap();
+    std::fs::write(
+        root.join("crates/server/Cargo.toml"),
+        "[package]\nname = \"server\"\nversion = \"0.1.0\"\n\n[dependencies]\nlaravel-rust.workspace = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("crates/server/src/app.rs"),
+        "pub fn app() -> Application {\n    Application::configure()\n        .create()\n}\n",
+    )
+    .unwrap();
+
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Registered MobileServiceProvider in crates/server/src/app.rs."));
+
+    let workspace: toml_edit::DocumentMut = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
+    assert!(workspace.get("dependencies").is_none(), "a virtual manifest can't have [dependencies]");
+    assert_eq!(workspace["workspace"]["dependencies"]["lairport"].as_str(), Some("0.2"));
+    let members: Vec<&str> =
+        workspace["workspace"]["members"].as_array().unwrap().iter().filter_map(|member| member.as_str()).collect();
+    assert_eq!(members, ["crates/*", "apps/mobile", "crates/shared"]);
+    let server = std::fs::read_to_string(root.join("crates/server/Cargo.toml")).unwrap();
+    assert!(server.contains("lairport = { workspace = true }"), "{server}");
+    let billing = std::fs::read_to_string(root.join("crates/billing/Cargo.toml")).unwrap();
+    assert!(!billing.contains("lairport"), "only the server's crate uses it");
+    assert!(std::fs::read_to_string(root.join("crates/server/src/app.rs")).unwrap().contains("MobileServiceProvider"));
+    assert!(!root.join("src/app.rs").exists());
+}
+
+#[test]
+fn init_fails_when_the_package_install_fails_after_setting_everything_else_up() {
+    let app = laravel_app();
+    let root = app.path();
+    // No package manager on the PATH, so the install fails to start.
+    let empty = TempDir::new().unwrap();
+    cli(root)
+        .args(["init", "--yes", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .env("PATH", empty.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("init::install_failed"))
+        .stderr(predicate::str::contains("everything else is set up"));
+    assert!(root.join("mobile.toml").exists());
+    assert!(root.join("apps/mobile/src/plugins.rs").exists());
+}
+
+#[test]
+fn init_shortens_a_long_app_name_from_env_to_fit_the_stores() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::write(root.join(".env"), "APP_NAME=\"Acme Expense Receipts and Mileage Tracker\"\n").unwrap();
+    init(root);
+    let config = std::fs::read_to_string(root.join("mobile.toml")).unwrap();
+    assert!(config.contains("name = \"Acme Expense Receipts and\""), "{config}");
+}
+
+#[test]
+fn init_dry_run_with_a_starter_kit_writes_nothing() {
+    let app = laravel_app();
+    let root = app.path();
+    let before = std::fs::read_dir(root).unwrap().count();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let package = std::fs::read_to_string(root.join("package.json")).unwrap();
+    cli(root)
+        .args([
+            "init",
+            "--yes",
+            "--dry-run",
+            "--starter-kit",
+            "hybrid",
+            "--id",
+            "com.acme.app",
+            "--url",
+            "https://acme.com",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("add the hybrid starter kit"));
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), before);
+    assert_eq!(std::fs::read_to_string(root.join("Cargo.toml")).unwrap(), cargo);
+    assert_eq!(std::fs::read_to_string(root.join("package.json")).unwrap(), package);
+}
+
+#[test]
 fn init_dry_run_writes_nothing() {
     let app = laravel_app();
     cli(app.path())
