@@ -1505,3 +1505,27 @@ describe('setTheme', () => {
         await expect(native.setTheme('system')).resolves.toBeUndefined();
     });
 });
+
+describe('the Inertia router', () => {
+    it('carries tab taps and says where each visit goes, once the React or Vue entry is loaded', async () => {
+        for (const [entry, inertia] of [
+            ['../src/react', '@inertiajs/react'],
+            ['../src/vue', '@inertiajs/vue3'],
+        ] as const) {
+            const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g)');
+            vi.resetModules();
+            const visit = vi.fn();
+            const listeners: Record<string, (event: unknown) => void> = {};
+            const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
+            vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
+            await import(entry);
+
+            (globals.window as { __lairportVisit: (url: string) => void }).__lairportVisit('http://localhost/receipts?page=2');
+            expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2');
+
+            listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
+            expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
+            vi.doUnmock(inertia);
+        }
+    });
+});

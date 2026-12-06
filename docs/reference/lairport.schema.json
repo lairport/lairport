@@ -355,7 +355,7 @@
             "string",
             "null"
           ],
-          "description": "The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.\nWithout it, dark mode keeps `background`."
+          "description": "The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and\nAndroid strips'. Without it, the launch screen keeps `background` in dark mode, and the\nheader, tab bar, and strips take the system's dark colors."
         }
       }
     },
@@ -656,7 +656,7 @@
         },
         "presentation": {
           "$ref": "#/$defs/Presentation",
-          "description": "How matching pages open: `push`, or `modal`, which comes with the native navigation work.\nUntil that lands, `modal` pages open as `push`.",
+          "description": "How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over\nthe page before, such as a form for a new record.",
           "default": "push"
         },
         "pull_to_refresh": {
@@ -689,7 +689,7 @@
         {
           "type": "string",
           "const": "modal",
-          "description": "Open as a modal sheet. It comes with the native navigation work; until that lands, the page\nopens as `push`."
+          "description": "Open in a sheet that slides up over the page before it. Close, a swipe down on iOS, or Back\non Android goes back to that page, and a page that isn't `modal`, such as where the sheet's\nform redirects, closes the sheet and opens under it."
         }
       ],
       "description": "How a page opens."

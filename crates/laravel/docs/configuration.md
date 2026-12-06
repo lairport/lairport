@@ -8,7 +8,7 @@ You configure your iOS and Android apps in one file, `lairport.toml`, at the roo
 
 You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/native` from this file, and `dev` and `build` sync for you.
 
-To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the CLI on the `main` branch, which can be ahead of the latest crates.io release; the [changelog](/changelog/) lists what isn't released yet.
+To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
 ## Example Configuration
 
@@ -148,7 +148,7 @@ The launch screen shown while the first page loads.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `background` | string | `"#FFFFFF"` | The launch screen color, as `#RRGGBB`. On Android it also colors the tab bar and the strips behind the status and navigation bars. |
-| `dark_background` | string | unset | The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'. Without it, dark mode keeps `background`. |
+| `dark_background` | string | unset | The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and Android strips'. Without it, the launch screen keeps `background` in dark mode, and the header, tab bar, and strips take the system's dark colors. |
 
 ## `[deep_links]`
 
@@ -191,7 +191,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. The photo library needs no permission. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
-| `dialog` | boolean | `false` | Native alert, confirm, and file dialogs. |
+| `dialog` | boolean | `false` | The system's alert and confirm dialogs, for `native.dialog`. |
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `keyboard` | boolean | `false` | The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding it, and the bar above it on iOS. Alpha. |
@@ -199,8 +199,8 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/native/google-services.json`. |
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `native.offline`. A paid plugin, from the `lairport` Cargo registry. |
 | `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `native.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
-| `opener` | boolean | `false` | Open links and files in other apps. |
-| `os` | boolean | `false` | Information about the device's operating system. |
+| `opener` | boolean | `false` | Open links in other apps, for `native.opener`. Every app has it, so you needn't set it. |
+| `os` | boolean | `false` | The operating system's version and architecture, and the user's locale, for `native.os`. |
 | `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
 | `share` | boolean | `false` | The system share sheet for text, links, and files, for `native.share`. Without it, `native.share` still shares text and links. Alpha. |
@@ -253,14 +253,15 @@ Navigation rules, applied in order; later matches override earlier ones.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`. |
-| `presentation` | `push`, `modal` | `"push"` | How matching pages open: `push`, or `modal`, which comes with the native navigation work. Until that lands, `modal` pages open as `push`. |
+| `presentation` | `push`, `modal` | `"push"` | How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over the page before, such as a form for a new record. |
 | `pull_to_refresh` | boolean | `true` | Whether pulling down reloads matching pages. |
 | `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. Set `false` for pages with their own branding, such as the login page. |
 | `large_title` | boolean | `false` | iOS only: show matching pages' titles large, as the top page of an iOS app does. |
 
 - `push`: Push onto the navigation stack.
-- `modal`: Open as a modal sheet. It comes with the native navigation work; until that lands, the page
-opens as `push`.
+- `modal`: Open in a sheet that slides up over the page before it. Close, a swipe down on iOS, or Back
+on Android goes back to that page, and a page that isn't `modal`, such as where the sheet's
+form redirects, closes the sheet and opens under it.
 
 ## `[release]`
 

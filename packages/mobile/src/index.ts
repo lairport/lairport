@@ -1960,6 +1960,29 @@ const offline = {
     },
 };
 
+/** The parts of Inertia's router that the app's tab bar and sheets use. */
+interface InertiaRouter {
+    visit(url: string): unknown;
+    on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
+}
+
+/**
+ * Connects the app to Inertia's router: its tab bar opens pages as Inertia visits, so a tab tap
+ * keeps the page's layout and state the way a `<Link>` does, and a page that opens in a sheet
+ * slides up over the page it leaves. `@lairport/core/react` and `@lairport/core/vue` call it;
+ * without it, a tab tap loads the page in full.
+ */
+export function connectRouter(router: InertiaRouter): void {
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    (window as unknown as { __lairportVisit?: (url: string) => void }).__lairportVisit = (url) => router.visit(url);
+    router.on('before', (event) => {
+        void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
+    });
+}
+
 export const native = {
     /** Whether this page is running inside the native app, on a phone or the desktop. */
     isNative(): boolean {

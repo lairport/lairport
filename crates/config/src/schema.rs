@@ -217,8 +217,9 @@ pub struct Splash {
     /// behind the status and navigation bars.
     #[serde(default = "default_background")]
     pub background: String,
-    /// The launch screen color in dark mode, as `#RRGGBB`, and on Android the tab bar's and strips'.
-    /// Without it, dark mode keeps `background`.
+    /// The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and
+    /// Android strips'. Without it, the launch screen keeps `background` in dark mode, and the
+    /// header, tab bar, and strips take the system's dark colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark_background: Option<String>,
 }
@@ -439,8 +440,8 @@ impl TabIcon {
 pub struct Rule {
     /// Regular expressions matched against the URL path, such as `/edit$`.
     pub patterns: Vec<String>,
-    /// How matching pages open: `push`, or `modal`, which comes with the native navigation work.
-    /// Until that lands, `modal` pages open as `push`.
+    /// How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over
+    /// the page before, such as a form for a new record.
     #[serde(default)]
     pub presentation: Presentation,
     /// Whether pulling down reloads matching pages.
@@ -478,8 +479,9 @@ pub enum Presentation {
     /// Push onto the navigation stack.
     #[default]
     Push,
-    /// Open as a modal sheet. It comes with the native navigation work; until that lands, the page
-    /// opens as `push`.
+    /// Open in a sheet that slides up over the page before it. Close, a swipe down on iOS, or Back
+    /// on Android goes back to that page, and a page that isn't `modal`, such as where the sheet's
+    /// form redirects, closes the sheet and opens under it.
     Modal,
     /// Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
     /// page's props, instead of the WebView. Only the native starter kit preview uses it, and the

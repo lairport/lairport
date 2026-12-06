@@ -1,9 +1,11 @@
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { native, nativeChrome, warnRenamed, type Native, type NativeChrome, type NativeProp } from './index';
+import { connectRouter, native, nativeChrome, warnRenamed, type Native, type NativeChrome, type NativeProp } from './index.js';
 
-export * from './index';
+connectRouter(router);
+
+export * from './index.js';
 
 /**
  * The native device APIs in a React component.

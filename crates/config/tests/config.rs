@@ -449,7 +449,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
     assert!(
         plugin.contains(
-            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true, header: true, largeTitle: false),"#
+            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true, header: true, largeTitle: false, modal: true),"#
         ),
         "{plugin}"
     );
@@ -466,15 +466,15 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(
-        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true, true),"#),
+        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true, true, true),"#),
         "{plugin}"
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
     assert!(plugin.contains(r##"if (night) "#0B0B0F" else "#FFFFFF""##), "{plugin}");
     let light_only = Config::parse(&FULL.replace("dark_background = \"#0B0B0F\"\n", ""), "lairport.toml").unwrap();
     assert!(
-        light_only.android_plugin().contains(r##"if (night) "#FFFFFF" else "#FFFFFF""##),
-        "dark mode keeps the background"
+        light_only.android_plugin().contains(r##"if (night) "#121212" else "#FFFFFF""##),
+        "without dark_background, dark mode and setTheme('dark') still darken the bars"
     );
 
     let icons = config.android_tab_icons();
@@ -516,11 +516,9 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     let android = config.android_plugin();
     assert!(android.contains("private val hasHeader = true"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
-    assert!(android.contains(
-        "override fun onConfigurationChanged(newConfig: Configuration) {\n        webView?.post { paint(newConfig) }"
-    ));
+    assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
-    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false),"#), "{android}");
+    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false, false),"#), "{android}");
     assert!(
         config.android_tab_icons().iter().any(|icon| icon.path.ends_with("lairport_tab_notifications.xml")),
         "menu icons ship as drawables"
@@ -528,7 +526,9 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     let ios = config.ios_plugin();
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
     assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
-    assert!(ios.contains(r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true),"#));
+    assert!(ios.contains(
+        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true, modal: false),"#
+    ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
     assert!(ios.contains("dark ? UIColor.systemBackground : color(\"#FFFFFF\")"), "{ios}");

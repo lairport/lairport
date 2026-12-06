@@ -2,8 +2,10 @@
 # GitHub's OIDC token, so there is no npm token to store or rotate, and every release carries
 # provenance that links it to this commit.
 #
-# To release: bump "version" in packages/mobile/package.json, push, then run this workflow from
-# the Actions tab. A version that is already on npm is skipped.
+# To release: run this workflow from the Actions tab on main, which only ever holds released code.
+# It publishes only a commit tagged v<version>, the version in packages/mobile/package.json, so
+# npm serves exactly what the release tag holds. A pre-release version, such as 0.7.0-beta.1,
+# publishes under the `next` dist-tag, never `latest`. A version already on npm is skipped.
 name: Publish @lairport/core
 
 on:
@@ -25,6 +27,9 @@ jobs:
         working-directory: packages/mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       # Trusted publishing needs npm 11.5.1 or newer, which Node 24 ships with.
       - uses: actions/setup-node@v4
@@ -32,11 +37,16 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Check the version is new
+      - name: Check the version is new and tagged
         id: version
         run: |
           version="$(node -p "require('./package.json').version")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in *-*) echo "dist_tag=next" ;; *) echo "dist_tag=latest" ;; esac >> "$GITHUB_OUTPUT"
+          if [ "$(git tag --points-at HEAD --list "v$version")" != "v$version" ]; then
+            echo "::error::This commit isn't tagged v$version, so it isn't a release. Publish from main once the release is pushed."
+            exit 1
+          fi
           if npm view "@lairport/core@$version" version > /dev/null 2>&1; then
             echo "::notice::@lairport/core $version is already on npm, so there is nothing to publish."
             echo "published=true" >> "$GITHUB_OUTPUT"
@@ -52,7 +62,7 @@ jobs:
       # prepack builds dist/ before the tarball is made.
       - name: Publish
         if: steps.version.outputs.published != 'true'
-        run: npm publish --access public
+        run: npm publish --access public --tag ${{ steps.version.outputs.dist_tag }}
 
       - name: Confirm
         if: steps.version.outputs.published != 'true'
