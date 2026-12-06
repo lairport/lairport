@@ -186,6 +186,9 @@ jobs:
           echo "BUNDLE=$bin" >> "$GITHUB_ENV"
           cargo build -q
 
+      - name: No secrets in the app
+        run: tests/starter-kits/check-bundle "$APP" "$BUNDLE"
+
       - name: Screenshots on the Android emulator
         if: matrix.platform == 'android'
         uses: reactivecircus/android-emulator-runner@v2
@@ -205,6 +208,45 @@ jobs:
       - name: Screenshots
         if: matrix.platform == 'desktop-linux'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/visual/run.mjs --platform desktop-linux --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
+
+      # The store builds: a release build can fail where a debug one passes, so build each the way
+      # a store upload would, with a production server.url, and check what goes to the store.
+      - name: Release build for iOS, unsigned
+        if: matrix.platform == 'ios'
+        working-directory: ${{ env.APP }}
+        run: |
+          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
+          "$GITHUB_WORKSPACE/target/debug/lairport" build ios --simulator
+          bundle="$(find apps/mobile/gen/apple/build -path '*release*' -name '*.app' -type d | head -1)"
+          [[ -n "$bundle" ]] || { echo "No release .app was built." >&2; exit 1; }
+          "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$bundle"
+          # The App Store refuses an app icon with transparency.
+          icon="$(find apps/mobile/gen/apple -path '*AppIcon.appiconset*' -name '*512@2x*.png' | head -1)"
+          [[ -n "$icon" ]] || { echo "No 1024 px App Store icon was generated." >&2; exit 1; }
+          sips -g hasAlpha "$icon" | grep -q 'hasAlpha: no' || { echo "The App Store icon $icon has an alpha channel." >&2; exit 1; }
+          echo "The release build works, and its App Store icon has no alpha channel."
+
+      - name: Release build for Android, signed with a password full of special characters
+        if: matrix.platform == 'android'
+        working-directory: ${{ env.APP }}
+        env:
+          # A Java properties file and Gradle must keep #, quotes, $, and spaces as they are.
+          KEY_PASSWORD: 'p#ss "word" $HOME end'
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' mobile.toml
+          id="$(sed -n 's/^id = "\(.*\)"/\1/p' mobile.toml | head -1)"
+          mkdir -p "$HOME/.lairport/keystores"
+          keystore="$HOME/.lairport/keystores/$id.jks"
+          keytool -genkeypair -keystore "$keystore" -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD \
+            -alias upload -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Check" -noprompt
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=upload\n' "$keystore" "$KEY_PASSWORD" > "$HOME/.lairport/keystores/$id.properties"
+          "$GITHUB_WORKSPACE/target/debug/lairport" build android --release -- --target x86_64
+          aab="$(find apps/mobile/gen/android -name '*release*.aab' | head -1)"
+          [[ -n "$aab" ]] || { echo "No release bundle was built." >&2; exit 1; }
+          jarsigner -verify "$aab" | grep -q 'jar verified' || { echo "$aab isn't signed with the upload key." >&2; exit 1; }
+          "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$aab"
+          echo "The release bundle is signed, with the special-character password intact."
 
       - uses: actions/upload-artifact@v4
         if: always()

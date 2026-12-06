@@ -89,6 +89,22 @@ const commands = [];
 let waiting = [];
 let currentPage = null;
 let reportArrived = () => {};
+// The session and CSRF cookies the server hands out, which must never show up in a log.
+const secrets = new Set();
+// Full page loads by address, so a deep link can be shown to open its page exactly once.
+const pageLoads = new Map();
+// Right to left: each page gets dir="rtl", as an app in Arabic or Hebrew would set it.
+let rtl = false;
+// A page that shows the safe areas and has a field at the bottom of the screen, for the keyboard.
+const insetsPage = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Insets</title>
+<style>body { margin: 0; min-height: 100vh; font: 16px system-ui, sans-serif; background: #fff; color: #18181b; }
+main { padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizing: border-box; width: 100%; border: 0; border-top: 2px solid #18181b;
+  padding: 12px 16px env(safe-area-inset-bottom); font: inherit; background: #f4f4f5; }</style>
+<script src="/__lairport/driver.js"></script></head>
+<body><main><h1>Safe areas</h1><p>The page starts below the status bar, and the field stays above the keyboard.</p></main>
+<textarea aria-label="Note" placeholder="Type a note"></textarea></body></html>`;
 
 // Sends the next command to the page that reported last, which is the one on screen.
 function deliver() {
@@ -102,6 +118,9 @@ function deliver() {
 }
 
 const proxy = http.createServer((request, response) => {
+    if (request.url === '/__lairport/insets') {
+        return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(insetsPage);
+    }
     if (request.url === '/__lairport/driver.js') {
         return response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(driver);
     }
@@ -135,7 +154,15 @@ const proxy = http.createServer((request, response) => {
     const headers = { ...request.headers };
     delete headers['accept-encoding'];
     const upstream = http.request({ host: '127.0.0.1', port: port + 1, method: request.method, path: request.url, headers }, (reply) => {
+        for (const cookie of [reply.headers['set-cookie'] ?? []].flat()) {
+            const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie) ?? [];
+            if (value && /session|xsrf/i.test(name)) {
+                secrets.add(value);
+                secrets.add(decodeURIComponent(value));
+            }
+        }
         const html = (reply.headers['content-type'] ?? '').includes('text/html');
+        if (html && request.method === 'GET') pageLoads.set(request.url, (pageLoads.get(request.url) ?? 0) + 1);
         if (!html) {
             response.writeHead(reply.statusCode, reply.headers);
             return reply.pipe(response);
@@ -143,7 +170,7 @@ const proxy = http.createServer((request, response) => {
         const chunks = [];
         reply.on('data', (chunk) => chunks.push(chunk));
         reply.on('end', () => {
-            const tag = '<script src="/__lairport/driver.js"></script>';
+            const tag = `${rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>`;
             let page = Buffer.concat(chunks).toString('utf8');
             page = page.includes('</head>') ? page.replace('</head>', `${tag}</head>`) : tag + page;
             const replyHeaders = { ...reply.headers };
@@ -156,6 +183,11 @@ const proxy = http.createServer((request, response) => {
     request.pipe(upstream);
 });
 await new Promise((done) => proxy.listen(port, '127.0.0.1', done));
+// Also on IPv6's loopback, where `localhost` can point, for the check that another origin can't
+// call native code.
+const proxy6 = http.createServer((request, response) => proxy.emit('request', request, response));
+proxy6.on('error', () => {});
+proxy6.listen(port, '::1');
 
 async function waitFor(what, test, seconds) {
     const deadline = Date.now() + seconds * 1000;
@@ -199,6 +231,7 @@ const adb = (...list) => run('adb', list, { allowFailure: true });
 const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: true });
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'utf8'))?.[1];
 let desktopApp;
+let iosRtl = false;
 const platforms = {
     android: {
         prepare() {
@@ -215,6 +248,30 @@ const platforms = {
             demo('network', '-e', 'wifi', 'show', '-e', 'level', '4');
             demo('network', '-e', 'mobile', 'show', '-e', 'level', '4', '-e', 'datatype', 'none');
             demo('notifications', '-e', 'visible', 'false');
+            // Show the on-screen keyboard even though the emulator has a hardware keyboard.
+            adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1');
+        },
+        stop() {
+            adb('shell', 'am', 'force-stop', appId);
+        },
+        link(url) {
+            // The quotes reach the device's shell, which would otherwise cut the link at `&`.
+            adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${url}'`, appId);
+        },
+        textSize(large) {
+            adb('shell', 'settings', 'put', 'system', 'font_scale', large ? '1.3' : '1.0');
+        },
+        rtl(on) {
+            adb('shell', 'settings', 'put', 'global', 'debug.force_rtl', on ? '1' : '0');
+        },
+        keyboard(open) {
+            if (!open) return adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+            // The test page's field fills the bottom of the screen.
+            const [, width, height] = /(\d+)x(\d+)/.exec(adb('shell', 'wm', 'size').stdout.trim().split('\n').at(-1)) ?? [];
+            adb('shell', 'input', 'tap', String(width >> 1), String(Math.round(height * 0.9)));
+        },
+        logs() {
+            return adb('logcat', '-d').stdout ?? '';
         },
         launch() {
             adb('logcat', '-c');
@@ -252,7 +309,25 @@ const platforms = {
             simctl('install', 'booted', args.bundle);
         },
         launch() {
-            simctl('launch', 'booted', appId);
+            // Right to left needs the app started with these arguments.
+            simctl('launch', 'booted', appId, ...(iosRtl ? ['-AppleTextDirection', 'YES', '-NSForceRightToLeftWritingDirection', 'YES'] : []));
+        },
+        stop() {
+            simctl('terminate', 'booted', appId);
+        },
+        link(url) {
+            simctl('openurl', 'booted', url);
+        },
+        textSize(large) {
+            simctl('ui', 'booted', 'content_size', large ? 'extra-extra-large' : 'large');
+        },
+        rtl(on) {
+            iosRtl = on;
+        },
+        logs() {
+            const name = args.bundle.replace(/\/$/, '').split('/').at(-1).replace(/\.app$/, '');
+            return run('xcrun', ['simctl', 'spawn', 'booted', 'log', 'show', '--last', '30m', '--style', 'compact',
+                '--predicate', `process CONTAINS "WebContent" OR process == "${name}"`], { allowFailure: true }).stdout ?? '';
         },
         dark(on) {
             simctl('ui', 'booted', 'appearance', on ? 'dark' : 'light');
@@ -323,6 +398,9 @@ for (const name of Object.keys(windowShot)) {
         screenshot() {
             return windowShot[name](desktopApp.pid);
         },
+        logs() {
+            return existsSync(join(out, 'app.log')) ? readFileSync(join(out, 'app.log'), 'utf8') : '';
+        },
         finish() {
             rmSync(join(out, 'raw.png'), { force: true });
         },
@@ -335,6 +413,19 @@ if (!device) {
 }
 
 const results = { kit: args.kit, platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
+// The app's own deep link scheme, from mobile.toml, which make-app sets.
+const scheme = /\nschemes = \["([^"]+)"/.exec(readFileSync(join(app, 'mobile.toml'), 'utf8'))?.[1];
+const check = (label, ok, expected, got) => {
+    results.checks.push({ label, status: ok ? 'pass' : 'fail', expected, got });
+    log(`${label}: ${ok ? 'pass' : 'fail'} (expected ${expected}, got ${got})`);
+};
+async function relaunch() {
+    device.stop?.();
+    await sleep(1000);
+    const after = reports.length;
+    device.launch();
+    return nextReport(after, 240);
+}
 const plan = plans[args.kit] ?? plans.default;
 
 async function screen(step, landed) {
@@ -381,8 +472,68 @@ try {
             continue;
         }
         if (dark && !device.dark) continue;
+        if (step.textSize !== undefined) {
+            if (!device.textSize) continue;
+            device.textSize(step.textSize);
+            await sleep(1500);
+            continue;
+        }
+        if (step.rtl !== undefined) {
+            if (!device.rtl) continue;
+            rtl = step.rtl;
+            device.rtl(rtl);
+            landed = await relaunch();
+            continue;
+        }
+        if (step.link) {
+            if (!device.link || !scheme) continue;
+            if (step.cold) device.stop();
+            await sleep(1000);
+            const key = `${step.expectPath}${step.expectSearch}`;
+            const loadsBefore = pageLoads.get(key) ?? 0;
+            const after = reports.length;
+            device.link(`${scheme}://${step.link}`);
+            await nextReport(after, 240);
+            // Long enough for a second delivery of the same link to show up.
+            await sleep(4000);
+            landed = reports.slice(after).filter((report) => report.type === 'ready').at(-1) ?? landed;
+            const loads = (pageLoads.get(key) ?? 0) - loadsBefore;
+            check(step.label, landed?.path === step.expectPath && landed?.search === step.expectSearch && loads === 1,
+                `${key}, loaded once`, `${landed?.path}${landed?.search ?? ''}, loaded ${loads} times`);
+            continue;
+        }
+        if (step.keyboard !== undefined) {
+            if (!device.keyboard) continue;
+            device.keyboard(step.keyboard);
+            await sleep(2500);
+            continue;
+        }
+        if (step.invoke) {
+            const reply = await command({ type: 'invoke', command: step.invoke });
+            check(step.label, reply?.type === 'invoked' && reply.ok === step.allowed,
+                step.allowed ? 'the command answers' : 'the command is refused', reply ? `${reply.ok ? 'answered' : 'refused'}: ${reply.message}` : 'no reply');
+            continue;
+        }
+        if (step.measure) {
+            if (step.measure === 'keyboard' && !device.keyboard) continue;
+            const reply = await command({ type: 'measure' });
+            const m = reply?.type === 'measured' ? JSON.parse(reply.message) : null;
+            const ok = !m ? false : step.measure === 'keyboard'
+                ? m.focused === 'TEXTAREA' && m.focusedBottom <= m.visualHeight + 1 && m.visualHeight < m.vh
+                : m.vh > 0 && m.innerHeight > 0 && Math.abs(m.vh - m.innerHeight) <= m.innerHeight * 0.25;
+            check(step.label, ok, step.measure === 'keyboard' ? 'the focused field above the keyboard' : '100vh about the window height', reply?.message ?? 'no reply');
+            if (step.screen) await screen(step, landed);
+            continue;
+        }
+        if (step.secrets) {
+            const text = device.logs?.() ?? '';
+            const found = [...secrets].filter((value) => value.length >= 16 && text.includes(value));
+            check(step.label, secrets.size > 0 && found.length === 0, `none of ${secrets.size} cookie values in ${text.length} bytes of log`,
+                found.length ? `${found.length} found` : secrets.size ? 'none found' : 'no cookies were handed out to look for');
+            continue;
+        }
         if (step.visit) {
-            landed = await command({ type: 'visit', path: step.visit });
+            landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`) });
             // The simulator and emulator switch appearance a moment after asked; wait until the
             // page sees it, so a screenshot never shows the wrong mode.
             for (let tries = 0; device.dark && landed && step.screen && landed.dark !== dark && tries < 10; tries++) {
@@ -416,8 +567,11 @@ try {
     device.finish?.();
     stopTree(desktopApp);
     stopTree(server);
+    device.textSize?.(false);
+    if (rtl) device.rtl?.(false);
     proxy.close();
     proxy.closeAllConnections?.();
+    proxy6.close();
 }
 
 writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));

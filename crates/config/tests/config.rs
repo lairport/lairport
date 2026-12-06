@@ -415,6 +415,10 @@ fn native_files_carry_the_config() {
     // is ignored (catalog LNK-06), and a link to an app link host opens here (LNK-04).
     assert!(plugins.contains(r#"const SCHEMES: &[&str] = &["acme"];"#), "{plugins}");
     assert!(plugins.contains(r#"const LINK_HOSTS: &[&str] = &["acme.com"];"#), "{plugins}");
+    // The app's own `lairport://` scheme serves only the offline page, whatever path a page asks
+    // for, so no path, such as `lairport://localhost/../../databases`, reaches the app's files.
+    assert!(plugins.contains(".register_uri_scheme_protocol(\"lairport\", |_context, _request| {"), "{plugins}");
+    assert!(plugins.contains(".body(include_bytes!(\"../offline.html\").to_vec())"), "{plugins}");
     let minimal = MobileConfig::parse(MINIMAL, "mobile.toml").unwrap().plugins_rs();
     assert!(minimal.contains("builder.plugin(lairport())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");

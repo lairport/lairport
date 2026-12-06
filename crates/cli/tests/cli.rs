@@ -156,6 +156,65 @@ fn editing_mobile_toml_makes_sync_check_fail_until_sync_runs() {
     assert!(plugins.contains("tauri_plugin_store::Builder::default().build()"));
 }
 
+/// Every file under `dirs`, with its bytes, so a test can tell that nothing changed.
+fn snapshot(root: &Path, dirs: &[&str]) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(path: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+        if path.is_dir() {
+            for entry in std::fs::read_dir(path).unwrap() {
+                walk(&entry.unwrap().path(), files);
+            }
+        } else {
+            files.push((path.to_owned(), std::fs::read(path).unwrap()));
+        }
+    }
+    let mut files = Vec::new();
+    for dir in dirs {
+        walk(&root.join(dir), &mut files);
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn syncing_twice_changes_no_file() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // Every table mobile.toml has, so every generator runs.
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/tests/full.toml"), root.join("mobile.toml"))
+        .unwrap();
+    cli(root).arg("sync").assert().success();
+    let synced = snapshot(root, &["apps", "mobile.toml"]);
+
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("Native files are already up to date."));
+    assert!(snapshot(root, &["apps", "mobile.toml"]) == synced, "the second sync changed a file");
+}
+
+#[test]
+fn dev_leaves_every_file_as_it_found_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).arg("sync").assert().success();
+    // Scripts that end at once, so the session starts every process and stops.
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "scripts": { "dev:server": "node -e 0", "dev:queue": "node -e 0", "dev:vite": "node -e 0" } }"#,
+    )
+    .unwrap();
+    let files = ["apps", "mobile.toml", ".env", "Cargo.toml", "package.json"];
+    let before = snapshot(root, &files);
+
+    // dev points the app at this machine through Tauri's --config, never by writing the LAN
+    // address, a cleartext exception, or a dev capability into the project's files.
+    cli(root)
+        .args(["dev", "--host", "192.168.1.20"])
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .stderr(predicate::str::contains("exited. Stopping the others"));
+    assert!(snapshot(root, &files) == before, "dev changed a file");
+}
+
 #[test]
 fn generated_files_checked_out_with_crlf_line_endings_are_up_to_date() {
     let app = laravel_app();

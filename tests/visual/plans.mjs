@@ -31,6 +31,29 @@ export const plans = {
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { visit: '/settings/appearance', screen: 'appearance-dark', label: 'Appearance settings in dark mode', expect: '^/settings/appearance$' },
         { dark: false },
+        // Native code answers the app's own pages, and nothing on another origin.
+        { visit: '/dashboard' },
+        { invoke: 'plugin:app|version', allowed: true, label: "The app's own pages can call native code" },
+        { visit: '{other}/__lairport/insets', expect: '^/__lairport/insets$' },
+        { invoke: 'plugin:app|version', allowed: false, label: 'A page on another origin cannot call native code' },
+        // Safe areas and the keyboard: the page clears the system bars, 100vh is the window, and a
+        // focused field at the bottom stays above the keyboard.
+        { visit: '/__lairport/insets', screen: 'insets', label: 'Safe areas', expect: '^/__lairport/insets$' },
+        { measure: 'page', label: '100vh is the window height, not 0' },
+        { keyboard: true },
+        { measure: 'keyboard', screen: 'insets-keyboard', label: 'A focused field stays above the keyboard' },
+        { keyboard: false },
+        // Deep links keep their path and query, whether the app is running or not, and open once.
+        { link: 'dashboard?tab=links', expectPath: '/dashboard', expectSearch: '?tab=links', label: 'A deep link opens its page with its query, once' },
+        { link: 'settings/profile?from=link', cold: true, expectPath: '/settings/profile', expectSearch: '?from=link', label: 'A deep link that starts the app opens its page with its query, once' },
+        // Larger text and right to left, as people set their phones.
+        { textSize: true },
+        { visit: '/settings/profile', screen: 'settings-large-text', label: 'Settings with a larger text size', expect: '^/settings/profile$' },
+        { textSize: false },
+        { rtl: true },
+        { visit: '/dashboard', screen: 'dashboard-rtl', label: 'Dashboard, right to left', expect: '^/dashboard$' },
+        { rtl: false },
+        { secrets: true, label: 'No session or CSRF cookie in the device log' },
         // Delete: the account goes, and the app returns to its first page.
         { visit: '/settings/profile' },
         { click: 'Delete account' },

@@ -37,7 +37,15 @@
 
     async function ready(id) {
         await settle();
-        await report({ type: 'ready', id, path: location.pathname, title: document.title, dark: document.documentElement.classList.contains('dark') });
+        await report({
+            type: 'ready',
+            id,
+            path: location.pathname,
+            search: location.search,
+            origin: location.origin,
+            title: document.title,
+            dark: document.documentElement.classList.contains('dark'),
+        });
     }
 
     function setValue(input, value) {
@@ -75,6 +83,35 @@
             const wait = command.stay ? 3000 : 20000;
             for (let waited = 0; waited < wait && location.pathname === before; waited += 250) await sleep(250);
             return ready(command.id);
+        }
+        if (command.type === 'invoke') {
+            // Calls a native command the way a page's own script would.
+            const ipc = window.__TAURI_INTERNALS__;
+            if (!ipc) return report({ type: 'invoked', id: command.id, ok: false, message: 'no native bridge on this page' });
+            return ipc.invoke(command.command).then(
+                (value) => report({ type: 'invoked', id: command.id, ok: true, message: JSON.stringify(value) }),
+                (error) => report({ type: 'invoked', id: command.id, ok: false, message: String(error) }),
+            );
+        }
+        if (command.type === 'measure') {
+            // The safe areas and viewport, in CSS pixels, as a page laid out with them sees them.
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100vh;visibility:hidden;' +
+                'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+            document.body.appendChild(probe);
+            const style = getComputedStyle(probe);
+            const field = document.activeElement?.getBoundingClientRect();
+            const measured = {
+                vh: parseFloat(style.height),
+                innerHeight,
+                visualHeight: Math.round(visualViewport?.height ?? innerHeight),
+                top: parseFloat(style.paddingTop),
+                bottom: parseFloat(style.paddingBottom),
+                focused: document.activeElement?.tagName ?? null,
+                focusedBottom: field ? Math.round(field.bottom) : null,
+            };
+            probe.remove();
+            return report({ type: 'measured', id: command.id, message: JSON.stringify(measured) });
         }
         report({ type: 'error', id: command.id, message: `Unknown command ${command.type}.` });
     }

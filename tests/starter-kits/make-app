@@ -65,6 +65,8 @@ cd "$dir"
 printf '\n[patch.crates-io]\nlairport = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
 # macOS ships bash 3.2, which calls an empty array unbound.
 "$lairport" init --yes --no-install --url http://127.0.0.1:8000 ${starter_kit[@]+"${starter_kit[@]}"}
+# A deep link scheme, so the screenshot check can open pages from links.
+grep -q '^\[deep_links\]' mobile.toml || printf '\n[deep_links]\nschemes = ["lairportcheck"]\n' >> mobile.toml
 # A packed tarball installs as the published package does. A `file:` link would load the
 # package's own development copies of React and Inertia, and React refuses to run twice.
 (cd "$repo/packages/mobile" && { [[ -d node_modules ]] || npm ci --silent; } && npm pack --silent --pack-destination "$dir" > /dev/null)

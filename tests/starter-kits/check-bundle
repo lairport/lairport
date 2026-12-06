@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Checks that a built app carries none of the server's secrets: no .env file, and not the
+# APP_KEY from the app's .env, in an APK, AAB, .app, or desktop binary.
+#
+#   tests/starter-kits/check-bundle <app dir> <bundle>
+set -euo pipefail
+
+app="${1:?usage: check-bundle <app dir> <bundle>}"
+bundle="${2:?usage: check-bundle <app dir> <bundle>}"
+key="$(sed -n 's/^APP_KEY=//p' "$app/.env" | tr -d '"' | head -1)"
+[[ -n "$key" ]] || echo "The app's .env has no APP_KEY, so only env files are looked for."
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+case "$bundle" in
+    *.apk | *.aab | *.ipa) unzip -q "$bundle" -d "$work/files" ;;
+    *) mkdir -p "$work/files" && cp -R "$bundle" "$work/files/" ;;
+esac
+
+failed=0
+if found="$(find "$work/files" -name '.env*' | sed "s|$work/files/||")" && [[ -n "$found" ]]; then
+    echo "The bundle contains an env file: $found" >&2
+    failed=1
+fi
+# The key's base64 part, which is what a leak would contain whether or not it kept the prefix.
+if [[ -n "$key" ]] && grep -rqaF "${key#base64:}" "$work/files"; then
+    echo "The bundle contains the app's APP_KEY." >&2
+    failed=1
+fi
+if (( failed )); then exit 1; fi
+echo "$(basename "$bundle") has no .env file and no APP_KEY."
