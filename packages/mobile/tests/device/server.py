@@ -1,4 +1,5 @@
-"""Serves the @lairport/core check page and the article native.opener opens, and prints each result.
+"""Serves the @lairport/core check page, the article native.opener opens and the page a corecheck://
+link opens, and prints each result.
 
     python3 server.py [port]
 """
@@ -31,6 +32,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             Handler.visits += 1
             print("VISIT", Handler.visits, flush=True)
             return self.reply(200, ARTICLE, "text/html")
+        if url.path.startswith("/linked/"):
+            return self.reply(200, (HERE / "page" / "linked.html").read_bytes(), "text/html")
         if url.path == "/visits":
             return self.reply(200, str(Handler.visits).encode(), "text/plain")
         super().do_GET()

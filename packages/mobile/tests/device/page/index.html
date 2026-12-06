@@ -12,7 +12,7 @@ h1 { font-size: 20px; }
 </style>
 </head>
 <body>
-<h1>Dialog, opener and os</h1>
+<h1>Dialog, opener, os, location and links</h1>
 <p id="step">Starting...</p>
 <ol id="results"></ol>
 <script type="module">
@@ -69,8 +69,27 @@ await step('open a link', async () => {
     return [true, 'opened'];
 });
 
-document.getElementById('step').textContent = 'Done';
-await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+// The script grants the location first. Passes on the first position, then stops watching.
+await step('watch location', () => new Promise((resolve) => {
+    const timer = setTimeout(() => (stop(), resolve([false, 'no position in 60 seconds'])), 60000);
+    const stop = native.location.watch(({ latitude, longitude, accuracy }) => {
+        clearTimeout(timer);
+        stop();
+        resolve([Number.isFinite(latitude) && Number.isFinite(longitude), `accuracy=${Math.round(accuracy)}`]);
+    });
+}));
+
+// The script sends corecheck://linked/page?from=adb. onOpen hears it on this page, then the app
+// opens /linked/page?from=adb, which finishes the run with this page's failures.
+sessionStorage.setItem('failed', String(list.querySelectorAll('.fail').length));
+await step('deep link', () => new Promise((resolve) => {
+    setTimeout(() => resolve([false, 'no link in 60 seconds']), 60000);
+    native.deepLink.onOpen((url) => {
+        const pass = url === 'corecheck://linked/page?from=adb';
+        if (!pass) sessionStorage.setItem('failed', String(Number(sessionStorage.getItem('failed')) + 1));
+        fetch(`/result?${new URLSearchParams({ name: 'deep link', pass, detail: url })}`, { keepalive: true });
+    });
+}));
 </script>
 </body>
 </html>

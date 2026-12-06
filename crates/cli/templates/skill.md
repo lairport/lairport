@@ -154,7 +154,7 @@ When asked to apply chosen suggestions by `id`, such as "apply mobile suggestion
 
 The app shows your Inertia pages, so a page feels native when it follows these rules. Check each new page against them.
 
-- **Chrome.** When the app draws a header or tab bar, hide the page's own. In React, `useNativeChrome()` from `@lairport/core/react` returns `{ header, tabs }`, and `<AppOnly>` and `<WebOnly>` show their children in one place only; all three read the `native` prop, so nothing flashes. In Vue, read `usePage().props.native` with `nativeChrome()` from `@lairport/core`. Never hide chrome on `native.is_app` alone: an app without `[header]` still needs the page's title.
+- **Chrome.** When the app draws a header or tab bar, hide the page's own. `useNativeChrome()` from `@lairport/core/react` or `@lairport/core/vue` returns `{ header, tabs }` (a computed ref in Vue), and `<AppOnly>` and `<WebOnly>` show their children in one place only; all three read the `native` prop, so nothing flashes. Never hide chrome on `native.is_app` alone: an app without `[header]` still needs the page's title.
 - **Titles.** The native header shows each page's `<Head title>`, so give every page a short one.
 - **Touch targets.** Make buttons and fields at least 44 points tall in the app. A Tailwind variant scoped to the app does it without changing the web: set `document.documentElement.dataset.app = ''` before the first paint when `native.platform()` is `'ios'` or `'android'`, add `@custom-variant app (&:where([data-app], [data-app] *));` to `app.css`, and use `app:h-11` next to `h-9`.
 - **Safe areas and the keyboard.** The app keeps the page clear of the status bar, notch, and home indicator, and on Android shrinks it above the keyboard. If you add `viewport-fit=cover` to the viewport meta tag, pad fixed headers and footers with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`. Use `100lvh`, not `100vh`, for a section that must keep the full screen height while the keyboard is open.
@@ -191,9 +191,16 @@ Every API is on `native` from `@lairport/core`. In a browser each uses the match
 | `native.biometrics.available()`, `method()`, `authenticate(reason)` | Face ID, Touch ID, or a fingerprint | `biometric` |
 | `native.storage.get(key)`, `put()`, `has()`, `forget()` | A key-value store on the device | `store` |
 | `native.clipboard.copy(text)`, `read()` | The clipboard | `clipboard-manager` |
-| `native.location.current()` | Where the device is | `geolocation` |
+| `native.location.current()`, `watch(callback)` | Where the device is, now or each time it moves | `geolocation` |
 | `native.scanner.scan()`, `cancel()` | Barcodes and QR codes | `barcode-scanner` |
 | `native.network.online()`, `onChange(callback)` | Whether the device is online | none |
+| `native.dialog.alert(message)`, `confirm(message, { okLabel, cancelLabel })` | The system's alert and confirm dialogs | `dialog` |
+| `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |
+| `native.os.version()`, `arch()`, `locale()` | The operating system's version, processor, and language | `os` |
+| `native.deepLink.onOpen(callback)` | Each link that opens the app, before the app opens its page | `[deep_links]` (Alpha) |
+| `native.camera.takePhoto()`, `recordVideo()`, `native.gallery.pickOne()`, `pick()` | A `File` from the camera or photo library, to upload with an Inertia form | `camera` (Alpha) |
+| `native.browser.open(url)` | A web page over the app, in a Custom Tab or Safari view | `browser` (Alpha) |
+| `native.keyboard.onChange(callback)`, `hide()`, `accessoryBar(visible)` | The on-screen keyboard | `keyboard` (Alpha) |
 | `native.notifications.granted()`, `requestPermission()`, `send(title, options)` | Local notifications | `notification` |
 | `native.push.register()`, `unregister()`, `onTap(callback)`, `onReceive(callback)` | Push notifications | `push-notifications` |
 | `native.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid) |
@@ -203,7 +210,7 @@ Every API is on `native` from `@lairport/core`. In a browser each uses the match
 | `native.db.select()`, `selectOne()`, `insert()`, `update()`, `delete()`, `statement()`, `transaction()`, `migrate()` | A SQLite database on the phone | `sqlite` (paid) |
 | `native.offline.post()`, `put()`, `patch()`, `delete()`, `queued()`, `sync()`, `onSync()`, `forget()` | Requests that wait for a connection | `offline` (paid) |
 
-Every `on...` function returns a function that stops listening. `dialog`, `opener`, and `os` are Tauri's own plugins; call them with `@tauri-apps/plugin-dialog`, `-opener`, and `-os`. `lairport docs js-adapter` has every option and return value.
+Every `on...` function, and `location.watch`, returns a function that stops listening. `lairport docs js-adapter` has every option and return value.
 
 ## Calling the device from a page
 

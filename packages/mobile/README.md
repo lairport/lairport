@@ -35,6 +35,8 @@ In React or Vue components, use `useNative()` from `@lairport/core/react` or `@l
 | `native.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept between launches. Needs `store = true`. | `localStorage`. |
 | `native.clipboard.copy(text)`, `.read()` | The system clipboard. Needs `clipboard-manager = true`. | The browser's clipboard. |
 | `native.location.current()` | `{ latitude, longitude, accuracy }`, or `null`. Needs `geolocation = true` and `permissions.location`. | The browser's location, or `null`. |
+| `native.location.watch(callback)` | Calls `callback` with `{ latitude, longitude, accuracy }` each time the device moves, and returns a function that stops watching. Needs `geolocation = true` and `permissions.location`. | The browser's location, the same way. |
+| `native.deepLink.onOpen(callback)` | Calls `callback` with each link that opens the app while the page is open, and returns a function that stops listening. Needs `[deep_links]`. Alpha. | Never calls back. |
 | `native.scanner.scan(options?)`, `.cancel()` | The first barcode or QR code read, or `null`. `options.camera` is `'back'` (default) or `'front'`. Needs `barcode-scanner = true` and `permissions.camera`. | `null` |
 | `native.network.online()`, `.onChange(callback)` | Whether the device is online, and a listener for changes. | The same. |
 | `native.share(data)` | The system share sheet. | The browser's share sheet, or `false`. |
