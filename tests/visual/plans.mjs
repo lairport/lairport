@@ -27,6 +27,13 @@ export const plans = {
         // Update: the profile form saves to the server.
         { fill: { name: 'Ada King' }, stay: true },
         { query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server' },
+        // Log out: in the app, Settings has the button the tab bar hides from the sidebar. After it, a
+        // signed-in page sends the app back to log in; then sign in again for the rest of the plan.
+        { visit: '/settings/profile' },
+        { click: 'Log out' },
+        { visit: '/dashboard', expectPath: '/login', label: "Settings' Log out signs the app out" },
+        { visit: '/login' },
+        { fill: { email: user.email, password: user.password } },
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { visit: '/settings/appearance', screen: 'appearance-dark', label: 'Appearance settings in dark mode', expect: '^/settings/appearance$' },

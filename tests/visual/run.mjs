@@ -569,6 +569,7 @@ try {
             }
         }
         if (step.click) landed = await command({ type: 'click', text: step.click });
+        if (step.visit && step.expectPath) check(step.label, landed?.path === step.expectPath, step.expectPath, landed?.path ?? 'no page');
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
