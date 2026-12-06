@@ -1,11 +1,16 @@
 [package]
 name = "lairport-cli"
-description = "The lairport CLI: init, doctor, dev, and sync for Laravel Rust mobile apps."
+description = "The Lairport CLI: ship Laravel Rust + Inertia apps to Android, with iOS and desktop in alpha."
 version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"
 repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+readme = "README.md"
+keywords = ["laravel", "mobile", "tauri", "android", "inertia"]
+categories = ["command-line-utilities", "development-tools::build-utils"]
 
 [[bin]]
 name = "lairport"
