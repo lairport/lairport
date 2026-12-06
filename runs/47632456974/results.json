@@ -2,10 +2,10 @@
   "run": "47632456974",
   "commit": "de27381ef7349a0d7e183133b0de3ce895cf177a",
   "totals": {
-    "pass": 41,
-    "fail": 1,
+    "pass": 44,
+    "fail": 0,
     "new": 0,
-    "error": 2
+    "error": 0
   },
   "jobs": [
     {
@@ -192,7 +192,7 @@
           "path": "/login",
           "expected": null,
           "status": "pass",
-          "share": 0.0007002249718785152,
+          "share": 0.0002643419572553431,
           "images": {
             "actual": "hybrid/android/login.png",
             "reference": "hybrid/android/login.reference.png",
@@ -205,7 +205,7 @@
           "path": "/dashboard",
           "expected": null,
           "status": "pass",
-          "share": 0.0007002249718785152,
+          "share": 0.0002643419572553431,
           "images": {
             "actual": "hybrid/android/dashboard.png",
             "reference": "hybrid/android/dashboard.reference.png",
@@ -218,7 +218,7 @@
           "path": "/settings/profile",
           "expected": null,
           "status": "pass",
-          "share": 0,
+          "share": 0.0004358830146231721,
           "images": {
             "actual": "hybrid/android/settings.png",
             "reference": "hybrid/android/settings.reference.png",
@@ -231,7 +231,7 @@
           "path": "/dashboard",
           "expected": null,
           "status": "pass",
-          "share": 0.0009167604049493813,
+          "share": 0.0002699662542182227,
           "images": {
             "actual": "hybrid/android/dashboard-dark.png",
             "reference": "hybrid/android/dashboard-dark.reference.png",
@@ -243,8 +243,8 @@
           "label": "Appearance settings in dark mode",
           "path": "/settings/appearance",
           "expected": null,
-          "status": "fail",
-          "share": 0.36357142857142855,
+          "status": "pass",
+          "share": 0.0006467941507311586,
           "images": {
             "actual": "hybrid/android/appearance-dark.png",
             "reference": "hybrid/android/appearance-dark.reference.png",
@@ -254,11 +254,10 @@
         {
           "name": "insets",
           "label": "Safe areas",
-          "path": null,
+          "path": "/__lairport/insets",
           "expected": null,
-          "status": "error",
-          "share": 0.8609280089988751,
-          "message": "The page never reported it had loaded, so this screenshot may show it part drawn.",
+          "status": "pass",
+          "share": 0.0004358830146231721,
           "images": {
             "actual": "hybrid/android/insets.png",
             "reference": "hybrid/android/insets.reference.png",
@@ -268,11 +267,10 @@
         {
           "name": "insets-keyboard",
           "label": "A focused field stays above the keyboard",
-          "path": null,
+          "path": "/__lairport/insets",
           "expected": null,
-          "status": "error",
-          "share": 0.3523875140607424,
-          "message": "The page never reported it had loaded, so this screenshot may show it part drawn.",
+          "status": "pass",
+          "share": 0.0004358830146231721,
           "images": {
             "actual": "hybrid/android/insets-keyboard.png",
             "reference": "hybrid/android/insets-keyboard.reference.png",
@@ -327,33 +325,33 @@
         },
         {
           "label": "The app's own pages can call native code",
-          "status": "fail",
+          "status": "pass",
           "expected": "the command answers",
-          "got": "no reply"
+          "got": "answered: \"1.0.0\""
         },
         {
           "label": "A page on another origin cannot call native code",
-          "status": "fail",
+          "status": "pass",
           "expected": "the command is refused",
-          "got": "no reply"
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/__lairport/insets\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: mobile, permission: allow-version || capability: mobile, permission: allow-version"
         },
         {
           "label": "100vh is the window height, not 0",
-          "status": "fail",
+          "status": "pass",
           "expected": "100vh about the window height",
-          "got": "no reply"
+          "got": "{\"vh\":775.238,\"innerHeight\":775,\"visualHeight\":775,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":775}"
         },
         {
           "label": "A focused field stays above the keyboard",
-          "status": "fail",
+          "status": "pass",
           "expected": "the focused field above the keyboard",
-          "got": "no reply"
+          "got": "{\"vh\":463.238,\"innerHeight\":463,\"visualHeight\":463,\"top\":0,\"bottom\":0,\"focused\":\"TEXTAREA\",\"focusedBottom\":463}"
         },
         {
           "label": "A deep link opens its page with its query, once",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard?tab=links, loaded once",
-          "got": "/__lairport/insets, loaded 1 times"
+          "got": "/dashboard?tab=links, loaded 1 times"
         },
         {
           "label": "A deep link that starts the app opens its page with its query, once",
@@ -364,7 +362,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 124 cookie values in 71469 bytes of log",
+          "expected": "none of 120 cookie values in 106139 bytes of log",
           "got": "none found"
         },
         {
