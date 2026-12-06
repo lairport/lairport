@@ -29,10 +29,11 @@ const KIT_NAMES = {
     flux: 'Laravel Flux kit',
     shadcn: 'shadcn kit',
 };
-const PLATFORMS = ['ios', 'android', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
+const PLATFORMS = ['ios', 'android', 'android-cloud', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
     ios: 'iOS simulator',
     android: 'Android emulator',
+    'android-cloud': 'Android · cloud build',
     'desktop-macos': 'macOS desktop',
     'desktop-windows': 'Windows desktop',
     'desktop-linux': 'Linux desktop',

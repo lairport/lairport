@@ -5,6 +5,9 @@
 //
 //   node tests/visual/run.mjs --platform android --kit hybrid --app ../hybrid-app --bundle app.apk --out out/hybrid-android
 //
+// android-cloud checks an APK from `lairport build android --cloud`, whose server.url is a public
+// HTTPS address, such as a tunnel's to the proxy; pass that address as --url.
+//
 // The app must be built and migrated, with DATABASE_URL set. Android needs a running emulator,
 // iOS a booted simulator. Exits 1 when a screen differs from its reference or can't be taken; a
 // screen without a reference yet is reported as new and doesn't fail the run.
@@ -26,11 +29,13 @@ const { values: args } = parseArgs({
         bundle: { type: 'string' },
         out: { type: 'string' },
         port: { type: 'string', default: '8000' },
+        // The public address the app loads, such as a tunnel's, when it isn't the proxy's.
+        url: { type: 'string' },
     },
 });
 for (const name of ['platform', 'kit', 'app', 'bundle', 'out']) {
     if (!args[name]) {
-        console.error(`usage: run.mjs --platform <android|ios|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> --out <dir>`);
+        console.error(`usage: run.mjs --platform <android|android-cloud|ios|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> --out <dir>`);
         process.exit(2);
     }
 }
@@ -39,7 +44,8 @@ const platform = args.platform;
 const app = resolve(args.app);
 const out = resolve(args.out);
 const port = Number(args.port);
-const references = join(here, 'references', args.kit, platform);
+// A cloud build is the release build of the same app, so it must look like the emulator's.
+const references = join(here, 'references', args.kit, platform === 'android-cloud' ? 'android' : platform);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -59,7 +65,7 @@ const run = (program, list, options = {}) => {
 };
 
 // The app's Laravel server, on the port after the proxy's.
-const appUrl = `http://127.0.0.1:${port}`;
+const appUrl = args.url ?? `http://127.0.0.1:${port}`;
 const serverLog = createWriteStream(join(out, 'server.log'));
 const server = spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
     cwd: app,
@@ -406,6 +412,8 @@ for (const name of Object.keys(windowShot)) {
         },
     };
 }
+// The release APK Lairport Cloud built, on the same emulator.
+platforms['android-cloud'] = platforms.android;
 const device = platforms[platform];
 if (!device) {
     log(`No support for ${platform} yet.`);

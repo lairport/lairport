@@ -255,9 +255,121 @@ jobs:
           path: screens
           if-no-files-found: warn
 
+  # Builds the hybrid kit in Lairport Cloud, as `lairport build android --cloud` does for a
+  # developer, then screenshots the signed release APK it returns on the emulator. The build is
+  # charged to the CI's own cloud account, whose token lives in the cloud-build environment, which
+  # only main can use. Forks and pull requests never get it, so the job runs only for this
+  # repository's main, every night and when started by hand.
+  cloud:
+    name: hybrid · Android cloud build
+    needs: make
+    if: >-
+      github.repository == 'lairport/lairport' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    environment: cloud-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      APP: ${{ github.workspace }}/../app
+      OUT: ${{ github.workspace }}/screens/hybrid/android-cloud
+      LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+    steps:
+      - name: Check the cloud token
+        run: |
+          [[ -n "$LAIRPORT_CLOUD_TOKEN" ]] || { echo "::error::The cloud-build environment has no LAIRPORT_CLOUD_TOKEN secret."; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../app -> target
+          key: android-cloud
+
+      - name: Make room for the emulator, and enable KVM
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - run: tests/starter-kits/start-postgres
+      - run: cargo build -p lairport-cli
+      - run: npm ci --silent
+        working-directory: tests/visual
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-hybrid
+          path: ${{ runner.temp }}
+
+      - name: Unpack the app
+        run: |
+          tests/starter-kits/unpack-app "$RUNNER_TEMP/hybrid-app.tar.gz" "$APP"
+          tests/starter-kits/vendor-lairport "$APP"
+
+      - name: Build the Laravel app
+        working-directory: ${{ env.APP }}
+        run: |
+          npm run -s build
+          cargo build -q
+          cargo run -q -- migrate --force
+
+      # A release build only loads HTTPS, so the app's server.url is a quick tunnel to the proxy
+      # that tests/visual/run.mjs starts on port 8000, the way `lairport dev --tunnel` works.
+      - name: Open a tunnel to the app
+        run: |
+          npm install -g --silent cloudflared
+          # Quick tunnels sometimes refuse a request (429); ask again after a pause.
+          for attempt in 1 2 3 4 5; do
+            nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > "$RUNNER_TEMP/tunnel.log" 2>&1 &
+            for _ in $(seq 30); do
+              url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare.com' "$RUNNER_TEMP/tunnel.log" | head -1)" && [[ -n "$url" ]] && break 2
+              kill -0 $! 2> /dev/null || break
+              sleep 2
+            done
+            cat "$RUNNER_TEMP/tunnel.log"
+            kill $! 2> /dev/null || true
+            sleep $((attempt * 30))
+          done
+          [[ -n "$url" ]] || { cat "$RUNNER_TEMP/tunnel.log"; exit 1; }
+          echo "Tunnel: $url"
+          echo "TUNNEL=$url" >> "$GITHUB_ENV"
+          perl -pi -e "s|^url = \"http://127\.0\.0\.1:8000\"|url = \"$url\"|" "$APP/mobile.toml"
+          grep -q "^url = \"$url\"" "$APP/mobile.toml"
+
+      - name: Build in Lairport Cloud
+        working-directory: ${{ env.APP }}
+        run: |
+          "$GITHUB_WORKSPACE/target/debug/lairport" build android --cloud --apk
+          apk="$(ls target/mobile-cloud/build-*.apk | grep -v -- -unsigned | head -1)"
+          [[ -n "$apk" ]] || { echo "The cloud returned no signed APK."; exit 1; }
+          echo "BUNDLE=$PWD/$apk" >> "$GITHUB_ENV"
+
+      - name: Screenshots on the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: node tests/visual/run.mjs --platform android-cloud --kit hybrid --app "$APP" --bundle "$BUNDLE" --out "$OUT" --url "$TUNNEL"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-hybrid-android-cloud
+          path: screens
+          if-no-files-found: warn
+
   report:
     name: Gallery
-    needs: screens
+    needs: [screens, cloud]
     if: always() && needs.screens.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 15
