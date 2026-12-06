@@ -1529,3 +1529,39 @@ describe('the Inertia router', () => {
         }
     });
 });
+
+describe('Vue layout helpers', () => {
+    it('show AppOnly and WebOnly from the page prop, and follow the chrome as the page changes', async () => {
+        const { reactive, createSSRApp, h, nextTick } = await import('vue');
+        const { renderToString } = await import('vue/server-renderer');
+        const page = reactive({ props: {} as Record<string, unknown> });
+        vi.resetModules();
+        vi.doMock('@inertiajs/vue3', () => ({ router: { visit: vi.fn() }, usePage: () => page }));
+        const { AppOnly, WebOnly, useNativeChrome } = await import('../src/vue');
+
+        const render = async (app: ReturnType<typeof createSSRApp>) => (await renderToString(app)).replace(/<!--.*?-->/g, '');
+        let chrome: ReturnType<typeof useNativeChrome> | undefined;
+        const layout = () =>
+            createSSRApp({
+                setup() {
+                    chrome = useNativeChrome();
+
+                    return () => [h(AppOnly, () => 'Log out'), h(WebOnly, () => 'Sidebar')];
+                },
+            });
+
+        expect(await render(layout())).toBe('Sidebar');
+        expect(chrome?.value).toEqual({ header: false, tabs: false });
+
+        page.props = { native: { is_app: true, chrome: { header: true, tabs: false } } };
+        expect(await render(layout())).toBe('Log out');
+        expect(chrome?.value).toEqual({ header: true, tabs: false });
+
+        // A server still on the 0.4 name shares `mobile`.
+        page.props = { mobile: { is_app: true } };
+        await nextTick();
+        expect(chrome?.value).toEqual({ header: false, tabs: true });
+        expect(await render(layout())).toBe('Log out');
+        vi.doUnmock('@inertiajs/vue3');
+    });
+});
