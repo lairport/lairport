@@ -613,7 +613,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
 
     // The WebView's cookies stay out of cloud backups and device transfers (catalog SEC-11).
     assert!(patched.contains(
-        "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:icon="
+        "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:icon="
     ));
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
@@ -628,7 +628,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_mobile_toml() {
             .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
             .replace(
                 "    <application\n",
-                "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n"
+                "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n"
             )
     );
 }
