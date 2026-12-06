@@ -38,7 +38,7 @@ export function NavUser() {
                         }
                     >
                         <UserInfo user={auth.user} />
-                        <ChevronsUpDown className="ml-auto size-4" />
+                        <ChevronsUpDown className="ms-auto size-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                         className="w-(--anchor-width) min-w-56 rounded-lg"
