@@ -425,6 +425,63 @@ fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
 }
 
 #[test]
+fn production_and_development_profiles_set_the_server_url_a_build_loads() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap().replace("https://acme.com", "http://localhost:8000");
+    std::fs::write(&path, &config).unwrap();
+    let home = TempDir::new().unwrap();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(args).env("HOME", home.path()).env_remove("LAIRPORT_CLOUD_TOKEN").env_remove("LAIRPORT_DEV_URL");
+        command
+    };
+
+    // Without a terminal or a tunnel, a cloud build names every way out instead of building.
+    lairport(&["build", "android", "--cloud"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::local_server_url"))
+        .stderr(predicate::str::contains("lairport profiles set production --url"))
+        .stderr(predicate::str::contains("--profile development"));
+    lairport(&["build", "android", "--dry-run", "--profile", "development"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("project::no_development_url"));
+
+    // Your tunnel goes in .env, for you alone, and needs no sign-in; a cloud build then loads it.
+    lairport(&["profiles", "set", "development", "--url", "https://mine.acme.dev/"]).assert().success();
+    assert!(std::fs::read_to_string(root.join(".env")).unwrap().contains("LAIRPORT_DEV_URL=https://mine.acme.dev\n"));
+    lairport(&["build", "android", "--cloud"])
+        .assert()
+        .stderr(predicate::str::contains(
+            "so this build loads your tunnel at https://mine.acme.dev, from LAIRPORT_DEV_URL",
+        ))
+        .stderr(predicate::str::contains("build::local_server_url").not());
+    lairport(&["build", "android", "--dry-run", "--profile", "development"]).assert().success();
+    lairport(&["dev", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=https://mine.acme.dev npm run dev:server"));
+
+    // production is lairport.toml itself: --url rewrites server.url, and nothing else is set there.
+    lairport(&["profiles", "set", "production", "--url", "http://localhost:9000"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("profiles::bad_url"));
+    lairport(&["profiles", "set", "production", "app.id=com.acme.other"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("the production profile is lairport.toml itself"));
+    lairport(&["profiles", "set", "production", "--url", "https://acme.com"]).assert().success();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("url = \"https://acme.com\""), "{saved}");
+    lairport(&["build", "android", "--dry-run"]).assert().success();
+}
+
+#[test]
 fn dev_url_uses_your_own_tunnel_and_builds_may_load_it() {
     let app = laravel_app();
     let root = app.path();

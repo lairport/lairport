@@ -37,6 +37,7 @@ Documentation and starter kits only. No package changes.
 - Every app has the `dialog` and `os` plugins, as it already had `opener`, so `native.dialog` and `native.os` work without a `[plugins]` line. Run `lairport sync` after upgrading.
 - `lairport build` warns when `server.url` is a quick tunnel's address (`*.trycloudflare.com` or `*.sharedwithexpose.com`), because that address stops working when `lairport dev` stops. A store build, with `--release` or `--aab`, refuses one with `build::tunnel_server_url`.
 - `[dev]` `url` in `lairport.toml`, or `lairport dev --url`, in alpha, runs `dev` at your own tunnel's lasting address, such as a Cloudflare named tunnel, Tailscale Funnel, or an ngrok static domain, without starting a quick tunnel. Builds may load that address, and the dashboard's Build profiles page shows it and puts it in a profile.
+- Build profiles have two built in: `production`, which is `lairport.toml` itself, and `development`, which loads your own tunnel. `lairport profiles set production --url` sets `server.url`, and `lairport profiles set development --url` saves your tunnel as `LAIRPORT_DEV_URL` in `.env`, for you alone; neither needs a sign-in, and `profiles set <name> --url` works for any profile. When `server.url` is `localhost`, `lairport build --cloud` asks what to load instead of stopping, or loads your tunnel without a terminal. The dashboard's Build profiles page shows both, each environment names the profile it pairs with, and New build offers `development`.
 
 **Fixed**
 

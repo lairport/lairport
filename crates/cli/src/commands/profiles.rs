@@ -8,7 +8,7 @@ use miette::{IntoDiagnostic, Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
-use crate::project::Project;
+use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project};
 use crate::{ProfilesCommand, ui};
 
 /// Keys that are always text, even when they look like a number, such as a version of 1.4.
@@ -17,14 +17,39 @@ const TEXT_KEYS: &[&str] = &["app.id", "app.name", "app.version", "server.url"];
 pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    // production's address and yours are files on this machine, so they need no sign-in.
+    if let Some(ProfilesCommand::Set { name, values, url }) = &command
+        && (name == PRODUCTION || (name == DEVELOPMENT && values.is_empty() && url.is_some()))
+    {
+        let Some(url) = url.as_deref().filter(|_| values.is_empty()) else {
+            return Err(miette!(
+                code = "profiles::production_is_the_file",
+                help = format!("change other keys in {}, or pass only --url", project.config_file()),
+                "the production profile is {} itself",
+                project.config_file()
+            ));
+        };
+        set_locally(&project, name, url)?;
+        return Ok(0);
+    }
     let cloud = Cloud::connect()?;
     let base = format!("/v1/projects/{}/profiles", config.app.id);
     let profiles = cloud.call("GET", &base, None)?;
     let find = |name: &str| profiles.as_array().into_iter().flatten().find(|profile| profile["name"] == name).cloned();
 
     match command {
-        None => list(&cloud, &config, &profiles),
-        Some(ProfilesCommand::Set { name, values }) => {
+        None => {
+            let environments = cloud.call("GET", &format!("/v1/projects/{}/environments", config.app.id), None)?;
+            list(&cloud, &project, &config, &profiles, &environments)
+        }
+        Some(ProfilesCommand::Set { name, mut values, url }) => {
+            if let Some(url) = url {
+                if name == DEVELOPMENT {
+                    set_locally(&project, &name, &url)?;
+                } else {
+                    values.push(format!("server.url={}", origin(&url)?));
+                }
+            }
             if config.profiles.contains_key(&name) {
                 return Err(miette!(
                     code = "profiles::in_lairport_toml",
@@ -80,44 +105,99 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     }
 }
 
-fn list(cloud: &Cloud, config: &Config, profiles: &Value) -> Result<u8> {
-    let mut rows: Vec<(String, &str, Vec<String>)> = profiles
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|profile| {
-            let keys = profile["overrides"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|each| format!("{} = {}", each["key"].as_str().unwrap_or_default(), each["value"]))
-                .collect();
-            (profile["name"].as_str().unwrap_or_default().to_owned(), "dashboard", keys)
-        })
-        .collect();
+/// production's server.url in lairport.toml, or your tunnel as LAIRPORT_DEV_URL in .env.
+fn set_locally(project: &Project, name: &str, url: &str) -> Result<()> {
+    let url = origin(url)?;
+    if name == PRODUCTION {
+        project.set_server_url(&url)?;
+        ui::data("profile", json!({ "name": PRODUCTION, "server_url": url, "from": project.config_file() }));
+        ui::success(format!("Set server.url to {url} in {}.", project.config_file()));
+        return Ok(());
+    }
+    project.set_env(DEV_URL_VAR, &url)?;
+    ui::data("profile", json!({ "name": DEVELOPMENT, "server_url": url, "from": DEV_URL_VAR }));
+    ui::success(format!(
+        "Saved your tunnel, {url}, as {DEV_URL_VAR} in .env, for you alone. To share it with your team, set `url` under [dev] in {}.",
+        project.config_file()
+    ));
+    ui::next_steps(&[
+        ("lairport dev", "serve the app at your tunnel"),
+        ("lairport build android --cloud --profile development", "build an APK that loads it"),
+    ]);
+    Ok(())
+}
+
+/// A server's address as an https origin, such as `https://staging.acme.com`.
+fn origin(text: &str) -> Result<String> {
+    let url = text.trim().trim_end_matches('/');
+    let host = url.strip_prefix("https://").unwrap_or_default();
+    if host.is_empty()
+        || host.contains(['/', '?', '#', ' '])
+        || ["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or_default())
+    {
+        return Err(miette!(
+            code = "profiles::bad_url",
+            help = "use the https address of a server a phone can reach, without a path, such as `https://staging.acme.com`",
+            "`{text}` is not a public https address"
+        ));
+    }
+    Ok(url.to_owned())
+}
+
+fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, environments: &Value) -> Result<u8> {
+    let mut rows: Vec<(String, &str, Vec<String>)> =
+        vec![(PRODUCTION.to_owned(), "lairport.toml", vec![format!("server.url = {:?}", config.server.url)])];
+    let tunnel = match project.development_url(config) {
+        Some((url, from)) => format!("server.url = {url:?} ({from})"),
+        None => "server.url = your tunnel, not set yet".to_owned(),
+    };
+    if !config.profiles.contains_key(DEVELOPMENT) {
+        let dashboard = profiles.as_array().into_iter().flatten().any(|profile| profile["name"] == DEVELOPMENT);
+        rows.push((DEVELOPMENT.to_owned(), if dashboard { "dashboard" } else { "built in" }, vec![tunnel]));
+    }
+    rows.extend(profiles.as_array().into_iter().flatten().map(|profile| {
+        let keys = profile["overrides"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|each| format!("{} = {}", each["key"].as_str().unwrap_or_default(), each["value"]))
+            .collect();
+        (profile["name"].as_str().unwrap_or_default().to_owned(), "dashboard", keys)
+    }));
+    // The dashboard's development profile adds its keys to the built-in row above.
+    if let Some(at) = rows.iter().rposition(|(name, from, _)| name == DEVELOPMENT && *from == "dashboard")
+        && at > 1
+    {
+        let (_, _, keys) = rows.remove(at);
+        rows[1].2.extend(keys);
+    }
     for (name, table) in &config.profiles {
         let mut keys = Vec::new();
         dotted("", table, &mut keys);
         rows.push((name.clone(), "lairport.toml", keys));
     }
+    let paired = |name: &str| environments.as_array().into_iter().flatten().any(|each| each["name"] == name);
     ui::data(
         "profiles",
-        rows.iter().map(|(name, from, keys)| json!({ "name": name, "from": from, "keys": keys })).collect::<Vec<_>>(),
+        rows.iter()
+            .map(|(name, from, keys)| {
+                json!({ "name": name, "from": from, "keys": keys, "environment": paired(name).then_some(name) })
+            })
+            .collect::<Vec<_>>(),
     );
     if ui::json() {
         return Ok(0);
     }
-    if rows.is_empty() {
-        ui::info(format!("{} has no build profiles yet.", config.app.id));
-        ui::next_steps(&[(
-            "lairport profiles set staging server.url=https://staging.acme.com",
-            "add one, or add [profiles.staging] to lairport.toml",
-        )]);
-        return Ok(0);
-    }
     let width = rows.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
     for (name, from, keys) in &rows {
-        println!("{name:<width$}  {from:<13}  {}", keys.join(", "));
+        let environment = if paired(name) { format!("  + the {name} environment") } else { String::new() };
+        println!("{name:<width$}  {from:<13}  {}{environment}", keys.join(", "));
+    }
+    if rows.len() <= 2 {
+        ui::next_steps(&[(
+            "lairport profiles set staging --url https://staging.acme.com",
+            "add a staging app, or add [profiles.staging] to lairport.toml",
+        )]);
     }
     ui::info(format!("Manage them in the dashboard too, at {}.", cloud.app_url(&config.app.id, "/settings/profiles")));
     Ok(0)

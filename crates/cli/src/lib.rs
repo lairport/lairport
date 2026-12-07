@@ -185,7 +185,8 @@ pub enum Command {
 
     /// List and change your app's build profiles in Lairport Cloud.
     ///
-    /// With no subcommand, lists the dashboard's profiles and those in lairport.toml. A profile
+    /// With no subcommand, lists production (lairport.toml itself), development (your tunnel), the
+    /// dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile
     /// changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`,
     /// New build, or an automation, so it needs no commit. Needs `lairport login`.
     Profiles(ProfilesArgs),
@@ -275,12 +276,19 @@ pub enum ProfilesCommand {
     /// Keys are written as in lairport.toml, and checked against it before they are saved.
     /// true, false, and numbers are saved as such, except for app.id, app.name, app.version,
     /// and server.url, which are always text.
+    ///
+    /// Two profiles are built in. `production` is lairport.toml itself: `set production --url`
+    /// changes its server.url. `development` loads your own tunnel: `set development --url` saves
+    /// the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
     Set {
         /// The profile, such as staging.
         name: String,
         /// Each key and its value.
-        #[arg(required = true, value_name = "KEY=VALUE")]
+        #[arg(required_unless_present = "url", value_name = "KEY=VALUE")]
         values: Vec<String>,
+        /// The server the profile's builds load, the same as server.url=URL.
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
     },
 
     /// Stop a profile changing these keys.

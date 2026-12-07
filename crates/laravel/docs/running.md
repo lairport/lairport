@@ -72,7 +72,13 @@ Then run `dev` as usual. It loads your app from that address and starts no tunne
 lairport dev --url https://dev.acme.com
 ```
 
-Passing `--tunnel` still opens a quick tunnel, even when `dev.url` is set. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](building.md#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
+If each developer on your team runs their own tunnel, keep `dev.url` out of `lairport.toml` and set your address in `.env` instead, where it's yours alone. The `profiles` command writes it for you:
+
+```sh
+lairport profiles set development --url https://dev.acme.com
+```
+
+That saves `LAIRPORT_DEV_URL=https://dev.acme.com` in your `.env` file, which wins over `dev.url`. Passing `--tunnel` still opens a quick tunnel, even when one of them is set. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](building.md#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
 
 Any tunnel that gives this machine a lasting HTTPS address works. Here is how to set up three common ones.
 

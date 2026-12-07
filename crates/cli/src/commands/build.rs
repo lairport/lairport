@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use lairport_config::{ANDROID_SIGNING_ENV, Config};
-use miette::{Result, miette};
+use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{DevState, Project};
+use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project};
 use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
@@ -59,21 +59,21 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             "this app uses laravel-rust {version}, and lairport needs 0.2 or newer"
         ));
     }
-    // The profile's server.url, when the file defines the profile; the cloud checks its own.
-    let built = match &args.profile {
-        Some(profile) if config.profiles.contains_key(profile) => project.config_with(Some(profile))?,
+    let store = args.release || args.aab;
+    let mut profile = args.profile.clone();
+    // The profile's server.url, when this machine can tell it; the cloud checks a dashboard profile's.
+    let local = |profile: Option<&str>| match profile {
+        None | Some(PRODUCTION) => true,
+        Some(DEVELOPMENT) => config.profiles.contains_key(DEVELOPMENT) || project.development_url(config).is_some(),
+        Some(name) => config.profiles.contains_key(name),
+    };
+    if local(profile.as_deref()) && is_local(&project.config_with(profile.as_deref())?) {
+        profile = Some(pick_server(project, config, args.platform, store)?);
+    }
+    let built = match profile.as_deref() {
+        name if local(name) => project.config_with(name)?,
         _ => config.clone(),
     };
-    let host = built.server_host();
-    if host == "localhost" || host == "127.0.0.1" {
-        return Err(miette!(
-            code = "build::local_server_url",
-            help = local_url_help(project, args.platform),
-            "server.url is {}, which {} cannot reach",
-            built.server.url,
-            if args.platform.is_phone() { "a phone" } else { "other computers" }
-        ));
-    }
     check_quick_tunnel(project, &built, args.release || args.aab)?;
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
@@ -118,10 +118,72 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         config,
         kind,
         args.build_number,
-        args.profile.as_deref(),
+        profile.as_deref().filter(|name| *name != PRODUCTION),
         args.environment.as_deref(),
         !args.no_wait,
     )
+}
+
+fn is_local(config: &Config) -> bool {
+    matches!(config.server_host().as_str(), "localhost" | "127.0.0.1")
+}
+
+/// What a cloud build loads when server.url is this machine, which a phone can't reach: your
+/// tunnel, a profile, or a production URL you set now. A store build needs the production URL.
+fn pick_server(project: &Project, config: &Config, platform: Platform, store: bool) -> Result<String> {
+    let who = if platform.is_phone() { "a phone" } else { "other computers" };
+    let file = project.config_file();
+    let tunnel = project.development_url(config).filter(|_| !store);
+    let refuse = || {
+        let mut fixes =
+            vec!["set your production URL with `lairport profiles set production --url https://acme.com`".to_owned()];
+        if !store {
+            fixes.push("build with your tunnel: `lairport profiles set development --url https://dev.acme.com`, then `--profile development`".into());
+            fixes
+                .push("build with another profile, such as `--profile staging`; `lairport profiles` lists them".into());
+        }
+        miette!(
+            code = "build::local_server_url",
+            help = fixes.join(", or "),
+            "server.url in {file} is {}, which {who} cannot reach",
+            config.server.url
+        )
+    };
+    if !ui::interactive() {
+        let Some((url, from)) = tunnel else { return Err(refuse()) };
+        ui::info(format!(
+            "server.url is {}, so this build loads your tunnel at {url}, from {from}.",
+            config.server.url
+        ));
+        return Ok(DEVELOPMENT.to_owned());
+    }
+    ui::warn(format!("server.url in {file} is {}, which {who} cannot reach.", config.server.url));
+    let mut choice = cliclack::select("What should this build load?");
+    if let Some((url, _)) = &tunnel {
+        choice = choice.item(DEVELOPMENT.to_owned(), "Your tunnel", url.clone());
+    }
+    if !store {
+        for (name, table) in config.profiles.iter().filter(|(name, _)| name.as_str() != DEVELOPMENT) {
+            let url =
+                table.get("server").and_then(|server| server.get("url")).and_then(|url| url.as_str()).unwrap_or("");
+            choice = choice.item(name.clone(), format!("The {name} profile"), url.to_owned());
+        }
+    }
+    choice = choice.item(PRODUCTION.to_owned(), "Set your production URL", format!("saved as server.url in {file}"));
+    let picked = choice.interact().into_diagnostic()?;
+    if picked == PRODUCTION {
+        let url: String =
+            cliclack::input("Your production URL")
+                .placeholder("https://acme.com")
+                .validate(|text: &String| {
+                    if text.starts_with("https://") { Ok(()) } else { Err("Use the https address of your server.") }
+                })
+                .interact()
+                .into_diagnostic()?;
+        project.set_server_url(url.trim().trim_end_matches('/'))?;
+        ui::success(format!("Set server.url to {} in {file}.", url.trim().trim_end_matches('/')));
+    }
+    Ok(picked)
 }
 
 /// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs, so
@@ -489,7 +551,8 @@ fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
 fn local_url_help(project: &Project, platform: Platform) -> String {
     let p = platform.tauri();
     let mut help = format!(
-        "set server.url in {} to your production URL.\nTo try the app instead, run `lairport dev {p}`",
+        "set your production URL with `lairport profiles set production --url https://acme.com` (server.url in {}), \
+         or build with your own tunnel with `--profile development`.\nTo try the app instead, run `lairport dev {p}`",
         project.config_file()
     );
     if platform.is_phone() {

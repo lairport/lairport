@@ -538,10 +538,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         _ => None,
     };
     // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time.
-    let own = match (&args.url, &config.dev.url) {
+    let own = match (&args.url, project.development_url(&config)) {
         _ if args.tunnel.is_some() => None,
         (Some(url), _) => Some(own_tunnel(url, "--url")?),
-        (None, Some(url)) => Some(url.trim_end_matches('/').to_owned()),
+        (None, Some((url, from))) => Some(own_tunnel(&url, from)?),
         (None, None) => None,
     };
     let public_url = match (&tunnel, args.tunnel, &own) {

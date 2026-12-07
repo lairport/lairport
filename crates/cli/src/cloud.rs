@@ -240,6 +240,13 @@ pub fn build(
                     "size": size,
                     "git": commit(root),
                     "dev_url": config.dev.url,
+                    // lairport.toml's, for the dashboard's production profile.
+                    "server_url": config.server.url,
+                    // The development profile's address, when this machine knows it: yours before the team's.
+                    "development_url": profile
+                        .filter(|name| *name == crate::project::DEVELOPMENT && !config.profiles.contains_key(*name))
+                        .and_then(|_| project.development_url(config))
+                        .map(|(url, _)| url),
                 })),
             )?;
             let id = build["id"].as_str().unwrap_or_default().to_owned();

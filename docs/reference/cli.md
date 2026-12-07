@@ -677,7 +677,7 @@ Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then chec
 
 List and change your app's build profiles in Lairport Cloud.
 
-With no subcommand, lists the dashboard's profiles and those in lairport.toml. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`.
+With no subcommand, lists production (lairport.toml itself), development (your tunnel), the dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`.
 
 **Usage:** `lairport profiles [COMMAND]`
 
@@ -695,12 +695,18 @@ Set keys a profile changes, creating it, such as `set staging server.url=https:/
 
 Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
 
-**Usage:** `lairport profiles set <NAME> <KEY=VALUE>...`
+Two profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
+
+**Usage:** `lairport profiles set [OPTIONS] <NAME> [KEY=VALUE]...`
 
 ###### **Arguments:**
 
 * `<NAME>` — The profile, such as staging
 * `<KEY=VALUE>` — Each key and its value
+
+###### **Options:**
+
+* `--url <URL>` — The server the profile's builds load, the same as server.url=URL
 
 
 

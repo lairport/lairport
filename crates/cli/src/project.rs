@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
-use miette::{Result, miette};
+use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::DocumentMut;
 
 /// The directory of the Tauri shell, relative to the project root.
@@ -20,6 +20,25 @@ pub const SHARED_DIR: &str = "crates/shared";
 
 /// The command that sets `APP_KEY`, as Laravel Rust's own error message names it.
 pub const KEY_GENERATE: &str = "cargo run -- key:generate";
+
+/// The built-in profile that is `lairport.toml` as it is.
+pub const PRODUCTION: &str = "production";
+/// The built-in profile that loads your own tunnel's address.
+pub const DEVELOPMENT: &str = "development";
+/// Your own tunnel's address, in `.env`, for you alone.
+pub const DEV_URL_VAR: &str = "LAIRPORT_DEV_URL";
+
+fn no_development_url(project: &Project) -> miette::Report {
+    miette!(
+        code = "project::no_development_url",
+        help = format!(
+            "run `lairport profiles set development --url https://dev.acme.com` with your tunnel's address, or set \
+             `url` under [dev] in {}",
+            project.config_file()
+        ),
+        "the development profile loads your tunnel's address, and none is set"
+    )
+}
 
 /// Where a running `dev` writes its process ID, next to the build it holds.
 const DEV_PID_DIR: &str = "target/mobile-build";
@@ -141,14 +160,70 @@ impl Project {
         self.config_with(None)
     }
 
-    /// `lairport.toml` with the keys of `[profiles.<profile>]` laid over it.
+    /// `lairport.toml` with the keys of `[profiles.<profile>]` laid over it. `production` and
+    /// `development` work without a table: production is the file itself, and development loads
+    /// your tunnel's address, from [`Project::development_url`].
     pub fn config_with(&self, profile: Option<&str>) -> Result<Config> {
         let source = self.config_source()?;
-        let mut config = Config::parse_profile(&source, self.config_file(), profile)?;
+        let base = Config::parse_profile(&source, self.config_file(), None)?;
+        let profile = profile.filter(|name| !(*name == PRODUCTION && !base.profiles.contains_key(PRODUCTION)));
+        let mut config = match profile {
+            Some(DEVELOPMENT) if !base.profiles.contains_key(DEVELOPMENT) => {
+                let Some((url, _)) = self.development_url(&base) else { return Err(no_development_url(self)) };
+                let mut config = base;
+                config.server.url = url;
+                config
+            }
+            Some(_) => Config::parse_profile(&source, self.config_file(), profile)?,
+            None => base,
+        };
         if config.icon.source == DEFAULT_ICON {
             config.icon.source = self.resource("icon.png");
         }
         Ok(config)
+    }
+
+    /// Your own tunnel's lasting address, and where it came from: `LAIRPORT_DEV_URL` in the
+    /// environment or `.env`, which is yours alone, else `url` under `[dev]`, which the team shares.
+    pub fn development_url(&self, config: &Config) -> Option<(String, &'static str)> {
+        let personal = std::env::var(DEV_URL_VAR).ok().or_else(|| self.env().get(DEV_URL_VAR).cloned());
+        match personal.filter(|url| !url.trim().is_empty()) {
+            Some(url) => Some((url.trim().trim_end_matches('/').to_owned(), DEV_URL_VAR)),
+            None => config.dev.url.as_ref().map(|url| (url.trim_end_matches('/').to_owned(), "[dev] url")),
+        }
+    }
+
+    /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is.
+    pub fn set_server_url(&self, url: &str) -> Result<()> {
+        let path = self.path(self.config_file());
+        let mut document: DocumentMut = self.config_source()?.parse().into_diagnostic()?;
+        document["server"]["url"] = toml_edit::value(url);
+        std::fs::write(&path, document.to_string()).into_diagnostic()?;
+        // Checked like any edit, so a bad address names its line.
+        self.config().map(drop)
+    }
+
+    /// Sets a variable in `.env`, replacing its line or adding one, and creating the file if needed.
+    pub fn set_env(&self, key: &str, value: &str) -> Result<()> {
+        let path = self.path(".env");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let line = format!("{key}={value}");
+        let mut found = false;
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|each| {
+                if each.trim_start().strip_prefix(key).is_some_and(|rest| rest.trim_start().starts_with('=')) {
+                    found = true;
+                    line.clone()
+                } else {
+                    each.to_owned()
+                }
+            })
+            .collect();
+        if !found {
+            lines.push(line);
+        }
+        std::fs::write(&path, lines.join("\n") + "\n").into_diagnostic()
     }
 
     pub fn config_source(&self) -> Result<String> {
