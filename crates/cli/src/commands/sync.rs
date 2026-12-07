@@ -53,7 +53,9 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
 
     let commands = app_commands(&dir.join("src"));
     // The app's own offline page, when it has one, replaces the generated one.
-    let own_offline_page = std::fs::read(project.path(&project.resource(OWN_OFFLINE_PAGE))).ok();
+    let own_offline_page = std::fs::read_to_string(project.path(&project.resource(OWN_OFFLINE_PAGE)))
+        .ok()
+        .map(|page| config.own_offline_page(&page).into_bytes());
     let mut files: Vec<(PathBuf, Vec<u8>)> = config
         .generated_files(&commands)
         .into_iter()

@@ -2181,6 +2181,28 @@ dependencies {{
             .replace("APP_NAME", &escaped)
     }
 
+    /// Your own `offline.html`, with the `[splash]` colors as CSS variables at the start of its
+    /// `<head>`, so it sets its colors once in lairport.toml: `--lairport-background`,
+    /// `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`. Your page's own
+    /// styles come after, so they can still override them.
+    pub fn own_offline_page(&self, page: &str) -> String {
+        let light = &self.splash.background;
+        let dark = self.splash.dark_background.as_ref().unwrap_or(light);
+        let style = format!(
+            "<style id=\"lairport-colors\">:root {{ --lairport-background: {light}; --lairport-text: {}; --lairport-dark-background: {dark}; --lairport-dark-text: {}; }}</style>",
+            text_on(light),
+            text_on(dark)
+        );
+        let head = page
+            .to_ascii_lowercase()
+            .find("<head")
+            .and_then(|start| page[start..].find('>').map(|end| start + end + 1));
+        match head {
+            Some(at) => format!("{}\n{style}{}", &page[..at], &page[at..]),
+            None => format!("{style}\n{page}"),
+        }
+    }
+
     /// The Material Symbols name a tab shows on Android: its `material_icon` when we ship that
     /// icon, and otherwise its built-in `icon`'s.
     fn android_icon<'a>(&self, tab: &'a crate::Tab) -> &'a str {

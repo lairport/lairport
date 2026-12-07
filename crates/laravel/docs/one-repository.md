@@ -108,7 +108,16 @@ Much of an existing app works on every platform with no changes at all:
 - Routes, handlers, models, validation, and sessions work as they do in the browser. The app loads your server's own address, so session cookies and CSRF tokens behave the same way.
 - An `<input type="file" accept="image/*" capture="environment" />` can open the camera on a phone. The Android manifest declares the camera intents for it, and the file picker opens on the web and the desktop.
 - Links to other websites open in the browser. `mailto:` links open the mail app, and `tel:` links open the phone app.
-- When a page can't load, because the phone is offline or the server can't be reached, the app shows its offline page instead of the system's error page. The page tries again on its own when the server answers.
+- When a page can't load, because the phone is offline or the server can't be reached, the app shows its offline page instead of the system's error page. The page tries again on its own when the server answers. `lairport install offline-page` copies it to `resources/native/offline.html` for you to restyle. Your copy gets the `[splash]` colors from `lairport.toml` as CSS variables, so set your colors there once:
+
+  ```css
+  body { background: var(--lairport-background); color: var(--lairport-text); }
+  @media (prefers-color-scheme: dark) {
+      body { background: var(--lairport-dark-background); color: var(--lairport-dark-text); }
+  }
+  ```
+
+  The text colors are black or white, whichever reads better on the background. Without `dark_background`, the dark ones match the light ones.
 - Push notifications that your server sends with the `Push` channel reach the phones that registered for them, whether the send comes from a web request or a queued job.
 
 Test these on a phone before you rely on them, since some depend on the device's own browser features.

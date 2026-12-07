@@ -10,6 +10,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 Everything in this section is Alpha.
 
+- Your own `resources/native/offline.html` gets the `[splash]` colors as CSS variables: `--lairport-background`, `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`, so the app sets its colors once in `lairport.toml`.
 - A `book` tab icon: SF Symbol `book` on iOS and Material `menu_book` on Android.
 - The hybrid starter kit has `components/ui/drawer.tsx`, a bottom drawer that follows your finger on a phone.
 - The building-native-apps skill's suggestions list the files each one changes, in `files`, so applying one starts there instead of searching the app again.

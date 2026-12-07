@@ -1902,10 +1902,27 @@ fn an_apps_own_offline_page_replaces_the_generated_one() {
     let generated = std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap();
     assert!(generated.contains("can't reach its server"));
 
-    std::fs::write(root.join("resources/native/offline.html"), "<h1>Back soon</h1>").unwrap();
+    // [splash]'s colors reach the app's own page as CSS variables, before its own styles.
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(
+        root.join("lairport.toml"),
+        format!("{config}\n[splash]\nbackground = \"#F5E6CC\"\ndark_background = \"#101820\"\n"),
+    )
+    .unwrap();
+    let own = "<!doctype html>\n<HTML><Head><style>body { background: var(--lairport-background); }</style></Head><body><h1>Back soon</h1></body></HTML>";
+    std::fs::write(root.join("resources/native/offline.html"), own).unwrap();
     cli(root).args(["sync", "--check"]).assert().failure();
     cli(root).args(["sync"]).assert().success();
-    assert_eq!(std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap(), "<h1>Back soon</h1>");
+    let bundled = std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap();
+    let colors = bundled.find("--lairport-background: #F5E6CC;").expect(&bundled);
+    assert!(bundled.contains("--lairport-dark-background: #101820;"), "{bundled}");
+    assert!(bundled.find("<Head>").unwrap() < colors && colors < bundled.find("<style>body").unwrap(), "{bundled}");
+    assert!(bundled.contains("<h1>Back soon</h1>"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap(),
+        own,
+        "the app's own file stays as it is"
+    );
     cli(root).args(["sync", "--check"]).assert().success();
 }
 
@@ -1986,7 +2003,7 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
     assert!(page.contains("You're offline"));
     std::fs::write(root.join("resources/native/offline.html"), "<p>Ours</p>").unwrap();
     cli(root).arg("sync").assert().success();
-    assert_eq!(std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap(), "<p>Ours</p>");
+    assert!(std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap().ends_with("\n<p>Ours</p>"));
     cli(root)
         .args(["install", "offline-page"])
         .assert()
