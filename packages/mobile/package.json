@@ -1,6 +1,6 @@
 {
     "name": "@lairport/core",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "description": "Native device APIs for Laravel Rust + Inertia apps running in lairport. Safe no-ops in a browser.",
     "license": "SEE LICENSE IN LICENSE",
     "type": "module",

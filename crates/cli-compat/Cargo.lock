@@ -266,6 +266,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+ "clap_lex",
+ "is_executable",
+ "shlex",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1205,6 +1217,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7655c9839580ee829dfacba1d1278c2b7883e50a277ff7541299489d6bdfdc45"
 
 [[package]]
+name = "is_executable"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82cb6a9f675da968c63b6208c641b9dca58fc0133ae53375736b1767b0cab8bd"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1262,10 +1283,11 @@ dependencies = [
 
 [[package]]
 name = "lairport"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "clap",
+ "clap_complete",
  "cliclack",
  "ctrlc",
  "dotenvy",
@@ -1293,14 +1315,14 @@ dependencies = [
 
 [[package]]
 name = "lairport-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "lairport",
 ]
 
 [[package]]
 name = "lairport-config"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "miette",
  "regex",
