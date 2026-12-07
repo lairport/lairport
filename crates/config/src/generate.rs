@@ -62,9 +62,12 @@ const APPLICATION_ATTRIBUTES: [&str; 4] = [
 ];
 
 /// Gradle settings `sync` keeps in `gen/android/gradle.properties`: Tauri's template uses DSL and
-/// Java 8 settings that the Android Gradle Plugin warns about on every build.
+/// Java 8 settings, and project options, that the Android Gradle Plugin warns about on every build.
 const GRADLE_PROPERTIES: [(&str, &str); 2] = [
-    ("android.sync.suppressAgpWarnings", "DEPRECATED_DSL,JAVA_COMPILE_DEPRECATED_SOURCE_TARGET"),
+    (
+        "android.sync.suppressAgpWarnings",
+        "DEPRECATED_DSL,JAVA_COMPILE_DEPRECATED_SOURCE_TARGET,UNSUPPORTED_PROJECT_OPTION_USE",
+    ),
     ("android.javaCompile.suppressSourceTargetDeprecationWarning", "true"),
 ];
 

@@ -778,20 +778,48 @@ impl Quiet {
         if self.in_warning || text.starts_with("warning: [options]") || text.starts_with("Note: ") {
             return false;
         }
-        // Logcat's `I/ImeTracker( 1234): …`: the app's own tags, and anything at warning or above.
-        let mut chars = text.chars();
-        if let (Some(level), Some('/')) = (chars.next(), chars.next())
-            && "VDIWEFA".contains(level)
-            && let Some((tag, _)) = text[2..].split_once('(')
-            && text.contains("): ")
+        // Gradle's footer about its own deprecations, and Tauri's note on the system libraries.
+        if ["Deprecated Gradle features", "You can use '--warning-mode all'", "For more on this, please refer to"]
+            .iter()
+            .any(|start| text.starts_with(start))
+            || text.contains("requires shared lib")
         {
+            return false;
+        }
+        // The device's log: every line the app writes, and others' warnings and errors, except
+        // the graphics driver's, WebView's, and Play services' known chatter.
+        if let Some((level, tag)) = logcat_line(text) {
             let ours = tag.starts_with("Tauri")
                 || tag.starts_with("Lairport")
                 || ["RustStdoutStderr", "chromium"].contains(&tag);
-            return ours || "WEFA".contains(level);
+            let noise = ["Adreno", "cr_", "FilePhenotypeFlags"].iter().any(|start| tag.starts_with(start));
+            return ours || ("WEFA".contains(level) && !noise);
         }
         true
     }
+}
+
+/// The level and tag of a logcat line, in the threadtime format Tauri's `logcat -v color` prints
+/// (`12-07 10:00:00.123  4321  4350 I AdrenoVK-0: …`) or the brief one (`I/HWUI( 4321): …`).
+fn logcat_line(text: &str) -> Option<(char, &str)> {
+    let mut chars = text.chars();
+    if let (Some(level), Some('/')) = (chars.next(), chars.next())
+        && "VDIWEFA".contains(level)
+    {
+        let (tag, _) = text[2..].split_once('(').filter(|_| text.contains("): "))?;
+        return Some((level, tag.trim()));
+    }
+    let mut fields = text.split_whitespace();
+    let (date, _time, pid, tid) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+    let numbers = [pid, tid].iter().all(|field| field.bytes().all(|b| b.is_ascii_digit()));
+    if !(date.len() == 5 && date.as_bytes()[2] == b'-' && numbers) {
+        return None;
+    }
+    // The rest has more spaces inside, so split it from the line after the thread ID.
+    let rest = text[text.find(tid)? + tid.len()..].trim_start();
+    let level = rest.chars().next().filter(|level| "VDIWEFA".contains(*level))?;
+    let (tag, _) = rest[1..].split_once(": ")?;
+    Some((level, tag.trim()))
 }
 
 /// "1 file" or "3 files".
@@ -1004,6 +1032,9 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         return;
     }
     match &endpoints.usb {
+        Some(device) if device.serial.starts_with("emulator-") => {
+            ui::success(format!("{name} is running on the {} emulator.", device.name))
+        }
         Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
         None if local => ui::success(format!("{name} is running on this computer.")),
         None => match &endpoints.interface {
@@ -1292,6 +1323,22 @@ mod tests {
         assert!(shown(&mut quiet, "E/AndroidRuntime( 4321): FATAL EXCEPTION: main"));
         assert!(shown(&mut quiet, "W/FrameTracker( 4321): Missed SF frame"));
         assert!(shown(&mut quiet, "BUILD SUCCESSFUL in 1m 2s"));
+        // Tauri's `logcat -v color` prints threadtime lines.
+        let threadtime = |level: &str, tag: &str| format!("12-07 15:04:05.123  4321  4350 {level} {tag:<8}: message");
+        assert!(!shown(&mut quiet, &threadtime("I", "AdrenoVK-0")));
+        assert!(!shown(&mut quiet, &threadtime("E", "AdrenoGLES-0")));
+        assert!(!shown(&mut quiet, &threadtime("I", "cr_AwContents")));
+        assert!(!shown(&mut quiet, &threadtime("E", "FilePhenotypeFlags")));
+        assert!(!shown(&mut quiet, &threadtime("I", "FirebaseApp")));
+        assert!(shown(&mut quiet, &threadtime("W", "FirebaseApp")));
+        assert!(shown(&mut quiet, &threadtime("I", "Tauri/Console")));
+        assert!(shown(&mut quiet, &threadtime("D", "RustStdoutStderr")));
+        assert!(shown(&mut quiet, &threadtime("E", "AndroidRuntime")));
+        assert!(!shown(
+            &mut quiet,
+            "Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0."
+        ));
+        assert!(!shown(&mut quiet, "        Info \"libapp.so\" requires shared lib \"libc.so\""));
     }
 
     #[test]

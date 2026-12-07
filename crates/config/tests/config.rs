@@ -1405,7 +1405,7 @@ fn gradle_properties_quiet_the_warnings_about_tauris_template() {
     assert_eq!(
         patched,
         "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n\
-         android.sync.suppressAgpWarnings=DEPRECATED_DSL,JAVA_COMPILE_DEPRECATED_SOURCE_TARGET\n\
+         android.sync.suppressAgpWarnings=DEPRECATED_DSL,JAVA_COMPILE_DEPRECATED_SOURCE_TARGET,UNSUPPORTED_PROJECT_OPTION_USE\n\
          android.javaCompile.suppressSourceTargetDeprecationWarning=true\n"
     );
     assert_eq!(config.patch_gradle_properties(&patched), patched, "patching again changes nothing");
