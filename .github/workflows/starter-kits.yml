@@ -147,6 +147,11 @@ jobs:
       - name: Build the Laravel app
         working-directory: ${{ env.APP }}
         run: |
+          # The check runs the server as a debug build, where bcrypt takes about 4 times as long. On
+          # the iOS runner, which shares its cores with the simulator, a sign-in or sign-up then
+          # passed the server's 30s limit. Optimize just the hashing crates.
+          mkdir -p .cargo
+          printf '[profile.dev.package.bcrypt]\nopt-level = 3\n\n[profile.dev.package.blowfish]\nopt-level = 3\n' >> .cargo/config.toml
           npm run -s build
           cargo build -q
           cargo run -q -- migrate --force
