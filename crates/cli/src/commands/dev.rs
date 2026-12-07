@@ -779,47 +779,61 @@ impl Quiet {
             return false;
         }
         // Gradle's footer about its own deprecations, and Tauri's note on the system libraries.
-        if ["Deprecated Gradle features", "You can use '--warning-mode all'", "For more on this, please refer to"]
-            .iter()
-            .any(|start| text.starts_with(start))
+        if [
+            "Deprecated Gradle features",
+            "You can use '--warning-mode all'",
+            "For more on this, please refer to",
+            "[Incubating] Problems report is available at",
+        ]
+        .iter()
+        .any(|start| text.starts_with(start))
             || text.contains("requires shared lib")
         {
             return false;
         }
         // The device's log: every line the app writes, and others' warnings and errors, except
         // the graphics driver's, WebView's, and Play services' known chatter.
-        if let Some((level, tag)) = logcat_line(text) {
+        if let Some((level, tag, message)) = logcat_line(text) {
+            let noise = ["Adreno", "cr_", "FilePhenotypeFlags", "ziparchive", "VideoCapabilities", "OpenGLRenderer"]
+                .iter()
+                .any(|start| tag.starts_with(start))
+                || ["s_gl", "Accessing hidden ", "HTTP Cache size is"].iter().any(|start| message.contains(start));
             let ours = tag.starts_with("Tauri")
                 || tag.starts_with("Lairport")
                 || ["RustStdoutStderr", "chromium"].contains(&tag);
-            let noise = ["Adreno", "cr_", "FilePhenotypeFlags"].iter().any(|start| tag.starts_with(start));
-            return ours || ("WEFA".contains(level) && !noise);
+            return !noise && (ours || "WEFA".contains(level));
         }
         true
     }
 }
 
-/// The level and tag of a logcat line, in the threadtime format Tauri's `logcat -v color` prints
-/// (`12-07 10:00:00.123  4321  4350 I AdrenoVK-0: …`) or the brief one (`I/HWUI( 4321): …`).
-fn logcat_line(text: &str) -> Option<(char, &str)> {
+/// The level, tag, and message of a logcat line, in the threadtime format Tauri's
+/// `logcat -v color` prints (`12-07 10:00:00.123  4321  4350 I AdrenoVK-0: …`) or the brief one
+/// (`I/HWUI( 4321): …`).
+fn logcat_line(text: &str) -> Option<(char, &str, &str)> {
     let mut chars = text.chars();
     if let (Some(level), Some('/')) = (chars.next(), chars.next())
         && "VDIWEFA".contains(level)
     {
-        let (tag, _) = text[2..].split_once('(').filter(|_| text.contains("): "))?;
-        return Some((level, tag.trim()));
+        let (tag, message) = text[2..].split_once("): ")?;
+        let (tag, _) = tag.split_once('(')?;
+        return Some((level, tag.trim(), message));
     }
-    let mut fields = text.split_whitespace();
-    let (date, _time, pid, tid) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
-    let numbers = [pid, tid].iter().all(|field| field.bytes().all(|b| b.is_ascii_digit()));
-    if !(date.len() == 5 && date.as_bytes()[2] == b'-' && numbers) {
+    // Date, time, process, and thread, each followed by spaces, then the level and tag.
+    let mut rest = text;
+    let mut fields = Vec::new();
+    for _ in 0..4 {
+        let (field, after) = rest.split_once(char::is_whitespace)?;
+        fields.push(field);
+        rest = after.trim_start();
+    }
+    let numbers = fields[2..].iter().all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()));
+    if !(fields[0].len() == 5 && fields[0].as_bytes()[2] == b'-' && numbers) {
         return None;
     }
-    // The rest has more spaces inside, so split it from the line after the thread ID.
-    let rest = text[text.find(tid)? + tid.len()..].trim_start();
     let level = rest.chars().next().filter(|level| "VDIWEFA".contains(*level))?;
-    let (tag, _) = rest[1..].split_once(": ")?;
-    Some((level, tag.trim()))
+    let (tag, message) = rest[1..].split_once(": ")?;
+    Some((level, tag.trim(), message))
 }
 
 /// "1 file" or "3 files".
@@ -1326,6 +1340,20 @@ mod tests {
         // Tauri's `logcat -v color` prints threadtime lines.
         let threadtime = |level: &str, tag: &str| format!("12-07 15:04:05.123  4321  4350 {level} {tag:<8}: message");
         assert!(!shown(&mut quiet, &threadtime("I", "AdrenoVK-0")));
+        // The app's main thread, whose thread ID is its process ID.
+        assert!(!shown(&mut quiet, "12-07 00:03:27.707 16615 16615 I AdrenoVK-0: QUALCOMM build"));
+        assert!(!shown(&mut quiet, "12-07 00:03:27.707 16615 16615 I cr_PolicyProvider: policies"));
+        assert!(shown(&mut quiet, "12-07 00:03:27.707 16615 16615 I RustStdoutStderr: server listening"));
+        assert!(!shown(
+            &mut quiet,
+            "12-07 00:03:27.707 16615 16630 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0"
+        ));
+        assert!(!shown(
+            &mut quiet,
+            "12-07 00:03:27.707 16615 16615 W om.dateplot.app: Accessing hidden method Landroid/x"
+        ));
+        assert!(!shown(&mut quiet, "12-07 00:03:27.707 16615 16615 W ziparchive: Unable to open base.dm"));
+        assert!(shown(&mut quiet, "12-07 00:03:27.707 16615 16615 W chromium: [WARNING:CONSOLE] slow page"));
         assert!(!shown(&mut quiet, &threadtime("E", "AdrenoGLES-0")));
         assert!(!shown(&mut quiet, &threadtime("I", "cr_AwContents")));
         assert!(!shown(&mut quiet, &threadtime("E", "FilePhenotypeFlags")));
