@@ -145,6 +145,14 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Open links and files in other apps
   - `os`:
     Information about the device's operating system
+  - `camera`:
+    Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `share`:
+    The system share sheet for text, links, and files, with `native.share`
+  - `browser`:
+    Web pages in an in-app browser over the app, with `native.browser`
+  - `keyboard`:
+    Keyboard events and the iOS accessory bar, with `native.keyboard`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:
@@ -208,6 +216,14 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Open links and files in other apps
   - `os`:
     Information about the device's operating system
+  - `camera`:
+    Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `share`:
+    The system share sheet for text, links, and files, with `native.share`
+  - `browser`:
+    Web pages in an in-app browser over the app, with `native.browser`
+  - `keyboard`:
+    Keyboard events and the iOS accessory bar, with `native.keyboard`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `secure-storage`:

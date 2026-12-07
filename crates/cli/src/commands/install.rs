@@ -45,6 +45,14 @@ pub enum Feature {
     Opener,
     /// Information about the device's operating system.
     Os,
+    /// Photos, videos, and the photo library, with `native.camera` and `native.gallery`.
+    Camera,
+    /// The system share sheet for text, links, and files, with `native.share`.
+    Share,
+    /// Web pages in an in-app browser over the app, with `native.browser`.
+    Browser,
+    /// Keyboard events and the iOS accessory bar, with `native.keyboard`.
+    Keyboard,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: keep tokens in the iOS Keychain and Android Keystore.
@@ -77,6 +85,7 @@ impl Feature {
             Feature::PrivacyScreen => Some(("biometrics", value("Unlock the app with Face ID."))),
             Feature::Biometric => Some(("biometrics", value("Confirm it's you with Face ID."))),
             Feature::BarcodeScanner => Some(("camera", value("Scan barcodes and QR codes."))),
+            Feature::Camera => Some(("camera", value("Take photos and videos."))),
             Feature::Geolocation => Some(("location", value("Show where you are."))),
             Feature::PushNotifications | Feature::Notification => Some(("notifications", value(true))),
             _ => None,
@@ -296,6 +305,14 @@ fn add_scheme(document: &mut DocumentMut, app_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_plugin_can_be_installed() {
+        // `[deep_links]` turns on deep-link by itself.
+        for plugin in lairport_config::PLUGINS.iter().filter(|plugin| plugin.key != "deep-link") {
+            assert!(Feature::from_str(plugin.key, false).is_ok(), "`lairport install {}` is missing", plugin.key);
+        }
+    }
 
     #[test]
     fn oauth_gets_the_app_id_as_its_scheme_unless_the_app_has_one() {
