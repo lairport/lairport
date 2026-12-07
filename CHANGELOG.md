@@ -1,0 +1,121 @@
+# Release Notes
+
+Every Lairport release ships the same version of `lairport` (the CLI), `lairport-laravel` (the library your app uses), `lairport-config`, and `@lairport/core` (the JavaScript package). Before 0.6.0 they had their own version numbers, which each section names.
+
+New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
+
+## Unreleased
+
+### Planned for 0.6.1
+
+Documentation and starter kits only. No package changes.
+
+- The starter kit and the receipts example depend on `lairport-laravel` 0.6 and `@lairport/core` 0.6, and their CI installs the `lairport` crate.
+- The installation guide covers the Linux desktop packages and PostgreSQL for a new app.
+- The docs use the 0.6 crate names throughout: `cargo install lairport` for the CLI and `lairport-laravel` for your app.
+
+### Planned for 0.6.2
+
+**Added** (Alpha)
+
+- Build profiles: a `[profiles.<name>]` table in `lairport.toml` changes any of its keys, such as `server.url`, `app.id`, or `app.name`, for `lairport build --profile <name>`. A staging app can install beside the production one. A bad value in a profile is reported at the profile's line, and an unknown profile name suggests the closest one.
+- `lairport profiles` and `lairport environments` list, set, unset, and delete the profiles and environments your Lairport Cloud dashboard keeps, so you don't need the browser. `profiles set` checks a profile against `lairport.toml` before it saves it, and `environments set --secret` reads the secret from standard input.
+- When `lairport build android --cloud` finishes an APK, it prints the same install QR code as the build's page in the dashboard, so your phone's camera installs it. With `--json`, the link and its expiry are under `install`.
+- Before a cloud build of an app with no upload key, `lairport build android --cloud` says so and offers to send this machine's key, create one in the cloud, or build anyway. Without an upload key, a test key signs the APK: it installs on phones but not on Google Play.
+- `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
+
+**Changed**
+
+- `lairport build` refuses a quick tunnel's `server.url` (`*.trycloudflare.com`), because that address stops working when `lairport dev` stops. `--debug` builds may still use one.
+
+## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06
+
+`lairport`, `lairport-laravel`, `lairport-config`, and `@lairport/core` 0.6.0. `lairport-cli` 0.6.0 installs the same command.
+
+### Upgrading
+
+- The CLI is now the `lairport` crate: `cargo install lairport`. `cargo install lairport-cli` still works and installs the same command.
+- Your app's library is now `lairport-laravel`. Your code still imports it as `lairport`, so nothing in `src/` changes.
+- Run `lairport upgrade`. It switches your `Cargo.toml` to `lairport-laravel` and moves `@lairport/core` to `^0.6.0`. Then run `lairport sync`, so the generated native files match.
+- The `mobile` names from before 0.5 still work through 0.6 and stop working in 0.7. Every command warns while an app uses them, and `lairport upgrade` moves you off them.
+
+### Added
+
+Everything in this section is Alpha.
+
+- Native navigation that keeps your Inertia app feeling like one app:
+  - Tapping a tab is an Inertia visit, so your layout keeps its state. Your layout needs to import from `@lairport/core/react` or `@lairport/core/vue`; without that import, a tab tap loads the page in full.
+  - Each tab keeps its own history. Switching back to a tab opens the page it last showed. Back walks down that tab's pages and never crosses into another tab. On Android, Back on another tab's own page goes to the first tab, and on the first tab's own page it leaves the app.
+  - `presentation = "modal"` in a `[[rules]]` entry opens matching pages in a native sheet over the page before it, such as the form for a new record. Close, a swipe down on iOS, or Back on Android goes back to that page. When the sheet's form redirects to a page that isn't `modal`, the sheet closes and that page opens under it.
+- `native.setTheme('light' | 'dark' | 'system')` makes the native header, tab bar, and status bar follow your app's own Appearance setting instead of the phone's. The app remembers it for the next launch. The hybrid starter kit calls it from its Appearance settings.
+- `native.location.watch()` calls back each time the device moves, and `native.deepLink.onOpen()` tells the open page about each link that opens the app. Both return a function that stops listening.
+- `native.dialog.alert()` and `.confirm()`, `native.opener.open()`, and `native.os.version()`, `.arch()`, and `.locale()`, for the `dialog`, `opener`, and `os` plugins.
+- `@lairport/core/vue` has `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, as React does. In Vue, `useNativeChrome()` returns a computed ref that follows the page.
+- The desktop app names itself in its user agent, like the phone apps, so `request.is_native_app()` is true there too. `lairport::Platform` knows `Macos`, `Windows`, and `Linux`, and `is_desktop()` tells them from phones.
+
+### Changed
+
+- On iOS, the tab bar hides while the keyboard is open and takes the header's colors.
+- Without `[splash] dark_background`, Android's header, tab bar, and system bars turn dark in dark mode, as iOS's already did.
+- `lairport init` and `lairport upgrade` pin `lairport-laravel` and `@lairport/core` to the CLI's own version.
+- While offline, the offline page asks your server for headers only.
+
+### Fixed
+
+- On iOS, a page that can't reach your server shows the offline page instead of a blank page.
+- On Android, a page that ends on the WebView's "Web page not available" page shows the offline page instead.
+- When the connection comes back, the offline page waits for your server to answer before it leaves, so a network with no data doesn't land on the system's error page.
+- Behind a proxy that blocks the app's direct check, the offline page no longer loops.
+- On iOS, pull to refresh works.
+- `@lairport/core/react` and `@lairport/core/vue` load during server-side rendering.
+- `lairport dev desktop` opens the start page from your machine's server.
+- `lairport build desktop --no-sign` no longer prints the ad-hoc signing message.
+
+## [v0.6.0-rc.2](https://github.com/lairport/lairport/compare/v0.6.0-rc.1...v0.6.0-rc.2) - 2026-12-06
+
+A release candidate for 0.6.0.
+
+### Fixed
+
+- `lairport dev desktop` opens the start page from your machine's server, not the app's bundled assets.
+- `lairport upgrade` shows its hint about the `mobile` prop only while your middleware still shares it.
+
+## [v0.6.0-rc.1](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0-rc.1) - 2026-12-06
+
+The first release candidate for 0.6.0. It has everything in the 0.6.0 notes except the two fixes in rc.2. Install it with `cargo install lairport --version 0.6.0-rc.1` and `npm install @lairport/core@0.6.0-rc.1`.
+
+## [v0.5.0](https://github.com/lairport/lairport/releases/tag/v0.5.0) - 2026-12-06
+
+`lairport-cli` 0.5.0, `lairport-config` 0.4.0, `lairport` 0.3.0, and `@lairport/core` 0.3.0.
+
+### Upgrading
+
+- `mobile.toml` is now `lairport.toml`, `apps/mobile` is now `apps/native`, and `resources/mobile` is now `resources/native`. The Inertia prop and the JavaScript object are now `native`, and the Artisan commands are now `lairport:*`. In Rust, `MobileServiceProvider` is now `NativeServiceProvider`, and `is_mobile_app()` is now `is_native_app()`.
+- Run `lairport upgrade --dry-run` to see the changes, then `lairport upgrade` to make them. It moves the files and updates `Cargo.toml`, `src/app.rs`, `package.json`, your Vite config, and `.gitignore`. The old names keep working, with a warning, until 0.7.
+
+### Added
+
+Everything in this section is Alpha.
+
+- Four free plugins, each turned on under `[plugins]` in `lairport.toml`:
+  - `browser = true` adds `native.browser.open`, which shows a web page over your app.
+  - `camera = true` adds `native.camera.takePhoto()`, `native.camera.recordVideo()`, and `native.gallery.pick()`. Each resolves a `File` you may upload with an Inertia form.
+  - `keyboard = true` adds `native.keyboard`, which hears the keyboard open and close and hides it.
+  - `share = true` lets `native.share` share files, such as a photo or a PDF.
+- `lairport build desktop --cloud` builds unsigned Linux and Windows installers on Lairport Cloud and downloads them to your machine.
+- Artisan names for every everyday command: `lairport:install`, `lairport:config`, `lairport:credentials`, `lairport:upgrade`, `lairport:login`, and `lairport:logout`.
+- `lairport init` adds a GitHub Actions workflow that checks your native files match `lairport.toml`, your `crates/shared` tests pass, and the native app compiles.
+
+### Changed
+
+- `--working-dir` replaces `--cwd`. `--cwd` still works.
+- Every CLI error has a stable code, which `--json` reports.
+- The generated `build.rs` and `plugins.rs` already pass `cargo fmt --check`, so you can run it beside `lairport sync --check`.
+- `[[rules]]` refuses the `replace` and `external` presentations, which never worked.
+- `lairport init --starter-kit` no longer asks you to point tabs the kit has already set.
+
+### Fixed
+
+- `lairport dev ios` and `lairport build ios` install rustup's `llvm-tools` on Xcode 27 when it's missing. Without it, apps with push notifications failed to link.
+- `lairport build android --cloud` keeps following the build through brief network failures, resumes uploads with their settings, and shows upload progress.
+- `lairport verify` takes real Android screenshots, and on the desktop it captures only the app's own window.
