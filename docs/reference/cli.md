@@ -18,6 +18,9 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport config schema`↴](#lairport-config-schema)
 * [`lairport config path-config`↴](#lairport-config-path-config)
 * [`lairport devices`↴](#lairport-devices)
+* [`lairport emulator`↴](#lairport-emulator)
+* [`lairport emulator create`↴](#lairport-emulator-create)
+* [`lairport completions`↴](#lairport-completions)
 * [`lairport screenshot`↴](#lairport-screenshot)
 * [`lairport verify`↴](#lairport-verify)
 * [`lairport docs`↴](#lairport-docs)
@@ -79,6 +82,8 @@ Documentation: https://docs.lairport.app
 * `upgrade` — Move an app made before Lairport 0.5 to the new names
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
+* `emulator` — Create an Android emulator to run the app on
+* `completions` — Print the script that completes lairport's commands, options, and device names in your shell
 * `screenshot` — Save a screenshot of the simulator, emulator, or phone the app is running on (alpha)
 * `verify` — Open the app, visit its pages, and check and screenshot each one (alpha)
 * `docs` — Read the docs for this app's version of Lairport
@@ -277,7 +282,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 ###### **Options:**
 
-* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name, such as "iPhone 17 Pro" or "Pixel 9", or an adb serial from `adb devices`
+* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host. A connected Android phone or emulator is otherwise reached over USB
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one
@@ -291,6 +296,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 * `--url <URL>` — Reach the app at your own tunnel's lasting HTTPS address, such as https://dev.acme.com, which forwards to the server's port. Starts no tunnel. Overrides dev.url. Alpha
 * `--dry-run` — Print the commands dev would run, then exit
+* `--verbose` — Show all of Gradle's output and the device's whole log, not only the app's own logs and every warning and error
 
 
 
@@ -443,6 +449,51 @@ List the simulators, emulators, and phones the app can run on (alpha).
 Shows booted and available iOS simulators on a Mac, connected Android phones and emulators, Android emulators you can start, and this computer for the desktop app.
 
 **Usage:** `lairport devices`
+
+
+
+## `lairport emulator`
+
+Create an Android emulator to run the app on
+
+**Usage:** `lairport emulator <COMMAND>`
+
+###### **Subcommands:**
+
+* `create` — Create an Android emulator: a Pixel 9 with the newest system image the SDK has
+
+
+
+## `lairport emulator create`
+
+Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+
+Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+
+**Usage:** `lairport emulator create [NAME]`
+
+###### **Arguments:**
+
+* `<NAME>` — The emulator's name
+
+  Default value: `lairport_pixel`
+
+
+
+## `lairport completions`
+
+Print the script that completes lairport's commands, options, and device names in your shell.
+
+Add it to your shell once: `echo 'source <(lairport completions bash)' >> ~/.bashrc`, or for zsh, `echo 'source <(lairport completions zsh)' >> ~/.zshrc`, or for fish, `lairport completions fish > ~/.config/fish/completions/lairport.fish`.
+
+**Usage:** `lairport completions <SHELL>`
+
+###### **Arguments:**
+
+* `<SHELL>` — The shell to complete in
+
+  Possible values: `bash`, `zsh`, `fish`
+
 
 
 

@@ -156,7 +156,7 @@ pub fn relative(path: &std::path::Path, root: &std::path::Path) -> String {
 }
 
 /// `text` without terminal colors, for JSON.
-fn strip_ansi(text: &str) -> String {
+pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

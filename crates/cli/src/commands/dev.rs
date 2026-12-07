@@ -10,13 +10,13 @@ use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
 use lairport_config::Config;
-use miette::{Result, miette};
+use miette::{IntoDiagnostic, Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
 use crate::android::{self, Device};
 use crate::commands::sync;
-use crate::process::Process;
+use crate::process::{Process, shell_quote};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project};
 use crate::tauri::PackageManager;
 use crate::{DevArgs, Platform, ui};
@@ -31,6 +31,8 @@ pub struct Endpoints {
     /// `127.0.0.1` ports to this machine. It works on Wi-Fi that isolates devices, and the page
     /// is a secure context, so camera and microphone streams work as in release builds.
     pub usb: Option<Device>,
+    /// The Android device the app opens on, over USB or the network.
+    pub android: Option<Device>,
     /// The local Reverb server, when `.env` broadcasts through one.
     pub reverb: Option<Reverb>,
     /// The network interface `host` was picked from, when `dev.host` is `auto`.
@@ -80,7 +82,18 @@ pub fn plan(
         Some(Platform::Android) => android::devices(),
         _ => Vec::new(),
     };
-    let device = android::pick(&devices, args.device.as_deref());
+    let wanted = args.device.as_deref().filter(|wanted| !android::any_emulator(Some(wanted)));
+    let device = android::pick(&devices, wanted).map_err(|matches| {
+        let list: Vec<String> = matches.iter().map(named).collect();
+        miette!(
+            code = "dev::ambiguous_device",
+            help = format!("pass more of the name, or the serial, such as `--device {}`", matches[0].serial),
+            "`{}` matches {} devices: {}",
+            wanted.unwrap_or_default(),
+            matches.len(),
+            list.join(", ")
+        )
+    })?;
     if args.platform == Some(Platform::Desktop) && args.device.is_some() {
         return Err(miette!(
             code = "dev::device_for_phones",
@@ -90,19 +103,26 @@ pub fn plan(
     }
     // Tauri asks which device to use when it cannot tell, and `dev` cannot answer: its output
     // is piped, so the prompt repeats forever. Choose here, or say how to.
-    if args.platform == Some(Platform::Android) && device.is_none() && devices.len() > 1 {
-        let list: Vec<String> = devices.iter().map(|d| format!("{} ({})", d.name, d.serial)).collect();
-        let first = &devices[0].serial;
-        return Err(match &args.device {
+    // An emulator that isn't running yet is started by `run`, before the plan.
+    let stopped_emulator = wanted.is_some_and(|wanted| android::avd_names().iter().any(|avd| avd == wanted));
+    if args.platform == Some(Platform::Android)
+        && device.is_none()
+        && ((wanted.is_some() && !stopped_emulator) || (wanted.is_none() && devices.len() > 1))
+    {
+        let list: Vec<String> = devices.iter().map(named).collect();
+        let example = devices.first().map_or("emulator".to_owned(), |device| shell_quote(&device.name));
+        return Err(match wanted {
             Some(wanted) => miette!(
                 code = "dev::unknown_device",
-                help = format!("pass one of them, such as `--device {first}`"),
+                help = format!(
+                    "pass one of them, such as `--device {example}`, or `--device emulator` to start an emulator"
+                ),
                 "no connected device is called `{wanted}`; connected: {}",
-                list.join(", ")
+                if list.is_empty() { "none".to_owned() } else { list.join(", ") }
             ),
             None => miette!(
                 code = "dev::several_devices",
-                help = format!("pass the one to use, such as `--device {first}`"),
+                help = format!("pass the one to use, such as `--device {example}`"),
                 "{} Android devices are connected: {}",
                 devices.len(),
                 list.join(", ")
@@ -167,7 +187,9 @@ pub fn plan(
     };
     let reverb = reverb(project, &env, args.no_server)?;
     let public_url = public_url.map(str::to_owned);
-    let endpoints = Endpoints { host, port, vite_port: config.dev.vite_port, usb, reverb, interface, public_url };
+    let android = device.clone().filter(|_| args.platform == Some(Platform::Android));
+    let endpoints =
+        Endpoints { host, port, vite_port: config.dev.vite_port, usb, android, reverb, interface, public_url };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -491,6 +513,17 @@ fn ensure_free(port: u16, what: &str, flag: &str) -> Result<()> {
 pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    let mut args = args;
+    // Started before the plan, so it is connected when dev picks a device, and stopped when dev
+    // ends, on Ctrl+C too, as it is dropped.
+    let _emulator = match args.platform {
+        Some(Platform::Android) => start_emulator(&config, &mut args)?,
+        Some(Platform::Ios) if android::any_emulator(args.device.as_deref()) => {
+            boot_simulator(&mut args)?;
+            None
+        }
+        _ => None,
+    };
     // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
     let tunnel = match args.tunnel {
         Some(wanted) if !args.dry_run => {
@@ -538,7 +571,13 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Synced {} native files from {}.", plan.writes.len(), project.config_file()));
+        let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.path(""))).collect();
+        ui::success(format!(
+            "Updated {} from {}: {}.",
+            files_count(files.len()),
+            project.config_file(),
+            files.join(", ")
+        ));
     }
     if let Some(platform) = args.platform {
         crate::native::prepare(&project, &config, platform)?;
@@ -552,6 +591,13 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
                 "Vite dev server",
                 &format!("dev.vite_port in {}", project.config_file()),
             )?;
+            if let Some(owner) = ipv6_listener(endpoints.vite_port) {
+                ui::warn(format!(
+                    "{owner} also listens on port {port}. This app's Vite uses {}:{port}, so open that rather than `localhost:{port}` in this computer's browser, or stop the other one.",
+                    endpoints.host,
+                    port = endpoints.vite_port
+                ));
+            }
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;
@@ -590,24 +636,33 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     }
     let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform, args.no_server);
-    // On Android, "running" waits until the app opens on the device, not until the server answers.
+    // On Android, "running" waits until the app is installed and open on the device, which the
+    // device itself says, not until the server answers.
     let android = args.platform == Some(Platform::Android);
-    let ready = || match android {
-        true => ui::step(format!(
-            "{} opens on the device once the Android build finishes. The first build can take a few minutes...",
-            config.app.name
-        )),
-        false => banner(),
-    };
-    let mut opened = false;
-    let hear = |process: &str, line: &str| match android_news(android && process == Platform::Android.tauri(), line) {
-        Some(AndroidNews::Opened) if !opened => {
-            opened = true;
-            banner();
-            Ok(())
+    let watched = endpoints.android.clone().filter(|_| android);
+    let stop_watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ready = || match &watched {
+        Some(device) => {
+            ui::step(format!(
+                "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
+                config.app.name, device.name
+            ));
+            watch_for_launch(
+                device.serial.clone(),
+                config.app.id.clone(),
+                stop_watching.clone(),
+                (config.app.name.clone(), open.clone(), endpoints.clone(), args.no_server),
+            );
         }
-        Some(AndroidNews::NoDevice) => Err(no_android_device()),
-        _ => Ok(()),
+        None => banner(),
+    };
+    let mut quiet = Quiet::default();
+    let hear = |process: &str, line: &str| {
+        let from_android = android && process == Platform::Android.tauri();
+        if from_android && no_device_found(line) {
+            return Err(no_android_device());
+        }
+        Ok(!from_android || args.verbose || quiet.show(line))
     };
     let code = if args.no_server {
         ready();
@@ -617,6 +672,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         eprintln!();
         supervise(&project, &marker, processes, Some(endpoints.port), ready, hear)
     };
+    stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
     for remove in reverse(&endpoints, true) {
         let _ = remove.command(&project).output();
     }
@@ -650,6 +706,11 @@ fn tauri_device(devices: &[Device], picked: Option<&Device>, wanted: Option<&str
     Ok(Some(name))
 }
 
+/// A device as errors list it: its name, quoted for the shell when it has spaces, and its serial.
+fn named(device: &Device) -> String {
+    format!("{} ({})", shell_quote(&device.name), device.serial)
+}
+
 /// `--url`: your own tunnel's public https origin, such as `https://dev.acme.com`.
 fn own_tunnel(text: &str, from: &str) -> Result<String> {
     let host = text.strip_prefix("https://").map(|rest| rest.trim_end_matches('/'));
@@ -668,27 +729,233 @@ fn own_tunnel(text: &str, from: &str) -> Result<String> {
     }
 }
 
-/// What a line from `tauri android dev` says about the device.
-#[derive(Debug, PartialEq, Eq)]
-enum AndroidNews {
-    /// `adb shell am start` printed `Starting: Intent { cmp=… }`: the app is open on the device.
-    Opened,
-    /// Tauri found no device to use, so it looks for an emulator and then opens Android Studio.
-    NoDevice,
+/// Whether a line from `tauri android dev` says Tauri found no device, after which it looks for an
+/// emulator and then opens Android Studio.
+fn no_device_found(line: &str) -> bool {
+    line.contains("No available Android Emulator detected") || line.contains("Failed to run \"Android Studio\"")
 }
 
-fn android_news(from_tauri: bool, line: &str) -> Option<AndroidNews> {
-    if !from_tauri {
-        None
-    } else if line.contains("Starting: Intent {") {
-        Some(AndroidNews::Opened)
-    } else if line.contains("No available Android Emulator detected")
-        || line.contains("Failed to run \"Android Studio\"")
-    {
-        Some(AndroidNews::NoDevice)
-    } else {
-        None
+/// Prints the banner once the device has a new install of the app and runs it. Tauri's output
+/// isn't a reliable sign, and the app may still be running from an earlier install.
+fn watch_for_launch(
+    serial: String,
+    app_id: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    (name, open, endpoints, no_server): (String, String, Endpoints, bool),
+) {
+    let before = android::last_installed(&serial, &app_id);
+    std::thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let installed = android::last_installed(&serial, &app_id);
+            if installed.is_some() && installed != before && android::app_running(&serial, &app_id) {
+                print_banner(&name, &open, &endpoints, Some(Platform::Android), no_server);
+                return;
+            }
+        }
+    });
+}
+
+/// Hides Gradle's warnings about Tauri's template and the device's own logs, keeping the app's
+/// logs and every warning and error. `--verbose` shows everything.
+#[derive(Default)]
+struct Quiet {
+    /// Inside a Kotlin warning, whose message runs onto indented lines.
+    in_warning: bool,
+}
+
+impl Quiet {
+    fn show(&mut self, line: &str) -> bool {
+        let plain = ui::strip_ansi(line);
+        let text = plain.trim_start();
+        let tauri_label = ["Info", "Warn", "Error", "Running", "Finished", "Compiling", "Downloaded", "Blocking"]
+            .iter()
+            .any(|label| text.starts_with(label));
+        if self.in_warning && plain.starts_with(char::is_whitespace) && !tauri_label {
+            return false;
+        }
+        self.in_warning = text.starts_with("w: ");
+        if self.in_warning || text.starts_with("warning: [options]") || text.starts_with("Note: ") {
+            return false;
+        }
+        // Logcat's `I/ImeTracker( 1234): …`: the app's own tags, and anything at warning or above.
+        let mut chars = text.chars();
+        if let (Some(level), Some('/')) = (chars.next(), chars.next())
+            && "VDIWEFA".contains(level)
+            && let Some((tag, _)) = text[2..].split_once('(')
+            && text.contains("): ")
+        {
+            let ours = tag.starts_with("Tauri")
+                || tag.starts_with("Lairport")
+                || ["RustStdoutStderr", "chromium"].contains(&tag);
+            return ours || "WEFA".contains(level);
+        }
+        true
     }
+}
+
+/// "1 file" or "3 files".
+fn files_count(n: usize) -> String {
+    if n == 1 { "1 file".to_owned() } else { format!("{n} files") }
+}
+
+/// Who else listens on `port` on an IPv6 address, which `localhost` may reach first, such as
+/// another project's Vite on `[::1]:5173`.
+fn ipv6_listener(port: u16) -> Option<String> {
+    let taken = [std::net::Ipv6Addr::LOCALHOST, std::net::Ipv6Addr::UNSPECIFIED].into_iter().any(|address| {
+        TcpListener::bind((address, port)).is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+    });
+    taken.then(|| port_owner(port).unwrap_or_else(|| "Another program".to_owned()))
+}
+
+/// The program listening on `port`, as `node (pid 2912) in /home/you/other`, from `ss` on Linux
+/// and `lsof` on macOS.
+fn port_owner(port: u16) -> Option<String> {
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let (command, pid) = if cfg!(target_os = "macos") {
+        let listing = run("lsof", &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fpc"])?;
+        let pid = listing.lines().find_map(|line| line.strip_prefix('p'))?.to_owned();
+        let command = listing.lines().find_map(|line| line.strip_prefix('c'))?.to_owned();
+        (command, pid)
+    } else {
+        let listing = run("ss", &["-Hltnp", &format!("sport = :{port}")])?;
+        let users = listing.lines().find(|line| line.contains("[::"))?.split("users:((\"").nth(1)?;
+        let (command, rest) = users.split_once('"')?;
+        let pid = rest.split("pid=").nth(1)?.split(',').next()?.to_owned();
+        (command.to_owned(), pid)
+    };
+    let cwd = if cfg!(target_os = "macos") {
+        run("lsof", &["-a", "-p", &pid, "-d", "cwd", "-Fn"])
+            .and_then(|listing| listing.lines().find_map(|line| line.strip_prefix('n')).map(str::to_owned))
+    } else {
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|path| path.display().to_string())
+    };
+    Some(match cwd {
+        Some(cwd) => format!("{command} (pid {pid}) in {cwd}"),
+        None => format!("{command} (pid {pid})"),
+    })
+}
+
+/// For `dev android`: starts the emulator `--device` asks for, by AVD name or as `emulator`, or,
+/// with nothing connected, offers to start one. Points `--device` at the running emulator.
+fn start_emulator(config: &Config, args: &mut DevArgs) -> Result<Option<android::StartedEmulator>> {
+    let connected = android::devices();
+    let avds = android::avd_names();
+    let wanted = args.device.clone();
+    let avd = match wanted.as_deref() {
+        Some(wanted) if android::any_emulator(Some(wanted)) => {
+            if let Some(running) = connected.iter().find(|device| device.serial.starts_with("emulator-")) {
+                args.device = Some(running.serial.clone());
+                return Ok(None);
+            }
+            choose_avd(config, &avds)?
+        }
+        Some(wanted)
+            if matches!(android::pick(&connected, Some(wanted)), Ok(None)) && avds.iter().any(|avd| avd == wanted) =>
+        {
+            wanted.to_owned()
+        }
+        None if connected.is_empty() && !avds.is_empty() && ui::interactive() && !args.dry_run => {
+            let avd = choose_avd(config, &avds)?;
+            let start = cliclack::confirm(format!("No phone or emulator is connected. Start the {avd} emulator?"))
+                .initial_value(true)
+                .interact()
+                .into_diagnostic()?;
+            if !start {
+                return Ok(None);
+            }
+            avd
+        }
+        _ => return Ok(None),
+    };
+    if args.dry_run {
+        ui::info(format!("dev would start the {avd} emulator first."));
+        args.device = None;
+        return Ok(None);
+    }
+    ui::step(format!("Starting the {avd} emulator..."));
+    let started = std::time::Instant::now();
+    let emulator = android::start_emulator(&avd)?;
+    ui::success(format!("The {avd} emulator is ready after {} s.", started.elapsed().as_secs()));
+    args.device = Some(emulator.serial.clone());
+    Ok(Some(emulator))
+}
+
+/// The emulator to start: `[dev] emulator`, else the only one, else the one picked in a terminal.
+fn choose_avd(config: &Config, avds: &[String]) -> Result<String> {
+    if avds.is_empty() {
+        return Err(miette!(
+            code = "dev::no_emulator",
+            help = "create one with `lairport emulator create`, or connect a phone with USB debugging on",
+            "there is no Android emulator to start"
+        ));
+    }
+    if let Some(name) = &config.dev.emulator {
+        return match avds.contains(name) {
+            true => Ok(name.clone()),
+            false => Err(miette!(
+                code = "dev::unknown_emulator",
+                help = format!("set `[dev] emulator` to one of: {}", avds.join(", ")),
+                "`[dev] emulator` names `{name}`, which isn't an emulator on this computer"
+            )),
+        };
+    }
+    if let [only] = avds {
+        return Ok(only.clone());
+    }
+    if !ui::interactive() {
+        return Err(miette!(
+            code = "dev::several_emulators",
+            help = format!("pass one, such as `--device {}`, or set `[dev] emulator` in lairport.toml", avds[0]),
+            "{} emulators exist: {}",
+            avds.len(),
+            avds.join(", ")
+        ));
+    }
+    let mut prompt = cliclack::select("Which emulator should dev start?");
+    for avd in avds {
+        prompt = prompt.item(avd.clone(), avd, "");
+    }
+    prompt.interact().into_diagnostic()
+}
+
+/// For `dev ios --device simulator`: the booted simulator, or boots one and opens Simulator.
+fn boot_simulator(args: &mut DevArgs) -> Result<()> {
+    use crate::commands::devices;
+    let simulators: Vec<devices::Device> =
+        devices::list().into_iter().filter(|device| device.platform == "ios").collect();
+    if let Some(booted) = simulators.iter().find(|device| device.running()) {
+        args.device = Some(booted.name.clone());
+        return Ok(());
+    }
+    let iphones: Vec<&devices::Device> = simulators.iter().filter(|device| device.name.starts_with("iPhone")).collect();
+    let Some(newest) = iphones.last().copied() else {
+        return Err(miette!(
+            code = "dev::no_simulator",
+            help = "add one in Xcode under Window, then Devices and Simulators",
+            "there is no iPhone simulator to start"
+        ));
+    };
+    let simulator = if ui::interactive() && iphones.len() > 1 {
+        let mut prompt = cliclack::select("Which simulator should dev start?").initial_value(newest.id.clone());
+        for iphone in &iphones {
+            prompt = prompt.item(iphone.id.clone(), &iphone.name, iphone.os.clone().unwrap_or_default());
+        }
+        let id = prompt.interact().into_diagnostic()?;
+        iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list")
+    } else {
+        newest
+    };
+    ui::step(format!("Starting the {} simulator...", simulator.name));
+    if !args.dry_run {
+        let _ = std::process::Command::new("xcrun").args(["simctl", "boot", &simulator.id]).output();
+        let _ = std::process::Command::new("open").args(["-a", "Simulator"]).output();
+    }
+    args.device = Some(simulator.name.clone());
+    Ok(())
 }
 
 /// The error for Tauri finding no device, in place of its Android Studio fallback.
@@ -697,8 +964,13 @@ fn no_android_device() -> miette::Report {
     let Some(first) = devices.first() else {
         return miette!(
             code = "dev::no_android_device",
-            help = "connect a phone with USB debugging on and allow this computer when it asks, or start an emulator; \
-                    `lairport devices` lists what adb sees. A phone needs no Android Studio",
+            help = if android::avd_names().is_empty() {
+                "connect a phone with USB debugging on and allow this computer when it asks, or create an emulator \
+                 with `lairport emulator create`. A phone needs no Android Studio"
+            } else {
+                "connect a phone with USB debugging on, or run `lairport dev android --device emulator` to start \
+                 an emulator. A phone needs no Android Studio"
+            },
             "no Android phone or emulator is connected"
         );
     };
@@ -785,14 +1057,14 @@ enum Event {
 }
 
 /// Runs every process with prefixed output, calls `ready` once the server accepts connections
-/// on `port`, and shows `hear` each line, stopping with its error. When one process exits or Ctrl+C is pressed, stops the rest.
+/// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one process exits or Ctrl+C is pressed, stops the rest.
 fn supervise(
     project: &Project,
     marker: &DevMarker,
     processes: Vec<Process>,
     port: Option<u16>,
     ready: impl FnOnce(),
-    mut hear: impl FnMut(&str, &str) -> Result<()>,
+    mut hear: impl FnMut(&str, &str) -> Result<bool>,
 ) -> Result<u8> {
     let mut ready = Some(ready);
     let mut last_check = std::time::Instant::now();
@@ -872,14 +1144,17 @@ fn supervise(
             }
         }
         match rx.recv_timeout(std::time::Duration::from_millis(250)) {
-            Ok(Event::Line(name, color, line)) => {
-                let prefix = format!("{name:>width$} │");
-                eprintln!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color)));
-                if let Err(report) = hear(name, &line) {
+            Ok(Event::Line(name, color, line)) => match hear(name, &line) {
+                Ok(true) => {
+                    let prefix = format!("{name:>width$} │");
+                    eprintln!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color)));
+                }
+                Ok(false) => {}
+                Err(report) => {
                     stop(&mut children);
                     return Err(report);
                 }
-            }
+            },
             Ok(Event::Interrupted) => {
                 eprintln!();
                 ui::info("Stopping...");
@@ -971,7 +1246,7 @@ fn stop(children: &mut [(&'static str, Child)]) {
 mod tests {
     use std::net::IpAddr;
 
-    use super::{AndroidNews, android_news, connected_ios_devices, pick_lan_address, tauri_device};
+    use super::{Quiet, connected_ios_devices, no_device_found, pick_lan_address, tauri_device};
     use crate::android::Device;
 
     #[test]
@@ -988,19 +1263,35 @@ mod tests {
     }
 
     #[test]
-    fn tauri_android_output_says_when_the_app_opens_or_no_device_is_found() {
-        let opened = "Starting: Intent { cmp=com.acme.app/.MainActivity }";
-        assert_eq!(android_news(true, opened), Some(AndroidNews::Opened));
-        assert_eq!(android_news(false, opened), None, "only Tauri's own lines count");
-        assert_eq!(
-            android_news(true, "\u{1b}[31mError\u{1b}[0m No available Android Emulator detected"),
-            Some(AndroidNews::NoDevice)
-        );
-        assert_eq!(
-            android_news(true, r#"Error Failed to run "Android Studio": No such file or directory (os error 2)"#),
-            Some(AndroidNews::NoDevice)
-        );
-        assert_eq!(android_news(true, "Info Installing target aarch64-linux-android"), None);
+    fn tauri_android_output_says_when_no_device_is_found() {
+        assert!(no_device_found("\u{1b}[31mError\u{1b}[0m No available Android Emulator detected"));
+        assert!(no_device_found(r#"Error Failed to run "Android Studio": No such file or directory (os error 2)"#));
+        assert!(!no_device_found("Info Installing target aarch64-linux-android"));
+    }
+
+    #[test]
+    fn quiet_keeps_the_apps_logs_and_every_warning_and_error() {
+        let mut quiet = Quiet::default();
+        let shown = |quiet: &mut Quiet, line: &str| quiet.show(line);
+        // Gradle's notes about Tauri's template, with their indented continuation lines.
+        assert!(!shown(
+            &mut quiet,
+            "w: file:///gen/android/WryActivity.kt:73:46 'fun onBackPressed(): Unit' is deprecated."
+        ));
+        assert!(!shown(&mut quiet, "      {@link OnBackPressedDispatcher} via {@link #getOnBackPressedDispatcher()}."));
+        assert!(!shown(
+            &mut quiet,
+            "warning: [options] source value 8 is obsolete and will be removed in a future release"
+        ));
+        assert!(shown(&mut quiet, "        Info Installing target aarch64-linux-android"), "Tauri's own steps stay");
+        // The device's log: other tags' chatter goes, the app's own lines and warnings stay.
+        assert!(!shown(&mut quiet, "I/ImeTracker( 4321): onRequestHide at ORIGIN_CLIENT"));
+        assert!(!shown(&mut quiet, "D/HWUI    ( 4321): s_glBindAttribLocation: bind attrib 0 name position"));
+        assert!(shown(&mut quiet, "I/RustStdoutStderr( 4321): server listening"));
+        assert!(shown(&mut quiet, "I/chromium( 4321): [INFO:CONSOLE(1)] \"page loaded\""));
+        assert!(shown(&mut quiet, "E/AndroidRuntime( 4321): FATAL EXCEPTION: main"));
+        assert!(shown(&mut quiet, "W/FrameTracker( 4321): Missed SF frame"));
+        assert!(shown(&mut quiet, "BUILD SUCCESSFUL in 1m 2s"));
     }
 
     #[test]

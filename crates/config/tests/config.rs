@@ -635,14 +635,17 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
             .contains(r#"<application android:label="Acme" android:fullBackupContent="@xml/lairport_backup_rules""#),
         "{patched_line}"
     );
-    assert!(patched_line.contains(r#"android:supportsRtl="true">"#), "{patched_line}");
+    assert!(
+        patched_line.contains(r#"android:supportsRtl="true" android:enableOnBackInvokedCallback="true">"#),
+        "{patched_line}"
+    );
     assert_eq!(config.patch_android_manifest(&patched_line), patched_line);
     // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
     assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
 
     // The WebView's cookies stay out of cloud backups and device transfers (catalog SEC-11).
     assert!(patched.contains(
-        "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:icon="
+        "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:enableOnBackInvokedCallback=\"true\"\n        android:icon="
     ));
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="app_webview" />"#), "{}", rules.path);
@@ -657,7 +660,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
             .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
             .replace(
                 "    <application\n",
-                "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n"
+                "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:enableOnBackInvokedCallback=\"true\"\n"
             )
     );
 }
@@ -1392,4 +1395,18 @@ fn profiles_are_checked_like_the_file_and_errors_point_at_the_profile() {
     assert_eq!(error.issues()[0].help_text(), Some("did you mean `staging`?"));
     let error = Config::parse_profile(MINIMAL, "lairport.toml", Some("staging")).unwrap_err();
     assert_eq!(error.issues()[0].help_text(), Some("add `[profiles.staging]` with the keys it changes"));
+}
+
+#[test]
+fn gradle_properties_quiet_the_warnings_about_tauris_template() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let template = "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.javaCompile.suppressSourceTargetDeprecationWarning=false\n\n";
+    let patched = config.patch_gradle_properties(template);
+    assert_eq!(
+        patched,
+        "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\n\
+         android.sync.suppressAgpWarnings=DEPRECATED_DSL,JAVA_COMPILE_DEPRECATED_SOURCE_TARGET\n\
+         android.javaCompile.suppressSourceTargetDeprecationWarning=true\n"
+    );
+    assert_eq!(config.patch_gradle_properties(&patched), patched, "patching again changes nothing");
 }

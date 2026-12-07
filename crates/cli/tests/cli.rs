@@ -1059,9 +1059,20 @@ esac
         .assert()
         .code(1)
         .stderr(predicate::str::contains(
-            "2 Android devices are connected: moto g play - 2024 (ZY22J64W7V), lrm_test (emulator-5554)",
+            "2 Android devices are connected: 'moto g play - 2024' (ZY22J64W7V), lrm_test (emulator-5554)",
         ))
-        .stderr(predicate::str::contains("--device ZY22J64W7V"));
+        .stderr(predicate::str::contains("--device 'moto g play - 2024'"));
+    // Part of a name, in any case, picks the one device it matches.
+    dev(&["--device", "MOTO"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("-s ZY22J64W7V reverse tcp:8080 tcp:8080"));
+    // A part both names share lists them instead of guessing.
+    dev(&["--device", "t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("dev::ambiguous_device"))
+        .stderr(predicate::str::contains("`t` matches 2 devices"));
     dev(&["--device", "Pixel 9"])
         .assert()
         .code(1)

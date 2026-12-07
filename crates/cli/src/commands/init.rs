@@ -327,6 +327,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !features.contains(&Feature::Tabs) {
         steps.push(("lairport install tabs".to_owned(), "add a native tab bar when you're ready"));
     }
+    if let Some(shell) = std::env::var("SHELL").ok().and_then(|shell| shell.rsplit('/').next().map(str::to_owned))
+        && ["bash", "zsh", "fish"].contains(&shell.as_str())
+    {
+        steps.push((
+            format!("lairport completions {shell}"),
+            "the script that completes commands and device names; `lairport completions --help` says where it goes",
+        ));
+    }
     // A coding agent with the skill can read the app and suggest features to install, such as tabs
     // from its own navigation and an offline page in its own style.
     let review = ui::interactive() && !args.yes;

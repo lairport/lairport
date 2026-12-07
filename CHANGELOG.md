@@ -26,6 +26,9 @@ Documentation and starter kits only. No package changes.
 - `lairport install camera`, `share`, `browser`, and `keyboard`, and `init --with` the same. Before, these plugins were turned on only by editing `[plugins]`. `install camera` also adds the camera's `[permissions]` reason.
 - The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` are licensed under MIT or Apache-2.0, at your option, from 0.1.0-alpha.2, so any Tauri app can use them.
 - `lairport install` on its own lists every feature, grouped: navigation, notifications, camera, sign-in, sharing and links, device, and paid.
+- `lairport dev android --device emulator` uses a running emulator, or starts one and waits for it to boot, then builds and opens the app on it, and stops it when `dev` ends. A stopped emulator's name starts it too, `[dev] emulator` in `lairport.toml` names the one to start, and `dev android` with nothing connected offers to start one. On iOS, `--device simulator` boots a simulator and opens Simulator.
+- `lairport emulator create` makes a Pixel 9 emulator from the newest system image the SDK has, in the folder `doctor` and `dev` look in. `doctor` suggests it when there is no emulator, and prints the `sdkmanager` line when there is no image either.
+- `lairport completions bash`, `zsh`, or `fish` completes commands and options, and `--device` with the connected devices, `emulator`, and your emulators. `doctor` says whether it's set up.
 - `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
 
 **Changed**
@@ -42,6 +45,13 @@ Documentation and starter kits only. No package changes.
 - When Tauri finds no Android device, `lairport dev android` stops right away with an error that names the devices adb sees, instead of building the app and trying to open Android Studio.
 - `lairport dev --android` and `lairport dev -- --android` say to run `lairport dev android`.
 - `lairport devices` labels its columns in a terminal, so the ID to pass to `--device` is clear.
+- `lairport dev android` says the app is running once the device has the new build installed and open, not after the Rust build.
+- `--device` matches part of a name, ignoring case, such as `--device moto`, and lists the devices when several match. An unquoted name with spaces says to quote it.
+- `lairport dev android` shows the app's own logs and every warning and error, without Gradle's warnings about Tauri's template or the device's other logs. `--verbose` shows everything. `sync` writes Gradle settings that quiet those warnings in builds too.
+- Android 13 and newer get the predictive back gesture: the manifest turns on `enableOnBackInvokedCallback`.
+- `lairport dev` names the files it updates from `lairport.toml`.
+- When another program also listens on Vite's port on an IPv6 address, which `localhost` may reach first, `dev` names it, its process ID, and its folder.
+- `lairport --version` adds the commit it was built from, such as `0.6.2 (d520674)`.
 
 ## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06
 

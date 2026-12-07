@@ -154,14 +154,145 @@ fn parse_installed(dumpsys: &str, app_id: &str) -> Option<Installed> {
     Some(Installed { version_code, debuggable: flags.split_whitespace().any(|flag| flag == "DEBUGGABLE") })
 }
 
-/// The device `dev android` should use: the one `--device` names by serial or name, or the only
-/// one connected.
-pub fn pick(devices: &[Device], wanted: Option<&str>) -> Option<Device> {
-    match wanted {
-        Some(wanted) => devices.iter().find(|d| d.serial == wanted || d.name == wanted).cloned(),
-        None if devices.len() == 1 => devices.first().cloned(),
-        None => None,
+/// The device `dev android` should use: the one `--device` names by serial or name, else the only
+/// one whose name contains it, ignoring case, or with no `--device`, the only one connected. `Err`
+/// lists the devices it could mean when several match.
+pub fn pick(devices: &[Device], wanted: Option<&str>) -> Result<Option<Device>, Vec<Device>> {
+    let Some(wanted) = wanted else { return Ok((devices.len() == 1).then(|| devices[0].clone())) };
+    if let Some(exact) = devices.iter().find(|d| d.serial == wanted || d.name == wanted) {
+        return Ok(Some(exact.clone()));
     }
+    let lower = wanted.to_lowercase();
+    let partial: Vec<Device> = devices.iter().filter(|d| d.name.to_lowercase().contains(&lower)).cloned().collect();
+    match partial.len() {
+        0 => Ok(None),
+        1 => Ok(partial.into_iter().next()),
+        _ => Err(partial),
+    }
+}
+
+/// Whether `--device` asks for any emulator or simulator rather than a named one.
+pub fn any_emulator(wanted: Option<&str>) -> bool {
+    matches!(wanted, Some("emulator" | "simulator"))
+}
+
+/// The folder emulators are kept in: `ANDROID_AVD_HOME`, else the emulator's own default, unless
+/// that has none and `$XDG_CONFIG_HOME/.android/avd` has some, where `avdmanager` puts them when
+/// `XDG_CONFIG_HOME` is set. lairport starts emulators with `ANDROID_AVD_HOME` set to it.
+pub fn avd_home() -> Option<PathBuf> {
+    let avds = avds()?;
+    Some(match avds.hidden {
+        Some((xdg, _)) if avds.count == 0 && std::env::var_os("ANDROID_AVD_HOME").is_none() => xdg,
+        _ => avds.dir,
+    })
+}
+
+/// The emulators in [`avd_home`], by AVD name.
+pub fn avd_names() -> Vec<String> {
+    let Some(home) = avd_home() else { return Vec::new() };
+    let mut names: Vec<String> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".ini").map(str::to_owned))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The SDK's `emulator` program.
+pub fn emulator_path() -> Option<PathBuf> {
+    let sdk = sdk()?;
+    let path = sdk.path.join("emulator").join(if cfg!(windows) { "emulator.exe" } else { "emulator" });
+    path.is_file().then_some(path)
+}
+
+/// An emulator lairport started, which it stops again when dropped, as `dev` ends.
+pub struct StartedEmulator {
+    pub serial: String,
+}
+
+impl Drop for StartedEmulator {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(adb_path()).args(["-s", &self.serial, "emu", "kill"]).output();
+    }
+}
+
+/// Starts the `avd` emulator and waits until Android has booted, so the app can install.
+pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
+    let Some(emulator) = emulator_path() else {
+        return Err(miette::miette!(
+            code = "emulator::not_installed",
+            help = "install the Android Emulator in Android Studio's SDK Manager, or run `lairport doctor --platform android`",
+            "the Android SDK has no emulator"
+        ));
+    };
+    let before: Vec<String> = devices().into_iter().map(|device| device.serial).collect();
+    let mut command = std::process::Command::new(emulator);
+    command.args(["-avd", avd]).stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(home) = avd_home() {
+        command.env("ANDROID_AVD_HOME", home);
+    }
+    // Its own process group, so Ctrl+C reaches dev, which then stops it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(|error| {
+        miette::miette!(code = "emulator::cannot_start", "cannot start the {avd} emulator: {error}")
+    })?;
+    let started = std::time::Instant::now();
+    let adb = adb_path();
+    let read = |args: &[&str]| {
+        let output = std::process::Command::new(&adb).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let mut serial: Option<String> = None;
+    while started.elapsed() < std::time::Duration::from_secs(240) {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(miette::miette!(
+                code = "emulator::exited",
+                help = format!("run `{} -avd {avd}` to see why", emulator_path().unwrap_or_default().display()),
+                "the {avd} emulator stopped while starting ({status})"
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if serial.is_none() {
+            serial = devices()
+                .into_iter()
+                .map(|device| device.serial)
+                .find(|serial| serial.starts_with("emulator-") && !before.contains(serial));
+        }
+        if let Some(serial) = &serial
+            && read(&["-s", serial, "shell", "getprop", "sys.boot_completed"]).as_deref() == Some("1")
+        {
+            return Ok(StartedEmulator { serial: serial.clone() });
+        }
+    }
+    let _ = child.kill();
+    Err(miette::miette!(
+        code = "emulator::boot_timeout",
+        help = "start it once by hand to see what it waits for, or create a fresh one with `lairport emulator create`",
+        "the {avd} emulator didn't finish booting within 4 minutes"
+    ))
+}
+
+/// When `app_id` was last installed on the device, from `dumpsys package`.
+pub fn last_installed(serial: &str, app_id: &str) -> Option<String> {
+    let output = std::process::Command::new(adb_path())
+        .args(["-s", serial, "shell", "dumpsys", "package", app_id])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let package = text.split(&format!("Package [{app_id}]")).nth(1)?;
+    Some(package.split("lastUpdateTime=").nth(1)?.lines().next()?.trim().to_owned())
+}
+
+/// Whether `app_id` is running on the device.
+pub fn app_running(serial: &str, app_id: &str) -> bool {
+    std::process::Command::new(adb_path())
+        .args(["-s", serial, "shell", "pidof", app_id])
+        .output()
+        .is_ok_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
 }
 
 /// Where emulators are found and how many there are.

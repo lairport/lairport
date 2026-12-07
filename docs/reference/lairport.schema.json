@@ -288,6 +288,13 @@
             "null"
           ],
           "description": "Your own tunnel's lasting HTTPS address, such as `https://dev.acme.com` from a Cloudflare\nnamed tunnel, Tailscale Funnel, or an ngrok static domain, forwarding to the server's\nport. `dev` loads the app from it and starts no tunnel; `--url` overrides it. Unlike a\nquick tunnel's, the address stays the same, so a build may load it too. Alpha."
+        },
+        "emulator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Android emulator `dev android --device emulator` starts when none is running, by its\nAVD name, such as `lairport_pixel`. Without it, `dev` starts your only emulator, or asks\nwhich one."
         }
       }
     },

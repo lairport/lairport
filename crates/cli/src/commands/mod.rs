@@ -1,12 +1,14 @@
 pub mod agent;
 pub mod auth;
 pub mod build;
+pub mod completions;
 pub mod config;
 pub mod credentials;
 pub mod dev;
 pub mod devices;
 pub mod docs;
 pub mod doctor;
+pub mod emulator;
 pub mod environments;
 pub mod init;
 pub mod install;

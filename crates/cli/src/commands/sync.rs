@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use lairport_config::{
-    ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS, Config,
-    OFFLINE_PAGE_PATH, PLUGINS, Plugin,
+    ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
+    ANDROID_STRINGS, Config, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -101,6 +101,10 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
     let gradle = dir.join(ANDROID_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&gradle) {
         files.push((gradle, config.patch_android_gradle(&current).into_bytes()));
+    }
+    let properties = dir.join(ANDROID_GRADLE_PROPERTIES);
+    if let Ok(current) = std::fs::read_to_string(&properties) {
+        files.push((properties, config.patch_gradle_properties(&current).into_bytes()));
     }
     let root_gradle = dir.join(ANDROID_ROOT_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&root_gradle) {

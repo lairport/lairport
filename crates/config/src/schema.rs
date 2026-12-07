@@ -166,11 +166,16 @@ pub struct Dev {
     /// quick tunnel's, the address stays the same, so a build may load it too. Alpha.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The Android emulator `dev android --device emulator` starts when none is running, by its
+    /// AVD name, such as `lairport_pixel`. Without it, `dev` starts your only emulator, or asks
+    /// which one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulator: Option<String>,
 }
 
 impl Default for Dev {
     fn default() -> Self {
-        Self { host: default_dev_host(), port: None, vite_port: default_vite_port(), url: None }
+        Self { host: default_dev_host(), port: None, vite_port: default_vite_port(), url: None, emulator: None }
     }
 }
 

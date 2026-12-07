@@ -359,6 +359,30 @@ fn node_checks() -> Vec<Check> {
     }
 }
 
+/// Whether the shell completes lairport's commands and device names. Never a problem, so always
+/// ok, with the line to add when it isn't set up.
+fn completion_check() -> Option<Check> {
+    use crate::commands::completions::{Shell, install_line};
+    let shell = match std::env::var("SHELL").ok()?.rsplit('/').next()? {
+        "bash" => Shell::Bash,
+        "zsh" => Shell::Zsh,
+        "fish" => Shell::Fish,
+        _ => return None,
+    };
+    let (file, line) = install_line(shell);
+    let path = std::env::home_dir()?.join(file);
+    let set_up = std::fs::read_to_string(&path).is_ok_and(|text| text.contains("lairport completions"));
+    Some(Check::ok(
+        "Shell",
+        "Completions",
+        if set_up {
+            format!("on, in ~/{file}")
+        } else {
+            format!("off; add `{line}` to ~/{file} to complete commands and devices")
+        },
+    ))
+}
+
 fn ios_checks() -> Vec<Check> {
     const G: &str = "iOS";
     if !cfg!(target_os = "macos") {
@@ -464,10 +488,18 @@ fn android_checks() -> Vec<Check> {
                     )),
             ),
             _ if avds.count > 0 => checks.push(Check::ok(G, "Emulators", format!("{} ({})", plural(avds.count), avds.dir.display()))),
-            _ => checks.push(
-                Check::warn(G, "Emulators", "none")
-                    .hint("create one in Android Studio's Device Manager, or connect a phone with USB debugging on"),
-            ),
+            _ => checks.push(match sdk_path {
+                Some(sdk) if crate::commands::emulator::newest_image(sdk).is_none() => Check::warn(
+                    G,
+                    "Emulators",
+                    "none, and no system image to create one from",
+                )
+                .fix(crate::commands::emulator::install_image_command(sdk))
+                .hint("then run `lairport emulator create`; a phone with USB debugging on needs neither"),
+                _ => Check::warn(G, "Emulators", "none").fix("lairport emulator create").hint(
+                    "or connect a phone with USB debugging on; `lairport dev android --device emulator` starts it",
+                ),
+            }),
         }
     }
     checks
@@ -477,6 +509,7 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
     let mut checks = project_checks(cwd);
     checks.extend(rust_checks(platform));
     checks.extend(node_checks());
+    checks.extend(completion_check());
     if platform.is_none_or(|p| p == Platform::Ios) {
         checks.extend(ios_checks());
     }

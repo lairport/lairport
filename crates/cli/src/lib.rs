@@ -43,9 +43,12 @@ Examples:
 
 Documentation: https://docs.lairport.app";
 
+/// The CLI's version and the commit it was built from, such as `0.6.0 (d520674)`.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), env!("LAIRPORT_COMMIT"));
+
 /// Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app.
 #[derive(Debug, Parser)]
-#[command(name = "lairport", version, after_help = EXAMPLES, max_term_width = 100)]
+#[command(name = "lairport", version = VERSION, after_help = EXAMPLES, max_term_width = 100)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -136,6 +139,21 @@ pub enum Command {
     /// emulators, Android emulators you can start, and this computer for the desktop app.
     Devices,
 
+    /// Create an Android emulator to run the app on.
+    #[command(subcommand)]
+    Emulator(EmulatorCommand),
+
+    /// Print the script that completes lairport's commands, options, and device names in your shell.
+    ///
+    /// Add it to your shell once: `echo 'source <(lairport completions bash)' >> ~/.bashrc`, or for
+    /// zsh, `echo 'source <(lairport completions zsh)' >> ~/.zshrc`, or for fish,
+    /// `lairport completions fish > ~/.config/fish/completions/lairport.fish`.
+    Completions {
+        /// The shell to complete in.
+        #[arg(value_enum)]
+        shell: commands::completions::Shell,
+    },
+
     /// Save a screenshot of the simulator, emulator, or phone the app is running on (alpha).
     ///
     /// Captures the screen as it is now, such as while `lairport dev android` runs, and prints
@@ -208,6 +226,20 @@ pub enum AuthCommand {
     /// Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a
     /// browser.
     Status,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EmulatorCommand {
+    /// Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+    ///
+    /// Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor`
+    /// and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the
+    /// app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+    Create {
+        /// The emulator's name.
+        #[arg(default_value = "lairport_pixel")]
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -497,9 +529,11 @@ pub struct DevArgs {
     #[arg(value_enum)]
     pub platform: Option<Platform>,
 
-    /// The simulator, emulator, or device to launch: its name, such as "iPhone 17 Pro" or
-    /// "Pixel 9", or an adb serial from `adb devices`.
-    #[arg(long, requires = "platform")]
+    /// The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17
+    /// Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a
+    /// running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name
+    /// starts it too, and dev stops what it started when it ends.
+    #[arg(long, requires = "platform", add = clap_complete::engine::ArgValueCandidates::new(commands::completions::devices))]
     pub device: Option<String>,
 
     /// The address phones use to reach this machine. Overrides dev.host. A connected Android
@@ -529,6 +563,11 @@ pub struct DevArgs {
     /// Print the commands dev would run, then exit.
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Show all of Gradle's output and the device's whole log, not only the app's own logs and
+    /// every warning and error.
+    #[arg(long)]
+    pub verbose: bool,
 }
 
 #[derive(Debug, Args)]
@@ -803,6 +842,8 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
         Command::Devices => commands::devices::run(),
+        Command::Emulator(EmulatorCommand::Create { name }) => commands::emulator::create(&name),
+        Command::Completions { shell } => commands::completions::run(shell),
         Command::Screenshot(args) => commands::screenshot::run(&cwd, args),
         Command::Verify(args) => commands::verify::run(&cwd, args),
         Command::Docs(args) => commands::docs::run(&cwd, args),
@@ -875,6 +916,19 @@ pub fn report_error(report: &miette::Report) {
     }
 }
 
+/// The words after `--device` up to the next option, quoted for the shell, when there are several,
+/// as in `--device moto g play`.
+fn unquoted_device(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|arg| arg == "--device")?;
+    let words: Vec<&str> = args[at + 1..].iter().map(String::as_str).take_while(|arg| !arg.starts_with('-')).collect();
+    let words = match words.last() {
+        // A platform after the name isn't part of it.
+        Some(&"ios" | &"android" | &"desktop") if words.len() > 2 => &words[..words.len() - 1],
+        _ => &words[..],
+    };
+    (words.len() > 1).then(|| process::shell_quote(&words.join(" ")))
+}
+
 /// `args` with `--android`, `--ios`, or `--desktop` written as the platform word, such as
 /// `lairport dev android`, when they hold one. No command has those flags.
 fn platform_as_word(args: &[String]) -> Option<String> {
@@ -891,6 +945,8 @@ fn platform_as_word(args: &[String]) -> Option<String> {
 
 /// Runs the `lairport` command with this process's arguments.
 pub fn main() -> ExitCode {
+    // When the shell asks for completions, answer them and exit.
+    clap_complete::CompleteEnv::with_factory(<Cli as clap::CommandFactory>::command).complete();
     miette::set_hook(Box::new(|_| {
         Box::new(miette::MietteHandlerOpts::new().terminal_links(false).context_lines(1).wrap_lines(false).build())
     }))
@@ -918,6 +974,12 @@ pub fn main() -> ExitCode {
         Err(error) => {
             // clap's own tip for `dev --android` is `dev -- --android`, which fails again.
             let args: Vec<String> = std::env::args().collect();
+            if let Some(quoted) = unquoted_device(&args)
+                && error.kind() == clap::error::ErrorKind::UnknownArgument
+            {
+                ui::error(format!("Quote a device name with spaces: `--device {quoted}`."));
+                std::process::exit(error.exit_code());
+            }
             if let Some(fixed) = platform_as_word(&args) {
                 ui::error(format!("The platform is a word, not an option. Run `{fixed}`."));
                 let code = error.exit_code();
