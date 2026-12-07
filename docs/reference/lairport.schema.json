@@ -134,6 +134,17 @@
         "play_track": "internal",
         "testflight_groups": []
       }
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "description": "The keys this profile changes, written as in the rest of lairport.toml, such as `server.url = \"https://staging.acme.com\"`."
+      },
+      "description": "Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the\nbuilds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so\na staging app installs beside the production one. Name them in lowercase letters, digits,\nand dashes."
     }
   },
   "required": [

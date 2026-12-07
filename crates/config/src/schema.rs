@@ -55,6 +55,24 @@ pub struct Config {
     /// How `lairport build --release` builds for the stores. Secrets never go here.
     #[serde(default)]
     pub release: Release,
+    /// Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the
+    /// builds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so
+    /// a staging app installs beside the production one. Name them in lowercase letters, digits,
+    /// and dashes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schemars(schema_with = "profiles_schema")]
+    pub profiles: std::collections::BTreeMap<String, toml::Table>,
+}
+
+fn profiles_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+        "additionalProperties": {
+            "type": "object",
+            "description": "The keys this profile changes, written as in the rest of lairport.toml, such as `server.url = \"https://staging.acme.com\"`."
+        }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

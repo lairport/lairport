@@ -315,6 +315,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
   - `macos`:
     The .dmg, which needs a Mac builder (coming soon)
 
+* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--dry-run` — Print the commands build would run, then exit

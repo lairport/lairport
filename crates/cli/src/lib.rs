@@ -447,6 +447,13 @@ pub struct BuildArgs {
     #[arg(long, value_enum, requires = "cloud", value_name = "SYSTEM")]
     pub target: Vec<DesktopTarget>,
 
+    /// Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name,
+    /// replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with
+    /// --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same
+    /// name, when there is one, unless --environment names another.
+    #[arg(long, value_name = "NAME")]
+    pub profile: Option<String>,
+
     /// With --cloud: build with this environment's variables from the dashboard, such as staging.
     #[arg(long, requires = "cloud", value_name = "NAME")]
     pub environment: Option<String>,

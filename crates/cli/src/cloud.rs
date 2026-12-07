@@ -145,6 +145,7 @@ pub fn build(
     config: &Config,
     kind: Kind,
     build_number: Option<u32>,
+    profile: Option<&str>,
     environment: Option<&str>,
     wait: bool,
 ) -> Result<u8> {
@@ -181,6 +182,7 @@ pub fn build(
         && pending["platform"] == json!(kind.platform())
         && pending["format"] == json!(format)
         && pending["build_number"] == json!(build_number)
+        && pending["profile"] == json!(profile)
         && pending["environment"] == json!(environment);
     let resumed = match pending["id"].as_str() {
         Some(id) if same => cloud
@@ -205,6 +207,7 @@ pub fn build(
                     "platform": kind.platform(),
                     "format": format,
                     "build_number": build_number,
+                    "profile": profile,
                     "environment": environment,
                     "size": size,
                     "git": commit(root),
@@ -217,6 +220,7 @@ pub fn build(
                 "platform": kind.platform(),
                 "format": format,
                 "build_number": build_number,
+                "profile": profile,
                 "environment": environment,
             });
             std::fs::write(&pending_file, pending.to_string()).into_diagnostic()?;

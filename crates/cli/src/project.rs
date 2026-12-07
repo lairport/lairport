@@ -138,8 +138,13 @@ impl Project {
 
     /// Reads and validates `lairport.toml`.
     pub fn config(&self) -> Result<Config> {
+        self.config_with(None)
+    }
+
+    /// `lairport.toml` with the keys of `[profiles.<profile>]` laid over it.
+    pub fn config_with(&self, profile: Option<&str>) -> Result<Config> {
         let source = self.config_source()?;
-        let mut config = Config::parse(&source, self.config_file())?;
+        let mut config = Config::parse_profile(&source, self.config_file(), profile)?;
         if config.icon.source == DEFAULT_ICON {
             config.icon.source = self.resource("icon.png");
         }

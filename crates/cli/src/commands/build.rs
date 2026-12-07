@@ -59,16 +59,22 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             "this app uses laravel-rust {version}, and lairport needs 0.2 or newer"
         ));
     }
-    let host = config.server_host();
+    // The profile's server.url, when the file defines the profile; the cloud checks its own.
+    let built = match &args.profile {
+        Some(profile) if config.profiles.contains_key(profile) => project.config_with(Some(profile))?,
+        _ => config.clone(),
+    };
+    let host = built.server_host();
     if host == "localhost" || host == "127.0.0.1" {
         return Err(miette!(
             code = "build::local_server_url",
             help = format!("set server.url in {} to your production URL", project.config_file()),
             "server.url is {}, which {} cannot reach",
-            config.server.url,
+            built.server.url,
             if args.platform.is_phone() { "a phone" } else { "other computers" }
         ));
     }
+    refuse_quick_tunnel(project, &built)?;
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
     if crate::tauri::PackageManager::detect(&project.root) == crate::tauri::PackageManager::Npm {
@@ -107,7 +113,33 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         ui::warn("Cloud builds are in beta, so expect rough edges.");
         crate::cloud::Kind::Android(if args.aab || args.release { "aab" } else { "apk" })
     };
-    crate::cloud::build(project, config, kind, args.build_number, args.environment.as_deref(), !args.no_wait)
+    crate::cloud::build(
+        project,
+        config,
+        kind,
+        args.build_number,
+        args.profile.as_deref(),
+        args.environment.as_deref(),
+        !args.no_wait,
+    )
+}
+
+/// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs,
+/// so an app built to load it breaks for good.
+fn refuse_quick_tunnel(project: &Project, config: &Config) -> Result<()> {
+    if !config.server_host().ends_with(".trycloudflare.com") {
+        return Ok(());
+    }
+    Err(miette!(
+        code = "build::tunnel_server_url",
+        help = format!(
+            "set server.url in {} to a server that stays up, such as a Laravel Cloud preview, or give a \
+             profile one: `[profiles.staging]` with `server.url = \"https://staging.acme.com\"`",
+            project.config_file()
+        ),
+        "server.url is {}, a quick tunnel that stops working when `lairport dev` stops",
+        config.server.url
+    ))
 }
 
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
@@ -148,6 +180,9 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
             "server.url is {}, which {who} cannot reach",
             config.server.url
         ));
+    }
+    if !args.debug {
+        refuse_quick_tunnel(project, config)?;
     }
 
     let device_build = args.platform == Platform::Ios && !args.simulator;
@@ -239,7 +274,8 @@ fn signs_ad_hoc(args: &BuildArgs) -> bool {
 
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    let config = project.config()?;
+    // A cloud build's profile may be one from the dashboard, which the cloud lays over the file.
+    let config = project.config_with(args.profile.as_deref().filter(|_| !args.cloud))?;
     if args.cloud {
         return cloud(&project, &config, &args);
     }

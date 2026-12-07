@@ -625,6 +625,38 @@ fn build_explains_flags_and_settings_that_cannot_work() {
         .code(1)
         .stderr(predicate::str::contains("which a phone cannot reach"));
     cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
+
+    // A quick tunnel's address dies with `lairport dev`, on phones and desktops alike; a debug build may try it.
+    let tunnel = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("http://localhost:8000", "https://calm-river.trycloudflare.com");
+    std::fs::write(&path, &tunnel).unwrap();
+    for platform in ["android", "desktop"] {
+        cli(root)
+            .args(["build", platform, "--dry-run"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("build::tunnel_server_url"))
+            .stderr(predicate::str::contains("a quick tunnel that stops working when `lairport dev` stops"));
+    }
+    cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
+
+    // A profile's server.url is the one checked, and an unknown profile names the ones there are.
+    let profiled = tunnel.replace("https://calm-river.trycloudflare.com", "https://acme.com")
+        + "\n[profiles.tunnel]\nserver.url = \"https://calm-river.trycloudflare.com\"\n";
+    std::fs::write(&path, profiled).unwrap();
+    cli(root).args(["build", "android", "--dry-run"]).assert().success();
+    cli(root)
+        .args(["build", "android", "--dry-run", "--profile", "tunnel"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::tunnel_server_url"));
+    cli(root)
+        .args(["build", "android", "--dry-run", "--profile", "tunel"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("there is no profile named `tunel`"))
+        .stderr(predicate::str::contains("did you mean `tunnel`?"));
 }
 
 #[test]
@@ -1885,7 +1917,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .mock("POST", "/v1/builds")
         .match_header("authorization", "Bearer lrm_test")
         .match_body(mockito::Matcher::PartialJson(serde_json::json!({
-            "app_id": "com.acme.app", "platform": "android", "format": "apk"
+            "app_id": "com.acme.app", "platform": "android", "format": "apk", "profile": null
         })))
         .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
         .create();
@@ -1963,7 +1995,15 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .mock("GET", "/v1/builds/b1")
         .with_body(r#"{"id":"b1","number":7,"signed":true,"signing":"upload_key"}"#)
         .create();
-    let output = lairport(&["build", "android", "--cloud", "--json"])
+    // A profile the file doesn't define may be the dashboard's; the cloud lays it over the file.
+    let profiled = server
+        .mock("POST", "/v1/builds")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "app_id": "com.acme.app", "profile": "staging" }),
+        ))
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .create();
+    let output = lairport(&["build", "android", "--cloud", "--json", "--profile", "staging"])
         .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
         .assert()
         .success()
@@ -1972,6 +2012,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .get_output()
         .stdout
         .clone();
+    profiled.assert();
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(report["install"]["url"], "https://cloud.test/v1/install/b1?expires=4102444800&sig=abc");
     assert_eq!(report["artifacts"][0], "target/mobile-cloud/build-7.apk");

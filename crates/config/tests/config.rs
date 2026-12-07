@@ -600,7 +600,8 @@ fn the_schema_documents_every_table() {
             "header",
             "menu",
             "rules",
-            "release"
+            "release",
+            "profiles"
         ]
     );
     assert_eq!(schema["required"], json!(["app", "server"]));
@@ -1309,4 +1310,76 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
         assert_eq!(window["dragDropEnabled"], false);
     }
     assert!(config.user_agent_marker("ios").ends_with("(ios; header; tabs)"));
+}
+
+#[test]
+fn a_profile_changes_only_the_keys_it_names() {
+    let source = indoc! {r##"
+        [app]
+        name = "Acme"
+        id = "com.acme.app"
+        version = "1.2.0"
+
+        [server]
+        url = "https://acme.com"
+
+        [splash]
+        background = "#ffffff"
+
+        [profiles.staging]
+        app.id = "com.acme.app.staging"
+        app.name = "Acme Staging"
+        server.url = "https://staging.acme.com"
+        splash = { background = "#000000" }
+
+        [profiles.demo]
+        server.start_path = "/demo"
+    "##};
+
+    let base = Config::parse(source, "lairport.toml").unwrap();
+    assert_eq!(base.server.url, "https://acme.com");
+    assert_eq!(base.profiles.len(), 2);
+
+    let staging = Config::parse_profile(source, "lairport.toml", Some("staging")).unwrap();
+    assert_eq!(staging.app.id, "com.acme.app.staging");
+    assert_eq!(staging.app.name, "Acme Staging");
+    assert_eq!(staging.server.url, "https://staging.acme.com");
+    assert_eq!(staging.splash.background, "#000000");
+    // Keys the profile leaves alone keep the file's values.
+    assert_eq!(staging.app.version, "1.2.0");
+    assert_eq!(staging.server.start_path, base.server.start_path);
+    assert!(staging.profiles.is_empty());
+
+    let demo = Config::parse_profile(source, "lairport.toml", Some("demo")).unwrap();
+    assert_eq!(demo.server.url, "https://acme.com");
+    assert_eq!(demo.server.start_path, "/demo");
+}
+
+#[test]
+fn profiles_are_checked_like_the_file_and_errors_point_at_the_profile() {
+    // Unknown keys in any profile, whichever one is used, and names that aren't lowercase words.
+    let error = errors(&format!(
+        "{MINIMAL}\n[profiles.staging]\nserver.urll = \"https://staging.acme.com\"\n\n[profiles.Beta]\napp.name = \"B\"\n"
+    ));
+    let issues = summary(&error);
+    assert_eq!(issues[0].0, "profiles.staging.server.urll");
+    assert_eq!(issues[0].1, Some(9));
+    assert_eq!(issues[0].3.as_deref(), Some("did you mean `url`?"));
+    assert_eq!(issues[1].0, "profiles.Beta");
+    assert_eq!(issues[1].2, "`Beta` is not a valid profile name");
+
+    // A value the profile sets is reported on the profile's line.
+    let source = format!("{MINIMAL}\n[profiles.staging]\napp.id = \"com.acme-corp.app\"\n");
+    assert!(Config::parse(&source, "lairport.toml").is_ok());
+    let error = Config::parse_profile(&source, "lairport.toml", Some("staging")).unwrap_err();
+    let issues = summary(&error);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].0, "profiles.staging.app.id");
+    assert_eq!(issues[0].1, Some(9));
+    assert!(issues[0].2.starts_with("profile `staging`: "), "{}", issues[0].2);
+
+    let error = Config::parse_profile(&source, "lairport.toml", Some("stagign")).unwrap_err();
+    assert_eq!(error.issues()[0].help_text(), Some("did you mean `staging`?"));
+    let error = Config::parse_profile(MINIMAL, "lairport.toml", Some("staging")).unwrap_err();
+    assert_eq!(error.issues()[0].help_text(), Some("add `[profiles.staging]` with the keys it changes"));
 }

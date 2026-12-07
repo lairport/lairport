@@ -15,6 +15,13 @@ impl Config {
     /// The error lists every problem it finds, not only the first: every unknown key, or else
     /// the first type error, or else every rule the values break.
     pub fn parse(source: &str, name: &str) -> Result<Self, ConfigError> {
+        Self::parse_profile(source, name, None)
+    }
+
+    /// Parses and validates `lairport.toml` with the keys of `[profiles.<profile>]` laid over it.
+    /// Every profile is checked for unknown keys, whichever one is used. The result has no
+    /// profiles left.
+    pub fn parse_profile(source: &str, name: &str, profile: Option<&str>) -> Result<Self, ConfigError> {
         let named = NamedSource::new(name, source.to_owned()).with_language("toml");
         let fail = |issues: Vec<Issue>, document: Option<&Document<String>>| {
             let issues = issues
@@ -41,6 +48,7 @@ impl Config {
         let schema = crate::json_schema();
         let mut issues = Vec::new();
         check_keys(document.as_table(), &schema, &schema, &mut KeyPath::default(), &mut issues);
+        check_profiles(&document, &schema, &mut issues);
         if !issues.is_empty() {
             return Err(fail(issues, Some(&document)));
         }
@@ -55,8 +63,104 @@ impl Config {
         };
 
         let issues = validate::validate(&config);
+        if !issues.is_empty() {
+            return Err(fail(issues, Some(&document)));
+        }
+        let Some(profile) = profile else { return Ok(config) };
+        let Some(overrides) = config.profiles.get(profile) else {
+            let known: Vec<&str> = config.profiles.keys().map(String::as_str).collect();
+            let mut issue = Issue::new(
+                "lairport_toml::unknown_profile",
+                KeyPath::default().key("profiles"),
+                format!("there is no profile named `{profile}`"),
+            )
+            .label("profiles are defined here");
+            issue = match (closest(profile, known.iter().copied()), known.is_empty()) {
+                (Some(suggestion), _) => issue.help(format!("did you mean `{suggestion}`?")),
+                (None, true) => issue.help(format!("add `[profiles.{profile}]` with the keys it changes")),
+                (None, false) => issue.help(format!("this file defines {}", known.join(", "))),
+            };
+            return Err(fail(vec![issue], Some(&document)));
+        };
+
+        // The profile's keys over the file's own, then the same checks as the file.
+        let at = KeyPath::default().key("profiles").key(profile);
+        let mut merged: toml::Table = toml::from_str(source).expect("parsed above");
+        merged.remove("profiles");
+        overlay(&mut merged, overrides);
+        let config: Config = match merged.try_into() {
+            Ok(config) => config,
+            Err(error) => {
+                let message = format!("profile `{profile}`: {}", error.message().trim());
+                let issue = Issue::new("lairport_toml::invalid_type", at, message.clone()).label(message);
+                return Err(fail(vec![issue], Some(&document)));
+            }
+        };
+        let issues: Vec<Issue> = validate::validate(&config)
+            .into_iter()
+            .map(|mut issue| {
+                // Point at the profile's line when the profile set the value.
+                if sets(overrides, &issue.path) {
+                    issue.path = KeyPath(at.0.iter().chain(&issue.path.0).cloned().collect());
+                    issue.message = format!("profile `{profile}`: {}", issue.message);
+                }
+                issue
+            })
+            .collect();
         if issues.is_empty() { Ok(config) } else { Err(fail(issues, Some(&document))) }
     }
+}
+
+/// Checks each profile's name, and its keys against the file's own keys.
+fn check_profiles(document: &Document<String>, schema: &Value, issues: &mut Vec<Issue>) {
+    let Some(profiles) = document.get("profiles").and_then(Item::as_table_like) else { return };
+    let mut keys = schema.clone();
+    keys["properties"].as_object_mut().expect("the schema has properties").remove("profiles");
+    for (name, item) in profiles.iter() {
+        let mut path = KeyPath::default().key("profiles").key(name);
+        if !PROFILE_NAME.is_match(name) {
+            let mut issue = Issue::new(
+                "lairport_toml::invalid_value",
+                path.clone(),
+                format!("`{name}` is not a valid profile name"),
+            )
+            .label("invalid profile name")
+            .help("use lowercase letters, digits, and dashes, such as `staging`");
+            issue.span = profiles.get_key_value(name).and_then(|(key, _)| key.span());
+            issues.push(issue);
+        }
+        if let Some(table) = item.as_table_like() {
+            check_keys(table, &keys, schema, &mut path, issues);
+        }
+    }
+}
+
+static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,39}$").unwrap());
+
+/// Lays `overrides` over `table`: tables merge key by key, and anything else replaces.
+fn overlay(table: &mut toml::Table, overrides: &toml::Table) {
+    for (key, value) in overrides {
+        match (table.get_mut(key), value) {
+            (Some(toml::Value::Table(inner)), toml::Value::Table(more)) => overlay(inner, more),
+            _ => {
+                table.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// Whether `overrides` sets the value at `path`, or a table or array that holds it.
+fn sets(overrides: &toml::Table, path: &KeyPath) -> bool {
+    let mut table = overrides;
+    for segment in &path.0 {
+        let Segment::Key(key) = segment else { return true };
+        match table.get(key) {
+            Some(toml::Value::Table(inner)) => table = inner,
+            Some(_) => return true,
+            None => return false,
+        }
+    }
+    true
 }
 
 /// Reports keys the schema does not define, with the closest valid key as a suggestion.

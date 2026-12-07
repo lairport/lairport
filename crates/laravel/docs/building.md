@@ -91,7 +91,7 @@ If you would like an AAB for Google Play, you may provide the `--aab` option. Th
 lairport build android --cloud --aab
 ```
 
-Three more options adjust the build. The `--build-number` option sets the build number instead of `app.build`, and the stores reject a number they have already seen. Without it, a cloud build uses its build number in the dashboard (#4, #5, and so on), or `app.build` when that is higher, so each upload gets a new number. The `--environment` option builds with the variables of one of your dashboard's environments, such as `staging`. The `--no-wait` option starts the build and returns at once, so you can follow it in the dashboard.
+Three more options adjust the build. The `--build-number` option sets the build number instead of `app.build`, and the stores reject a number they have already seen. Without it, a cloud build uses its build number in the dashboard (#4, #5, and so on), or `app.build` when that is higher, so each upload gets a new number. The `--environment` option builds with the variables of one of your dashboard's environments, such as `staging`, and the `--profile` option builds a variant of your app, as [Build Profiles](#build-profiles) describes. The `--no-wait` option starts the build and returns at once, so you can follow it in the dashboard.
 
 Cloud builds are signed with your upload key. You may keep that key in Lairport Cloud, where it never leaves the cloud, by creating it there:
 
@@ -130,6 +130,29 @@ lairport build desktop
 ```
 
 The command writes the installers for the system you run it on, as [Desktop Apps](/desktop-apps/) describes. If you would like the Linux and Windows installers without their build tools, you may build them on Lairport Cloud by providing the `--cloud` option. That is alpha, and [Building the Installers on Lairport Cloud](/desktop-apps/#building-the-installers-on-lairport-cloud) explains it.
+
+## Build Profiles
+
+A profile builds a variant of your app from the same code, such as a staging app that loads your staging server and installs beside the production app. You define one in `lairport.toml` with the keys it changes, written as they are in the rest of the file:
+
+```toml
+[profiles.staging]
+app.id = "com.acme.app.staging"
+app.name = "Acme Staging"
+server.url = "https://staging.acme.com"
+```
+
+Then build with it by providing the `--profile` option:
+
+```sh
+lairport build android --profile staging
+```
+
+The profile's keys replace the file's own for that build, and every other key stays as it is. A profile is checked like the rest of `lairport.toml`, so a misspelled key or a bad value is reported at the profile's line. A different `app.id` gives the variant its own place on the phone; on iOS, it needs its own provisioning profile too.
+
+You may also keep profiles in your Lairport Cloud dashboard, under Build profiles, so changing a staging URL needs no commit. A cloud build names one the same way, with `lairport build android --cloud --profile staging`, or from New build and automations. A cloud build with a profile also uses the dashboard environment of the same name, when there is one, unless `--environment` names another. A profile may live in `lairport.toml` or in the dashboard, not both.
+
+`build` refuses a `server.url` from `lairport dev --tunnel cloudflared`. Those quick tunnel addresses stop working when `dev` stops, and the next run gets a new one, so an app built to load one breaks. Point a profile at a server that stays up instead, such as a Laravel Cloud preview environment. A `--debug` build may still use one.
 
 ## Build Numbers
 
