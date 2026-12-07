@@ -292,6 +292,7 @@ pub fn build(
     let using = if charged.is_empty() { String::new() } else { format!(", using {}", charged.join(" and ")) };
     ui::success(format!("Queued the cloud build{using}. Failed builds are refunded."));
     ui::data("build", json!({ "id": id, "url": cloud.build_url(&id) }));
+    suggest_link(&cloud, config, root);
     if !wait {
         ui::info(format!("It runs without you. Follow it and download it at {}.", cloud.build_url(&id)));
         return Ok(0);
@@ -344,6 +345,23 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
         "push" => push_android_key(config).map(drop),
         "create" => create_android_key(config).map(drop),
         _ => Ok(()),
+    }
+}
+
+/// Suggests `lairport link` when the checkout is on GitHub but the app isn't linked to a repo, so
+/// the dashboard and automations can build it too.
+fn suggest_link(cloud: &Cloud, config: &Config, root: &Path) {
+    let Some(repo) = crate::commands::link::origin(root) else { return };
+    let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return };
+    let unlinked =
+        projects.as_array().into_iter().flatten().any(|project| {
+            project["app_id"] == json!(config.app.id) && project.get("repo").is_some_and(Value::is_null)
+        });
+    if unlinked {
+        ui::info(format!(
+            "Run `lairport link` to link {} to {repo}, so the dashboard and automations can build it too.",
+            config.app.id
+        ));
     }
 }
 

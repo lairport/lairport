@@ -2115,7 +2115,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
     // No upload key in the cloud yet: the app's test key signs the APK, so it still installs.
     server
         .mock("GET", "/v1/projects")
-        .with_body(r#"[{"app_id":"com.acme.app","credentials":[]},{"app_id":"com.other.app","credentials":[{"kind":"android-upload-key"}]}]"#)
+        .with_body(r#"[{"app_id":"com.acme.app","repo":null,"credentials":[]},{"app_id":"com.other.app","credentials":[{"kind":"android-upload-key"}]}]"#)
         .create();
     server
         .mock("GET", "/v1/builds/b1")
@@ -2147,12 +2147,17 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
     } } });
     std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+    // A checkout on GitHub whose app isn't linked yet is told how to link it.
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/app.git"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success());
+    }
 
     lairport(&["build", "android", "--cloud"])
         .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
         .assert()
         .success()
         .stdout(predicate::str::contains("Built the APK."))
+        .stderr(predicate::str::contains("Run `lairport link` to link com.acme.app to acme/app"))
         .stderr(predicate::str::contains("Cloud builds are in beta"))
         .stderr(predicate::str::contains(
             "Lairport Cloud has no upload key for com.acme.app. A test key signs this APK, so it installs on phones",

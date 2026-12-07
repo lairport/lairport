@@ -46,7 +46,7 @@ pub fn unlink(cwd: &Path) -> Result<u8> {
 }
 
 /// `owner/name` of the checkout's origin remote, when it is on GitHub.
-fn origin(root: &Path) -> Option<String> {
+pub(crate) fn origin(root: &Path) -> Option<String> {
     let out =
         std::process::Command::new("git").args(["remote", "get-url", "origin"]).current_dir(root).output().ok()?;
     let url = String::from_utf8_lossy(&out.stdout).trim().to_owned();

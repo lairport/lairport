@@ -13,7 +13,7 @@ Everything in this section is Alpha.
 - A `book` tab icon: SF Symbol `book` on iOS and Material `menu_book` on Android.
 - The hybrid starter kit has `components/ui/drawer.tsx`, a bottom drawer that follows your finger on a phone.
 - The building-native-apps skill's suggestions list the files each one changes, in `files`, so applying one starts there instead of searching the app again.
-- `lairport link` links your app to the GitHub repo Lairport Cloud builds it from, so an app you built with `build --cloud` can also build from the dashboard and from automations. It reads the repo from your `origin` remote, or takes one such as `lairport link acme/notes --branch main`. `lairport unlink` removes the link. The dashboard's new Integrations page does the same, and New app can add an app from a repo without building it.
+- `lairport link` links your app to the GitHub repo Lairport Cloud builds it from, so an app you built with `build --cloud` can also build from the dashboard and from automations. It reads the repo from your `origin` remote, or takes one such as `lairport link acme/notes --branch main`. `lairport unlink` removes the link, and `build --cloud` suggests `lairport link` when your checkout is on GitHub but the app isn't linked. The dashboard's new Integrations page does the same, and New app can add an app from a repo without building it.
 
 ### Fixed
 
