@@ -89,6 +89,12 @@ The Laravel Rust skeleton can share one Cargo build directory between every app 
 export CARGO_BUILD_BUILD_DIR="$PWD/target/mobile-build"
 ```
 
+## Android Builds Fail With "Failed to Copy tauri-api"
+
+Now and then, an Android build fails while a plugin's build script copies Tauri's Android library into the plugin's own folder. Cargo reports a panic in a plugin's `build.rs`, such as `tauri-plugin-haptics`, with `failed to copy tauri-api to the plugin project` and `No such file or directory`. When an app builds for several Android targets, those copies can run into each other and lose a file. Apps with many native plugins see it more often. Your code isn't at fault, and updating the plugin doesn't help.
+
+The `build` command recognizes this error and runs the build once more, which passes. If the second run fails the same way, run the build again yourself. A cloud build that fails this way doesn't use a build credit, so you may simply start it again from your dashboard or with `lairport build android --cloud`.
+
 ## Live Camera Isn't Available in Dev
 
 If `navigator.mediaDevices.getUserMedia` fails with a `NotAllowedError` or reports that it's undefined in `dev`, your page isn't running in a secure context. `dev` loads your pages over plain `http://` on your network address, which browsers don't treat as secure, so live camera and microphone streams are unavailable.

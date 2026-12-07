@@ -422,7 +422,17 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     let started = SystemTime::now();
-    build.run(&project)?;
+    if args.platform == Platform::Android {
+        // Each Android plugin's build copies Tauri's Android library into its own folder, and with
+        // several targets those copies can race and lose a file. A second run passes.
+        build.run_retrying(
+            &project,
+            "failed to copy tauri-api to the plugin project",
+            "A plugin's build lost a file while copying Tauri's Android library, which happens now and then. Building once more...",
+        )?;
+    } else {
+        build.run(&project)?;
+    }
 
     let outputs = match native::gen_dir(args.platform) {
         Some(dir) => outputs(&project.native_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),

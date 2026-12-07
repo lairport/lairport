@@ -4,6 +4,12 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## Unreleased
+
+### Fixed
+
+- `lairport build android` runs the build once more when a plugin's build script fails with `failed to copy tauri-api to the plugin project`. That happens now and then when several Android targets build at once, and a second run passes. [Troubleshooting](https://docs.lairport.app/troubleshooting/#android-builds-fail-with-failed-to-copy-tauri-api) explains it.
+
 ## [v0.6.1](https://github.com/lairport/lairport/compare/v0.6.0...v0.6.1) - 2026-12-07
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.6.1, and the free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` 0.1.0-alpha.2.

@@ -69,10 +69,32 @@ impl Process {
 
     /// Runs the process in the foreground with its output shown, failing if it fails.
     pub fn run(&self, project: &Project) -> Result<()> {
+        self.attempt(project, None).map_err(|failure| failure.report)
+    }
+
+    /// Runs the process like `run`, and once more when it fails with `flake` in its output: a
+    /// known failure that happens now and then and passes when run again. `why` is said first.
+    pub fn run_retrying(&self, project: &Project, flake: &str, why: &str) -> Result<()> {
+        match self.attempt(project, Some(flake)) {
+            Err(Failure { seen: true, .. }) => {
+                crate::ui::warn(why);
+                self.run(project)
+            }
+            result => result.map_err(|failure| failure.report),
+        }
+    }
+
+    /// One run. With `watch`, the output passes through this process, which notes whether it
+    /// contained `watch`.
+    fn attempt(&self, project: &Project, watch: Option<&str>) -> std::result::Result<(), Failure> {
         crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
         let mut command = self.command(project);
-        if self.quiet {
+        if self.quiet || watch.is_some() {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            // Piped, Cargo would drop its colors, which a terminal still shows.
+            if watch.is_some() && crate::ui::interactive() && std::env::var_os("CARGO_TERM_COLOR").is_none() {
+                command.env("CARGO_TERM_COLOR", "always");
+            }
         } else if crate::ui::json() {
             // With --json, stdout is the JSON document alone.
             command.stdout(std::io::stderr());
@@ -85,7 +107,8 @@ impl Process {
         if forward {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
-        let result = command.spawn().and_then(|child| {
+        let seen = std::sync::atomic::AtomicBool::new(false);
+        let result = command.spawn().and_then(|mut child| {
             if forward {
                 let group = child.id() as i32;
                 crate::signals::on_interrupt(move || {
@@ -99,34 +122,84 @@ impl Process {
                 })
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             }
-            let output = child.wait_with_output();
+            let output = match watch.filter(|_| !self.quiet) {
+                Some(flake) => {
+                    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+                    std::thread::scope(|scope| {
+                        let seen = &seen;
+                        let to_stdout = !crate::ui::json();
+                        scope.spawn(move || stdout.map(|from| echo(from, to_stdout, flake.as_bytes(), seen)));
+                        scope.spawn(move || stderr.map(|from| echo(from, false, flake.as_bytes(), seen)));
+                        child.wait()
+                    })
+                    .map(|status| std::process::Output {
+                        status,
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                    })
+                }
+                None => child.wait_with_output(),
+            };
             if forward {
                 crate::signals::clear();
             }
             output
         });
         let (status, output) =
-            result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| {
-                miette!(
+            result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| Failure {
+                report: miette!(
                     code = "process::spawn_failed",
                     help = "run `lairport doctor` to check your toolchain",
                     "cannot start `{}`: {error}",
                     self.display()
-                )
+                ),
+                seen: false,
             })?;
-        if !status.success() {
-            eprint!("{}", String::from_utf8_lossy(&output));
-        }
         if status.success() {
-            Ok(())
-        } else {
-            Err(miette!(
+            return Ok(());
+        }
+        eprint!("{}", String::from_utf8_lossy(&output));
+        Err(Failure {
+            report: miette!(
                 code = "process::failed",
                 help = "the output above shows why; run `lairport doctor` if a tool is missing",
                 "`{}` failed ({status})",
                 self.display()
-            ))
+            ),
+            seen: seen.into_inner(),
+        })
+    }
+}
+
+/// A failed run, and whether its output held the text it was watched for.
+struct Failure {
+    report: miette::Report,
+    seen: bool,
+}
+
+/// Copies `from` to this process's stdout or stderr as it arrives, and sets `seen` once `text`
+/// passes, even split across reads.
+fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::sync::atomic::AtomicBool) {
+    use std::io::Write as _;
+    let mut buffer = [0u8; 8192];
+    let mut tail: Vec<u8> = Vec::new();
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => &buffer[..read],
+        };
+        if to_stdout {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(read).and_then(|()| out.flush());
+        } else {
+            let _ = std::io::stderr().lock().write_all(read);
         }
+        tail.extend_from_slice(read);
+        if tail.windows(text.len()).any(|window| window == text) {
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let keep = tail.len().saturating_sub(text.len());
+        tail.drain(..keep);
     }
 }
 
@@ -145,5 +218,32 @@ pub fn shell_quote(text: &str) -> String {
         text.to_owned()
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Process;
+    use crate::project::Project;
+
+    /// A process that fails with `output` on its first run and passes on its second.
+    fn flaky(output: &str) -> Process {
+        let script = format!("if [ -e ran ]; then exit 0; fi; touch ran; echo 'error: {output}' >&2; exit 1");
+        Process::new("test", "sh", &["-c", &script], "")
+    }
+
+    #[test]
+    fn a_known_flake_runs_once_more_and_other_failures_do_not() {
+        let project = |dir: &tempfile::TempDir| Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let flake = "failed to copy tauri-api to the plugin project";
+
+        let dir = tempfile::tempdir().unwrap();
+        let retried = flaky(&format!("Caused by: {flake}"));
+        assert!(retried.run_retrying(&project(&dir), flake, "Again.").is_ok(), "the second run passes");
+
+        let dir = tempfile::tempdir().unwrap();
+        let other = flaky("linker `cc` not found");
+        assert!(other.run_retrying(&project(&dir), flake, "Again.").is_err(), "no second run");
+        assert!(dir.path().join("ran").exists());
     }
 }
