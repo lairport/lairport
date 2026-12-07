@@ -1,0 +1,127 @@
+# Publishes every crate to crates.io with trusted publishing: crates.io trusts this workflow through
+# GitHub's OIDC token and hands it a token that lasts 30 minutes, so there is no crates.io token to
+# store or rotate.
+#
+# It runs when a release tag reaches this repo: publish-public pushes v<version> with stable, and a
+# release candidate's tag is pushed by hand at its public dev commit. The tag must match the CLI's
+# version, and a final version must be on main. Release candidates publish like any other version;
+# Cargo never picks a pre-release unless it is asked for by version.
+#
+# lairport-config, lairport-laravel, lairport, and lairport-cli carry the release's version. The free
+# plugins under plugins/ keep their own versions and publish whenever theirs is new. Versions already
+# on crates.io are skipped, so rerunning the workflow, or running it by hand from the tag ("Use
+# workflow from" in the Actions tab), finishes a release that stopped halfway.
+#
+# Trusted publishing can't create a crate. A new plugin's first version is published by hand with
+# an API token, then given this workflow as its trusted publisher; until then it is skipped here.
+name: Publish crates
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # The private mirror gets the same tags; only the public repo publishes.
+    if: github.repository == 'lairport/lairport'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The plugins build Tauri, which needs the system WebView's headers on Linux.
+      - name: Install Tauri's Linux libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - name: Check the tag matches the crates
+        id: version
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$(git tag --points-at HEAD --list "$tag")" != "$tag" ]; then
+            echo "::error::Run this workflow from a release tag, such as v0.6.1, not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          version="${tag#v}"
+          for manifest in Cargo.toml crates/cli-compat/Cargo.toml; do
+            cargo metadata --quiet --no-deps --format-version 1 --manifest-path "$manifest" \
+              | jq -r '.packages[] | select(.publish != []) | "\(.name) \(.version)"'
+          done > "$RUNNER_TEMP/release-crates"
+          while read -r name crate_version; do
+            if [ "$crate_version" != "$version" ]; then
+              echo "::error::$name is at $crate_version, but the tag is $tag."
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/release-crates"
+          case "$version" in
+            *-*) ;;
+            *)
+              git fetch --quiet origin main
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "::error::$tag isn't on main. Final versions publish from main; push the release with publish-public."
+                exit 1
+              fi
+              ;;
+          esac
+
+      # Building first keeps the 30-minute token for the uploads: `cargo publish` reuses these
+      # builds when it checks each crate.
+      - name: Build
+        run: |
+          cargo build --workspace --locked
+          cargo build --workspace --locked --manifest-path plugins/Cargo.toml
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+
+      # In dependency order. `cargo publish` waits until each crate is on crates.io, so the next
+      # one can depend on it.
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          agent='lairport release (github.com/lairport/lairport)'
+          publish() {
+            manifest="$1"
+            read -r name version < <(cargo metadata --quiet --no-deps --format-version 1 --manifest-path "$manifest" \
+              | jq -r --arg path "$(realpath "$manifest")" '.packages[] | select(.manifest_path == $path) | "\(.name) \(.version)"')
+            crate="$(curl -s -o /dev/null -w '%{http_code}' -A "$agent" "https://crates.io/api/v1/crates/$name")"
+            release="$(curl -s -o /dev/null -w '%{http_code}' -A "$agent" "https://crates.io/api/v1/crates/$name/$version")"
+            if [ "$release" = 200 ]; then
+              echo "::notice::$name $version is already on crates.io, so it was skipped."
+            elif [ "$crate" = 404 ]; then
+              echo "::warning::$name isn't on crates.io yet, so it was skipped. Publish its first version by hand, then add this workflow as its trusted publisher."
+            elif [ "$release" = 404 ]; then
+              cargo publish --locked --manifest-path "$manifest"
+              echo "::notice::Published $name $version."
+            else
+              echo "::error::crates.io answered $release when asked for $name $version."
+              exit 1
+            fi
+          }
+          publish crates/config/Cargo.toml
+          publish crates/laravel/Cargo.toml
+          publish crates/cli/Cargo.toml
+          # lairport-cli, the CLI's name before 0.6, installs the same command.
+          publish crates/cli-compat/Cargo.toml
+          for plugin in plugins/*/Cargo.toml; do
+            publish "$plugin"
+          done
