@@ -329,7 +329,7 @@ pub struct Plugins {
     /// Handle deep links. Installed automatically when `[deep_links]` is set.
     #[serde(default)]
     pub deep_link: bool,
-    /// The system's alert and confirm dialogs, for `native.dialog`.
+    /// The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.
     #[serde(default)]
     pub dialog: bool,
     /// The device's location. Needs `permissions.location`.
@@ -363,7 +363,8 @@ pub struct Plugins {
     /// Open links in other apps, for `native.opener`. Every app has it, so you needn't set it.
     #[serde(default)]
     pub opener: bool,
-    /// The operating system's version and architecture, and the user's locale, for `native.os`.
+    /// The operating system's version and architecture, and the user's locale, for `native.os`. Every
+    /// app has it, so you needn't set it.
     #[serde(default)]
     pub os: bool,
     /// Hides the app in the app switcher, and on Android in screenshots, and locks it after time

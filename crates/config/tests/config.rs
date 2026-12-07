@@ -102,7 +102,7 @@ fn the_full_example_parses() {
     );
     assert!(external.is_err());
     let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
-    assert_eq!(plugins, ["biometric", "deep-link", "haptics", "opener"]);
+    assert_eq!(plugins, ["biometric", "deep-link", "dialog", "haptics", "opener", "os"]);
 }
 
 #[test]
@@ -392,11 +392,13 @@ fn native_files_carry_the_config() {
             "core:default",
             "biometric:default",
             "deep-link:default",
+            "dialog:default",
             "haptics:allow-impact-feedback",
             "haptics:allow-notification-feedback",
             "haptics:allow-selection-feedback",
             "haptics:allow-vibrate",
             "opener:default",
+            "os:default",
             "lairport:default",
             "allow-app-commands"
         ])
@@ -709,7 +711,15 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     assert_eq!(
         capability["permissions"],
-        json!(["core:default", "deep-link:default", "opener:default", "lairport:default", "allow-app-commands"])
+        json!([
+            "core:default",
+            "deep-link:default",
+            "dialog:default",
+            "opener:default",
+            "os:default",
+            "lairport:default",
+            "allow-app-commands"
+        ])
     );
     assert_eq!(config.capability("mobile", &[])["platforms"], json!(["iOS", "android"]));
 

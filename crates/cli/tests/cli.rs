@@ -1830,6 +1830,15 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
     cli(root).args(["sync", "--check"]).assert().success();
 
     cli(root).args(["install", "biometrics"]).assert().failure().stderr(predicate::str::contains("biometric-login"));
+
+    // Alone, install lists the library by group, without the plugins every app has.
+    cli(root)
+        .arg("install")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Sharing and links"))
+        .stderr(predicate::str::contains("camera"))
+        .stderr(predicate::str::contains("  os ").not());
 }
 
 #[test]

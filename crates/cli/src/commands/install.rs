@@ -14,7 +14,8 @@ use crate::paid;
 use crate::project::Project;
 use crate::ui;
 
-/// A feature `install` adds. Plugins are named after their `[plugins]` key.
+/// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
+/// library's: grouped as `install` lists them, paid plugins last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Feature {
     /// A native tab bar with Home and Settings tabs.
@@ -25,47 +26,52 @@ pub enum Feature {
     OfflinePage,
     /// Push notifications through Firebase and APNs, with `native.push`.
     PushNotifications,
-    /// Vibration and haptic feedback, with `native.haptics`.
-    Haptics,
-    /// Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`.
-    Biometric,
-    /// QR and barcode scanning with the camera, with `native.scanner`.
-    BarcodeScanner,
-    /// The device's location, with `native.location`.
-    Geolocation,
-    /// Read and write the clipboard, with `native.clipboard`.
-    ClipboardManager,
-    /// A key-value store on the device, with `native.storage`.
-    Store,
     /// Local notifications scheduled on the device, with `native.notifications`.
     Notification,
-    /// Native alert, confirm, and file dialogs.
-    Dialog,
-    /// Open links and files in other apps.
-    Opener,
-    /// Information about the device's operating system.
-    Os,
     /// Photos, videos, and the photo library, with `native.camera` and `native.gallery`.
     Camera,
+    /// QR and barcode scanning with the camera, with `native.scanner`.
+    BarcodeScanner,
+    /// Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`.
+    Biometric,
     /// The system share sheet for text, links, and files, with `native.share`.
     Share,
     /// Web pages in an in-app browser over the app, with `native.browser`.
     Browser,
+    /// Read and write the clipboard, with `native.clipboard`.
+    ClipboardManager,
+    /// Vibration and haptic feedback, with `native.haptics`.
+    Haptics,
+    /// The device's location, with `native.location`.
+    Geolocation,
     /// Keyboard events and the iOS accessory bar, with `native.keyboard`.
     Keyboard,
+    /// A key-value store on the device, with `native.storage`.
+    Store,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
-    /// Paid: keep tokens in the iOS Keychain and Android Keystore.
-    SecureStorage,
-    /// Paid: forms that wait for a connection and send once the phone is back online.
-    Offline,
-    /// Paid: a SQLite database on the phone.
-    Sqlite,
     /// Paid: hide the app in the app switcher, and lock it after time away.
     PrivacyScreen,
     /// Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser.
     Oauth,
+    /// Paid: keep tokens in the iOS Keychain and Android Keystore.
+    SecureStorage,
+    /// Paid: a SQLite database on the phone.
+    Sqlite,
+    /// Paid: forms that wait for a connection and send once the phone is back online.
+    Offline,
+    // Every app has these now; they still parse, so older scripts keep working.
+    #[value(hide = true)]
+    Dialog,
+    #[value(hide = true)]
+    Opener,
+    #[value(hide = true)]
+    Os,
 }
+
+/// The features `init` offers in a terminal: the ones most apps want. `--with` takes any feature.
+pub const COMMON: &[Feature] =
+    &[Feature::Tabs, Feature::Header, Feature::PushNotifications, Feature::Camera, Feature::Share, Feature::Biometric];
 
 impl Feature {
     /// The feature's name on the command line, such as `biometric-login`.
@@ -76,6 +82,25 @@ impl Feature {
     /// The one-line description `init` shows next to the name.
     pub fn about(self) -> String {
         self.to_possible_value().and_then(|value| value.get_help().map(|help| help.to_string())).unwrap_or_default()
+    }
+
+    /// The heading `install` lists the feature under.
+    fn group(self) -> &'static str {
+        match self {
+            Feature::Tabs | Feature::Header | Feature::OfflinePage => "Navigation",
+            Feature::PushNotifications | Feature::Notification => "Notifications",
+            Feature::Camera | Feature::BarcodeScanner => "Camera",
+            Feature::Biometric => "Sign-in",
+            Feature::Share | Feature::Browser | Feature::ClipboardManager => "Sharing and links",
+            Feature::Haptics | Feature::Geolocation | Feature::Keyboard | Feature::Store => "Device",
+            Feature::BiometricLogin
+            | Feature::PrivacyScreen
+            | Feature::Oauth
+            | Feature::SecureStorage
+            | Feature::Sqlite
+            | Feature::Offline => "Paid, with a Starter or Pro plan",
+            Feature::Dialog | Feature::Opener | Feature::Os => "Included in every app",
+        }
     }
 
     /// The `[permissions]` entry the feature's plugin needs, when `lairport.toml` has none.
@@ -108,9 +133,40 @@ struct Installed {
 pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let mut features = args.features;
+    if features.is_empty() {
+        list();
+        return Ok(0);
+    }
     features.dedup();
     install(&project, &features, args.dry_run)?;
     Ok(0)
+}
+
+/// Prints the library, grouped, with the command that adds each feature.
+fn list() {
+    let shown: Vec<Feature> = Feature::value_variants()
+        .iter()
+        .copied()
+        .filter(|feature| feature.to_possible_value().is_some_and(|value| !value.is_hide_set()))
+        .collect();
+    ui::data(
+        "features",
+        shown
+            .iter()
+            .map(|feature| serde_json::json!({ "name": feature.name(), "group": feature.group(), "description": feature.about() }))
+            .collect::<Vec<_>>(),
+    );
+    let width = shown.iter().map(|feature| feature.name().len()).max().unwrap_or(0);
+    let mut group = "";
+    for feature in &shown {
+        if feature.group() != group {
+            group = feature.group();
+            eprintln!();
+            ui::heading(group);
+        }
+        eprintln!("  {}  {}", ui::cyan(format!("{:<width$}", feature.name())), ui::dim(feature.about()));
+    }
+    ui::next_steps(&[("lairport install <feature>...", "add one or more, such as `lairport install tabs camera`")]);
 }
 
 /// Adds `feature` to the project's `lairport.toml` and files, then regenerates the native files.
@@ -308,8 +364,9 @@ mod tests {
 
     #[test]
     fn every_plugin_can_be_installed() {
-        // `[deep_links]` turns on deep-link by itself.
-        for plugin in lairport_config::PLUGINS.iter().filter(|plugin| plugin.key != "deep-link") {
+        // `[deep_links]` turns on deep-link by itself, and every app has the always-on plugins.
+        let automatic = |key: &str| key == "deep-link" || lairport_config::ALWAYS_ON.contains(&key);
+        for plugin in lairport_config::PLUGINS.iter().filter(|plugin| !automatic(plugin.key)) {
             assert!(Feature::from_str(plugin.key, false).is_ok(), "`lairport install {}` is missing", plugin.key);
         }
     }

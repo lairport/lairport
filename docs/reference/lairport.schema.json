@@ -492,7 +492,7 @@
         },
         "dialog": {
           "type": "boolean",
-          "description": "The system's alert and confirm dialogs, for `native.dialog`.",
+          "description": "The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.",
           "default": false
         },
         "geolocation": {
@@ -537,7 +537,7 @@
         },
         "os": {
           "type": "boolean",
-          "description": "The operating system's version and architecture, and the user's locale, for `native.os`.",
+          "description": "The operating system's version and architecture, and the user's locale, for `native.os`. Every\napp has it, so you needn't set it.",
           "default": false
         },
         "privacy-screen": {

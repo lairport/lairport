@@ -24,10 +24,13 @@ Documentation and starter kits only. No package changes.
 - When `lairport build android --cloud` finishes an APK, it prints the same install QR code as the build's page in the dashboard, so your phone's camera installs it. With `--json`, the link and its expiry are under `install`.
 - Before a cloud build of an app with no upload key, `lairport build android --cloud` says so and offers to send this machine's key, create one in the cloud, or build anyway. Without an upload key, a test key signs the APK: it installs on phones but not on Google Play.
 - `lairport install camera`, `share`, `browser`, and `keyboard`, and `init --with` the same. Before, these plugins were turned on only by editing `[plugins]`. `install camera` also adds the camera's `[permissions]` reason.
+- `lairport install` on its own lists every feature, grouped: navigation, notifications, camera, sign-in, sharing and links, device, and paid.
 - `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
 
 **Changed**
 
+- `lairport init` asks about six features most apps want: tabs, header, push notifications, camera, share, and biometrics. `--with` still takes any of them.
+- Every app has the `dialog` and `os` plugins, as it already had `opener`, so `native.dialog` and `native.os` work without a `[plugins]` line. Run `lairport sync` after upgrading.
 - `lairport build` refuses a quick tunnel's `server.url` (`*.trycloudflare.com`), because that address stops working when `lairport dev` stops. `--debug` builds may still use one.
 
 ## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06

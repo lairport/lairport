@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use clap::ValueEnum as _;
 use lairport_config::{Config, FILE_NAME};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
@@ -435,9 +434,11 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
             starter_kit = Some(StarterKit::Hybrid);
         }
         if args.with.is_empty() {
-            let mut prompt =
-                cliclack::multiselect("Add any of these now? (space to pick, enter to go on)").required(false);
-            for feature in Feature::value_variants() {
+            let mut prompt = cliclack::multiselect(
+                "Add any of these now? `lairport install` lists the rest. (space to pick, enter to go on)",
+            )
+            .required(false);
+            for feature in install::COMMON {
                 prompt = prompt.item(*feature, feature.name(), feature.about());
             }
             features = prompt.interact().into_diagnostic()?;

@@ -73,7 +73,8 @@ pub enum Command {
     ///
     /// Updates lairport.toml, adds each feature's files without replacing any you have, and
     /// regenerates the native files. Plugins are named after their [plugins] key, such as
-    /// `lairport install haptics barcode-scanner`.
+    /// `lairport install haptics barcode-scanner`. Run `lairport install` alone to see every
+    /// feature, grouped.
     Install(InstallArgs),
 
     /// Check that this machine can build and run the app.
@@ -399,8 +400,8 @@ pub struct InitArgs {
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// The features to add.
-    #[arg(value_enum, required = true, num_args = 1..)]
+    /// The features to add. Without any, lists them all.
+    #[arg(value_enum, num_args = 0..)]
     pub features: Vec<commands::install::Feature>,
 
     /// Show the changes without writing anything.

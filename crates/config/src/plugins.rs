@@ -301,16 +301,20 @@ impl Plugins {
     }
 }
 
+/// The plugins every app has, small enough to need no choice: `opener` opens links to other hosts
+/// in the browser, and `os` and `dialog` back `native.os` and `native.dialog`.
+pub const ALWAYS_ON: &[&str] = &["opener", "os", "dialog"];
+
 impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
-    /// `[deep_links]` is set and `opener`, which opens links to other hosts in the browser.
+    /// `[deep_links]` is set, and those in [`ALWAYS_ON`].
     pub fn enabled_plugins(&self) -> Vec<&'static Plugin> {
         PLUGINS
             .iter()
             .filter(|plugin| {
                 self.plugins.is_enabled(plugin.key)
                     || (plugin.key == "deep-link" && !self.deep_links.is_empty())
-                    || plugin.key == "opener"
+                    || ALWAYS_ON.contains(&plugin.key)
             })
             .collect()
     }

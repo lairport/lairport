@@ -31,7 +31,7 @@ pub use generate::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_NOTIFICATION_ICON, ANDROID_ROOT_GRADLE,
     ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW, OFFLINE_PAGE_PATH,
 };
-pub use plugins::{PLUGINS, Plugin};
+pub use plugins::{ALWAYS_ON, PLUGINS, Plugin};
 pub use properties::parse_properties;
 pub use schema::*;
 

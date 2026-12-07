@@ -125,46 +125,40 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
-  - `haptics`:
-    Vibration and haptic feedback, with `native.haptics`
-  - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
-  - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `native.scanner`
-  - `geolocation`:
-    The device's location, with `native.location`
-  - `clipboard-manager`:
-    Read and write the clipboard, with `native.clipboard`
-  - `store`:
-    A key-value store on the device, with `native.storage`
   - `notification`:
     Local notifications scheduled on the device, with `native.notifications`
-  - `dialog`:
-    Native alert, confirm, and file dialogs
-  - `opener`:
-    Open links and files in other apps
-  - `os`:
-    Information about the device's operating system
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `native.scanner`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:
     The system share sheet for text, links, and files, with `native.share`
   - `browser`:
     Web pages in an in-app browser over the app, with `native.browser`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `native.clipboard`
+  - `haptics`:
+    Vibration and haptic feedback, with `native.haptics`
+  - `geolocation`:
+    The device's location, with `native.location`
   - `keyboard`:
     Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `store`:
+    A key-value store on the device, with `native.storage`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
-  - `secure-storage`:
-    Paid: keep tokens in the iOS Keychain and Android Keystore
-  - `offline`:
-    Paid: forms that wait for a connection and send once the phone is back online
-  - `sqlite`:
-    Paid: a SQLite database on the phone
   - `privacy-screen`:
     Paid: hide the app in the app switcher, and lock it after time away
   - `oauth`:
     Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
 
 * `--starter-kit <KIT>` — Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. In a terminal on a new app, init asks
 
@@ -179,13 +173,13 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
 
 Add optional features to the app.
 
-Updates lairport.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`.
+Updates lairport.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`. Run `lairport install` alone to see every feature, grouped.
 
-**Usage:** `lairport install [OPTIONS] <FEATURES>...`
+**Usage:** `lairport install [OPTIONS] [FEATURES]...`
 
 ###### **Arguments:**
 
-* `<FEATURES>` — The features to add
+* `<FEATURES>` — The features to add. Without any, lists them all
 
   Possible values:
   - `tabs`:
@@ -196,46 +190,40 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
-  - `haptics`:
-    Vibration and haptic feedback, with `native.haptics`
-  - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
-  - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `native.scanner`
-  - `geolocation`:
-    The device's location, with `native.location`
-  - `clipboard-manager`:
-    Read and write the clipboard, with `native.clipboard`
-  - `store`:
-    A key-value store on the device, with `native.storage`
   - `notification`:
     Local notifications scheduled on the device, with `native.notifications`
-  - `dialog`:
-    Native alert, confirm, and file dialogs
-  - `opener`:
-    Open links and files in other apps
-  - `os`:
-    Information about the device's operating system
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `native.scanner`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:
     The system share sheet for text, links, and files, with `native.share`
   - `browser`:
     Web pages in an in-app browser over the app, with `native.browser`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `native.clipboard`
+  - `haptics`:
+    Vibration and haptic feedback, with `native.haptics`
+  - `geolocation`:
+    The device's location, with `native.location`
   - `keyboard`:
     Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `store`:
+    A key-value store on the device, with `native.storage`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
-  - `secure-storage`:
-    Paid: keep tokens in the iOS Keychain and Android Keystore
-  - `offline`:
-    Paid: forms that wait for a connection and send once the phone is back online
-  - `sqlite`:
-    Paid: a SQLite database on the phone
   - `privacy-screen`:
     Paid: hide the app in the app switcher, and lock it after time away
   - `oauth`:
     Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
 
 
 ###### **Options:**
