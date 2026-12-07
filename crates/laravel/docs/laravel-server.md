@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The `lairport` crate is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `lairport:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser.
+The `lairport-laravel` crate, which your code imports as `lairport`, is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `lairport:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser.
 
 This guide describes the crate as it is in the latest release.
 

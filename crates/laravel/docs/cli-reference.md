@@ -6,7 +6,7 @@
 
 You drive your mobile app with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the latest release of the CLI. Add `--help` to any command to read the same text in your terminal.
 
-If you are just getting started, begin with the [installation guide](/installation/). Commands that aren't built yet, such as `submit`, are tracked on the [status and roadmap](/status/) page. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
+If you are just getting started, begin with the [installation guide](/installation/). Each feature's stage is on the [status and roadmap](/status/) page. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
 ## `lairport`
 
@@ -43,14 +43,19 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/native from lairport.toml
-* `upgrade` — Move an app made before Lairport 0.5 to the new names
+* `upgrade` — Move an app to Lairport 0.6: today's names and the lairport-laravel crate
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
+* `emulator` — Create an Android emulator to run the app on
+* `completions` — Print the script that completes lairport's commands, options, and device names in your shell
 * `screenshot` — Save a screenshot of the simulator, emulator, or phone the app is running on (alpha)
 * `verify` — Open the app, visit its pages, and check and screenshot each one (alpha)
 * `docs` — Read the docs for this app's version of Lairport
 * `auth` — Check your Lairport account on this machine
 * `credentials` — Create and check the keys the app stores need, on this machine
+* `profiles` — List and change your app's build profiles in Lairport Cloud
+* `environments` — List and change your app's environments in Lairport Cloud
+* `agent` — Work with the Lairport Cloud agent's runs for your app
 * `login` — Sign in to your Lairport account on this machine
 * `logout` — Sign out of your Lairport account on this machine
 
@@ -87,38 +92,40 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
-  - `haptics`:
-    Vibration and haptic feedback, with `native.haptics`
-  - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
-  - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `native.scanner`
-  - `geolocation`:
-    The device's location, with `native.location`
-  - `clipboard-manager`:
-    Read and write the clipboard, with `native.clipboard`
-  - `store`:
-    A key-value store on the device, with `native.storage`
   - `notification`:
     Local notifications scheduled on the device, with `native.notifications`
-  - `dialog`:
-    Native alert, confirm, and file dialogs
-  - `opener`:
-    Open links and files in other apps
-  - `os`:
-    Information about the device's operating system
+  - `camera`:
+    Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `native.scanner`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
+  - `share`:
+    The system share sheet for text, links, and files, with `native.share`
+  - `browser`:
+    Web pages in an in-app browser over the app, with `native.browser`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `native.clipboard`
+  - `haptics`:
+    Vibration and haptic feedback, with `native.haptics`
+  - `geolocation`:
+    The device's location, with `native.location`
+  - `keyboard`:
+    Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `store`:
+    A key-value store on the device, with `native.storage`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
-  - `secure-storage`:
-    Paid: keep tokens in the iOS Keychain and Android Keystore
-  - `offline`:
-    Paid: forms that wait for a connection and send once the phone is back online
-  - `sqlite`:
-    Paid: a SQLite database on the phone
   - `privacy-screen`:
     Paid: hide the app in the app switcher, and lock it after time away
   - `oauth`:
     Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
 
 * `--starter-kit <KIT>` — Add a starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. In a terminal on a new app, init asks
 
@@ -130,13 +137,13 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
 
 Add optional features to the app.
 
-Updates lairport.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`.
+Updates lairport.toml, adds each feature's files without replacing any you have, and regenerates the native files. Plugins are named after their [plugins] key, such as `lairport install haptics barcode-scanner`. Run `lairport install` alone to see every feature, grouped.
 
-**Usage:** `lairport install [OPTIONS] <FEATURES>...`
+**Usage:** `lairport install [OPTIONS] [FEATURES]...`
 
 ### Arguments
 
-* `<FEATURES>` — The features to add
+* `<FEATURES>` — The features to add. Without any, lists them all
 
   Possible values:
   - `tabs`:
@@ -147,38 +154,40 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Your own copy of the offline page, at resources/native/offline.html, to edit
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
-  - `haptics`:
-    Vibration and haptic feedback, with `native.haptics`
-  - `biometric`:
-    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
-  - `barcode-scanner`:
-    QR and barcode scanning with the camera, with `native.scanner`
-  - `geolocation`:
-    The device's location, with `native.location`
-  - `clipboard-manager`:
-    Read and write the clipboard, with `native.clipboard`
-  - `store`:
-    A key-value store on the device, with `native.storage`
   - `notification`:
     Local notifications scheduled on the device, with `native.notifications`
-  - `dialog`:
-    Native alert, confirm, and file dialogs
-  - `opener`:
-    Open links and files in other apps
-  - `os`:
-    Information about the device's operating system
+  - `camera`:
+    Photos, videos, and the photo library, with `native.camera` and `native.gallery`
+  - `barcode-scanner`:
+    QR and barcode scanning with the camera, with `native.scanner`
+  - `biometric`:
+    Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
+  - `share`:
+    The system share sheet for text, links, and files, with `native.share`
+  - `browser`:
+    Web pages in an in-app browser over the app, with `native.browser`
+  - `clipboard-manager`:
+    Read and write the clipboard, with `native.clipboard`
+  - `haptics`:
+    Vibration and haptic feedback, with `native.haptics`
+  - `geolocation`:
+    The device's location, with `native.location`
+  - `keyboard`:
+    Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `store`:
+    A key-value store on the device, with `native.storage`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
-  - `secure-storage`:
-    Paid: keep tokens in the iOS Keychain and Android Keystore
-  - `offline`:
-    Paid: forms that wait for a connection and send once the phone is back online
-  - `sqlite`:
-    Paid: a SQLite database on the phone
   - `privacy-screen`:
     Paid: hide the app in the app switcher, and lock it after time away
   - `oauth`:
     Paid: sign in with Auth0, Cognito, Entra ID, or another OAuth provider in the system browser
+  - `secure-storage`:
+    Paid: keep tokens in the iOS Keychain and Android Keystore
+  - `sqlite`:
+    Paid: a SQLite database on the phone
+  - `offline`:
+    Paid: forms that wait for a connection and send once the phone is back online
 
 ### Options
 
@@ -226,7 +235,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 ### Options
 
-* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name, such as "iPhone 17 Pro" or "Pixel 9", or an adb serial from `adb devices`
+* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host. A connected Android phone or emulator is otherwise reached over USB
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one
@@ -238,7 +247,9 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
   - `expose`:
     Expose, the tunnel behind Herd's and Valet's `share`: `expose`
 
+* `--url <URL>` — Reach the app at your own tunnel's lasting HTTPS address, such as https://dev.acme.com, which forwards to the server's port. Starts no tunnel. Overrides dev.url. Alpha
 * `--dry-run` — Print the commands dev would run, then exit
+* `--verbose` — Show all of Gradle's output and the device's whole log, not only the app's own logs and every warning and error
 
 ## `lairport build`
 
@@ -268,7 +279,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
-* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). Needs `lairport login`
+* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
 * `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon
 
   Possible values:
@@ -279,6 +290,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
   - `macos`:
     The .dmg, which needs a Mac builder (coming soon)
 
+* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--dry-run` — Print the commands build would run, then exit
@@ -324,7 +336,7 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 ## `lairport upgrade`
 
-Move an app made before Lairport 0.5 to the new names.
+Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
 
 Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Until Lairport 0.7, the old names keep working with a warning.
 
@@ -371,6 +383,44 @@ List the simulators, emulators, and phones the app can run on (alpha).
 Shows booted and available iOS simulators on a Mac, connected Android phones and emulators, Android emulators you can start, and this computer for the desktop app.
 
 **Usage:** `lairport devices`
+
+## `lairport emulator`
+
+Create an Android emulator to run the app on
+
+**Usage:** `lairport emulator <COMMAND>`
+
+### Subcommands
+
+* `create` — Create an Android emulator: a Pixel 9 with the newest system image the SDK has
+
+## `lairport emulator create`
+
+Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+
+Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+
+**Usage:** `lairport emulator create [NAME]`
+
+### Arguments
+
+* `<NAME>` — The emulator's name
+
+  Default value: `lairport_pixel`
+
+## `lairport completions`
+
+Print the script that completes lairport's commands, options, and device names in your shell.
+
+Add it to your shell once: `echo 'source <(lairport completions bash)' >> ~/.bashrc`, or for zsh, `echo 'source <(lairport completions zsh)' >> ~/.zshrc`, or for fish, `lairport completions fish > ~/.config/fish/completions/lairport.fish`.
+
+**Usage:** `lairport completions <SHELL>`
+
+### Arguments
+
+* `<SHELL>` — The shell to complete in
+
+  Possible values: `bash`, `zsh`, `fish`
 
 ## `lairport screenshot`
 
@@ -433,7 +483,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 
 Read the docs for this app's version of Lairport.
 
-With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that page as Markdown. The docs come with the lairport crate in Cargo.lock, so they match it.
+With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that page as Markdown. The docs come with the lairport-laravel crate in Cargo.lock, so they match it.
 
 **Usage:** `lairport docs [OPTIONS] [TOPIC]`
 
@@ -453,11 +503,11 @@ Check your Lairport account on this machine
 
 ### Subcommands
 
-* `status` — Show who is signed in, their plan, and the paid plugins it includes
+* `status` — Show who is signed in, their plan, the credits left this month, and the paid plugins it includes
 
 ## `lairport auth status`
 
-Show who is signed in, their plan, and the paid plugins it includes.
+Show who is signed in, their plan, the credits left this month, and the paid plugins it includes.
 
 Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a browser.
 
@@ -523,6 +573,147 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
 **Usage:** `lairport credentials ios check`
+
+## `lairport profiles`
+
+List and change your app's build profiles in Lairport Cloud.
+
+With no subcommand, lists production (lairport.toml itself), development (your tunnel), the dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`, except `set production --url` and `set development --url`.
+
+**Usage:** `lairport profiles [COMMAND]`
+
+### Subcommands
+
+* `set` — Set keys a profile changes, creating it, such as `set staging server.url=https://staging.acme.com`
+* `unset` — Stop a profile changing these keys
+* `delete` — Delete a profile from Lairport Cloud
+
+## `lairport profiles set`
+
+Set keys a profile changes, creating it, such as `set staging server.url=https://staging.acme.com`.
+
+Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
+
+Two profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
+
+**Usage:** `lairport profiles set [OPTIONS] <NAME> [KEY=VALUE]...`
+
+### Arguments
+
+* `<NAME>` — The profile, such as staging
+* `<KEY=VALUE>` — Each key and its value
+
+### Options
+
+* `--url <URL>` — The server the profile's builds load, the same as server.url=URL
+
+## `lairport profiles unset`
+
+Stop a profile changing these keys
+
+**Usage:** `lairport profiles unset <NAME> <KEY>...`
+
+### Arguments
+
+* `<NAME>` — The profile, such as staging
+* `<KEY>` — The keys, such as app.name
+
+## `lairport profiles delete`
+
+Delete a profile from Lairport Cloud
+
+**Usage:** `lairport profiles delete [OPTIONS] <NAME>`
+
+### Arguments
+
+* `<NAME>` — The profile, such as staging
+
+### Options
+
+* `--force` — Delete it without asking, as in CI
+
+## `lairport environments`
+
+List and change your app's environments in Lairport Cloud.
+
+With no subcommand, lists them. An environment's variables and secrets reach the cloud build machine as environment variables, with `build --cloud --environment`, or the environment named like the build's profile. Needs `lairport login`.
+
+**Usage:** `lairport environments [COMMAND]`
+
+### Subcommands
+
+* `set` — Set variables of an environment, creating it, such as `set staging API_URL=https://staging.acme.com`
+* `unset` — Remove variables or secrets from an environment
+* `delete` — Delete an environment and all its values from Lairport Cloud
+
+## `lairport environments set`
+
+Set variables of an environment, creating it, such as `set staging API_URL=https://staging.acme.com`.
+
+With --secret, the values are sealed and never shown again. Give a secret's name alone, such as `SENTRY_AUTH_TOKEN`, to read its value from standard input, so it stays out of your shell history.
+
+**Usage:** `lairport environments set [OPTIONS] <NAME> <NAME=VALUE>...`
+
+### Arguments
+
+* `<NAME>` — The environment, such as staging
+* `<NAME=VALUE>` — Each variable and its value
+
+### Options
+
+* `--secret` — Save the values as secrets
+
+## `lairport environments unset`
+
+Remove variables or secrets from an environment
+
+**Usage:** `lairport environments unset <NAME> <NAME>...`
+
+### Arguments
+
+* `<NAME>` — The environment, such as staging
+* `<NAME>` — The variables, such as API_URL
+
+## `lairport environments delete`
+
+Delete an environment and all its values from Lairport Cloud
+
+**Usage:** `lairport environments delete [OPTIONS] <NAME>`
+
+### Arguments
+
+* `<NAME>` — The environment, such as staging
+
+### Options
+
+* `--force` — Delete it without asking, as in CI
+
+## `lairport agent`
+
+Work with the Lairport Cloud agent's runs for your app
+
+**Usage:** `lairport agent <COMMAND>`
+
+### Subcommands
+
+* `pull` — Write what an agent run applied into this checkout, as uncommitted changes
+
+## `lairport agent pull`
+
+Write what an agent run applied into this checkout, as uncommitted changes.
+
+Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Refuses to touch a file with uncommitted changes of yours unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+
+**Usage:** `lairport agent pull [OPTIONS] <RUN>`
+
+### Arguments
+
+* `<RUN>` — The agent run, such as 2
+
+### Options
+
+* `--force` — Overwrite files that have uncommitted changes
+* `--dry-run` — Show the changes without writing anything
 
 ## `lairport login`
 

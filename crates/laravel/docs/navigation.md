@@ -147,7 +147,7 @@ In Vue, import `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>` from `@lairport
 
 The tab bar, header, and rules are compiled into the app from `lairport.toml`. Each time you run `lairport sync`, `dev`, or `build`, the native code is regenerated, so a change to `lairport.toml` reaches the phone with the next build.
 
-`lairport sync` also writes a `path-configuration.json` file into `apps/native`, and `lairport config path-config` prints it. The `lairport` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
+`lairport sync` also writes a `path-configuration.json` file into `apps/native`, and `lairport config path-config` prints it. The `lairport-laravel` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
 
 ## Next Steps
 

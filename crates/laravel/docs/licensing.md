@@ -9,6 +9,7 @@ Building and shipping your own apps with Lairport is not a Competing Use, so you
 ## Which License Covers What
 
 - The framework, the CLI, the config crate, and the JavaScript adapter (`@lairport/core`) are licensed under the Lairport Source License. This covers every release from the one after the change.
+- The free plugins in `plugins/`, which are `browser`, `camera`, `keyboard`, and `share`, are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. This applies from 0.1.0-alpha.2, and earlier versions keep the Lairport Source License.
 - Each release becomes MIT two years after it is published, so you may then use it under the MIT license instead.
 - Versions published before this change keep the MIT license they shipped under. That covers `laravel-mobile-cli` and `laravel-mobile-config` 0.1.1, and `@laravel-rust-mobile/core` 0.1.0.
 - The premium plugins are commercial and are not covered by this license. Lairport Cloud is private. Both are offered under their own terms, as described in [Premium Plugins](/native-plugins/#premium-plugins) and on the [Lairport Cloud](/cloud-services/) page.

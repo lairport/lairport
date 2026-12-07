@@ -176,6 +176,58 @@ lairport dev ios
 
 The browser preview shows your pages but not your native plugins, while the simulator runs your real native app. The [running your app](/running/) documentation explains the difference, and how to run on a physical device.
 
+## Running on Android
+
+If you would rather try your app on Android without a phone, you may create an emulator with the `emulator create` command. It uses the Android SDK's own tools, and `doctor` tells you if the SDK is missing:
+
+```sh
+lairport emulator create
+```
+
+This command makes a Pixel 9 emulator named `lairport_pixel` from the newest system image your SDK has. If you would like another name, you may pass it after the command, such as `lairport emulator create my_pixel`. When the SDK has no system image, the command prints the `sdkmanager` line that adds one, so you may add it and run the command again.
+
+Once you have an emulator, you may run the app in it by passing `emulator` to the `--device` option:
+
+```sh
+lairport dev android --device emulator
+```
+
+If an emulator is already running, `dev` uses it. Otherwise, `dev` starts one, waits for it to boot, builds the app, and opens it there. When `dev` starts the emulator itself, it shuts that emulator down when `dev` stops. If you have more than one emulator, `dev` uses the one that `[dev] emulator` names in `lairport.toml`, and in a terminal it asks you to choose.
+
+To run on an Android phone instead, turn on USB debugging on the phone, plug it into your computer, and allow debugging when the phone asks. Then run `dev` without the emulator option:
+
+```sh
+lairport dev android
+```
+
+With one phone connected, `dev` opens the app on it and says that the app is running on that phone over USB. When two or more Android devices are connected, `dev` stops and lists them instead. Pass the one you want by its name or serial number, such as `lairport dev android --device ZY22J64W7V`.
+
+The Android emulator is beta on Linux and alpha on macOS and Windows. The [running your app](/running/) documentation explains what each kind of device can test.
+
+## Setting Up Shell Completions
+
+The `completions` command prints a script that completes `lairport`'s commands and options in your shell. It also completes the names of the devices that `--device` accepts, including the phones and emulators connected now. You need to add the script to your shell only once.
+
+For Bash, add this line to your `~/.bashrc` file:
+
+```sh
+source <(lairport completions bash)
+```
+
+For Zsh, add this line to your `~/.zshrc` file:
+
+```sh
+source <(lairport completions zsh)
+```
+
+For Fish, write the script to a file that Fish loads:
+
+```sh
+lairport completions fish > ~/.config/fish/completions/lairport.fish
+```
+
+Open a new terminal. Pressing Tab after `lairport` or after `--device` then offers the names. The `doctor` command says whether completions are set up.
+
 ## Next Steps
 
 Now that your app is running on a phone, you may be wondering what to learn next. We recommend the following documentation:

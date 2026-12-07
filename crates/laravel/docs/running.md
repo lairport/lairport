@@ -49,19 +49,19 @@ Install `cloudflared` or Expose first. Without either one, `dev` stops and names
 
 When `dev` starts your server, it sets `APP_URL` to the tunnel's address, so redirects and links work through the tunnel. If you run with `--no-server` and start your own server, set `APP_URL` in `.env` to the address `dev` prints.
 
-A tunnel reaches a single port, so `dev` builds your assets and rebuilds them when you save a file, instead of serving them through Vite's development server. To see a change on your phone, pull down to refresh the page. The `--tunnel` option conflicts with `--host` and `--device`, because the tunnel replaces both.
+A tunnel reaches a single port, so `dev` builds your assets and rebuilds them when you save a file, instead of serving them through Vite's development server. To see a change on your phone, pull down to refresh the page. The `--tunnel` option conflicts with `--host`, because the tunnel replaces it.
 
-Anyone with the tunnel's address can open your development server while the command runs, so stop `dev` when you have finished testing.
+Anyone with the tunnel's address can open your development server while the command runs, so stop `dev` when you have finished testing. For an address that stays the same, see [Using Your Own Tunnel](#using-your-own-tunnel).
 
 ## Using Your Own Tunnel
 
-> **Warning**
+> **Caution**
 >
 > The `[dev]` `url` key and the `--url` option are alpha, so they may change before 1.0.
 
 A quick tunnel from `--tunnel` gets a new address each time `dev` starts, and the address stops working when `dev` stops. If you would like an address that stays the same, such as `https://dev.acme.com`, you may bring your own tunnel and tell `dev` its address with the `url` key under `[dev]` in your `lairport.toml` file:
 
-```toml
+```toml title="lairport.toml"
 [dev]
 url = "https://dev.acme.com"
 ```
@@ -78,7 +78,7 @@ If each developer on your team runs their own tunnel, keep `dev.url` out of `lai
 lairport profiles set development --url https://dev.acme.com
 ```
 
-That saves `LAIRPORT_DEV_URL=https://dev.acme.com` in your `.env` file, which wins over `dev.url`. Passing `--tunnel` still opens a quick tunnel, even when one of them is set. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](building.md#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
+That saves `LAIRPORT_DEV_URL=https://dev.acme.com` in your `.env` file, which wins over `dev.url`. Passing `--tunnel` still opens a quick tunnel, even when one of them is set. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](/building/#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
 
 Any tunnel that gives this machine a lasting HTTPS address works. Here is how to set up three common ones.
 
@@ -124,7 +124,7 @@ Anyone with your tunnel's address can open your development server while it runs
 
 > **Caution**
 >
-> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows.
+> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows. Starting an emulator with `--device emulator` and `lairport emulator create` are alpha.
 
 To run your real native app, pass the platform to the `dev` command:
 
@@ -148,9 +148,21 @@ Changes to your Laravel Rust server work a little differently. When you edit a R
 
 The iOS simulator only runs on a Mac with Xcode. The Android emulator runs on macOS, Linux, and Windows, using the Android SDK's emulator.
 
+If no emulator is running, pass `--device emulator`. The `dev` command starts one, waits for it to boot, opens your app in it, and stops it again when `dev` stops. You may also pass a stopped emulator's own name, such as `--device lairport_pixel`. When you have several emulators, set the one `dev` starts with the `emulator` key under `[dev]` in your `lairport.toml` file. On iOS, `--device simulator` boots a simulator and opens the Simulator app:
+
+```sh
+lairport dev android --device emulator
+
+lairport dev ios --device simulator
+```
+
+If you don't have an Android emulator yet, `lairport emulator create` makes one from the newest system image the Android SDK has. The `doctor` command suggests it when there is none.
+
+The `dev` command shows your app's own logs and the device's warnings and errors. To see everything Gradle and the device print, pass the `--verbose` option.
+
 ## Running on a Device
 
-To run on a phone connected to your machine, provide the `--device` option with the device's name, such as "iPhone 17 Pro" or "Pixel 9". For Android, you may also use the serial number that `adb devices` lists:
+To run on a phone connected to your machine, provide the `--device` option with the device's name, such as "iPhone 17 Pro" or "Pixel 9". Part of the name works too, such as `--device pixel`, and case doesn't matter. For Android, you may also use the serial number that `adb devices` lists. The `lairport devices` command lists them all:
 
 ```sh
 lairport dev android --device "Pixel 9"
@@ -198,4 +210,4 @@ Apple only ships Xcode and the iOS simulator for macOS, so on Linux and Windows 
 - **Android:** everything works, including the emulator, devices, and release builds.
 - **iPhone:** you may preview your pages in the phone's browser with `lairport dev`, but you can't run the native app, test native plugins, or build for the App Store.
 
-Two planned features close this gap. The prebuilt dev client (v0.2) will let you run your native plugins on an iPhone from any machine, and [cloud builds](/cloud-services/) will compile and sign your iOS app without a Mac. Until then, iOS work needs a Mac, whether your own, a borrowed one, or a hosted Mac in CI.
+A planned feature closes this gap: [cloud builds](/cloud-services/) will compile and sign your iOS app without a Mac. Until then, iOS work needs a Mac, whether your own, a borrowed one, or a hosted Mac in CI.

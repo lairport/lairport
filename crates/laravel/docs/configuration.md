@@ -111,6 +111,8 @@ How `lairport dev` serves the app to phones and simulators.
 | `host` | string | `"auto"` | The address phones use to reach this machine. `auto` picks a private address on Wi-Fi or Ethernet over container bridges, VPNs, and link-local addresses, and `dev` names the interface it chose. If your phone cannot reach it, set an IP or hostname here or pass `--host`. With one Android phone plugged in over USB, `dev android` uses `127.0.0.1`. |
 | `port` | integer | unset | The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000. |
 | `vite_port` | integer | `5173` | The Vite dev server's port. |
+| `url` | string | unset | Your own tunnel's lasting HTTPS address, such as `https://dev.acme.com` from a Cloudflare named tunnel, Tailscale Funnel, or an ngrok static domain, forwarding to the server's port. `dev` loads the app from it and starts no tunnel; `--url` overrides it. Unlike a quick tunnel's, the address stays the same, so a build may load it too. Alpha. |
+| `emulator` | string | unset | The Android emulator `dev android --device emulator` starts when none is running, by its AVD name, such as `lairport_pixel`. Without it, `dev` starts your only emulator, or asks which one. |
 
 ## `[ios]`
 
@@ -191,7 +193,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. The photo library needs no permission. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
-| `dialog` | boolean | `false` | The system's alert and confirm dialogs, for `native.dialog`. |
+| `dialog` | boolean | `false` | The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it. |
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `keyboard` | boolean | `false` | The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding it, and the bar above it on iOS. Alpha. |
@@ -200,7 +202,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `native.offline`. A paid plugin, from the `lairport` Cargo registry. |
 | `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `native.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
 | `opener` | boolean | `false` | Open links in other apps, for `native.opener`. Every app has it, so you needn't set it. |
-| `os` | boolean | `false` | The operating system's version and architecture, and the user's locale, for `native.os`. |
+| `os` | boolean | `false` | The operating system's version and architecture, and the user's locale, for `native.os`. Every app has it, so you needn't set it. |
 | `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
 | `share` | boolean | `false` | The system share sheet for text, links, and files, for `native.share`. Without it, `native.share` still shares text and links. Alpha. |
@@ -272,3 +274,14 @@ How `lairport build --release` builds for the stores. Secrets never go here.
 | `android_targets` | array of `aarch64`, `armv7`, `i686`, `x86_64` | `["aarch64","armv7"]` | The Android CPU architectures in a release bundle. Fewer architectures build faster; `aarch64` and `armv7` cover nearly every phone on Google Play. |
 | `play_track` | `internal`, `alpha`, `beta`, `production` | `"internal"` | The Google Play track `lairport submit android` uploads to. |
 | `testflight_groups` | array of strings | `[]` | TestFlight groups that get each build `lairport submit ios` uploads. |
+
+## `[profiles.<name>]`
+
+Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the builds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so a staging app installs beside the production one. Name them in lowercase letters, digits, and dashes.
+
+```toml
+[profiles.staging]
+app.id = "com.acme.app.staging"
+app.name = "Acme Staging"
+server.url = "https://staging.acme.com"
+```

@@ -121,6 +121,16 @@ The command names the fix for each problem it finds. These are the ones you are 
 | `server.url` is `localhost` | Set `server.url` in `lairport.toml` to your production URL. |
 | The app already has a key in the cloud | Replace it on the Signing page of your dashboard. |
 
+#### Pulling the Agent's Changes
+
+The Agent page of your dashboard reviews your app and applies the native features you pick, such as an offline page or a tab bar. Each run that applies them builds an APK to try, which Builds lists as Agent #2, #3, and so on. For an app linked to a GitHub repository, Save to repo opens a pull request with the changes. For an app you build from the CLI, you may pull them into your checkout instead:
+
+```sh
+lairport agent pull 2
+```
+
+The command writes the files the agent added or changed and deletes the ones it removed, as uncommitted changes, so you can review them with `git diff` and then commit them. It won't replace a file that has uncommitted changes of yours unless you provide the `--force` option, and the `--dry-run` option lists the changes without writing anything. If your checkout has moved on since the commit the run started from, the command warns you, because the agent's files replace yours.
+
 ## Building for Desktop
 
 To package the app as an installer for this computer, provide the `desktop` platform to the `build` command:
@@ -133,7 +143,7 @@ The command writes the installers for the system you run it on, as [Desktop Apps
 
 ## Build Profiles
 
-> **Warning**
+> **Caution**
 >
 > Build profiles, and the `profiles` and `environments` commands, are alpha, so they may change before 1.0.
 
@@ -156,10 +166,21 @@ The profile's keys replace the file's own for that build, and every other key st
 
 You may also keep profiles in your Lairport Cloud dashboard, under Build profiles, so changing a staging URL needs no commit. A cloud build names one the same way, with `lairport build android --cloud --profile staging`, or from New build and automations. A cloud build with a profile also uses the dashboard environment of the same name, when there is one, unless `--environment` names another. A profile may live in `lairport.toml` or in the dashboard, not both.
 
+Two profiles are built in. The `production` profile is your `lairport.toml` file as it is, so release and store builds load its `server.url`. The `development` profile loads your own tunnel's address, as [Using Your Own Tunnel](/running/#using-your-own-tunnel) describes. You may set either one's address from the CLI, without signing in:
+
+```sh
+lairport profiles set production --url https://acme.com
+lairport profiles set development --url https://dev.acme.com
+```
+
+The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone; the team's shared address is `url` under `[dev]`.
+
+If `server.url` is still `localhost` when you build on Lairport Cloud, the command asks what the build should load instead: your tunnel, one of your profiles, or a production URL it saves for you. Without a terminal, such as in CI, the build loads your tunnel when you have one, and otherwise names each way to fix it.
+
 Everything the dashboard does with profiles and environments, the CLI does too, so a script or a coding agent needs no browser. The `profiles set` command creates a profile or changes its keys, and checks them against `lairport.toml` before it saves them:
 
 ```sh
-lairport profiles set staging server.url=https://staging.acme.com app.id=com.acme.app.staging
+lairport profiles set staging --url https://staging.acme.com app.id=com.acme.app.staging
 ```
 
 The `environments set` command creates an environment or sets its variables. With the `--secret` option, a name given without a value reads its value from standard input, so the secret stays out of your shell history:
@@ -169,7 +190,7 @@ lairport environments set staging API_URL=https://staging.acme.com
 echo "$SENTRY_AUTH_TOKEN" | lairport environments set staging SENTRY_AUTH_TOKEN --secret
 ```
 
-Run `lairport profiles` or `lairport environments` to list them, `unset` to remove keys, and `delete` to delete one. Without a terminal, `delete` needs the `--force` option.
+Run `lairport profiles` or `lairport environments` to list them, with the environment each profile pairs with, `unset` to remove keys, and `delete` to delete one. Without a terminal, `delete` needs the `--force` option.
 
 A build may load a quick tunnel's address from `lairport dev --tunnel`, such as a `*.trycloudflare.com` or `*.sharedwithexpose.com` address, which is handy for trying a build on a phone for a few hours. Those addresses stop working when `dev` stops, and the next run gets a new one, so `build` warns you. For builds you share, point a profile at a server that stays up instead, such as a Laravel Cloud preview environment, or your own tunnel's lasting address from [Using Your Own Tunnel](/running/#using-your-own-tunnel), which builds may load without a warning. A store build, with `--release` or `--aab`, would break for everyone who installs it, so `build` refuses a quick tunnel there.
 

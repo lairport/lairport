@@ -16,7 +16,33 @@ biometrics = "Unlock Acme with Face ID & Touch ID."
 
 The next time you run `lairport sync`, or `dev` or `build`, the plugin's crate is added to `apps/native/Cargo.toml`, registered in `src/plugins.rs`, and granted its default permissions.
 
-For the paid features, you may skip the edit. `lairport install <feature>` adds the `[plugins]` line for you and runs `sync`, so you only add the permission text yourself.
+You may skip the edit for any feature. `lairport install <feature>` adds the `[plugins]` line for you, adds a `[permissions]` entry with a default sentence when the feature needs one, and runs `sync`. Change that sentence to tell your users why your app needs the permission.
+
+## Installing Features
+
+The `install` command adds a feature to your app. Run it with no name to list every feature, grouped by what it does:
+
+```sh
+lairport install
+```
+
+The groups are these:
+
+| Group | Features |
+| --- | --- |
+| Navigation | `tabs`, `header`, `offline-page` |
+| Notifications | `push-notifications`, `notification` |
+| Camera | `camera`, `barcode-scanner` |
+| Sign-in | `biometric` |
+| Sharing and links | `share`, `browser`, `clipboard-manager` |
+| Device | `haptics`, `geolocation`, `keyboard`, `store` |
+| Paid, with a Starter or Pro plan | `biometric-login`, `privacy-screen`, `oauth`, `secure-storage`, `sqlite`, `offline` |
+
+To add more than one feature at a time, name them all, such as `lairport install camera share`.
+
+### Choosing Features During Setup
+
+When you run `lairport init` in a terminal, it asks whether to add six features that most apps want: `tabs`, `header`, `push-notifications`, `camera`, `share`, and `biometric`. Press the space bar to pick a feature, and Enter to go on. The `--with` option takes any feature from the list, so `lairport init --with tabs,camera` adds two of them without a prompt.
 
 ## Available Plugins
 
@@ -30,17 +56,21 @@ The following official plugins are available today:
 | `camera` | Photos and videos from the camera and the photo library. See [Camera and Photos](/camera/). Alpha |
 | `clipboard-manager` | Reading and writing the clipboard. |
 | `deep-link` | Handling deep links. |
-| `dialog` | The system's alert and confirm dialogs, for `native.dialog`. |
+| `dialog` | The system's alert and confirm dialogs, for `native.dialog`. Every app has it. |
 | `geolocation` | The device's location. |
 | `haptics` | Vibration and haptic feedback. |
 | `keyboard` | Hearing the keyboard open and close, and hiding it. See [The Keyboard](/keyboard/). Alpha |
 | `notification` | Local notifications. For remote push through APNs or Firebase, see [Push Notifications](/push-notifications/). |
 | `opener` | Opening links in other apps, for `native.opener`. Every app has it. |
-| `os` | The operating system's version, architecture, and locale, for `native.os`. |
+| `os` | The operating system's version, architecture, and locale, for `native.os`. Every app has it. |
 | `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
 
 The [configuration](/configuration/#plugins) documentation describes each of them in detail. To call them from your pages, use the [JavaScript adapter](/js-adapter/).
+
+Three of these plugins come with every app, so you never add a `[plugins]` line for them: `dialog`, `opener`, and `os`. Use them with `native.dialog.alert()` and `native.dialog.confirm()`, `native.opener.open()`, and `native.os.version()`, `native.os.arch()`, and `native.os.locale()`.
+
+The `browser`, `camera`, `keyboard`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
 
 ## Plugin Permissions
 

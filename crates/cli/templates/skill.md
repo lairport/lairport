@@ -9,7 +9,7 @@ This app ships to iOS and Android, and as a desktop app for macOS, Windows, and 
 
 ## Consult the installed docs
 
-The `lairport` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `lairport.toml`, native plugins, or builds, rather than guessing from other mobile frameworks or plain Tauri:
+The `lairport-laravel` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `lairport.toml`, native plugins, or builds, rather than guessing from other mobile frameworks or plain Tauri:
 
 ```sh
 lairport docs                     # list the guides
