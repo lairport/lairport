@@ -29,6 +29,14 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport credentials android push`↴](#lairport-credentials-android-push)
 * [`lairport credentials ios`↴](#lairport-credentials-ios)
 * [`lairport credentials ios check`↴](#lairport-credentials-ios-check)
+* [`lairport profiles`↴](#lairport-profiles)
+* [`lairport profiles set`↴](#lairport-profiles-set)
+* [`lairport profiles unset`↴](#lairport-profiles-unset)
+* [`lairport profiles delete`↴](#lairport-profiles-delete)
+* [`lairport environments`↴](#lairport-environments)
+* [`lairport environments set`↴](#lairport-environments-set)
+* [`lairport environments unset`↴](#lairport-environments-unset)
+* [`lairport environments delete`↴](#lairport-environments-delete)
 * [`lairport login`↴](#lairport-login)
 * [`lairport logout`↴](#lairport-logout)
 
@@ -74,6 +82,8 @@ Documentation: https://docs.lairport.app
 * `docs` — Read the docs for this app's version of Lairport
 * `auth` — Check your Lairport account on this machine
 * `credentials` — Create and check the keys the app stores need, on this machine
+* `profiles` — List and change your app's build profiles in Lairport Cloud
+* `environments` — List and change your app's environments in Lairport Cloud
 * `login` — Sign in to your Lairport account on this machine
 * `logout` — Sign out of your Lairport account on this machine
 
@@ -601,6 +611,130 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
 **Usage:** `lairport credentials ios check`
+
+
+
+## `lairport profiles`
+
+List and change your app's build profiles in Lairport Cloud.
+
+With no subcommand, lists the dashboard's profiles and those in lairport.toml. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`.
+
+**Usage:** `lairport profiles [COMMAND]`
+
+###### **Subcommands:**
+
+* `set` — Set keys a profile changes, creating it, such as `set staging server.url=https://staging.acme.com`
+* `unset` — Stop a profile changing these keys
+* `delete` — Delete a profile from Lairport Cloud
+
+
+
+## `lairport profiles set`
+
+Set keys a profile changes, creating it, such as `set staging server.url=https://staging.acme.com`.
+
+Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
+
+**Usage:** `lairport profiles set <NAME> <KEY=VALUE>...`
+
+###### **Arguments:**
+
+* `<NAME>` — The profile, such as staging
+* `<KEY=VALUE>` — Each key and its value
+
+
+
+## `lairport profiles unset`
+
+Stop a profile changing these keys
+
+**Usage:** `lairport profiles unset <NAME> <KEY>...`
+
+###### **Arguments:**
+
+* `<NAME>` — The profile, such as staging
+* `<KEY>` — The keys, such as app.name
+
+
+
+## `lairport profiles delete`
+
+Delete a profile from Lairport Cloud
+
+**Usage:** `lairport profiles delete [OPTIONS] <NAME>`
+
+###### **Arguments:**
+
+* `<NAME>` — The profile, such as staging
+
+###### **Options:**
+
+* `--force` — Delete it without asking, as in CI
+
+
+
+## `lairport environments`
+
+List and change your app's environments in Lairport Cloud.
+
+With no subcommand, lists them. An environment's variables and secrets reach the cloud build machine as environment variables, with `build --cloud --environment`, or the environment named like the build's profile. Needs `lairport login`.
+
+**Usage:** `lairport environments [COMMAND]`
+
+###### **Subcommands:**
+
+* `set` — Set variables of an environment, creating it, such as `set staging API_URL=https://staging.acme.com`
+* `unset` — Remove variables or secrets from an environment
+* `delete` — Delete an environment and all its values from Lairport Cloud
+
+
+
+## `lairport environments set`
+
+Set variables of an environment, creating it, such as `set staging API_URL=https://staging.acme.com`.
+
+With --secret, the values are sealed and never shown again. Give a secret's name alone, such as `SENTRY_AUTH_TOKEN`, to read its value from standard input, so it stays out of your shell history.
+
+**Usage:** `lairport environments set [OPTIONS] <NAME> <NAME=VALUE>...`
+
+###### **Arguments:**
+
+* `<NAME>` — The environment, such as staging
+* `<NAME=VALUE>` — Each variable and its value
+
+###### **Options:**
+
+* `--secret` — Save the values as secrets
+
+
+
+## `lairport environments unset`
+
+Remove variables or secrets from an environment
+
+**Usage:** `lairport environments unset <NAME> <NAME>...`
+
+###### **Arguments:**
+
+* `<NAME>` — The environment, such as staging
+* `<NAME>` — The variables, such as API_URL
+
+
+
+## `lairport environments delete`
+
+Delete an environment and all its values from Lairport Cloud
+
+**Usage:** `lairport environments delete [OPTIONS] <NAME>`
+
+###### **Arguments:**
+
+* `<NAME>` — The environment, such as staging
+
+###### **Options:**
+
+* `--force` — Delete it without asking, as in CI
 
 
 

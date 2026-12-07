@@ -2206,6 +2206,83 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
 }
 
 #[test]
+fn profiles_and_environments_are_managed_from_the_cli() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/profiles")
+        .with_body(r#"[{"name":"staging","overrides":[{"key":"app.name","value":"Acme Staging"}]}]"#)
+        .create();
+    let saved = server
+        .mock("PUT", "/v1/projects/com.acme.app/profiles/staging")
+        .expect(1)
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "overrides": [
+            { "key": "app.name", "value": "Acme Staging" },
+            { "key": "server.url", "value": "https://staging.acme.com" },
+            { "key": "app.version", "value": "2.0.0" },
+            { "key": "splash.background", "value": "#000000" }
+        ] })))
+        .create();
+    server.mock("GET", "/v1/projects/com.acme.app/environments").with_body("[]").create();
+    let created = server
+        .mock("POST", "/v1/projects/com.acme.app/environments")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "name": "staging" })))
+        .create();
+    let secret = server
+        .mock("PUT", "/v1/projects/com.acme.app/environments/staging/values/SENTRY_TOKEN")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "value": "s3cr3t", "secret": true })))
+        .create();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    // A key lairport.toml doesn't have is refused here, before anything is saved.
+    lairport(&["profiles", "set", "staging", "server.urll=https://staging.acme.com"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unknown key `profiles.staging.server.urll`"))
+        .stderr(predicate::str::contains("did you mean `url`?"));
+    // Merged into the dashboard's profile; app.version stays text, and a color is text too.
+    lairport(&[
+        "profiles",
+        "set",
+        "staging",
+        "server.url=https://staging.acme.com",
+        "app.version=2.0.0",
+        "splash.background=#000000",
+    ])
+    .assert()
+    .success()
+    .stderr(predicate::str::contains("Saved the staging profile for com.acme.app."));
+    saved.assert();
+    lairport(&["profiles", "delete", "staging"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("pass --force to delete it without asking"));
+
+    lairport(&["environments", "set", "staging", "SENTRY_TOKEN", "--secret"])
+        .write_stdin("s3cr3t\n")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Set the secrets SENTRY_TOKEN in staging."));
+    created.assert();
+    secret.assert();
+    lairport(&["environments", "set", "staging", "API_URL"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("`API_URL` has no value"));
+}
+
+#[test]
 fn auth_status_shows_the_credits_and_bonus_builds_left() {
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();

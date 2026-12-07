@@ -164,6 +164,20 @@ pub enum Command {
     #[command(subcommand)]
     Credentials(CredentialsCommand),
 
+    /// List and change your app's build profiles in Lairport Cloud.
+    ///
+    /// With no subcommand, lists the dashboard's profiles and those in lairport.toml. A profile
+    /// changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`,
+    /// New build, or an automation, so it needs no commit. Needs `lairport login`.
+    Profiles(ProfilesArgs),
+
+    /// List and change your app's environments in Lairport Cloud.
+    ///
+    /// With no subcommand, lists them. An environment's variables and secrets reach the cloud
+    /// build machine as environment variables, with `build --cloud --environment`, or the
+    /// environment named like the build's profile. Needs `lairport login`.
+    Environments(EnvironmentsArgs),
+
     /// Sign in to your Lairport account on this machine.
     ///
     /// Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json.
@@ -189,6 +203,89 @@ pub enum AuthCommand {
     /// Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a
     /// browser.
     Status,
+}
+
+#[derive(Debug, Args)]
+pub struct ProfilesArgs {
+    #[command(subcommand)]
+    pub command: Option<ProfilesCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProfilesCommand {
+    /// Set keys a profile changes, creating it, such as `set staging server.url=https://staging.acme.com`.
+    ///
+    /// Keys are written as in lairport.toml, and checked against it before they are saved.
+    /// true, false, and numbers are saved as such, except for app.id, app.name, app.version,
+    /// and server.url, which are always text.
+    Set {
+        /// The profile, such as staging.
+        name: String,
+        /// Each key and its value.
+        #[arg(required = true, value_name = "KEY=VALUE")]
+        values: Vec<String>,
+    },
+
+    /// Stop a profile changing these keys.
+    Unset {
+        /// The profile, such as staging.
+        name: String,
+        /// The keys, such as app.name.
+        #[arg(required = true, value_name = "KEY")]
+        keys: Vec<String>,
+    },
+
+    /// Delete a profile from Lairport Cloud.
+    Delete {
+        /// The profile, such as staging.
+        name: String,
+        /// Delete it without asking, as in CI.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct EnvironmentsArgs {
+    #[command(subcommand)]
+    pub command: Option<EnvironmentsCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EnvironmentsCommand {
+    /// Set variables of an environment, creating it, such as `set staging API_URL=https://staging.acme.com`.
+    ///
+    /// With --secret, the values are sealed and never shown again. Give a secret's name alone,
+    /// such as `SENTRY_AUTH_TOKEN`, to read its value from standard input, so it stays out of
+    /// your shell history.
+    Set {
+        /// The environment, such as staging.
+        name: String,
+        /// Each variable and its value.
+        #[arg(required = true, value_name = "NAME=VALUE")]
+        values: Vec<String>,
+        /// Save the values as secrets.
+        #[arg(long)]
+        secret: bool,
+    },
+
+    /// Remove variables or secrets from an environment.
+    Unset {
+        /// The environment, such as staging.
+        name: String,
+        /// The variables, such as API_URL.
+        #[arg(required = true, value_name = "NAME")]
+        keys: Vec<String>,
+    },
+
+    /// Delete an environment and all its values from Lairport Cloud.
+    Delete {
+        /// The environment, such as staging.
+        name: String,
+        /// Delete it without asking, as in CI.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -680,6 +777,8 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Verify(args) => commands::verify::run(&cwd, args),
         Command::Docs(args) => commands::docs::run(&cwd, args),
         Command::Auth(AuthCommand::Status) => commands::auth::status(),
+        Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
+        Command::Environments(args) => commands::environments::run(&cwd, args.command),
         Command::Login => commands::login::login(),
         Command::Logout => commands::login::logout(),
         Command::RegistryToken => paid::registry_token(),

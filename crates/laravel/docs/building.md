@@ -152,6 +152,21 @@ The profile's keys replace the file's own for that build, and every other key st
 
 You may also keep profiles in your Lairport Cloud dashboard, under Build profiles, so changing a staging URL needs no commit. A cloud build names one the same way, with `lairport build android --cloud --profile staging`, or from New build and automations. A cloud build with a profile also uses the dashboard environment of the same name, when there is one, unless `--environment` names another. A profile may live in `lairport.toml` or in the dashboard, not both.
 
+Everything the dashboard does with profiles and environments, the CLI does too, so a script or a coding agent needs no browser. The `profiles set` command creates a profile or changes its keys, and checks them against `lairport.toml` before it saves them:
+
+```sh
+lairport profiles set staging server.url=https://staging.acme.com app.id=com.acme.app.staging
+```
+
+The `environments set` command creates an environment or sets its variables. With the `--secret` option, a name given without a value reads its value from standard input, so the secret stays out of your shell history:
+
+```sh
+lairport environments set staging API_URL=https://staging.acme.com
+echo "$SENTRY_AUTH_TOKEN" | lairport environments set staging SENTRY_AUTH_TOKEN --secret
+```
+
+Run `lairport profiles` or `lairport environments` to list them, `unset` to remove keys, and `delete` to delete one. Without a terminal, `delete` needs the `--force` option.
+
 `build` refuses a `server.url` from `lairport dev --tunnel cloudflared`. Those quick tunnel addresses stop working when `dev` stops, and the next run gets a new one, so an app built to load one breaks. Point a profile at a server that stays up instead, such as a Laravel Cloud preview environment. A `--debug` build may still use one.
 
 ## Build Numbers

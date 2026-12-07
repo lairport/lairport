@@ -41,14 +41,14 @@ fn not_signed_in(message: &str) -> miette::Report {
     )
 }
 
-struct Cloud {
+pub(crate) struct Cloud {
     url: String,
     token: String,
     agent: ureq::Agent,
 }
 
 impl Cloud {
-    fn connect() -> Result<Self> {
+    pub(crate) fn connect() -> Result<Self> {
         let saved: Value = crate::commands::login::settings_file()
             .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -76,17 +76,23 @@ impl Cloud {
         )
     }
 
+    /// The app's page in the dashboard, such as `/settings/profiles`.
+    pub(crate) fn app_url(&self, app_id: &str, rest: &str) -> String {
+        format!("{}/apps/{app_id}{rest}", self.url)
+    }
+
     /// The build's page in the dashboard.
     fn build_url(&self, id: &str) -> String {
         format!("{}/builds/{id}", self.url)
     }
 
     /// Calls the API and returns its JSON, turning its errors into ones the developer can act on.
-    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+    pub(crate) fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
         let url = format!("{}{path}", self.url);
         let response = match (method, body) {
             ("GET", _) => self.agent.get(&url).header("Authorization", &self.auth()).call(),
             ("PUT", Some(body)) => self.agent.put(&url).header("Authorization", &self.auth()).send_json(body),
+            ("DELETE", _) => self.agent.delete(&url).header("Authorization", &self.auth()).call(),
             (_, Some(body)) => self.agent.post(&url).header("Authorization", &self.auth()).send_json(body),
             (_, None) => self.agent.post(&url).header("Authorization", &self.auth()).send_empty(),
         };
