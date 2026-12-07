@@ -23,6 +23,7 @@ Documentation and starter kits only. No package changes.
 - `lairport agent pull <run>` writes what a Lairport Cloud agent run applied into your checkout, as uncommitted changes, so an app built from the CLI gets the agent's work without GitHub. It won't replace uncommitted work without `--force`, and `--dry-run` lists the changes first.
 - When `lairport build android --cloud` finishes an APK, it prints the same install QR code as the build's page in the dashboard, so your phone's camera installs it. With `--json`, the link and its expiry are under `install`.
 - Before a cloud build of an app with no upload key, `lairport build android --cloud` says so and offers to send this machine's key, create one in the cloud, or build anyway. Without an upload key, a test key signs the APK: it installs on phones but not on Google Play.
+- `lairport install camera`, `share`, `browser`, and `keyboard`, and `init --with` the same. Before, these plugins were turned on only by editing `[plugins]`. `install camera` also adds the camera's `[permissions]` reason.
 - `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
 
 **Changed**
