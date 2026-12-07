@@ -99,19 +99,41 @@ impl Cloud {
         let mut response = response.map_err(|error| self.unreachable(error))?;
         let status = response.status().as_u16();
         let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+        if (200..=299).contains(&status) {
+            return Ok(value);
+        }
+        Err(self.refusal(status, &value))
+    }
+
+    /// Downloads a file from the API, such as an agent run's changes, up to 500 MB.
+    pub(crate) fn fetch(&self, path: &str) -> Result<Vec<u8>> {
+        let mut response = self
+            .agent
+            .get(format!("{}{path}", self.url))
+            .header("Authorization", &self.auth())
+            .call()
+            .map_err(|error| self.unreachable(error))?;
+        if !response.status().is_success() {
+            let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+            return Err(self.refusal(response.status().as_u16(), &value));
+        }
+        response.body_mut().with_config().limit(500_000_000).read_to_vec().map_err(|error| self.unreachable(error))
+    }
+
+    /// The API's error, as one the developer can act on.
+    fn refusal(&self, status: u16, value: &Value) -> miette::Report {
         let message = value["message"].as_str().unwrap_or("Lairport Cloud gave no reason").to_owned();
         match status {
-            200..=299 => Ok(value),
-            401 => Err(not_signed_in("Lairport Cloud didn't accept your sign-in; it may have been revoked")),
-            402 => Err(miette!(
+            401 => not_signed_in("Lairport Cloud didn't accept your sign-in; it may have been revoked"),
+            402 => miette!(
                 code = "cloud::no_credits",
                 help = format!("see your plan and buy a credit pack at {}", self.url),
                 "{message}"
-            )),
-            413 => Err(miette!(code = "cloud::too_large", "{message}")),
-            409 if value["error"] == "key_exists" => Err(miette!(code = "cloud::key_exists", "{message}")),
+            ),
+            413 => miette!(code = "cloud::too_large", "{message}"),
+            409 if value["error"] == "key_exists" => miette!(code = "cloud::key_exists", "{message}"),
             // The cloud's messages already say what is wrong and how to fix it.
-            _ => Err(miette!(code = "cloud::refused", "{message}")),
+            _ => miette!(code = "cloud::refused", "{message}"),
         }
     }
 }

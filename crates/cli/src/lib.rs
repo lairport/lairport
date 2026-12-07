@@ -178,6 +178,10 @@ pub enum Command {
     /// environment named like the build's profile. Needs `lairport login`.
     Environments(EnvironmentsArgs),
 
+    /// Work with the Lairport Cloud agent's runs for your app.
+    #[command(subcommand)]
+    Agent(AgentCommand),
+
     /// Sign in to your Lairport account on this machine.
     ///
     /// Prints a code to approve in your dashboard, then saves an API token in ~/.lairport/cloud.json.
@@ -203,6 +207,26 @@ pub enum AuthCommand {
     /// Reads LAIRPORT_CLOUD_TOKEN, or the token `lairport login` saved. Never prompts or opens a
     /// browser.
     Status,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// Write what an agent run applied into this checkout, as uncommitted changes.
+    ///
+    /// Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID.
+    /// Adds and replaces the files the agent changed and deletes the ones it removed, relative to
+    /// the app's directory. Refuses to touch a file with uncommitted changes of yours unless you
+    /// pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+    Pull {
+        /// The agent run, such as 2.
+        run: String,
+        /// Overwrite files that have uncommitted changes.
+        #[arg(long)]
+        force: bool,
+        /// Show the changes without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -777,6 +801,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Verify(args) => commands::verify::run(&cwd, args),
         Command::Docs(args) => commands::docs::run(&cwd, args),
         Command::Auth(AuthCommand::Status) => commands::auth::status(),
+        Command::Agent(AgentCommand::Pull { run, force, dry_run }) => commands::agent::pull(&cwd, &run, force, dry_run),
         Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
         Command::Environments(args) => commands::environments::run(&cwd, args.command),
         Command::Login => commands::login::login(),

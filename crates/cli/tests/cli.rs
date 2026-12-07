@@ -2282,6 +2282,114 @@ fn profiles_and_environments_are_managed_from_the_cli() {
         .stderr(predicate::str::contains("`API_URL` has no value"));
 }
 
+/// An agent run's changes.tar.gz as the cloud stores it: files/<path> and deleted.txt.
+fn agent_changes(files: &[(&str, &str)], deleted: &str) -> Vec<u8> {
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut add = |name: &str, contents: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        // Written raw, so a test can give a path tar itself would refuse.
+        header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive.append(&header, contents).unwrap();
+    };
+    for (path, contents) in files {
+        add(&format!("files/{path}"), contents.as_bytes());
+    }
+    add("deleted.txt", deleted.as_bytes());
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
+#[test]
+fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::create_dir_all(root.join("resources/views")).unwrap();
+    std::fs::write(root.join("resources/views/old.html"), "old").unwrap();
+    std::fs::write(root.join("README.md"), "mine").unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "start"]);
+
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/builds?project=com.acme.app&kind=agent&limit=50")
+        .with_body(r#"[{"id":"run-apply","number":2,"kind":"apply"},{"id":"run-review","number":1,"kind":"suggest"},{"id":"run-bad","number":3,"kind":"apply"}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/run-review")
+        .with_body(r#"{"id":"run-review","number":1,"kind":"suggest","state":"succeeded"}"#)
+        .create();
+    for (id, number) in [("run-apply", 2), ("run-bad", 3)] {
+        server
+            .mock("GET", format!("/v1/builds/{id}").as_str())
+            .with_body(format!(
+                r#"{{"id":"{id}","number":{number},"kind":"apply","state":"succeeded","agent_ids":["offline-page"]}}"#
+            ))
+            .create();
+    }
+    server
+        .mock("GET", "/v1/builds/run-apply/changes")
+        .with_body(agent_changes(
+            &[("README.md", "the agent's"), ("resources/native/offline.html", "<h1>Offline</h1>")],
+            "resources/views/old.html\n",
+        ))
+        .create();
+    server
+        .mock("GET", "/v1/builds/run-bad/changes")
+        .with_body(agent_changes(&[("ok.txt", "fine"), ("../outside.txt", "no")], ""))
+        .create();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    lairport(&["agent", "pull", "1"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Agent #1 is a review, which changes no files"));
+    lairport(&["agent", "pull", "3"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("../outside.txt, which is outside the app's directory"));
+    assert!(!root.join("ok.txt").exists() && !root.parent().unwrap().join("outside.txt").exists());
+
+    // An uncommitted edit to a file the agent replaces stops the pull before anything is written.
+    std::fs::write(root.join("README.md"), "mine, edited").unwrap();
+    lairport(&["agent", "pull", "2"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("would replace uncommitted work in README.md"));
+    assert!(!root.join("resources/native/offline.html").exists());
+    assert!(root.join("resources/views/old.html").exists());
+
+    git(&["checkout", "README.md"]);
+    lairport(&["agent", "pull", "2"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Pulled Agent #2 (offline-page): wrote 2 files and deleted 1 file."));
+    assert_eq!(std::fs::read_to_string(root.join("README.md")).unwrap(), "the agent's");
+    assert_eq!(std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap(), "<h1>Offline</h1>");
+    assert!(!root.join("resources/views/old.html").exists());
+}
+
 #[test]
 fn auth_status_shows_the_credits_and_bonus_builds_left() {
     let home = TempDir::new().unwrap();

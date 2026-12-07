@@ -37,6 +37,8 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport environments set`↴](#lairport-environments-set)
 * [`lairport environments unset`↴](#lairport-environments-unset)
 * [`lairport environments delete`↴](#lairport-environments-delete)
+* [`lairport agent`↴](#lairport-agent)
+* [`lairport agent pull`↴](#lairport-agent-pull)
 * [`lairport login`↴](#lairport-login)
 * [`lairport logout`↴](#lairport-logout)
 
@@ -84,6 +86,7 @@ Documentation: https://docs.lairport.app
 * `credentials` — Create and check the keys the app stores need, on this machine
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
+* `agent` — Work with the Lairport Cloud agent's runs for your app
 * `login` — Sign in to your Lairport account on this machine
 * `logout` — Sign out of your Lairport account on this machine
 
@@ -735,6 +738,37 @@ Delete an environment and all its values from Lairport Cloud
 ###### **Options:**
 
 * `--force` — Delete it without asking, as in CI
+
+
+
+## `lairport agent`
+
+Work with the Lairport Cloud agent's runs for your app
+
+**Usage:** `lairport agent <COMMAND>`
+
+###### **Subcommands:**
+
+* `pull` — Write what an agent run applied into this checkout, as uncommitted changes
+
+
+
+## `lairport agent pull`
+
+Write what an agent run applied into this checkout, as uncommitted changes.
+
+Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Refuses to touch a file with uncommitted changes of yours unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+
+**Usage:** `lairport agent pull [OPTIONS] <RUN>`
+
+###### **Arguments:**
+
+* `<RUN>` — The agent run, such as 2
+
+###### **Options:**
+
+* `--force` — Overwrite files that have uncommitted changes
+* `--dry-run` — Show the changes without writing anything
 
 
 
