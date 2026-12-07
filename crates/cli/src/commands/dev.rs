@@ -507,10 +507,17 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         }
         _ => None,
     };
-    let public_url = match (&tunnel, args.tunnel) {
-        (Some(tunnel), _) => Some(tunnel.url.as_str()),
-        (None, Some(_)) => Some("https://<tunnel address>"),
+    // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time.
+    let own = match (&args.url, &config.dev.url) {
+        _ if args.tunnel.is_some() => None,
+        (Some(url), _) => Some(own_tunnel(url, "--url")?),
+        (None, Some(url)) => Some(url.trim_end_matches('/').to_owned()),
         (None, None) => None,
+    };
+    let public_url = match (&tunnel, args.tunnel, &own) {
+        (Some(tunnel), ..) => Some(tunnel.url.as_str()),
+        (None, Some(_), _) => Some("https://<tunnel address>"),
+        (None, None, own) => own.as_deref(),
     };
     let (endpoints, processes) = plan(&project, &config, &args, public_url)?;
     let url = endpoints.app_url();
@@ -542,7 +549,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     stop_orphans(&project);
     if !args.no_server {
         ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
-        if tunnel.is_none() {
+        if endpoints.public_url.is_none() {
             ensure_free(
                 endpoints.vite_port,
                 "Vite dev server",
@@ -554,7 +561,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         }
     }
 
-    if tunnel.is_some() {
+    if let Some(own) = &own {
+        ui::info(format!("Using your tunnel at {own}, which must forward to port {}.", endpoints.port));
+    }
+    if endpoints.public_url.is_some() {
         // A hot file left by an earlier Vite dev server would send pages to it instead of the build.
         let _ = std::fs::remove_file(project.path("public/hot"));
         if args.no_server {
@@ -595,6 +605,24 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         let _ = remove.command(&project).output();
     }
     code
+}
+
+/// `--url`: your own tunnel's public https origin, such as `https://dev.acme.com`.
+fn own_tunnel(text: &str, from: &str) -> Result<String> {
+    let host = text.strip_prefix("https://").map(|rest| rest.trim_end_matches('/'));
+    let url = host.filter(|host| {
+        !host.is_empty()
+            && !host.contains(['/', '?', '#', ' '])
+            && !["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or_default())
+    });
+    match url {
+        Some(host) => Ok(format!("https://{host}")),
+        None => Err(miette!(
+            code = "dev::invalid_url",
+            help = "pass the https address your tunnel gives this machine, without a path, such as `--url https://dev.acme.com`",
+            "{from} `{text}` is not a public https address"
+        )),
+    }
 }
 
 fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>, no_server: bool) {

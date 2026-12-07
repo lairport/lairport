@@ -129,6 +129,30 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             Some("use `auto` to pick this machine's LAN address, or an address such as `192.168.1.20`".into()),
         );
     }
+    if let Some(text) = &dev.url {
+        let fix = |url: &Url| format!("set `url = \"{}\"` under [dev]", url.origin().ascii_serialization());
+        match Url::parse(text) {
+            Err(error) => invalid(
+                path("dev.url"),
+                format!("`{text}` is not a URL: {error}"),
+                "invalid URL",
+                Some("use your tunnel's public address, such as `https://dev.acme.com`".into()),
+            ),
+            Ok(url) if url.scheme() != "https" || is_local(&url) => invalid(
+                path("dev.url"),
+                format!("`{text}` must be a public https address"),
+                "not a public https address",
+                Some("use the address your tunnel gives this machine, such as `https://dev.acme.com`".into()),
+            ),
+            Ok(url) if url.path() != "/" || url.query().is_some() || url.fragment().is_some() => invalid(
+                path("dev.url"),
+                "`dev.url` must be an origin, without a path".into(),
+                "has a path",
+                Some(fix(&url)),
+            ),
+            Ok(_) => {}
+        }
+    }
     if dev.vite_port == 0 {
         invalid(path("dev.vite_port"), "`dev.vite_port` cannot be 0".into(), "invalid port", None);
     }

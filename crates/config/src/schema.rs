@@ -160,11 +160,17 @@ pub struct Dev {
     /// The Vite dev server's port.
     #[serde(default = "default_vite_port")]
     pub vite_port: u16,
+    /// Your own tunnel's lasting HTTPS address, such as `https://dev.acme.com` from a Cloudflare
+    /// named tunnel, Tailscale Funnel, or an ngrok static domain, forwarding to the server's
+    /// port. `dev` loads the app from it and starts no tunnel; `--url` overrides it. Unlike a
+    /// quick tunnel's, the address stays the same, so a build may load it too. Alpha.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 impl Default for Dev {
     fn default() -> Self {
-        Self { host: default_dev_host(), port: None, vite_port: default_vite_port() }
+        Self { host: default_dev_host(), port: None, vite_port: default_vite_port(), url: None }
     }
 }
 

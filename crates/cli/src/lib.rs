@@ -521,6 +521,11 @@ pub struct DevArgs {
     #[allow(clippy::option_option)]
     pub tunnel: Option<Option<crate::tunnel::Provider>>,
 
+    /// Reach the app at your own tunnel's lasting HTTPS address, such as https://dev.acme.com,
+    /// which forwards to the server's port. Starts no tunnel. Overrides dev.url. Alpha.
+    #[arg(long, value_name = "URL", conflicts_with_all = ["host", "tunnel"])]
+    pub url: Option<String>,
+
     /// Print the commands dev would run, then exit.
     #[arg(long)]
     pub dry_run: bool,

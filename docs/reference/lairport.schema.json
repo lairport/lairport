@@ -281,6 +281,13 @@
           "maximum": 65535,
           "description": "The Vite dev server's port.",
           "default": 5173
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Your own tunnel's lasting HTTPS address, such as `https://dev.acme.com` from a Cloudflare\nnamed tunnel, Tailscale Funnel, or an ngrok static domain, forwarding to the server's\nport. `dev` loads the app from it and starts no tunnel; `--url` overrides it. Unlike a\nquick tunnel's, the address stays the same, so a build may load it too. Alpha."
         }
       }
     },

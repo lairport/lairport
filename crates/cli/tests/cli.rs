@@ -425,6 +425,70 @@ fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
 }
 
 #[test]
+fn dev_url_uses_your_own_tunnel_and_builds_may_load_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+
+    // Your own tunnel's lasting address works like a quick tunnel's, without starting one.
+    cli(root)
+        .args(["dev", "android", "--dry-run", "--url", "https://dev.acme.com/"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com npm run dev:server"))
+        .stderr(predicate::str::contains("npm run build -- --watch"))
+        .stderr(predicate::str::contains(r#""url":"https://dev.acme.com/""#));
+    cli(root)
+        .args(["dev", "--dry-run", "--url", "http://localhost:8000"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("dev::invalid_url"));
+    cli(root)
+        .args(["dev", "--url", "https://dev.acme.com", "--tunnel"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+
+    // [dev] url does the same, and --tunnel still opens a quick tunnel instead.
+    std::fs::write(&path, format!("{config}\n[dev]\nurl = \"https://dev.acme.com\"\n")).unwrap();
+    cli(root)
+        .args(["dev", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com npm run dev:server"));
+    cli(root)
+        .args(["dev", "--dry-run", "--tunnel"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' npm run dev:server"));
+
+    // A profile may load it in a build, store builds included, because the address doesn't change.
+    std::fs::write(
+        &path,
+        format!("{config}\n[dev]\nurl = \"https://dev.acme.com\"\n\n[profiles.tunnel]\nserver.url = \"https://dev.acme.com\"\n"),
+    )
+    .unwrap();
+    cli(root)
+        .args(["build", "android", "--dry-run", "--profile", "tunnel"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("quick tunnel").not());
+    cli(root)
+        .args(["build", "android", "--release", "--dry-run", "--profile", "tunnel"])
+        .assert()
+        .stderr(predicate::str::contains("tunnel_server_url").not());
+
+    std::fs::write(&path, format!("{config}\n[dev]\nurl = \"https://dev.acme.com/admin\"\n")).unwrap();
+    cli(root)
+        .args(["dev", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("`dev.url` must be an origin, without a path"));
+}
+
+#[test]
 fn dev_runs_the_apps_own_package_manager_and_an_optional_queue() {
     let app = laravel_app();
     let root = app.path();

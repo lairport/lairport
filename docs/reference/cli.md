@@ -289,6 +289,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
   - `expose`:
     Expose, the tunnel behind Herd's and Valet's `share`: `expose`
 
+* `--url <URL>` — Reach the app at your own tunnel's lasting HTTPS address, such as https://dev.acme.com, which forwards to the server's port. Starts no tunnel. Overrides dev.url. Alpha
 * `--dry-run` — Print the commands dev would run, then exit
 
 

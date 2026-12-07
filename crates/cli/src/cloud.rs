@@ -239,6 +239,7 @@ pub fn build(
                     "environment": environment,
                     "size": size,
                     "git": commit(root),
+                    "dev_url": config.dev.url,
                 })),
             )?;
             let id = build["id"].as_str().unwrap_or_default().to_owned();

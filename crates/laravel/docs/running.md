@@ -53,6 +53,67 @@ A tunnel reaches a single port, so `dev` builds your assets and rebuilds them wh
 
 Anyone with the tunnel's address can open your development server while the command runs, so stop `dev` when you have finished testing.
 
+## Using Your Own Tunnel
+
+> **Warning**
+>
+> The `[dev]` `url` key and the `--url` option are alpha, so they may change before 1.0.
+
+A quick tunnel from `--tunnel` gets a new address each time `dev` starts, and the address stops working when `dev` stops. If you would like an address that stays the same, such as `https://dev.acme.com`, you may bring your own tunnel and tell `dev` its address with the `url` key under `[dev]` in your `lairport.toml` file:
+
+```toml
+[dev]
+url = "https://dev.acme.com"
+```
+
+Then run `dev` as usual. It loads your app from that address and starts no tunnel, so keep your tunnel running beside it, forwarding to your server's port, which is 8000 unless `dev.port` or `SERVER_PORT` says otherwise. As with `--tunnel`, `dev` sets `APP_URL` to the address and rebuilds your assets when you save a file. To use an address for a single run, you may provide the `--url` option instead:
+
+```sh
+lairport dev --url https://dev.acme.com
+```
+
+Passing `--tunnel` still opens a quick tunnel, even when `dev.url` is set. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](building.md#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
+
+Any tunnel that gives this machine a lasting HTTPS address works. Here is how to set up three common ones.
+
+### Cloudflare Named Tunnels
+
+A named tunnel serves a hostname on a domain you have on Cloudflare. Create it once with `cloudflared`, and point a hostname at it:
+
+```sh
+cloudflared tunnel login
+cloudflared tunnel create acme-dev
+cloudflared tunnel route dns acme-dev dev.acme.com
+```
+
+Then run the tunnel while you develop:
+
+```sh
+cloudflared tunnel run --url http://127.0.0.1:8000 acme-dev
+```
+
+### Tailscale Funnel
+
+Tailscale Funnel serves your machine at its `ts.net` name, such as `https://laptop.tail1234.ts.net`, once Funnel is turned on for your tailnet. Start it with your server's port:
+
+```sh
+tailscale funnel --bg 8000
+```
+
+Then set `dev.url` to the address it prints.
+
+### ngrok Static Domains
+
+Every ngrok account includes one static domain, such as `acme-dev.ngrok-free.app`, which you find in the ngrok dashboard. Start ngrok with it and your server's port:
+
+```sh
+ngrok http --url=acme-dev.ngrok-free.app 8000
+```
+
+Then set `dev.url` to `https://acme-dev.ngrok-free.app`.
+
+Anyone with your tunnel's address can open your development server while it runs, so stop the tunnel when you have finished testing, or protect it with your provider's access controls.
+
 ## Running in a Simulator or Emulator
 
 > **Caution**
