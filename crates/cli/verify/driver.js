@@ -59,6 +59,29 @@
         });
     }
 
+    // Dialogs, drawers, sheets, and menus, and the buttons that open them.
+    const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="drawer-content"], [data-slot="dialog-content"], [data-slot="sheet-content"]';
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden' && (el.checkVisibility?.() ?? true);
+    };
+    const openPopups = () => [...document.querySelectorAll(POPUPS)].filter(visible);
+    // At most eight per page, and only those on the page itself, not inside a dialog.
+    const triggers = () =>
+        [...document.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"])')].filter((el) => visible(el) && !el.closest(POPUPS)).slice(0, 8);
+    const nameOf = (el) =>
+        (el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.getAttribute('title') || el.dataset.slot || el.tagName.toLowerCase()).slice(0, 40);
+    // Whether `child` sits in a part of `popup` that scrolls, so it can be scrolled to.
+    const scrolledTo = (child, popup) => {
+        for (let el = child.parentElement; el; el = el.parentElement) {
+            if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) return true;
+            if (el === popup) return false;
+        }
+        return false;
+    };
+    // What was open before the last `open`, so `close` can tell what it opened.
+    let before = new Set();
+
     function setValue(input, value) {
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
         setter ? setter.call(input, value) : (input.value = value);
@@ -127,6 +150,63 @@
             };
             probe.remove();
             return report({ type: 'measured', id: command.id, message: JSON.stringify(measured) });
+        }
+        if (command.type === 'triggers') {
+            return report({ type: 'triggers', id: command.id, message: JSON.stringify(triggers().map(nameOf)) });
+        }
+        if (command.type === 'open') {
+            // Taps a dialog, drawer, or menu trigger and measures what it opened.
+            const trigger = triggers()[command.index];
+            const path = location.pathname;
+            if (!trigger) return report({ type: 'opened', id: command.id, message: JSON.stringify({ opened: false, navigated: true }) });
+            before = new Set(openPopups());
+            const opened = async () => {
+                await sleep(500);
+                await frame();
+                return openPopups().filter((el) => !before.has(el));
+            };
+            trigger.click();
+            let found = await opened();
+            // Some menus open on pointerdown rather than click.
+            if (!found.length && location.pathname === path) {
+                for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+                    const Kind = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+                    trigger.dispatchEvent(new Kind(type, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
+                }
+                found = await opened();
+            }
+            // The innermost of nested matches, such as the content inside a dialog's positioner.
+            const popups = found.filter((el) => !found.some((other) => other !== el && el.contains(other)));
+            const facts = {
+                navigated: location.pathname !== path,
+                opened: popups.length > 0,
+                width: innerWidth,
+                height: innerHeight,
+                popups: popups.map((el) => {
+                    const box = el.getBoundingClientRect();
+                    const clipped = [...el.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="menuitem"]')]
+                        .filter((child) => visible(child) && !scrolledTo(child, el))
+                        .filter((child) => {
+                            const b = child.getBoundingClientRect();
+                            return b.top < Math.max(box.top, 0) - 1 || b.bottom > Math.min(box.bottom, innerHeight) + 1 || b.left < Math.max(box.left, 0) - 1 || b.right > Math.min(box.right, innerWidth) + 1;
+                        })
+                        .map(nameOf)
+                        .slice(0, 5);
+                    const round = Math.round;
+                    return { kind: el.dataset.slot ?? el.getAttribute('role'), top: round(box.top), bottom: round(box.bottom), left: round(box.left), right: round(box.right), clipped };
+                }),
+            };
+            return report({ type: 'opened', id: command.id, message: JSON.stringify(facts) });
+        }
+        if (command.type === 'close') {
+            const target = document.activeElement ?? document.body;
+            for (const type of ['keydown', 'keyup']) {
+                target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+            }
+            await sleep(500);
+            await frame();
+            const open = openPopups().some((el) => !before.has(el));
+            return report({ type: 'closed', id: command.id, message: JSON.stringify({ open }) });
         }
         if (command.type === 'inspect') {
             // What `lairport verify` checks on each page.

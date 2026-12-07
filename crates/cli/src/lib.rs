@@ -505,6 +505,10 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub dark: bool,
 
+    /// In Chrome, screenshot each page alone, without the stand-in header and tab bar around it.
+    #[arg(long)]
+    pub bare: bool,
+
     /// Log in first with this email, on the login page's form.
     #[arg(long, value_name = "EMAIL", requires = "password")]
     pub login: Option<String>,

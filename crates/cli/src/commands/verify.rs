@@ -27,8 +27,9 @@ pub enum Target {
     Android,
     /// The desktop app on this computer.
     Desktop,
-    /// Chrome at a phone's size, with the app's user agent, for machines without a simulator or
-    /// emulator. Native chrome and plugins aren't there.
+    /// Chrome at a phone's size, with touch and the app's user agent, for machines without a
+    /// simulator or emulator. Pages get the room the Android header and tab bar leave them, and
+    /// screenshots show a stand-in for both. Native plugins aren't there.
     Browser,
 }
 
@@ -111,6 +112,9 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "chrome": chrome,
         "paths": paths,
         "dark": args.dark,
+        "bare": args.bare,
+        "nativeChrome": config.chrome_preview(),
+        "rules": config.path_configuration()["rules"],
         "login": args.login.as_ref().map(|email| json!({ "email": email, "password": args.password })),
         "loginPath": "/login",
         "startPath": config.server.start_path,
@@ -190,7 +194,8 @@ fn report(results: &Value, root: &Path) {
                 _ => ui::warn(message),
             }
         }
-        if let Some(file) = page["screenshot"].as_str() {
+        let dialogs = page["dialogs"].as_array().unwrap_or(&empty).iter().map(|dialog| &dialog["screenshot"]);
+        for file in std::iter::once(&page["screenshot"]).chain(dialogs).filter_map(Value::as_str) {
             eprintln!("  {}", ui::dim(ui::relative(Path::new(file), root)));
         }
     }

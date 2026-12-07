@@ -2203,6 +2203,29 @@ dependencies {{
         }
     }
 
+    /// What `lairport verify browser` draws around a page as a stand-in for the Android header and
+    /// tab bar: whether there is a header, the tabs with their icons' paths (in the `0 -960 960 960`
+    /// view box), and the colors, light and dark, as the app draws them.
+    pub fn chrome_preview(&self) -> Value {
+        let light = &self.splash.background;
+        // Without `dark_background`, the header and tab bar take the system's dark surface.
+        let dark = self.splash.dark_background.as_deref().unwrap_or("#1C1B1F");
+        let icon =
+            |name: &str| crate::icons::MATERIAL_ICONS.iter().find(|(known, _)| *known == name).map(|(_, path)| *path);
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .map(|tab| json!({ "title": tab.title, "path": tab.path, "icon": icon(self.android_icon(tab)) }))
+            .collect();
+        json!({
+            "header": self.header.is_some(),
+            "menu": !self.menu.is_empty(),
+            "tabs": tabs,
+            "light": { "background": light, "text": text_on(light) },
+            "dark": { "background": dark, "text": text_on(dark) },
+        })
+    }
+
     /// The Material Symbols name a tab shows on Android: its `material_icon` when we ship that
     /// icon, and otherwise its built-in `icon`'s.
     fn android_icon<'a>(&self, tab: &'a crate::Tab) -> &'a str {

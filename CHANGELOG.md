@@ -11,6 +11,8 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 Everything in this section is Alpha.
 
 - Your own `resources/native/offline.html` gets the `[splash]` colors as CSS variables: `--lairport-background`, `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`, so the app sets its colors once in `lairport.toml`.
+- `lairport verify` opens each dialog, drawer, and menu on a page, from its `aria-haspopup` buttons, and screenshots it. A page fails when one runs off the screen, and warns when one cuts off its buttons.
+- `lairport verify browser` gives each page the height the Android header and tab bar leave it, following `[header]`, `[[tabs]]`, and `[[rules]]`, and draws a stand-in for both around its screenshot, so a page with its own header shows two. `--bare` screenshots the page alone.
 - A `book` tab icon: SF Symbol `book` on iOS and Material `menu_book` on Android.
 - The hybrid starter kit has `components/ui/drawer.tsx`, a bottom drawer that follows your finger on a phone.
 - The building-native-apps skill's suggestions list the files each one changes, in `files`, so applying one starts there instead of searching the app again.

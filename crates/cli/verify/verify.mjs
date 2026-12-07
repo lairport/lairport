@@ -158,26 +158,9 @@ async function command(body, seconds = 60) {
     return nextReport(after, seconds);
 }
 
-// Chrome, driven over the DevTools protocol, as a phone-sized window with the app's user agent.
-async function browser() {
-    const profile = join(out, 'chrome-profile');
-    rmSync(profile, { recursive: true, force: true });
-    const args = [
-        '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
-        '--no-default-browser-check', '--hide-scrollbars', '--window-size=390,844', 'about:blank',
-    ];
-    if (process.getuid?.() === 0) args.unshift('--no-sandbox');
-    const chrome = spawn(settings.chrome, args, { stdio: 'ignore', detached: !windows });
-    chrome.exited = new Promise((done) => chrome.on('exit', done));
-    children.push(chrome);
-    let debugPort;
-    for (let tries = 0; tries < 100 && !debugPort; tries++) {
-        await sleep(200);
-        if (existsSync(join(profile, 'DevToolsActivePort'))) debugPort = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
-    }
-    if (!debugPort) throw new Error(`Chrome at ${settings.chrome} didn't start.`);
-    const pages = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
-    const socket = new WebSocket(pages.find((page) => page.type === 'page').webSocketDebuggerUrl);
+// A connection to one of Chrome's tabs over the DevTools protocol.
+async function devtools(url) {
+    const socket = new WebSocket(url);
     await new Promise((done, fail) => {
         socket.onopen = done;
         socket.onerror = () => fail(new Error("Couldn't connect to Chrome."));
@@ -189,18 +172,140 @@ async function browser() {
         pending.get(reply.id)?.(reply);
         pending.delete(reply.id);
     };
-    const send = (method, params = {}) =>
+    return (method, params = {}) =>
         new Promise((done) => {
             pending.set(++id, done);
             socket.send(JSON.stringify({ id, method, params }));
         });
-    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+}
+
+// What the Android app draws around a page: the status bar, the header when `[header]` is on
+// and the page's rules keep it, the tab bar on pages under a tab, and the navigation bar. The
+// page gets the height left between them, as it does in the app.
+const PHONE = { width: 390, height: 844, statusBar: 24, header: 56, tabBar: 80, navigationBar: 24 };
+function layout(path) {
+    const native = settings.nativeChrome;
+    const rule = {};
+    for (const { patterns, properties } of settings.rules) {
+        const matches = patterns.some((pattern) => {
+            try {
+                return new RegExp(pattern).test(path);
+            } catch {
+                return false;
+            }
+        });
+        if (matches) Object.assign(rule, properties);
+    }
+    const modal = rule.presentation === 'modal';
+    // The tab whose path is the longest prefix of the page's, as the app picks it.
+    const tab = native.tabs
+        .map((tab, index) => ({ ...tab, index }))
+        .filter((tab) => path === tab.path || path.startsWith(`${tab.path.replace(/\/$/, '')}/`))
+        .sort((a, b) => b.path.length - a.path.length)[0];
+    const header = native.header && rule.header !== false;
+    const tabBar = Boolean(tab) && !modal;
+    const height = PHONE.height - PHONE.statusBar - PHONE.navigationBar - (header ? PHONE.header : 0) - (tabBar ? PHONE.tabBar : 0);
+    const root = path === settings.startPath || native.tabs.some((other) => other.path === path);
+    return { key: `${header}-${tabBar}`, header, tabBar, tab: tab?.index ?? null, modal, back: !root, height };
+}
+
+const escape = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const icon = (path, size = 24) => `<svg viewBox="0 -960 960 960" width="${size}" height="${size}" fill="currentColor"><path d="${path}"/></svg>`;
+const ICONS = {
+    back: 'M313-440l224 224-57 56-320-320 320-320 57 56-224 224h487v80H313Z',
+    close: 'm256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z',
+    more: 'M480-160q-33 0-56.5-23.5T400-240q0-33 23.5-56.5T480-320q33 0 56.5 23.5T560-240q0 33-23.5 56.5T480-160Zm0-240q-33 0-56.5-23.5T400-480q0-33 23.5-56.5T480-560q33 0 56.5 23.5T560-480q0 33-23.5 56.5T480-400Zm0-240q-33 0-56.5-23.5T400-720q0-33 23.5-56.5T480-800q33 0 56.5 23.5T560-720q0 33-23.5 56.5T480-640Z',
+};
+
+// The page's screenshot inside a stand-in for the app's native chrome.
+function frameHtml(png, place, title, dark) {
+    const native = settings.nativeChrome;
+    const { background, text } = dark ? native.dark : native.light;
+    const line = `color-mix(in srgb, ${text} 12%, transparent)`;
+    const header = place.header
+        ? `<div style="height:${PHONE.header}px;display:flex;align-items:center;gap:4px;padding:0 4px;border-bottom:1px solid ${line}">
+            <div style="width:48px;height:48px;display:grid;place-items:center">${place.modal ? icon(ICONS.close) : place.back ? icon(ICONS.back) : ''}</div>
+            <div style="flex:1;font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escape(title)}</div>
+            <div style="width:48px;height:48px;display:grid;place-items:center">${native.menu ? icon(ICONS.more) : ''}</div>
+        </div>`
+        : '';
+    const tabs = place.tabBar
+        ? `<div style="height:${PHONE.tabBar}px;display:flex;border-top:1px solid ${line}">${native.tabs
+              .map(
+                  (tab, index) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:${index === place.tab ? 600 : 500};opacity:${index === place.tab ? 1 : 0.7}">
+                    <div style="width:64px;height:32px;border-radius:16px;display:grid;place-items:center;background:${index === place.tab ? line : 'transparent'}">${tab.icon ? icon(tab.icon) : ''}</div>
+                    <div>${escape(tab.title)}</div>
+                </div>`,
+              )
+              .join('')}</div>`
+        : '';
+    return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;width:${PHONE.width}px;height:${PHONE.height}px;display:flex;flex-direction:column;overflow:hidden;background:${background};color:${text};font-family:Roboto,system-ui,sans-serif">
+        <div style="height:${PHONE.statusBar}px;display:flex;align-items:center;padding:0 20px;font-size:13px;font-weight:500">9:41</div>
+        ${header}
+        <img src="data:image/png;base64,${png.toString('base64')}" style="display:block;width:${PHONE.width}px;height:${place.height}px">
+        ${tabs}
+        <div style="height:${PHONE.navigationBar}px;display:grid;place-items:center"><div style="width:108px;height:4px;border-radius:2px;background:${text};opacity:.4"></div></div>
+    </body></html>`;
+}
+
+// Chrome, driven over the DevTools protocol, as a phone with touch and the app's user agent. Each
+// page gets the room the app's native chrome leaves it, and its screenshot shows that chrome
+// around it, unless --bare.
+async function browser() {
+    const profile = join(out, 'chrome-profile');
+    rmSync(profile, { recursive: true, force: true });
+    const args = [
+        '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+        '--no-default-browser-check', '--hide-scrollbars', `--window-size=${PHONE.width},${PHONE.height}`, 'about:blank',
+    ];
+    if (process.getuid?.() === 0) args.unshift('--no-sandbox');
+    const chrome = spawn(settings.chrome, args, { stdio: 'ignore', detached: !windows });
+    chrome.exited = new Promise((done) => chrome.on('exit', done));
+    children.push(chrome);
+    let debugPort;
+    for (let tries = 0; tries < 100 && !debugPort; tries++) {
+        await sleep(200);
+        if (existsSync(join(profile, 'DevToolsActivePort'))) debugPort = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+    }
+    if (!debugPort) throw new Error(`Chrome at ${settings.chrome} didn't start.`);
+    const tabs = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+    const send = await devtools(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl);
+    // A second tab draws the frame around each screenshot.
+    const frameTab = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' })).json();
+    const frame = await devtools(frameTab.webSocketDebuggerUrl);
+    await send('Page.bringToFront');
+    await frame('Emulation.setDeviceMetricsOverride', { width: PHONE.width, height: PHONE.height, deviceScaleFactor: 3, mobile: true });
+    await frame('Page.enable');
+    const frameId = (await frame('Page.getFrameTree')).result.frameTree.frame.id;
+
+    let place = null;
+    let dark = false;
+    const fit = async (path) => {
+        const next = layout(path);
+        if (place?.height === next.height) return (place = next);
+        place = next;
+        await send('Emulation.setDeviceMetricsOverride', { width: PHONE.width, height: place.height, deviceScaleFactor: 3, mobile: true });
+        // Let the page lay itself out at its new height.
+        await sleep(500);
+    };
+    await fit(settings.startPath);
     await send('Emulation.setUserAgentOverride', { userAgent: settings.userAgent });
-    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     return {
         launch: () => send('Page.navigate', { url: `${appUrl}${settings.startPath}` }),
-        screenshot: async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'),
-        dark: (on) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: on ? 'dark' : 'light' }] }),
+        fit,
+        screenshot: async ({ path, title } = {}) => {
+            if (path) await fit(path);
+            const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64');
+            if (settings.bare) return png;
+            await frame('Page.setDocumentContent', { frameId, html: frameHtml(png, place, title, dark) });
+            await frame('Runtime.evaluate', { expression: 'document.images[0].decode()', awaitPromise: true });
+            return Buffer.from((await frame('Page.captureScreenshot', { format: 'png' })).result.data, 'base64');
+        },
+        dark: (on) => {
+            dark = on;
+            return send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: on ? 'dark' : 'light' }] });
+        },
         process: chrome,
     };
 }
@@ -370,12 +475,12 @@ async function app() {
 
 const slug = (path) => path.replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase() || 'home';
 let screenshots = 0;
-async function screenshot(opened, name) {
+async function screenshot(opened, name, shown = {}) {
     // The native header and tab bar update after the page; give them a moment.
     await sleep(1500);
     const file = join(out, `${String(++screenshots).padStart(2, '0')}-${name}.png`);
     try {
-        const png = await opened.screenshot();
+        const png = await opened.screenshot(shown);
         if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG)) throw new Error('the capture is not a PNG');
         writeFileSync(file, png);
         return file;
@@ -400,7 +505,7 @@ async function check(opened, path, landed, since, dark) {
     const final = responses.slice(since).filter((entry) => new URL(entry.path, appUrl).pathname === landed.path).at(-1);
     page.status = final?.status ?? response?.status ?? null;
     page.redirect = response && response.status >= 300 && response.status < 400 ? response.status : null;
-    page.screenshot = await screenshot(opened, `${slug(path)}${dark ? '-dark' : ''}`);
+    page.screenshot = await screenshot(opened, `${slug(path)}${dark ? '-dark' : ''}`, { path: landed.path, title: landed.title });
     if (response?.status >= 500) say('fail', `The server answered ${response.status} for ${path}. server.log in the output folder says why.`);
     else if (page.status >= 500) say('fail', `The server answered ${page.status} for ${path}. server.log in the output folder says why.`);
     else if (page.status === 404) say('fail', `The server has no page at ${path} (404).`);
@@ -418,10 +523,43 @@ async function check(opened, path, landed, since, dark) {
         if (facts.inertia && !('nativeProp' in facts)) say('warn', 'The page has no `native` prop. Share `native => lairport::Native::from(request)` from HandleInertiaRequests, so pages know they run in the app.');
         else if (target !== 'desktop' && facts.nativeProp && !facts.nativeProp.is_app) say('warn', "The `native` prop says is_app is false, so the server didn't recognize the app's user agent.");
         if (target !== 'browser' && !facts.nativeBridge) say('warn', "The page can't call native code: Tauri's bridge isn't on it.");
+        // Dialogs, drawers, and menus look the same in dark mode, so they're opened once.
+        if (!dark) await popups(opened, page, landed, say);
     }
     results.pages.push(page);
     const worst = page.problems.some((entry) => entry.level === 'fail') ? 'fail' : page.problems.some((entry) => entry.level === 'warn') ? 'warn' : 'pass';
     emit('page', `${path}${dark ? ' in dark mode' : ''}`, { status: worst });
+}
+
+// Opens each dialog, drawer, and menu on the page in turn, checks it fits on the screen with its
+// buttons inside it, and screenshots it.
+async function popups(opened, page, landed, say) {
+    page.dialogs = [];
+    const found = await command({ type: 'triggers' });
+    const names = found?.type === 'triggers' ? JSON.parse(found.message) : [];
+    for (const [index, name] of names.entries()) {
+        const reply = await command({ type: 'open', index });
+        const facts = reply?.type === 'opened' ? JSON.parse(reply.message) : null;
+        if (facts?.opened) {
+            const popup = facts.popups[0];
+            const kind = { 'drawer-content': 'drawer', 'sheet-content': 'sheet', 'dialog-content': 'dialog', alertdialog: 'dialog' }[popup.kind] ?? popup.kind;
+            const outside = [
+                popup.top < -1 && `its top is ${-popup.top} pixels above the screen`,
+                popup.bottom > facts.height + 1 && `its bottom is ${popup.bottom - facts.height} pixels below the screen`,
+                popup.left < -1 && `it starts ${-popup.left} pixels left of the screen`,
+                popup.right > facts.width + 1 && `it ends ${popup.right - facts.width} pixels right of the screen`,
+            ].filter(Boolean);
+            if (outside.length) say('fail', `The ${kind} that ${name} opens runs off the screen: ${outside.join(', and ')}.`);
+            if (popup.clipped.length) say('warn', `The ${kind} that ${name} opens cuts off ${popup.clipped.map((label) => `"${label}"`).join(', ')}, outside its box or the screen.`);
+            const file = await screenshot(opened, `${slug(page.path)}-${slug(name)}${page.dark ? '-dark' : ''}`, { path: landed.path, title: landed.title });
+            page.dialogs.push({ trigger: name, kind, screenshot: file });
+        } else if (facts && !facts.navigated) {
+            say('info', `Tapping ${name} opened no dialog, drawer, or menu.`);
+        }
+        const closed = facts?.opened ? await command({ type: 'close' }) : null;
+        // Back to the page as it was, when Escape left something open or the tap went elsewhere.
+        if (!facts || facts.navigated || (closed && JSON.parse(closed.message ?? '{}').open)) await command({ type: 'visit', path: page.path });
+    }
 }
 
 let opened;
@@ -481,6 +619,7 @@ try {
         }
         for (const path of settings.paths) {
             const since = responses.length;
+            await opened.fit?.(path);
             const landed = await command({ type: 'visit', path });
             await check(opened, path, landed, since, dark);
         }

@@ -545,7 +545,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
   - `desktop`:
     The desktop app on this computer
   - `browser`:
-    Chrome at a phone's size, with the app's user agent, for machines without a simulator or emulator. Native chrome and plugins aren't there
+    Chrome at a phone's size, with touch and the app's user agent, for machines without a simulator or emulator. Pages get the room the Android header and tab bar leave them, and screenshots show a stand-in for both. Native plugins aren't there
 
 
 ###### **Options:**
@@ -553,6 +553,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 * `--path <PATH>` — A page to visit, such as /dashboard. Repeat it for more pages. Defaults to server.start_path and every tab's path
 * `--device <DEVICE>` — The simulator, emulator, or phone: its name or ID from `lairport devices`
 * `--dark` — Also screenshot every page in dark mode, on a phone or in Chrome
+* `--bare` — In Chrome, screenshot each page alone, without the stand-in header and tab bar around it
 * `--login <EMAIL>` — Log in first with this email, on the login page's form
 * `--password <PASSWORD>` — The password for --login
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one
