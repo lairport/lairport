@@ -30,12 +30,16 @@ pub fn run(shell: Shell) -> Result<u8> {
     Ok(0)
 }
 
-/// The line that loads completions in `shell`'s startup file, and that file, relative to home.
+/// Where `shell` loads completions from, relative to home, and how to set them up there: a line
+/// in the startup file for bash and zsh, and fish's own completions folder for fish.
 pub fn install_line(shell: Shell) -> (&'static str, &'static str) {
     match shell {
-        Shell::Bash => (".bashrc", "source <(lairport completions bash)"),
-        Shell::Zsh => (".zshrc", "source <(lairport completions zsh)"),
-        Shell::Fish => (".config/fish/config.fish", "lairport completions fish | source"),
+        Shell::Bash => (".bashrc", "add `source <(lairport completions bash)` to ~/.bashrc"),
+        Shell::Zsh => (".zshrc", "add `source <(lairport completions zsh)` to ~/.zshrc"),
+        Shell::Fish => (
+            ".config/fish/completions/lairport.fish",
+            "run `lairport completions fish > ~/.config/fish/completions/lairport.fish`",
+        ),
     }
 }
 

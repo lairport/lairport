@@ -369,17 +369,16 @@ fn completion_check() -> Option<Check> {
         "fish" => Shell::Fish,
         _ => return None,
     };
-    let (file, line) = install_line(shell);
+    let (file, fix) = install_line(shell);
     let path = std::env::home_dir()?.join(file);
-    let set_up = std::fs::read_to_string(&path).is_ok_and(|text| text.contains("lairport completions"));
+    let set_up = match shell {
+        Shell::Fish => path.is_file(),
+        _ => std::fs::read_to_string(&path).is_ok_and(|text| text.contains("lairport completions")),
+    };
     Some(Check::ok(
         "Shell",
         "Completions",
-        if set_up {
-            format!("on, in ~/{file}")
-        } else {
-            format!("off; add `{line}` to ~/{file} to complete commands and devices")
-        },
+        if set_up { format!("on, in ~/{file}") } else { format!("off; {fix} to complete commands and devices") },
     ))
 }
 
