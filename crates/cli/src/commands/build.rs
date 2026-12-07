@@ -74,7 +74,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             if args.platform.is_phone() { "a phone" } else { "other computers" }
         ));
     }
-    refuse_quick_tunnel(project, &built)?;
+    check_quick_tunnel(project, &built, args.release || args.aab)?;
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
     if crate::tauri::PackageManager::detect(&project.root) == crate::tauri::PackageManager::Npm {
@@ -124,22 +124,31 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     )
 }
 
-/// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs,
-/// so an app built to load it breaks for good.
-fn refuse_quick_tunnel(project: &Project, config: &Config) -> Result<()> {
-    if !config.server_host().ends_with(".trycloudflare.com") {
+/// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs, so
+/// a build that loads it works for a few hours of testing at most. That's a warning, except for a
+/// store build, which surely breaks for everyone who installs it.
+fn check_quick_tunnel(project: &Project, config: &Config, for_stores: bool) -> Result<()> {
+    if !crate::tunnel::is_quick(&config.server_host()) {
         return Ok(());
     }
-    Err(miette!(
-        code = "build::tunnel_server_url",
-        help = format!(
-            "set server.url in {} to a server that stays up, such as a Laravel Cloud preview, or give a \
-             profile one: `[profiles.staging]` with `server.url = \"https://staging.acme.com\"`",
-            project.config_file()
-        ),
-        "server.url is {}, a quick tunnel that stops working when `lairport dev` stops",
+    let fix = format!(
+        "set server.url in {} to a server that stays up, such as your own tunnel's address in [dev] url, or give a \
+         profile one: `[profiles.staging]` with `server.url = \"https://staging.acme.com\"`",
+        project.config_file()
+    );
+    if for_stores {
+        return Err(miette!(
+            code = "build::tunnel_server_url",
+            help = fix,
+            "server.url is {}, a quick tunnel that stops working when `lairport dev` stops, so a store build would break for everyone",
+            config.server.url
+        ));
+    }
+    ui::warn(format!(
+        "server.url is {}, a quick tunnel: this build stops working when `lairport dev` stops. For builds you share, use a profile with a server that stays up.",
         config.server.url
-    ))
+    ));
+    Ok(())
 }
 
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
@@ -182,7 +191,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
         ));
     }
     if !args.debug {
-        refuse_quick_tunnel(project, config)?;
+        check_quick_tunnel(project, config, args.release || args.aab)?;
     }
 
     let device_build = args.platform == Platform::Ios && !args.simulator;

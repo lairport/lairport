@@ -32,7 +32,7 @@ Documentation and starter kits only. No package changes.
 
 - `lairport init` asks about six features most apps want: tabs, header, push notifications, camera, share, and biometrics. `--with` still takes any of them.
 - Every app has the `dialog` and `os` plugins, as it already had `opener`, so `native.dialog` and `native.os` work without a `[plugins]` line. Run `lairport sync` after upgrading.
-- `lairport build` refuses a quick tunnel's `server.url` (`*.trycloudflare.com`), because that address stops working when `lairport dev` stops. `--debug` builds may still use one.
+- `lairport build` warns when `server.url` is a quick tunnel's address (`*.trycloudflare.com` or `*.sharedwithexpose.com`), because that address stops working when `lairport dev` stops. A store build, with `--release` or `--aab`, refuses one with `build::tunnel_server_url`.
 
 ## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06
 

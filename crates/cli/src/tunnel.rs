@@ -53,6 +53,12 @@ impl Provider {
     }
 }
 
+/// Whether a host is a quick tunnel's random address, from cloudflared or Expose's shared
+/// server: it stops working when `lairport dev` stops, and the next run gets another one.
+pub fn is_quick(host: &str) -> bool {
+    [".trycloudflare.com", ".sharedwithexpose.com"].iter().any(|domain| host.ends_with(domain))
+}
+
 /// The provider to use: the one asked for, else the first one installed.
 pub fn pick(wanted: Option<Provider>) -> Result<Provider> {
     let provider = wanted.or_else(|| [Provider::Cloudflared, Provider::Expose].into_iter().find(|p| p.installed()));

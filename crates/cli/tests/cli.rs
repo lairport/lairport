@@ -626,7 +626,8 @@ fn build_explains_flags_and_settings_that_cannot_work() {
         .stderr(predicate::str::contains("which a phone cannot reach"));
     cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
 
-    // A quick tunnel's address dies with `lairport dev`, on phones and desktops alike; a debug build may try it.
+    // A quick tunnel's address dies with `lairport dev`: fine for a few hours of testing, so a
+    // warning, but a store build would break for everyone, so that is refused. Expose's too.
     let tunnel = std::fs::read_to_string(&path)
         .unwrap()
         .replace("http://localhost:8000", "https://calm-river.trycloudflare.com");
@@ -635,11 +636,29 @@ fn build_explains_flags_and_settings_that_cannot_work() {
         cli(root)
             .args(["build", platform, "--dry-run"])
             .assert()
+            .success()
+            .stderr(predicate::str::contains("a quick tunnel: this build stops working when `lairport dev` stops"));
+    }
+    for store in [["build", "android", "--aab"], ["build", "android", "--release"]] {
+        cli(root)
+            .args(store)
+            .arg("--dry-run")
+            .assert()
             .code(1)
             .stderr(predicate::str::contains("build::tunnel_server_url"))
-            .stderr(predicate::str::contains("a quick tunnel that stops working when `lairport dev` stops"));
+            .stderr(predicate::str::contains("a store build would break for everyone"));
     }
-    cli(root).args(["build", "android", "--debug", "--dry-run"]).assert().success();
+    std::fs::write(&path, tunnel.replace("calm-river.trycloudflare.com", "acme.sharedwithexpose.com")).unwrap();
+    cli(root)
+        .args(["build", "android", "--release", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::tunnel_server_url"));
+    cli(root)
+        .args(["build", "android", "--debug", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("quick tunnel").not());
 
     // A profile's server.url is the one checked, and an unknown profile names the ones there are.
     let profiled = tunnel.replace("https://calm-river.trycloudflare.com", "https://acme.com")
@@ -647,7 +666,7 @@ fn build_explains_flags_and_settings_that_cannot_work() {
     std::fs::write(&path, profiled).unwrap();
     cli(root).args(["build", "android", "--dry-run"]).assert().success();
     cli(root)
-        .args(["build", "android", "--dry-run", "--profile", "tunnel"])
+        .args(["build", "android", "--release", "--dry-run", "--profile", "tunnel"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("build::tunnel_server_url"));
