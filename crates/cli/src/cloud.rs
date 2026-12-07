@@ -131,6 +131,12 @@ impl Cloud {
                 "{message}"
             ),
             413 => miette!(code = "cloud::too_large", "{message}"),
+            403 | 409 if value["error"] == "github_no_access" || value["error"] == "github_not_installed" => miette!(
+                code = "cloud::github_no_access",
+                help =
+                    "install Lairport's GitHub App on the repo at https://github.com/apps/lairport/installations/new",
+                "{message}"
+            ),
             409 if value["error"] == "key_exists" => miette!(code = "cloud::key_exists", "{message}"),
             // The cloud's messages already say what is wrong and how to fix it.
             _ => miette!(code = "cloud::refused", "{message}"),

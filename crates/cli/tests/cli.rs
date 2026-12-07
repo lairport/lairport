@@ -2443,6 +2443,52 @@ fn profiles_and_environments_are_managed_from_the_cli() {
         .stderr(predicate::str::contains("`API_URL` has no value"));
 }
 
+#[test]
+fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    let linked = server
+        .mock("PUT", "/v1/projects/com.acme.app/repo")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "repo": "acme/notes", "ref": null })))
+        .with_body(r#"{"app_id":"com.acme.app","repo":"acme/notes","ref":"main"}"#)
+        .create();
+    server
+        .mock("PUT", "/v1/projects/com.acme.app/repo")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "repo": "acme/private", "ref": "release" })))
+        .with_status(403)
+        .with_body(r#"{"error":"github_no_access","message":"The GitHub App can't read acme/private for you."}"#)
+        .create();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    lairport(&["link"]).assert().failure().stderr(predicate::str::contains("no GitHub remote named origin"));
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success())
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "git@github.com:acme/notes.git"]);
+    lairport(&["link"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Linked com.acme.app to acme/notes, building its main branch."));
+    linked.assert();
+    lairport(&["link", "acme/private", "--branch", "release"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("can't read acme/private"))
+        .stderr(predicate::str::contains("https://github.com/apps/lairport/installations/new"));
+}
+
 /// An agent run's changes.tar.gz as the cloud stores it: files/<path> and deleted.txt.
 fn agent_changes(files: &[(&str, &str)], deleted: &str) -> Vec<u8> {
     let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));

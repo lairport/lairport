@@ -6,6 +6,12 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Added
+
+Everything in this section is Alpha.
+
+- `lairport link` links your app to the GitHub repo Lairport Cloud builds it from, so an app you built with `build --cloud` can also build from the dashboard and from automations. It reads the repo from your `origin` remote, or takes one such as `lairport link acme/notes --branch main`. `lairport unlink` removes the link. The dashboard's new Integrations page does the same, and New app can add an app from a repo without building it.
+
 ### Fixed
 
 - `lairport build android` runs the build once more when a plugin's build script fails with `failed to copy tauri-api to the plugin project`. That happens now and then when several Android targets build at once, and a second run passes. [Troubleshooting](https://docs.lairport.app/troubleshooting/#android-builds-fail-with-failed-to-copy-tauri-api) explains it.

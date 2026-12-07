@@ -199,6 +199,26 @@ pub enum Command {
     /// environment named like the build's profile. Needs `lairport login`.
     Environments(EnvironmentsArgs),
 
+    /// Link your app to the GitHub repo Lairport Cloud builds it from.
+    ///
+    /// Takes the repo as owner/name, or reads it from the checkout's origin remote. The dashboard's
+    /// New build and automations then build its default branch, or the one --branch names. Lairport's
+    /// GitHub App must be installed on the repo, and its lairport.toml must have this app's id.
+    /// Link again to change the repo or branch. Needs `lairport login`.
+    Link {
+        /// The repo, such as acme/notes.
+        repo: Option<String>,
+        /// The branch to build, such as main.
+        #[arg(long)]
+        branch: Option<String>,
+    },
+
+    /// Unlink your app's GitHub repo from Lairport Cloud.
+    ///
+    /// `build --cloud` keeps working, since it uploads this checkout. Refused while an automation
+    /// builds from the repo. Needs `lairport login`.
+    Unlink,
+
     /// Work with the Lairport Cloud agent's runs for your app.
     #[command(subcommand)]
     Agent(AgentCommand),
@@ -860,6 +880,8 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Agent(AgentCommand::Pull { run, force, dry_run }) => commands::agent::pull(&cwd, &run, force, dry_run),
         Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
         Command::Environments(args) => commands::environments::run(&cwd, args.command),
+        Command::Link { repo, branch } => commands::link::link(&cwd, repo, branch),
+        Command::Unlink => commands::link::unlink(&cwd),
         Command::Login => commands::login::login(),
         Command::Logout => commands::login::logout(),
         Command::RegistryToken => paid::registry_token(),

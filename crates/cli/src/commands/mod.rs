@@ -12,6 +12,7 @@ pub mod emulator;
 pub mod environments;
 pub mod init;
 pub mod install;
+pub mod link;
 pub mod login;
 pub mod profiles;
 pub mod screenshot;
