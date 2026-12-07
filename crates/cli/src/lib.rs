@@ -122,7 +122,7 @@ pub enum Command {
     /// lairport.toml or adding a command; dev runs it for you.
     Sync(SyncArgs),
 
-    /// Move an app made before Lairport 0.5 to the new names.
+    /// Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
     ///
     /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
     /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
@@ -172,7 +172,7 @@ pub enum Command {
     /// Read the docs for this app's version of Lairport.
     ///
     /// With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that
-    /// page as Markdown. The docs come with the lairport crate in Cargo.lock, so they match it.
+    /// page as Markdown. The docs come with the lairport-laravel crate in Cargo.lock, so they match it.
     Docs(DocsArgs),
 
     /// Check your Lairport account on this machine.
@@ -188,7 +188,8 @@ pub enum Command {
     /// With no subcommand, lists production (lairport.toml itself), development (your tunnel), the
     /// dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile
     /// changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`,
-    /// New build, or an automation, so it needs no commit. Needs `lairport login`.
+    /// New build, or an automation, so it needs no commit. Needs `lairport login`, except
+    /// `set production --url` and `set development --url`.
     Profiles(ProfilesArgs),
 
     /// List and change your app's environments in Lairport Cloud.

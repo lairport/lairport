@@ -642,7 +642,7 @@ fn commands_outside_a_project_explain_how_to_start() {
 }
 
 /// The CLI reference and JSON Schema in docs/reference are generated. The docs site imports them,
-/// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p lairport-cli`.
+/// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p lairport`.
 #[test]
 fn generated_docs_are_up_to_date() {
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference");
@@ -660,10 +660,7 @@ fn generated_docs_are_up_to_date() {
             stale.push(name);
         }
     }
-    assert!(
-        stale.is_empty(),
-        "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p lairport-cli`"
-    );
+    assert!(stale.is_empty(), "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p lairport`");
 }
 
 #[test]

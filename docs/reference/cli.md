@@ -79,7 +79,7 @@ Documentation: https://docs.lairport.app
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/native from lairport.toml
-* `upgrade` — Move an app made before Lairport 0.5 to the new names
+* `upgrade` — Move an app to Lairport 0.6: today's names and the lairport-laravel crate
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
 * `emulator` — Create an Android emulator to run the app on
@@ -392,7 +392,7 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 ## `lairport upgrade`
 
-Move an app made before Lairport 0.5 to the new names.
+Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
 
 Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Until Lairport 0.7, the old names keep working with a warning.
 
@@ -564,7 +564,7 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 
 Read the docs for this app's version of Lairport.
 
-With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that page as Markdown. The docs come with the lairport crate in Cargo.lock, so they match it.
+With no topic, lists the topics. With a topic, such as `lairport docs tabs`, prints that page as Markdown. The docs come with the lairport-laravel crate in Cargo.lock, so they match it.
 
 **Usage:** `lairport docs [OPTIONS] [TOPIC]`
 
@@ -677,7 +677,7 @@ Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then chec
 
 List and change your app's build profiles in Lairport Cloud.
 
-With no subcommand, lists production (lairport.toml itself), development (your tunnel), the dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`.
+With no subcommand, lists production (lairport.toml itself), development (your tunnel), the dashboard's profiles, and those in lairport.toml, with the environment each pairs with. A profile changes keys of lairport.toml for the builds that name it, from `build --cloud --profile`, New build, or an automation, so it needs no commit. Needs `lairport login`, except `set production --url` and `set development --url`.
 
 **Usage:** `lairport profiles [COMMAND]`
 

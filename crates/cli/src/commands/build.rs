@@ -113,6 +113,8 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         ui::warn("Cloud builds are in beta, so expect rough edges.");
         crate::cloud::Kind::Android(if args.aab || args.release { "aab" } else { "apk" })
     };
+    // The prompt may have saved a new server.url, which the build reports to the cloud.
+    let config = &project.config()?;
     crate::cloud::build(
         project,
         config,

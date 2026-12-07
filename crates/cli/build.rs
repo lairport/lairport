@@ -11,7 +11,9 @@ fn main() {
         let output = Command::new("git").arg("-C").arg(&dir).args(args).output().ok()?;
         output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    let commit = git(&["rev-parse", "--short=7", "HEAD"]).or_else(|| published_commit(Path::new(&dir)));
+    // A published crate says its own commit; git would answer for whatever repository holds the
+    // registry's copy, such as a home directory kept in git.
+    let commit = published_commit(Path::new(&dir)).or_else(|| git(&["rev-parse", "--short=7", "HEAD"]));
     let suffix = commit.map(|commit| format!(" ({commit})")).unwrap_or_default();
     println!("cargo:rustc-env=LAIRPORT_COMMIT={suffix}");
 

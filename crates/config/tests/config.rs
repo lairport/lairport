@@ -810,7 +810,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.1"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -823,7 +823,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
 fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "0.1.0-alpha.1"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -835,7 +835,7 @@ fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
 fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "browser").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "0.1.0-alpha.1"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -849,7 +849,7 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
 fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "0.1.0-alpha.1"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);

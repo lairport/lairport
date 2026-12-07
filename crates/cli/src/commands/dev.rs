@@ -114,9 +114,13 @@ pub fn plan(
         return Err(match wanted {
             Some(wanted) => miette!(
                 code = "dev::unknown_device",
-                help = format!(
-                    "pass one of them, such as `--device {example}`, or `--device emulator` to start an emulator"
-                ),
+                help = if devices.is_empty() {
+                    "connect it with USB debugging on, or pass `--device emulator` to start an emulator".to_owned()
+                } else {
+                    format!(
+                        "pass one of them, such as `--device {example}`, or `--device emulator` to start an emulator"
+                    )
+                },
                 "no connected device is called `{wanted}`; connected: {}",
                 if list.is_empty() { "none".to_owned() } else { list.join(", ") }
             ),
@@ -640,6 +644,8 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     // device itself says, not until the server answers.
     let android = args.platform == Some(Platform::Android);
     let watched = endpoints.android.clone().filter(|_| android);
+    // Read before the build starts: a quick build can install before the server answers.
+    let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &config.app.id));
     let stop_watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let ready = || match &watched {
         Some(device) => {
@@ -650,6 +656,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             watch_for_launch(
                 device.serial.clone(),
                 config.app.id.clone(),
+                installed_before.clone(),
                 stop_watching.clone(),
                 (config.app.name.clone(), open.clone(), endpoints.clone(), args.no_server),
             );
@@ -723,7 +730,17 @@ fn own_tunnel(text: &str, from: &str) -> Result<String> {
         Some(host) => Ok(format!("https://{host}")),
         None => Err(miette!(
             code = "dev::invalid_url",
-            help = "pass the https address your tunnel gives this machine, without a path, such as `--url https://dev.acme.com`",
+            help = if from == crate::project::DEV_URL_VAR {
+                format!(
+                    "set {from} to the https address your tunnel gives this machine, without a path, with \
+                     `lairport profiles set development --url https://dev.acme.com`"
+                )
+            } else {
+                format!(
+                    "set {from} to the https address your tunnel gives this machine, without a path, such as \
+                     `https://dev.acme.com`"
+                )
+            },
             "{from} `{text}` is not a public https address"
         )),
     }
@@ -740,10 +757,10 @@ fn no_device_found(line: &str) -> bool {
 fn watch_for_launch(
     serial: String,
     app_id: String,
+    before: Option<String>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     (name, open, endpoints, no_server): (String, String, Endpoints, bool),
 ) {
-    let before = android::last_installed(&serial, &app_id);
     std::thread::spawn(move || {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -797,13 +814,15 @@ impl Quiet {
             let noise = ["Adreno", "cr_", "FilePhenotypeFlags", "ziparchive", "VideoCapabilities", "OpenGLRenderer"]
                 .iter()
                 .any(|start| tag.starts_with(start))
-                || ["s_gl", "Accessing hidden ", "HTTP Cache size is"].iter().any(|start| message.contains(start))
+                || message.starts_with("s_gl")
+                || ["Accessing hidden ", "HTTP Cache size is"].iter().any(|start| message.contains(start))
                 // Chromium's own info log, `[1207/000858.630921:INFO:…]`, which RustStdoutStderr repeats.
                 || (message.starts_with('[') && message.split(']').next().is_some_and(|head| head.contains(":INFO:")));
             let ours = tag.starts_with("Tauri")
                 || tag.starts_with("Lairport")
                 || ["RustStdoutStderr", "chromium"].contains(&tag);
-            return !noise && (ours || "WEFA".contains(level));
+            // The app's own errors always show, whatever they say.
+            return (ours && "EFA".contains(level)) || (!noise && (ours || "WEFA".contains(level)));
         }
         true
     }
@@ -898,7 +917,8 @@ fn start_emulator(config: &Config, args: &mut DevArgs) -> Result<Option<android:
             choose_avd(config, &avds)?
         }
         Some(wanted)
-            if matches!(android::pick(&connected, Some(wanted)), Ok(None)) && avds.iter().any(|avd| avd == wanted) =>
+            if avds.iter().any(|avd| avd == wanted)
+                && !connected.iter().any(|device| device.name == wanted || device.serial == wanted) =>
         {
             wanted.to_owned()
         }
@@ -1349,6 +1369,10 @@ mod tests {
         assert!(!shown(
             &mut quiet,
             "12-07 00:03:27.707 16615 16630 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0"
+        ));
+        assert!(shown(
+            &mut quiet,
+            "12-07 00:03:27.707 16615 16630 E RustStdoutStderr: panicked at src/settings_global.rs:12"
         ));
         assert!(!shown(
             &mut quiet,

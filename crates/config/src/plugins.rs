@@ -104,9 +104,9 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
-    // Free and source-available, from crates.io. Pages use `native.browser`.
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.browser`.
     Plugin {
-        version: "0.1.0-alpha.1",
+        version: "0.1.0-alpha.2",
         ..plugin(
             "browser",
             "lairport-browser",
@@ -117,10 +117,10 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
-    // Free and source-available, from crates.io. Pages use `native.camera` and `native.gallery`.
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.camera` and `native.gallery`.
     // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
     Plugin {
-        version: "0.1.0-alpha.1",
+        version: "0.1.0-alpha.2",
         ..plugin(
             "camera",
             "lairport-camera",
@@ -187,9 +187,9 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         false,
     ),
-    // Free and source-available, from crates.io. Pages use `native.keyboard`.
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.keyboard`.
     Plugin {
-        version: "0.1.0-alpha.1",
+        version: "0.1.0-alpha.2",
         ..plugin(
             "keyboard",
             "lairport-keyboard",
@@ -254,9 +254,9 @@ pub const PLUGINS: &[Plugin] = &[
         &["secure-storage:default"],
         &["sharedpref:lairport_secure_storage.xml"],
     ),
-    // Free and source-available, from crates.io. Pages use `native.share`.
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.share`.
     Plugin {
-        version: "0.1.0-alpha.1",
+        version: "0.1.0-alpha.2",
         ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
     },
     paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[]),
