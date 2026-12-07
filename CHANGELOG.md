@@ -70,19 +70,7 @@ Everything in this section is Alpha.
 - `@lairport/core/react` and `@lairport/core/vue` load during server-side rendering.
 - `lairport dev desktop` opens the start page from your machine's server.
 - `lairport build desktop --no-sign` no longer prints the ad-hoc signing message.
-
-## [v0.6.0-rc.2](https://github.com/lairport/lairport/compare/v0.6.0-rc.1...v0.6.0-rc.2) - 2026-12-06
-
-A release candidate for 0.6.0.
-
-### Fixed
-
-- `lairport dev desktop` opens the start page from your machine's server, not the app's bundled assets.
 - `lairport upgrade` shows its hint about the `mobile` prop only while your middleware still shares it.
-
-## [v0.6.0-rc.1](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0-rc.1) - 2026-12-06
-
-The first release candidate for 0.6.0. It has everything in the 0.6.0 notes except the two fixes in rc.2. Install it with `cargo install lairport --version 0.6.0-rc.1` and `npm install @lairport/core@0.6.0-rc.1`.
 
 ## [v0.5.0](https://github.com/lairport/lairport/releases/tag/v0.5.0) - 2026-12-06
 
