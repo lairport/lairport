@@ -357,6 +357,7 @@ jobs:
           [[ -n "$CI_DEVICE_TLS_CERT" && -n "$CI_DEVICE_TLS_KEY" ]] || { echo "::error::The cloud-build environment needs CI_DEVICE_TLS_CERT and CI_DEVICE_TLS_KEY."; exit 1; }
           base64 -d <<< "$CI_DEVICE_TLS_CERT" > "$RUNNER_TEMP/ci-device.crt"
           (umask 077; base64 -d <<< "$CI_DEVICE_TLS_KEY" > "$RUNNER_TEMP/ci-device.key")
+          # A Let's Encrypt certificate lasts 90 days: warn three weeks ahead, fail once it has expired.
           openssl x509 -checkend 0 -noout -in "$RUNNER_TEMP/ci-device.crt" || { echo "::error::The ci-device.lairport.app certificate has expired. Renew it."; exit 1; }
           openssl x509 -checkend $((21 * 86400)) -noout -in "$RUNNER_TEMP/ci-device.crt" \
             || echo "::warning::The ci-device.lairport.app certificate expires within 21 days ($(openssl x509 -enddate -noout -in "$RUNNER_TEMP/ci-device.crt" | cut -d= -f2)). Renew it."
