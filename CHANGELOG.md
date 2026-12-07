@@ -48,7 +48,8 @@ Documentation and starter kits only. No package changes.
 - `lairport devices` labels its columns in a terminal, so the ID to pass to `--device` is clear.
 - `lairport dev android` says the app is running once the device has the new build installed and open, not after the Rust build.
 - `--device` matches part of a name, ignoring case, such as `--device moto`, and lists the devices when several match. An unquoted name with spaces says to quote it.
-- `lairport dev android` shows the app's own logs and every warning and error, without Gradle's warnings about Tauri's template or the device's other logs. `--verbose` shows everything. `sync` writes Gradle settings that quiet those warnings in builds too.
+- `lairport dev android` shows the app's own logs and the device's warnings and errors, without Gradle's warnings about Tauri's template or the graphics driver's, WebView's, and Android's routine messages. `--verbose` shows everything. `sync` writes Gradle settings that quiet those warnings in builds too.
+- `lairport doctor` no longer says "No problems found" beside warnings; it says how many need a look.
 - Android 13 and newer get the predictive back gesture: the manifest turns on `enableOnBackInvokedCallback`.
 - `lairport dev` names the files it updates from `lairport.toml`.
 - When another program also listens on Vite's port on an IPv6 address, which `localhost` may reach first, `dev` names it, its process ID, and its folder.
