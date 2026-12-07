@@ -123,7 +123,8 @@ When asked for suggestions only, such as by a dashboard that shows them to the d
       "command": "lairport install tabs",
       "paid": false,
       "recommended": true,
-      "follow_up": ["Set [[tabs]] to /dashboard, /notes, and /settings/profile", "Hide the sidebar when useNativeChrome().tabs is true, and keep a Log out button on the Settings page"]
+      "follow_up": ["Set [[tabs]] to /dashboard, /notes, and /settings/profile", "Hide the sidebar when useNativeChrome().tabs is true, and keep a Log out button on the Settings page"],
+      "files": ["lairport.toml", "resources/js/layouts/AppLayout.tsx"]
     }
   ]
 }
@@ -133,11 +134,12 @@ When asked for suggestions only, such as by a dashboard that shows them to the d
 - `adds` says what the feature gives this app, in one or two sentences that name its pages, not the feature in general.
 - `recommended` is `true` for what this app clearly benefits from, and `false` for what fits only if the developer wants it.
 - `follow_up` lists the edits that complete the feature after its command runs, in plain words that can be shown as they are.
+- `files` lists the app's files its `follow_up` edits change, as you found them, relative to the project root, so whoever applies it starts there instead of searching again.
 - Each `id` appears once. `version` stays `1` when a field is added, and becomes `2` when one is renamed, removed, or changes meaning.
 
 ### Applying chosen suggestions
 
-When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits. Run nothing that wasn't chosen. Finish with `lairport doctor`, `lairport sync --check`, and `lairport verify`. Then write what happened next to the suggestions, as `mobile-applied.json`:
+When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits, starting from its `files`. Run nothing that wasn't chosen. Finish with `lairport doctor`, `lairport sync --check`, and `lairport verify`. Then write what happened next to the suggestions, as `mobile-applied.json`:
 
 ```json
 {
