@@ -6,6 +6,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Docs
+
+- A new guide, [Taking Payments](https://docs.lairport.app/payments/), sells an upgrade with Stripe Checkout in the in-app browser and unlocks it from Stripe's webhook, with the store rules to check first.
+
 ### Fixed
 
 - `lairport build android` runs the build once more when a plugin's build script fails with `failed to copy tauri-api to the plugin project`. That happens now and then when several Android targets build at once, and a second run passes. [Troubleshooting](https://docs.lairport.app/troubleshooting/#android-builds-fail-with-failed-to-copy-tauri-api) explains it.
