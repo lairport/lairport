@@ -153,11 +153,7 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
             )),
         }
     }
-    for name in config.unknown_material_icons() {
-        warnings.push(format!(
-            "The Android tab bar has no `{name}` icon, so that tab shows its `icon` instead. Use one of the names `lairport config schema` lists for `icon`."
-        ));
-    }
+    warnings.extend(config.material_icon_warnings());
     let icon = std::fs::read(project.path(&config.icon.source));
     match &icon {
         Ok(icon) => files.push((dir.join("icons/icon.png"), icon.clone())),

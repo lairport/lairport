@@ -622,6 +622,7 @@
       "type": "string",
       "enum": [
         "bell",
+        "book",
         "bookmark",
         "calendar",
         "camera",

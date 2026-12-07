@@ -2200,12 +2200,21 @@ dependencies {{
             .collect()
     }
 
-    /// `material_icon` names the Android tab bar has no icon for, which fall back to `icon`'s.
-    pub fn unknown_material_icons(&self) -> Vec<&str> {
+    /// A warning for each `material_icon` the Android tab bar has no icon for, which falls back to
+    /// `icon`'s, naming the ones Lairport ships.
+    pub fn material_icon_warnings(&self) -> Vec<String> {
+        let shipped: Vec<&str> = crate::icons::MATERIAL_ICONS.iter().map(|(name, _)| *name).collect();
         self.tabs
             .iter()
-            .filter_map(|tab| tab.material_icon.as_deref())
-            .filter(|name| !crate::icons::MATERIAL_ICONS.iter().any(|(known, _)| known == name))
+            .filter_map(|tab| tab.material_icon.as_deref().map(|name| (tab, name)))
+            .filter(|(_, name)| !shipped.contains(name))
+            .map(|(tab, name)| {
+                format!(
+                    "The Android tab bar has no `{name}` icon, so the {} tab shows its `icon` instead. Use one Lairport ships: {}.",
+                    tab.title,
+                    shipped.join(", ")
+                )
+            })
             .collect()
     }
 

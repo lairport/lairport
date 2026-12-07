@@ -421,6 +421,7 @@ pub struct Tab {
 #[serde(rename_all = "kebab-case")]
 pub enum TabIcon {
     Bell,
+    Book,
     Bookmark,
     Calendar,
     Camera,
@@ -445,6 +446,7 @@ impl TabIcon {
     pub fn platform_names(self) -> (&'static str, &'static str) {
         match self {
             Self::Bell => ("bell", "notifications"),
+            Self::Book => ("book", "menu_book"),
             Self::Bookmark => ("bookmark", "bookmark"),
             Self::Calendar => ("calendar", "calendar_month"),
             Self::Camera => ("camera", "photo_camera"),

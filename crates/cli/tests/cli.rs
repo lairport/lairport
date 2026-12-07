@@ -355,6 +355,28 @@ fn config_errors_show_the_line_and_suggestion() {
 }
 
 #[test]
+fn config_check_warns_about_a_material_icon_that_isnt_shipped() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let mut config = std::fs::read_to_string(&path).unwrap();
+    config.push_str(
+        "\n[[tabs]]\ntitle = \"Guide\"\npath = \"/guide\"\nicon = \"book\"\nmaterial_icon = \"menu_book\"\n\n\
+         [[tabs]]\ntitle = \"Library\"\npath = \"/library\"\nicon = \"folder\"\nmaterial_icon = \"local_library\"\n",
+    );
+    std::fs::write(&path, config).unwrap();
+
+    cli(root)
+        .args(["config", "check"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("has no `local_library` icon, so the Library tab shows its `icon` instead"))
+        .stderr(predicate::str::contains("menu_book, bookmark"))
+        .stderr(predicate::str::contains("no `menu_book` icon").not());
+}
+
+#[test]
 fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
     let app = laravel_app();
     let root = app.path();

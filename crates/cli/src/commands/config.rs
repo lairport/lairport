@@ -23,6 +23,9 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
             let project = Project::find(cwd)?;
             let config = project.config()?;
             ui::success(format!("{} is valid.", project.config_file()));
+            for warning in config.material_icon_warnings() {
+                ui::warn(warning);
+            }
             ui::data("config", &config);
             let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
             let rows = [

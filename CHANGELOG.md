@@ -10,11 +10,15 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 Everything in this section is Alpha.
 
+- A `book` tab icon: SF Symbol `book` on iOS and Material `menu_book` on Android.
+- The hybrid starter kit has `components/ui/drawer.tsx`, a bottom drawer that follows your finger on a phone.
 - The building-native-apps skill's suggestions list the files each one changes, in `files`, so applying one starts there instead of searching the app again.
 - `lairport link` links your app to the GitHub repo Lairport Cloud builds it from, so an app you built with `build --cloud` can also build from the dashboard and from automations. It reads the repo from your `origin` remote, or takes one such as `lairport link acme/notes --branch main`. `lairport unlink` removes the link. The dashboard's new Integrations page does the same, and New app can add an app from a repo without building it.
 
 ### Fixed
 
+- `lairport config check` warns when a tab's `material_icon` isn't one Lairport ships, and lists the ones it does. Before, the tab quietly showed its `icon`, and only `sync` said so.
+- The hybrid starter kit's drawers and sheets keep their size on a phone when their content has `bottom-0`, and a closed sheet's backdrop no longer shows before its script runs. The drawer rules from `@ui-sdk/core` are now in `resources/css/app.css`.
 - `lairport build android` runs the build once more when a plugin's build script fails with `failed to copy tauri-api to the plugin project`. That happens now and then when several Android targets build at once, and a second run passes. [Troubleshooting](https://docs.lairport.app/troubleshooting/#android-builds-fail-with-failed-to-copy-tauri-api) explains it.
 
 ## [v0.6.1](https://github.com/lairport/lairport/compare/v0.6.0...v0.6.1) - 2026-12-07
