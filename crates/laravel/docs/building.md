@@ -162,7 +162,7 @@ The profile's keys replace the file's own for that build, and every other key st
 
 You may also keep profiles in your Lairport Cloud dashboard, under Build profiles, so changing a staging URL needs no commit. A cloud build names one the same way, with `lairport build android --cloud --profile staging`, or from New build and automations. A cloud build with a profile also uses the dashboard environment of the same name, when there is one, unless `--environment` names another. A profile may live in `lairport.toml` or in the dashboard, not both.
 
-Two profiles are built in. The `production` profile is your `lairport.toml` file as it is, so release and store builds load its `server.url`. The `development` profile loads your own tunnel's address, as [Using Your Own Tunnel](/running/#using-your-own-tunnel) describes. You may set either one's address from the CLI, without signing in:
+Three profiles are built in. The `production` profile is your `lairport.toml` file as it is, so release and store builds load its `server.url`. The `development` profile loads your own tunnel's address, as [Using Your Own Tunnel](/running/#using-your-own-tunnel) describes. You may set either one's address from the CLI, without signing in:
 
 ```sh
 lairport profiles set production --url https://acme.com
@@ -170,6 +170,14 @@ lairport profiles set development --url https://dev.acme.com
 ```
 
 The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone; the team's shared address is `url` under `[dev]`.
+
+The `preview` profile loads a server for changes you haven't merged yet. Point a staging server, such as a Laravel Cloud environment, at the `lairport/preview` branch of your repository, then give the profile its address:
+
+```sh
+lairport profiles set preview --url https://preview.acme.com
+```
+
+From then on, each dashboard agent run pushes every suggestion it applied to `lairport/preview`, replacing the last run's, and builds its APK with the `preview` profile. Once your server deploys the branch, the APK has the run's pages and server code as well as its native changes, so you can try everything on a phone before you merge a single pull request. The preview app is `<app.id>.preview`, named `<app.name> Preview`, so it installs beside your production app; set `app.id` or `app.name` in the profile to change them. Without a preview server, the run's APK loads production, which has none of the unmerged page or server changes.
 
 If `server.url` is still `localhost` when you build on Lairport Cloud, the command asks what the build should load instead: your tunnel, one of your profiles, or a production URL it saves for you. Without a terminal, such as in CI, the build loads the tunnel in your own `.env` file when you have one, and otherwise names each way to fix it. It never loads a `dev.url` committed to `lairport.toml`, which would point every CI build at one developer's machine. The production URL you enter must be your server's public address, and only profiles with a public `server.url` of their own are offered.
 

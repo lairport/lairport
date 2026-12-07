@@ -700,7 +700,7 @@ Set keys a profile changes, creating it, such as `set staging server.url=https:/
 
 Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
 
-Two profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
+Three profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard. `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url` gives it one, each dashboard agent run pushes every step it applied to that branch and builds its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
 
 **Usage:** `lairport profiles set [OPTIONS] <NAME> [KEY=VALUE]...`
 

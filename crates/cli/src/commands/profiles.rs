@@ -11,6 +11,9 @@ use crate::cloud::Cloud;
 use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project};
 use crate::{ProfilesCommand, ui};
 
+/// Built in: its server deploys `lairport/preview`, where agent runs push every step they applied.
+const PREVIEW: &str = "preview";
+
 /// Keys that are always text, even when they look like a number, such as a version of 1.4.
 const TEXT_KEYS: &[&str] = &["app.id", "app.name", "app.version", "server.url"];
 
@@ -156,13 +159,26 @@ fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, env
         let dashboard = profiles.as_array().into_iter().flatten().any(|profile| profile["name"] == DEVELOPMENT);
         rows.push((DEVELOPMENT.to_owned(), if dashboard { "dashboard" } else { "built in" }, vec![tunnel]));
     }
+    let in_dashboard = |name: &str| profiles.as_array().into_iter().flatten().any(|profile| profile["name"] == name);
+    if !config.profiles.contains_key(PREVIEW) && !in_dashboard(PREVIEW) {
+        rows.push((PREVIEW.to_owned(), "built in", vec!["server.url = your preview server, not set yet".to_owned()]));
+    }
     rows.extend(profiles.as_array().into_iter().flatten().map(|profile| {
-        let keys = profile["overrides"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let overrides = profile["overrides"].as_array().cloned().unwrap_or_default();
+        let mut keys: Vec<String> = overrides
+            .iter()
             .map(|each| format!("{} = {}", each["key"].as_str().unwrap_or_default(), each["value"]))
             .collect();
+        // The cloud build gives the preview app its own ID and name, so it installs beside production.
+        if profile["name"] == PREVIEW {
+            for (key, value) in
+                [("app.id", format!("{}.preview", config.app.id)), ("app.name", format!("{} Preview", config.app.name))]
+            {
+                if !overrides.iter().any(|each| each["key"] == key) {
+                    keys.push(format!("{key} = {value:?}"));
+                }
+            }
+        }
         (profile["name"].as_str().unwrap_or_default().to_owned(), "dashboard", keys)
     }));
     // The dashboard's development profile adds its keys to the built-in row above.
@@ -194,7 +210,7 @@ fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, env
         let environment = if paired(name) { format!("  + the {name} environment") } else { String::new() };
         println!("{name:<width$}  {from:<13}  {}{environment}", keys.join(", "));
     }
-    if rows.len() <= 2 {
+    if rows.len() <= 3 {
         ui::next_steps(&[(
             "lairport profiles set staging --url https://staging.acme.com",
             "add a staging app, or add [profiles.staging] to lairport.toml",
