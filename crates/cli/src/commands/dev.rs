@@ -178,17 +178,7 @@ pub fn plan(
         }
         (None, host) => (host.to_owned(), None),
     };
-    let port = match (args.port, config.dev.port, env.get("SERVER_PORT")) {
-        (Some(port), _, _) | (None, Some(port), _) => port,
-        (None, None, Some(text)) => text.parse().map_err(|_| {
-            miette!(
-                code = "dev::invalid_port",
-                help = "set SERVER_PORT in .env to a port number such as 8000",
-                "SERVER_PORT in .env is `{text}`, not a port"
-            )
-        })?,
-        (None, None, None) => 8000,
-    };
+    let port = server_port(&env, config, args)?;
     let reverb = reverb(project, &env, args.no_server)?;
     let public_url = public_url.map(str::to_owned);
     let android = device.clone().filter(|_| args.platform == Some(Platform::Android));
@@ -502,6 +492,21 @@ fn pick_lan_address(interfaces: &[(String, IpAddr)]) -> Option<(String, IpAddr)>
         .map(|(_, (name, _, address))| (name.clone(), *address))
 }
 
+/// The server's port: `--port`, else `[dev] port`, else `SERVER_PORT` in `.env`, else 8000.
+fn server_port(env: &std::collections::HashMap<String, String>, config: &Config, args: &DevArgs) -> Result<u16> {
+    Ok(match (args.port, config.dev.port, env.get("SERVER_PORT")) {
+        (Some(port), _, _) | (None, Some(port), _) => port,
+        (None, None, Some(text)) => text.parse().map_err(|_| {
+            miette!(
+                code = "dev::invalid_port",
+                help = "set SERVER_PORT in .env to a port number such as 8000",
+                "SERVER_PORT in .env is `{text}`, not a port"
+            )
+        })?,
+        (None, None, None) => 8000,
+    })
+}
+
 fn ensure_free(port: u16, what: &str, flag: &str) -> Result<()> {
     if TcpListener::bind(("0.0.0.0", port)).is_ok() {
         return Ok(());
@@ -518,6 +523,33 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
     let mut args = args;
+    // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time or --host
+    // names the address to serve on: a flag for this run beats a saved setting.
+    let saved = project.development_url(&config);
+    let own = match (&args.url, saved) {
+        _ if args.tunnel.is_some() => None,
+        (Some(url), _) => Some(own_tunnel(url, "--url")?),
+        (None, Some((url, _))) if args.host.is_some() => {
+            ui::info(format!("Serving on --host, so dev doesn't use your tunnel at {url} this time."));
+            None
+        }
+        (None, Some((url, from))) => Some(own_tunnel(&url, from)?),
+        (None, None) => None,
+    };
+    // Checked before an emulator starts, which can take minutes, so a busy port fails at once.
+    if !args.dry_run {
+        stop_orphans(&project);
+        if !args.no_server {
+            ensure_free(server_port(&project.env(), &config, &args)?, "Laravel Rust server", "--port")?;
+            if args.tunnel.is_none() && own.is_none() {
+                ensure_free(
+                    config.dev.vite_port,
+                    "Vite dev server",
+                    &format!("dev.vite_port in {}", project.config_file()),
+                )?;
+            }
+        }
+    }
     // Started before the plan, so it is connected when dev picks a device, and stopped when dev
     // ends, on Ctrl+C too, as it is dropped.
     let _emulator = match args.platform {
@@ -540,13 +572,6 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             Some(crate::tunnel::open(provider, port)?)
         }
         _ => None,
-    };
-    // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time.
-    let own = match (&args.url, project.development_url(&config)) {
-        _ if args.tunnel.is_some() => None,
-        (Some(url), _) => Some(own_tunnel(url, "--url")?),
-        (None, Some((url, from))) => Some(own_tunnel(&url, from)?),
-        (None, None) => None,
     };
     let public_url = match (&tunnel, args.tunnel, &own) {
         (Some(tunnel), ..) => Some(tunnel.url.as_str()),
@@ -586,22 +611,15 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if let Some(platform) = args.platform {
         crate::native::prepare(&project, &config, platform)?;
     }
-    stop_orphans(&project);
     if !args.no_server {
-        ensure_free(endpoints.port, "Laravel Rust server", "--port")?;
-        if endpoints.public_url.is_none() {
-            ensure_free(
-                endpoints.vite_port,
-                "Vite dev server",
-                &format!("dev.vite_port in {}", project.config_file()),
-            )?;
-            if let Some(owner) = ipv6_listener(endpoints.vite_port) {
-                ui::warn(format!(
-                    "{owner} also listens on port {port}. This app's Vite uses {}:{port}, so open that rather than `localhost:{port}` in this computer's browser, or stop the other one.",
-                    endpoints.host,
-                    port = endpoints.vite_port
-                ));
-            }
+        if endpoints.public_url.is_none()
+            && let Some(owner) = ipv6_listener(endpoints.vite_port)
+        {
+            ui::warn(format!(
+                "{owner} also listens on port {port}. This app's Vite uses {}:{port}, so open that rather than `localhost:{port}` in this computer's browser, or stop the other one.",
+                endpoints.host,
+                port = endpoints.vite_port
+            ));
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;

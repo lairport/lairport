@@ -171,7 +171,7 @@ lairport profiles set development --url https://dev.acme.com
 
 The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone; the team's shared address is `url` under `[dev]`.
 
-If `server.url` is still `localhost` when you build on Lairport Cloud, the command asks what the build should load instead: your tunnel, one of your profiles, or a production URL it saves for you. Without a terminal, such as in CI, the build loads your tunnel when you have one, and otherwise names each way to fix it.
+If `server.url` is still `localhost` when you build on Lairport Cloud, the command asks what the build should load instead: your tunnel, one of your profiles, or a production URL it saves for you. Without a terminal, such as in CI, the build loads the tunnel in your own `.env` file when you have one, and otherwise names each way to fix it. It never loads a `dev.url` committed to `lairport.toml`, which would point every CI build at one developer's machine. The production URL you enter must be your server's public address, and only profiles with a public `server.url` of their own are offered.
 
 Everything the dashboard does with profiles and environments, the CLI does too, so a script or a coding agent needs no browser. The `profiles set` command creates a profile or changes its keys, and checks them against `lairport.toml` before it saves them:
 

@@ -10,7 +10,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project};
+use crate::project::{DEV_URL_VAR, DEVELOPMENT, DevState, PRODUCTION, Project};
 use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
@@ -130,6 +130,27 @@ fn is_local(config: &Config) -> bool {
     matches!(config.server_host().as_str(), "localhost" | "127.0.0.1")
 }
 
+/// Whether `url` points at this machine or its local network, which a built app can't reach.
+fn local_url(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.rsplit_once(':').map_or(authority, |(host, _)| host),
+    }
+    .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.is_empty() {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            ip.is_loopback() || ip.is_private() || ip.is_unspecified() || ip.is_link_local()
+        }
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => false,
+    }
+}
+
 /// What a cloud build loads when server.url is this machine, which a phone can't reach: your
 /// tunnel, a profile, or a production URL you set now. A store build needs the production URL.
 fn pick_server(project: &Project, config: &Config, platform: Platform, store: bool) -> Result<String> {
@@ -152,7 +173,9 @@ fn pick_server(project: &Project, config: &Config, platform: Platform, store: bo
         )
     };
     if !ui::interactive() {
-        let Some((url, from)) = tunnel else { return Err(refuse()) };
+        // Only the tunnel in your own environment: a `[dev] url` committed for the team would
+        // point a CI build at someone's laptop.
+        let Some((url, from)) = tunnel.clone().filter(|(_, from)| *from == DEV_URL_VAR) else { return Err(refuse()) };
         ui::info(format!(
             "server.url is {}, so this build loads your tunnel at {url}, from {from}.",
             config.server.url
@@ -165,23 +188,30 @@ fn pick_server(project: &Project, config: &Config, platform: Platform, store: bo
         choice = choice.item(DEVELOPMENT.to_owned(), "Your tunnel", url.clone());
     }
     if !store {
+        // A profile without its own server.url loads this machine too, so it isn't offered.
         for (name, table) in config.profiles.iter().filter(|(name, _)| name.as_str() != DEVELOPMENT) {
-            let url =
-                table.get("server").and_then(|server| server.get("url")).and_then(|url| url.as_str()).unwrap_or("");
-            choice = choice.item(name.clone(), format!("The {name} profile"), url.to_owned());
+            let url = table.get("server").and_then(|server| server.get("url")).and_then(|url| url.as_str());
+            if let Some(url) = url.filter(|url| !local_url(url)) {
+                choice = choice.item(name.clone(), format!("The {name} profile"), url.to_owned());
+            }
         }
     }
     choice = choice.item(PRODUCTION.to_owned(), "Set your production URL", format!("saved as server.url in {file}"));
     let picked = choice.interact().into_diagnostic()?;
     if picked == PRODUCTION {
-        let url: String =
-            cliclack::input("Your production URL")
-                .placeholder("https://acme.com")
-                .validate(|text: &String| {
-                    if text.starts_with("https://") { Ok(()) } else { Err("Use the https address of your server.") }
-                })
-                .interact()
-                .into_diagnostic()?;
+        let url: String = cliclack::input("Your production URL")
+            .placeholder("https://acme.com")
+            .validate(|text: &String| {
+                if !text.trim().starts_with("https://") {
+                    Err("Use the https address of your server.")
+                } else if local_url(text.trim()) {
+                    Err("That address is this machine, which phones can't reach. Use your server's public address.")
+                } else {
+                    Ok(())
+                }
+            })
+            .interact()
+            .into_diagnostic()?;
         project.set_server_url(url.trim().trim_end_matches('/'))?;
         ui::success(format!("Set server.url to {} in {file}.", url.trim().trim_end_matches('/')));
     }
@@ -566,4 +596,28 @@ fn local_url_help(project: &Project, platform: Platform) -> String {
     }
     help.push('.');
     help
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_url;
+
+    #[test]
+    fn local_urls_are_the_ones_a_built_app_cannot_reach() {
+        for url in [
+            "https://localhost",
+            "https://localhost:8443/",
+            "http://127.0.0.1:8000",
+            "https://192.168.1.20",
+            "https://10.0.0.5:8000/app",
+            "https://[::1]:8000",
+            "https://acme.local",
+            "https://0.0.0.0",
+        ] {
+            assert!(local_url(url), "{url}");
+        }
+        for url in ["https://acme.com", "https://staging.acme.com:8443", "https://dev.acme.com/", "https://8.8.8.8"] {
+            assert!(!local_url(url), "{url}");
+        }
+    }
 }

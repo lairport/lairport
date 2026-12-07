@@ -43,13 +43,7 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
             list(&cloud, &project, &config, &profiles, &environments)
         }
         Some(ProfilesCommand::Set { name, mut values, url }) => {
-            if let Some(url) = url {
-                if name == DEVELOPMENT {
-                    set_locally(&project, &name, &url)?;
-                } else {
-                    values.push(format!("server.url={}", origin(&url)?));
-                }
-            }
+            // Refused before anything is saved, including your tunnel in .env.
             if config.profiles.contains_key(&name) {
                 return Err(miette!(
                     code = "profiles::in_lairport_toml",
@@ -57,6 +51,13 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
                     "{} already defines the profile `{name}`, and a cloud build refuses a profile in both places",
                     project.config_file()
                 ));
+            }
+            if let Some(url) = url {
+                if name == DEVELOPMENT {
+                    set_locally(&project, &name, &url)?;
+                } else {
+                    values.push(format!("server.url={}", origin(&url)?));
+                }
             }
             let mut overrides = find(&name).map(|profile| profile["overrides"].clone()).unwrap_or(json!([]));
             for pair in &values {

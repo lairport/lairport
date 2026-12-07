@@ -131,12 +131,12 @@ struct Installed {
 }
 
 pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
-    let project = Project::find(cwd)?;
     let mut features = args.features;
     if features.is_empty() {
         list();
         return Ok(0);
     }
+    let project = Project::find(cwd)?;
     features.dedup();
     install(&project, &features, args.dry_run)?;
     Ok(0)
