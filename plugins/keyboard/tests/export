@@ -3,7 +3,7 @@
 # check app and run it on an Android emulator, and test and build the Swift on macOS: the CLI, the
 # JS package, and plugins/ from HEAD. Each run replaces the branch with one commit.
 #
-#     plugins/keyboard/tests/export https://github.com/lairport/lairport-private.git free-plugins/keyboard
+#     plugins/keyboard/tests/export https://github.com/you/lairport-checks.git free-plugins/keyboard
 set -euo pipefail
 
 remote="${1:?usage: plugins/keyboard/tests/export <git remote URL> <branch>}"

@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   publish:
-    # The private mirror gets the same tags; only the public repo publishes.
+    # Only the public repo publishes; forks and copies with the same tags don't.
     if: github.repository == 'lairport/lairport'
     runs-on: ubuntu-latest
     timeout-minutes: 60

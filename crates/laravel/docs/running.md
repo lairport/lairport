@@ -124,7 +124,7 @@ Anyone with your tunnel's address can open your development server while it runs
 
 > **Caution**
 >
-> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows. Starting an emulator with `--device emulator` and `lairport emulator create` are alpha.
+> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows.
 
 To run your real native app, pass the platform to the `dev` command:
 

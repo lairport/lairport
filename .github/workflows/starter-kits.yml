@@ -5,13 +5,12 @@
 # visual-checks branch.
 #
 # Where it runs, all on GitHub's runners, which are free on the public repo:
-# - lairport/lairport `dev` (work in progress, exported from private main when meir or an agent he
-#   asks pushes it, with scripts/publish-public --dev): every platform, the cloud build and the
-#   deployed server, on each push.
+# - lairport/lairport `dev` (work in progress): every platform, the cloud build and the deployed
+#   server, on each push.
 # - lairport/lairport `main` (mirrors stable): every platform on each push, which is each release;
 #   every night a lighter run, the kits, Android and the Linux desktop, catches outside changes
 #   such as a new laravel/rust or npm release.
-# - lairport/lairport-private: only when started by hand, since GitHub bills private runs.
+# - Forks and copies: only when started by hand.
 name: Starter kits
 
 on:

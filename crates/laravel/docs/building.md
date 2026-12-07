@@ -143,10 +143,6 @@ The command writes the installers for the system you run it on, as [Desktop Apps
 
 ## Build Profiles
 
-> **Caution**
->
-> Build profiles, and the `profiles` and `environments` commands, are alpha, so they may change before 1.0.
-
 A profile builds a variant of your app from the same code, such as a staging app that loads your staging server and installs beside the production app. You define one in `lairport.toml` with the keys it changes, written as they are in the rest of the file:
 
 ```toml

@@ -15,11 +15,10 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# lairport/lairport-private runs it only when started by hand: GitHub bills private runs, and
-# private main is checked through the public dev branch instead.
+# Forks and copies run it only when started by hand.
 jobs:
   rust:
-    if: github.repository != 'lairport/lairport-private' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
     name: Rust · ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -82,7 +81,7 @@ jobs:
 
   javascript:
     name: "@lairport/core"
-    if: github.repository != 'lairport/lairport-private' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
