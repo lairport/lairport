@@ -31,7 +31,7 @@ function SheetOverlay({
 }: Omit<React.ComponentProps<typeof SheetPrimitive.DrawerBackdrop>, 'className'> & {
     className?: string;
 }) {
-    return <SheetPrimitive.DrawerBackdrop className={cn('fixed inset-0 z-50 m-0 bg-black/80', className)} {...props} />;
+    return <SheetPrimitive.DrawerBackdrop className={cn('fixed inset-0 z-50 m-0 bg-black/80 data-hidden:hidden', className)} {...props} />;
 }
 
 function SheetContent({

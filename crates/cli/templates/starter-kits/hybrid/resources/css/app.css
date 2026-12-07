@@ -140,6 +140,56 @@
     --sidebar-ring: oklch(0.439 0 0);
 }
 
+/*
+ * Drawers and sheets from @ui-sdk/react. layer.css leaves these out, so a drawer open in the
+ * server's HTML would sit in the page until its script runs, and a hidden backdrop would still
+ * cover it. They match what the drawer sets itself once it runs.
+ */
+@layer components {
+    [data-slot='drawer-backdrop'][data-hidden] {
+        display: none;
+    }
+
+    [data-slot='drawer-viewport'] {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        pointer-events: none;
+
+        &[data-side='top'] {
+            justify-content: flex-start;
+        }
+
+        &:is([data-side='left'], [data-side='right']) {
+            flex-direction: row;
+        }
+
+        &[data-side='left'] > * {
+            margin-right: auto;
+        }
+
+        &[data-side='right'] > * {
+            margin-left: auto;
+        }
+
+        & > * {
+            pointer-events: auto;
+        }
+    }
+}
+
+/*
+ * On a phone the drawer follows your finger by placing its content with an inline `top`. A
+ * `bottom-0` on the content would squeeze it to its handle, so this wins over utilities.
+ * Use components/ui/drawer.tsx for bottom drawers.
+ */
+[data-slot='drawer-content'][data-driver='scroll-snap'] {
+    bottom: auto;
+}
+
 @layer base {
     * {
         @apply border-border outline-ring/50;
