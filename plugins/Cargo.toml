@@ -1,4 +1,4 @@
-# Free plugins, published to crates.io under the Lairport Source License. Their own workspace,
+# Free plugins, published to crates.io under MIT OR Apache-2.0, like Tauri's own plugins. Their own workspace,
 # so the CLI's tests don't build Tauri.
 [workspace]
 resolver = "3"

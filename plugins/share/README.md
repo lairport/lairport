@@ -18,3 +18,7 @@ await native.share({ title: 'Receipt 42', files: [receipt] });
 ```
 
 Read the [Sharing](https://docs.lairport.app/sharing/) guide.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

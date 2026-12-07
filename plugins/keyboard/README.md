@@ -19,3 +19,7 @@ await native.keyboard.hide();
 ```
 
 Read the [Keyboard](https://docs.lairport.app/keyboard/) guide.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

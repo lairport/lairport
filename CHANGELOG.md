@@ -24,6 +24,7 @@ Documentation and starter kits only. No package changes.
 - When `lairport build android --cloud` finishes an APK, it prints the same install QR code as the build's page in the dashboard, so your phone's camera installs it. With `--json`, the link and its expiry are under `install`.
 - Before a cloud build of an app with no upload key, `lairport build android --cloud` says so and offers to send this machine's key, create one in the cloud, or build anyway. Without an upload key, a test key signs the APK: it installs on phones but not on Google Play.
 - `lairport install camera`, `share`, `browser`, and `keyboard`, and `init --with` the same. Before, these plugins were turned on only by editing `[plugins]`. `install camera` also adds the camera's `[permissions]` reason.
+- The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` are licensed under MIT or Apache-2.0, at your option, from 0.1.0-alpha.2, so any Tauri app can use them.
 - `lairport install` on its own lists every feature, grouped: navigation, notifications, camera, sign-in, sharing and links, device, and paid.
 - `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
 

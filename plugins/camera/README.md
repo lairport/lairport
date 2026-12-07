@@ -21,3 +21,7 @@ form.setData('photo', await native.camera.takePhoto({ maxSize: 2000 }));
 ```
 
 Read the [Camera and Photos](https://docs.lairport.app/camera/) guide.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

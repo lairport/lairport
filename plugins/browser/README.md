@@ -18,3 +18,7 @@ await native.browser.open('https://acme.com/terms');
 ```
 
 Read the [In-App Browser](https://docs.lairport.app/in-app-browser/) guide.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.
