@@ -1,0 +1,333 @@
+{
+  "run": "47912504307",
+  "commit": "f71872ada8fc31b98969c150582a6c136ccd3312",
+  "totals": {
+    "pass": 15,
+    "fail": 0,
+    "new": 0,
+    "error": 0
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "android",
+      "commit": "f71872ada8fc31b98969c150582a6c136ccd3312",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/android/login.png",
+            "reference": "hybrid/android/login.reference.png",
+            "diff": "hybrid/android/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0017800899887514062,
+          "images": {
+            "actual": "hybrid/android/dashboard.png",
+            "reference": "hybrid/android/dashboard.reference.png",
+            "diff": "hybrid/android/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.002685601799775028,
+          "images": {
+            "actual": "hybrid/android/settings.png",
+            "reference": "hybrid/android/settings.reference.png",
+            "diff": "hybrid/android/settings.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.002083802024746907,
+          "images": {
+            "actual": "hybrid/android/dashboard-dark.png",
+            "reference": "hybrid/android/dashboard-dark.reference.png",
+            "diff": "hybrid/android/dashboard-dark.diff.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0025506186726659166,
+          "images": {
+            "actual": "hybrid/android/appearance-dark.png",
+            "reference": "hybrid/android/appearance-dark.reference.png",
+            "diff": "hybrid/android/appearance-dark.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0007002249718785152,
+          "images": {
+            "actual": "hybrid/android/insets.png",
+            "reference": "hybrid/android/insets.reference.png",
+            "diff": "hybrid/android/insets.diff.png"
+          }
+        },
+        {
+          "name": "insets-keyboard",
+          "label": "A focused field stays above the keyboard",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0007002249718785152,
+          "images": {
+            "actual": "hybrid/android/insets-keyboard.png",
+            "reference": "hybrid/android/insets-keyboard.reference.png",
+            "diff": "hybrid/android/insets-keyboard.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.00218503937007874,
+          "images": {
+            "actual": "hybrid/android/settings-large-text.png",
+            "reference": "hybrid/android/settings-large-text.reference.png",
+            "diff": "hybrid/android/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0017688413948256467,
+          "images": {
+            "actual": "hybrid/android/dashboard-rtl.png",
+            "reference": "hybrid/android/dashboard-rtl.reference.png",
+            "diff": "hybrid/android/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Settings' Log out signs the app out",
+          "status": "pass",
+          "expected": "/login",
+          "got": "/login"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"1.0.0\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/__lairport/insets\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: mobile, permission: allow-version || capability: mobile, permission: allow-version"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":775.238,\"innerHeight\":775,\"visualHeight\":775,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":775}"
+        },
+        {
+          "label": "A focused field stays above the keyboard",
+          "status": "pass",
+          "expected": "the focused field above the keyboard",
+          "got": "{\"vh\":463.238,\"innerHeight\":463,\"visualHeight\":463,\"top\":0,\"bottom\":0,\"focused\":\"TEXTAREA\",\"focusedBottom\":463}"
+        },
+        {
+          "label": "A deep link opens its page with its query, once",
+          "status": "pass",
+          "expected": "/dashboard?tab=links, loaded once",
+          "got": "/dashboard?tab=links, loaded 1 times"
+        },
+        {
+          "label": "A deep link that starts the app opens its page with its query, once",
+          "status": "pass",
+          "expected": "/settings/profile?from=link, loaded once",
+          "got": "/settings/profile?from=link, loaded 1 times"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 120 cookie values in 11171144 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-linux",
+      "commit": "f71872ada8fc31b98969c150582a6c136ccd3312",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/login.png",
+            "reference": "hybrid/desktop-linux/login.reference.png",
+            "diff": "hybrid/desktop-linux/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard.png",
+            "reference": "hybrid/desktop-linux/dashboard.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings.png",
+            "reference": "hybrid/desktop-linux/settings.reference.png",
+            "diff": "hybrid/desktop-linux/settings.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/insets.png",
+            "reference": "hybrid/desktop-linux/insets.reference.png",
+            "diff": "hybrid/desktop-linux/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings-large-text.png",
+            "reference": "hybrid/desktop-linux/settings-large-text.reference.png",
+            "diff": "hybrid/desktop-linux/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard-rtl.png",
+            "reference": "hybrid/desktop-linux/dashboard-rtl.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"1.0.0\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: desktop, permission: allow-version || capability: desktop, permission: allow-version"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":800,\"innerHeight\":800,\"visualHeight\":800,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":800}"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 56 cookie values in 346 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    }
+  ]
+}
