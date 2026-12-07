@@ -725,10 +725,13 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
     } else {
         print(&results);
         eprintln!();
-        if failed == 0 {
-            ui::success(format!(
-                "No problems found{}.",
-                if warned > 0 { format!(" ({})", count(warned, "warning")) } else { String::new() }
+        if failed == 0 && warned == 0 {
+            ui::success("No problems found.");
+        } else if failed == 0 {
+            ui::warn(format!(
+                "Nothing failed, but {} {} a look.",
+                count(warned, "warning"),
+                if warned == 1 { "needs" } else { "need" }
             ));
         } else {
             ui::error(format!("{} failed, {}.", count(failed, "check"), count(warned, "warning")));

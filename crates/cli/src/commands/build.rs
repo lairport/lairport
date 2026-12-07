@@ -68,7 +68,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     if host == "localhost" || host == "127.0.0.1" {
         return Err(miette!(
             code = "build::local_server_url",
-            help = format!("set server.url in {} to your production URL", project.config_file()),
+            help = local_url_help(project, args.platform),
             "server.url is {}, which {} cannot reach",
             built.server.url,
             if args.platform.is_phone() { "a phone" } else { "other computers" }
@@ -182,10 +182,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
         let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
         return Err(miette!(
             code = "build::local_server_url",
-            help = format!(
-                "set server.url in {} to your production URL, or pass --debug for a test build",
-                project.config_file()
-            ),
+            help = local_url_help(project, args.platform),
             "server.url is {}, which {who} cannot reach",
             config.server.url
         ));
@@ -485,4 +482,23 @@ fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
     walk(dir, since, extensions, &mut found);
     found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// The ways past `build::local_server_url`: a production URL, `dev` to try the app, or a debug
+/// build, which keeps the local URL.
+fn local_url_help(project: &Project, platform: Platform) -> String {
+    let p = platform.tauri();
+    let mut help = format!(
+        "set server.url in {} to your production URL.\nTo try the app instead, run `lairport dev {p}`",
+        project.config_file()
+    );
+    if platform.is_phone() {
+        help.push_str(&format!(", or `lairport dev {p} --tunnel` for a public HTTPS address"));
+    }
+    help.push_str(&format!(".\n`lairport build {p} --debug` makes a test build that keeps the local URL"));
+    if platform == Platform::Android {
+        help.push_str("; a phone reaches it only over USB, through `adb reverse`");
+    }
+    help.push('.');
+    help
 }
