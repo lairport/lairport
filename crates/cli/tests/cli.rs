@@ -963,7 +963,8 @@ esac
         .stderr(predicate::str::contains("reverse tcp:5173 tcp:5173"))
         .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
         .stderr(predicate::str::contains("npm run dev:vite -- --host 127.0.0.1 --port 5173"))
-        .stderr(predicate::str::contains(r#"tauri android dev 'moto g play - 2024' --config"#))
+        // With one device, Tauri takes it without matching a name, which can miss a phone.
+        .stderr(predicate::str::contains("tauri android dev --config"))
         .stderr(predicate::str::contains(r#""url":"http://127.0.0.1:8080/""#));
 
     // --host keeps the network path for when the cable is only for installing.
@@ -1034,6 +1035,7 @@ fn dev_android_asks_which_device_when_several_are_connected() {
 case "$*" in
   devices) printf 'List of devices attached\nZY22J64W7V\tdevice\nemulator-5554\tdevice\nR58N\toffline\n' ;;
   "-s ZY22J64W7V shell getprop ro.product.model") echo 'moto g play - 2024' ;;
+  "-s ZY22J64W7V shell dumpsys bluetooth_manager") printf 'Bluetooth Status\n  Name:          Nothing Phone (4a) Pro\nMedia\n    Player name: <>\n  Name: Nothing Phone (4a) Pro\n' ;;
   "-s emulator-5554 emu avd name") printf 'lrm_test\r\nOK\r\n' ;;
   *) exit 1 ;;
 esac
@@ -1064,11 +1066,13 @@ esac
         .assert()
         .code(1)
         .stderr(predicate::str::contains("no connected device is called `Pixel 9`"));
-    // A serial maps to the name Tauri expects: the model for a phone, the AVD for an emulator.
+    // A serial maps to the name Tauri gives the device: for a phone, what follows the first
+    // case-sensitive `name: ` in `dumpsys bluetooth_manager` (on some phones a media player's
+    // `<>`, not the model), and for an emulator, its AVD.
     dev(&["--device", "ZY22J64W7V"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("tauri android dev 'moto g play - 2024' --config"));
+        .stderr(predicate::str::contains("tauri android dev '<>' --config"));
     dev(&["--device", "lrm_test"])
         .assert()
         .success()

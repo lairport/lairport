@@ -60,9 +60,7 @@ pub fn sdkmanager(sdk: &Path) -> std::path::PathBuf {
 pub struct Device {
     /// The adb serial, such as `ZY22J64W7V` or `emulator-5554`.
     pub serial: String,
-    /// The name Tauri knows it by: a phone's model or an emulator's AVD name. Tauri matches
-    /// `--device` against this and opens Android Studio when nothing matches, so a serial copied
-    /// from `adb devices` must be translated.
+    /// A phone's model, such as `A069P`, or an emulator's AVD name.
     pub name: String,
 }
 
@@ -99,6 +97,35 @@ pub fn devices() -> Vec<Device> {
             }
         })
         .collect()
+}
+
+/// The name Tauri gives `device`, which `tauri android dev [DEVICE]` fuzzy-matches against: an
+/// emulator's AVD name, or for a phone whatever follows the first `name: ` in `dumpsys
+/// bluetooth_manager`, else its model (cargo-mobile2's `device_name`). On some phones that is a
+/// media player's `<>`, so pass it only when several devices are connected; with one, Tauri uses
+/// it without matching.
+pub fn tauri_name(device: &Device) -> String {
+    if device.serial.starts_with("emulator-") {
+        return device.name.clone();
+    }
+    let output = std::process::Command::new(adb_path())
+        .args(["-s", &device.serial, "shell", "dumpsys", "bluetooth_manager"])
+        .output();
+    output
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| bluetooth_name(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_else(|| device.name.clone())
+}
+
+/// What cargo-mobile2's `\bname: (?P<name>.*)` captures in `dumpsys bluetooth_manager`: the rest
+/// of the line after the first case-sensitive `name: ` that starts a word.
+fn bluetooth_name(dumpsys: &str) -> Option<String> {
+    dumpsys.lines().find_map(|line| {
+        line.match_indices("name: ")
+            .find(|(at, _)| line[..*at].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_')))
+            .map(|(at, found)| line[at + found.len()..].to_owned())
+    })
 }
 
 /// The build of `app_id` installed on a device.
@@ -232,6 +259,16 @@ pub fn notification_icons(icon: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bluetooth_name_is_what_cargo_mobile_takes_from_dumpsys() {
+        // From a Nothing Phone (4a) Pro: the adapter's `Name:` is capitalized, so the first match
+        // is a media player's.
+        let dumpsys = "Bluetooth Status\n  Name:          Nothing Phone (4a) Pro\n    Player name: <>\n";
+        assert_eq!(super::bluetooth_name(dumpsys).as_deref(), Some("<>"));
+        assert_eq!(super::bluetooth_name("  name: Pixel 9 Pro\n  name: other\n").as_deref(), Some("Pixel 9 Pro"));
+        assert_eq!(super::bluetooth_name("rename: x\n  Name: Pixel\n"), None, "`name: ` must start a word");
+    }
+
     use super::{Installed, notification_icons, parse_installed};
 
     #[test]

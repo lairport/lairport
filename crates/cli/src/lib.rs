@@ -875,6 +875,20 @@ pub fn report_error(report: &miette::Report) {
     }
 }
 
+/// `args` with `--android`, `--ios`, or `--desktop` written as the platform word, such as
+/// `lairport dev android`, when they hold one. No command has those flags.
+fn platform_as_word(args: &[String]) -> Option<String> {
+    let platforms = ["--android", "--ios", "--desktop"];
+    if !args.iter().any(|arg| platforms.contains(&arg.as_str())) {
+        return None;
+    }
+    let words: Vec<&str> = std::iter::once("lairport")
+        .chain(args.iter().skip(1).map(String::as_str).filter(|arg| *arg != "--"))
+        .map(|arg| if platforms.contains(&arg) { &arg[2..] } else { arg })
+        .collect();
+    Some(words.join(" "))
+}
+
 /// Runs the `lairport` command with this process's arguments.
 pub fn main() -> ExitCode {
     miette::set_hook(Box::new(|_| {
@@ -901,7 +915,16 @@ pub fn main() -> ExitCode {
             println!("{output:#}");
             return ExitCode::from(2);
         }
-        Err(error) => error.exit(),
+        Err(error) => {
+            // clap's own tip for `dev --android` is `dev -- --android`, which fails again.
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(fixed) = platform_as_word(&args) {
+                ui::error(format!("The platform is a word, not an option. Run `{fixed}`."));
+                let code = error.exit_code();
+                std::process::exit(code);
+            }
+            error.exit()
+        }
     };
     match run(cli) {
         Ok(code) => ExitCode::from(code),
@@ -914,6 +937,21 @@ pub fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_platform_written_as_an_option_is_rewritten_as_a_word() {
+        let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(super::platform_as_word(&args("lairport dev --android")).as_deref(), Some("lairport dev android"));
+        assert_eq!(
+            super::platform_as_word(&args("lairport dev -- --android")).as_deref(),
+            Some("lairport dev android")
+        );
+        assert_eq!(
+            super::platform_as_word(&args("lairport build --ios --release")).as_deref(),
+            Some("lairport build ios --release")
+        );
+        assert_eq!(super::platform_as_word(&args("lairport dev androidd")), None);
+    }
+
     use super::*;
 
     fn warning(host: &str, args: &[&str]) -> Option<String> {

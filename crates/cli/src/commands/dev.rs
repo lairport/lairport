@@ -134,6 +134,7 @@ pub fn plan(
             config.app.build
         ));
     }
+    let tauri_device = tauri_device(&devices, device.as_ref(), args.device.as_deref())?;
     let usb = device.clone().filter(|_| args.host.is_none());
     let desktop = args.platform == Some(Platform::Desktop) && args.host.is_none();
     let (host, interface) = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
@@ -238,7 +239,7 @@ pub fn plan(
         // server serves, and rebuilt on each save instead of served by Vite's dev server.
         if endpoints.public_url.is_some() {
             processes.push(npm("vite", "build", vec!["--watch".into()], vite_env, AnsiColors::Magenta));
-            return finish(project, config, args, endpoints, processes, &device);
+            return finish(project, config, args, endpoints, processes, tauri_device);
         }
         // laravel-vite-plugin writes this host into public/hot, so pages load scripts and HMR from
         // an address the phone can reach. It also allows APP_URL as a CORS origin.
@@ -257,7 +258,7 @@ pub fn plan(
         ));
     }
 
-    finish(project, config, args, endpoints, processes, &device)
+    finish(project, config, args, endpoints, processes, tauri_device)
 }
 
 /// Adds the Tauri dev loop for `dev <platform>`, which opens the app at `endpoints`.
@@ -267,7 +268,7 @@ fn finish(
     args: &DevArgs,
     endpoints: Endpoints,
     mut processes: Vec<Process>,
-    device: &Option<Device>,
+    tauri_device: Option<String>,
 ) -> Result<(Endpoints, Vec<Process>)> {
     let url = endpoints.app_url();
     if let Some(platform) = args.platform {
@@ -301,11 +302,7 @@ fn finish(
             overrides["build"] = json!({ "devUrl": url });
         }
         let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
-        match (device, &args.device) {
-            (Some(device), _) => tauri.args.push(device.name.clone()),
-            (None, Some(name)) => tauri.args.push(name.clone()),
-            (None, None) => {}
-        }
+        tauri.args.extend(tauri_device);
         tauri.args.extend(["--config".to_owned(), overrides.to_string()]);
         tauri.color = AnsiColors::Yellow;
         processes.push(tauri);
@@ -593,18 +590,64 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     }
     let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform, args.no_server);
+    // On Android, "running" waits until the app opens on the device, not until the server answers.
+    let android = args.platform == Some(Platform::Android);
+    let ready = || match android {
+        true => ui::step(format!(
+            "{} opens on the device once the Android build finishes. The first build can take a few minutes...",
+            config.app.name
+        )),
+        false => banner(),
+    };
+    let mut opened = false;
+    let hear = |process: &str, line: &str| match android_news(android && process == Platform::Android.tauri(), line) {
+        Some(AndroidNews::Opened) if !opened => {
+            opened = true;
+            banner();
+            Ok(())
+        }
+        Some(AndroidNews::NoDevice) => Err(no_android_device()),
+        _ => Ok(()),
+    };
     let code = if args.no_server {
-        banner();
-        supervise(&project, &marker, processes, None, || {})
+        ready();
+        supervise(&project, &marker, processes, None, || {}, hear)
     } else {
         ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
         eprintln!();
-        supervise(&project, &marker, processes, Some(endpoints.port), banner)
+        supervise(&project, &marker, processes, Some(endpoints.port), ready, hear)
     };
     for remove in reverse(&endpoints, true) {
         let _ = remove.command(&project).output();
     }
     code
+}
+
+/// The `[DEVICE]` to give `tauri android dev`, or `--device` as given for other platforms. With one
+/// Android device connected, none: Tauri uses it without matching names. With several, the name
+/// Tauri itself gives the picked one, which it fuzzy-matches; a phone's model, which `adb devices`
+/// shows, often doesn't match it.
+fn tauri_device(devices: &[Device], picked: Option<&Device>, wanted: Option<&str>) -> Result<Option<String>> {
+    let Some(picked) = picked else { return Ok(wanted.map(str::to_owned)) };
+    if devices.len() == 1 {
+        return Ok(None);
+    }
+    let name = android::tauri_name(picked);
+    if let Some(twin) = devices.iter().find(|d| d.serial != picked.serial && android::tauri_name(d) == name) {
+        return Err(miette!(
+            code = "dev::devices_share_a_name",
+            help = format!(
+                "disconnect {} ({}) while dev runs, or rename one in its Bluetooth settings",
+                twin.name, twin.serial
+            ),
+            "Tauri knows both {} ({}) and {} ({}) as `{name}`, so it can't be told which to use",
+            picked.name,
+            picked.serial,
+            twin.name,
+            twin.serial
+        ));
+    }
+    Ok(Some(name))
 }
 
 /// `--url`: your own tunnel's public https origin, such as `https://dev.acme.com`.
@@ -623,6 +666,52 @@ fn own_tunnel(text: &str, from: &str) -> Result<String> {
             "{from} `{text}` is not a public https address"
         )),
     }
+}
+
+/// What a line from `tauri android dev` says about the device.
+#[derive(Debug, PartialEq, Eq)]
+enum AndroidNews {
+    /// `adb shell am start` printed `Starting: Intent { cmp=… }`: the app is open on the device.
+    Opened,
+    /// Tauri found no device to use, so it looks for an emulator and then opens Android Studio.
+    NoDevice,
+}
+
+fn android_news(from_tauri: bool, line: &str) -> Option<AndroidNews> {
+    if !from_tauri {
+        None
+    } else if line.contains("Starting: Intent {") {
+        Some(AndroidNews::Opened)
+    } else if line.contains("No available Android Emulator detected")
+        || line.contains("Failed to run \"Android Studio\"")
+    {
+        Some(AndroidNews::NoDevice)
+    } else {
+        None
+    }
+}
+
+/// The error for Tauri finding no device, in place of its Android Studio fallback.
+fn no_android_device() -> miette::Report {
+    let devices = android::devices();
+    let Some(first) = devices.first() else {
+        return miette!(
+            code = "dev::no_android_device",
+            help = "connect a phone with USB debugging on and allow this computer when it asks, or start an emulator; \
+                    `lairport devices` lists what adb sees. A phone needs no Android Studio",
+            "no Android phone or emulator is connected"
+        );
+    };
+    let seen: Vec<String> = devices.iter().map(|device| format!("{} ({})", device.serial, device.name)).collect();
+    miette!(
+        code = "dev::device_not_found",
+        help = format!(
+            "adb sees {}; unlock it, allow USB debugging if it asks, and run `lairport dev android --device {}` again",
+            seen.join(", "),
+            first.serial
+        ),
+        "Tauri found no Android device to open the app on, so it stopped before opening Android Studio"
+    )
 }
 
 fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>, no_server: bool) {
@@ -695,14 +784,15 @@ enum Event {
     Interrupted,
 }
 
-/// Runs every process with prefixed output, and calls `ready` once the server accepts connections
-/// on `port`. When one process exits or Ctrl+C is pressed, stops the rest.
+/// Runs every process with prefixed output, calls `ready` once the server accepts connections
+/// on `port`, and shows `hear` each line, stopping with its error. When one process exits or Ctrl+C is pressed, stops the rest.
 fn supervise(
     project: &Project,
     marker: &DevMarker,
     processes: Vec<Process>,
     port: Option<u16>,
     ready: impl FnOnce(),
+    mut hear: impl FnMut(&str, &str) -> Result<()>,
 ) -> Result<u8> {
     let mut ready = Some(ready);
     let mut last_check = std::time::Instant::now();
@@ -785,6 +875,10 @@ fn supervise(
             Ok(Event::Line(name, color, line)) => {
                 let prefix = format!("{name:>width$} │");
                 eprintln!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color)));
+                if let Err(report) = hear(name, &line) {
+                    stop(&mut children);
+                    return Err(report);
+                }
             }
             Ok(Event::Interrupted) => {
                 eprintln!();
@@ -877,7 +971,37 @@ fn stop(children: &mut [(&'static str, Child)]) {
 mod tests {
     use std::net::IpAddr;
 
-    use super::{connected_ios_devices, pick_lan_address};
+    use super::{AndroidNews, android_news, connected_ios_devices, pick_lan_address, tauri_device};
+    use crate::android::Device;
+
+    #[test]
+    fn tauri_gets_a_device_name_only_when_it_must_choose() {
+        let emulator = |serial: &str, name: &str| Device { serial: serial.to_owned(), name: name.to_owned() };
+        let (pixel, other) = (emulator("emulator-5554", "Pixel_9"), emulator("emulator-5556", "Pixel_8"));
+        assert_eq!(tauri_device(std::slice::from_ref(&pixel), Some(&pixel), None).unwrap(), None);
+        assert_eq!(tauri_device(&[pixel.clone(), other], Some(&pixel), None).unwrap().as_deref(), Some("Pixel_9"));
+        // Tauri's fuzzy match can't tell two devices with one name apart.
+        let twin = emulator("emulator-5558", "Pixel_9");
+        assert!(tauri_device(&[pixel.clone(), twin], Some(&pixel), None).is_err());
+        // iOS and the desktop get --device as given.
+        assert_eq!(tauri_device(&[], None, Some("iPhone 17")).unwrap().as_deref(), Some("iPhone 17"));
+    }
+
+    #[test]
+    fn tauri_android_output_says_when_the_app_opens_or_no_device_is_found() {
+        let opened = "Starting: Intent { cmp=com.acme.app/.MainActivity }";
+        assert_eq!(android_news(true, opened), Some(AndroidNews::Opened));
+        assert_eq!(android_news(false, opened), None, "only Tauri's own lines count");
+        assert_eq!(
+            android_news(true, "\u{1b}[31mError\u{1b}[0m No available Android Emulator detected"),
+            Some(AndroidNews::NoDevice)
+        );
+        assert_eq!(
+            android_news(true, r#"Error Failed to run "Android Studio": No such file or directory (os error 2)"#),
+            Some(AndroidNews::NoDevice)
+        );
+        assert_eq!(android_news(true, "Info Installing target aarch64-linux-android"), None);
+    }
 
     #[test]
     fn connected_iphones_are_told_apart_from_this_mac_and_simulators() {
