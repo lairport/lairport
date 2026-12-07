@@ -35,6 +35,14 @@ Documentation and starter kits only. No package changes.
 - `lairport build` warns when `server.url` is a quick tunnel's address (`*.trycloudflare.com` or `*.sharedwithexpose.com`), because that address stops working when `lairport dev` stops. A store build, with `--release` or `--aab`, refuses one with `build::tunnel_server_url`.
 - `[dev]` `url` in `lairport.toml`, or `lairport dev --url`, in alpha, runs `dev` at your own tunnel's lasting address, such as a Cloudflare named tunnel, Tailscale Funnel, or an ngrok static domain, without starting a quick tunnel. Builds may load that address, and the dashboard's Build profiles page shows it and puts it in a profile.
 
+**Fixed**
+
+- `lairport dev android` opens the app on a phone whose Bluetooth name doesn't contain its model, such as a Nothing Phone. Before, Tauri didn't match the phone, then looked for an emulator and tried to open Android Studio. With one device connected, Tauri now gets no device name, and with several it gets the name Tauri itself gives the device.
+- `lairport dev android` says the app is running once it opens on the device, not when the server starts.
+- When Tauri finds no Android device, `lairport dev android` stops right away with an error that names the devices adb sees, instead of building the app and trying to open Android Studio.
+- `lairport dev --android` and `lairport dev -- --android` say to run `lairport dev android`.
+- `lairport devices` labels its columns in a terminal, so the ID to pass to `--device` is clear.
+
 ## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06
 
 `lairport`, `lairport-laravel`, `lairport-config`, and `@lairport/core` 0.6.0. `lairport-cli` 0.6.0 installs the same command.
