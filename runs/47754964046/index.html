@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lairport screenshots · 7 of 53 screens need a look</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root { --midnight: #0b1020; --cabin: #121a30; --line: #232d4a; --paper: #eef1f8; --haze: #8f9ab3; --runway: #ffb547; --signal: #ff6b4a; --beta: #5fd3a0; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--midnight); color: var(--paper); font: 15px/1.5 Inter, system-ui, sans-serif; }
+a { color: var(--runway); }
+.top { padding: 40px max(24px, calc(50% - 640px)) 28px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #10172d, var(--midnight)); }
+.brand { display: flex; align-items: center; gap: 12px; font: 700 22px/1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+.brand .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--cabin); border: 1px solid var(--line); color: var(--runway); font: 700 16px 'JetBrains Mono', monospace; }
+h1 { margin: 24px 0 6px; font: 700 40px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+h1 em { font-style: normal; color: var(--signal); }
+.meta { color: var(--haze); font-family: 'JetBrains Mono', monospace; font-size: 13px; }
+.totals { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.filters button { cursor: pointer; }
+.totals button { font: 500 14px Inter, sans-serif; color: var(--paper); background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+.totals button[aria-pressed="true"] { border-color: var(--runway); color: var(--runway); }
+main { padding: 8px max(24px, calc(50% - 640px)) 64px; }
+h2 { margin: 40px 0 0; font: 700 26px 'Space Grotesk', sans-serif; letter-spacing: -0.02em; }
+h3 { margin: 22px 0 12px; color: var(--haze); font: 500 13px 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; }
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.screen { background: var(--cabin); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.screen.fail, .screen.error { grid-column: span 3; border-color: rgba(255, 107, 74, 0.5); }
+.screen header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+h4 { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 100%; }
+.chip { font: 600 12px Inter, sans-serif; padding: 2px 10px; border-radius: 999px; color: var(--midnight); }
+.chip.pass { background: var(--beta); } .chip.fail, .chip.error { background: var(--signal); } .chip.new { background: var(--runway); }
+.share { color: var(--haze); font: 12px 'JetBrains Mono', monospace; }
+.message { color: var(--signal); font-size: 13px; margin: 0 0 10px; }
+.trio { display: flex; gap: 12px; }
+figure { margin: 0; flex: 1 1 0; min-width: 0; }
+figure img { display: block; width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #000; }
+figure.empty div { display: grid; place-items: center; aspect-ratio: 9 / 19; border: 1px dashed var(--line); border-radius: 10px; color: var(--haze); font-size: 13px; }
+figcaption { margin-top: 6px; color: var(--haze); font-size: 12px; text-align: center; }
+.checks { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.checks li { background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.checks li.pass { color: var(--beta); } .checks li.fail { color: var(--signal); border-color: rgba(255, 107, 74, 0.5); }
+footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
+@media (max-width: 860px) { .screen.fail, .screen.error { grid-column: auto; } }
+</style>
+</head>
+<body>
+<div class="top">
+<div class="brand"><span class="mark">&gt;_</span>Lairport</div>
+<h1>Screenshots: <em>7 of 53 screens need a look</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/47754964046">Run 47754964046</a> · commit cddbf32 · 2026-12-07 05:45 UTC</div>
+<div class="totals filters">
+<button data-filter="all" aria-pressed="true">All 53</button>
+<button data-filter="pass">✅ 46 match</button>
+<button data-filter="fail">❌ 7 differ</button>
+<button data-filter="new">🆕 0 new</button>
+<button data-filter="error">⚠️ 0 errors</button>
+</div>
+</div>
+<main>
+<section><h2>Hybrid starter kit</h2><h3>iOS simulator</h3><div class="screens"><article class="screen fail" data-status="fail">
+<header><h4>Log in</h4><span class="chip fail">Differs</span><span class="share">6.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/login.reference.png"><img src="hybrid/ios/login.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/login.png"><img src="hybrid/ios/login.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/login.diff.png"><img src="hybrid/ios/login.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.10% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard.png"><img src="hybrid/ios/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.14% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings.png"><img src="hybrid/ios/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-dark.png"><img src="hybrid/ios/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/appearance-dark.png"><img src="hybrid/ios/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/insets.png"><img src="hybrid/ios/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings-large-text.png"><img src="hybrid/ios/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-rtl.png"><img src="hybrid/ios/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.07% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/login.png"><img src="hybrid/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.25% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard.png"><img src="hybrid/android/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.20% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/settings.png"><img src="hybrid/android/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.30% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard-dark.png"><img src="hybrid/android/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.29% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/appearance-dark.png"><img src="hybrid/android/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/insets.png"><img src="hybrid/android/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>A focused field stays above the keyboard</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/insets-keyboard.png"><img src="hybrid/android/insets-keyboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.30% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/settings-large-text.png"><img src="hybrid/android/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.18% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard-rtl.png"><img src="hybrid/android/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android · cloud build</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.04% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/login.png"><img src="hybrid/android-cloud/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.04% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/dashboard.png"><img src="hybrid/android-cloud/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/settings.png"><img src="hybrid/android-cloud/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.06% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/dashboard-dark.png"><img src="hybrid/android-cloud/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.09% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/appearance-dark.png"><img src="hybrid/android-cloud/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/insets.png"><img src="hybrid/android-cloud/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>A focused field stays above the keyboard</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/insets-keyboard.png"><img src="hybrid/android-cloud/insets-keyboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/settings-large-text.png"><img src="hybrid/android-cloud/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-cloud/dashboard-rtl.png"><img src="hybrid/android-cloud/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><p class="message">🔁 The app left the screen during "Safe areas" and was relaunched for a second try: <code>12-07 05:31:38.222   522  2018 I ActivityManager: Killing 3622:com.example.app/u0a192 (adj 0): depends on provider com.google.android.gms/.fonts.provider.FontsProvider in dying proc com.google.android.gms.persistent (adj -10000)</code></p><h3>Android · deployed server</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.04% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/login.png"><img src="hybrid/android-server/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.22% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/dashboard.png"><img src="hybrid/android-server/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.22% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/settings.png"><img src="hybrid/android-server/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.27% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/dashboard-dark.png"><img src="hybrid/android-server/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.32% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/appearance-dark.png"><img src="hybrid/android-server/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/insets.png"><img src="hybrid/android-server/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>A focused field stays above the keyboard</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/insets-keyboard.png"><img src="hybrid/android-server/insets-keyboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.22% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/settings-large-text.png"><img src="hybrid/android-server/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.18% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android-server/dashboard-rtl.png"><img src="hybrid/android-server/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>macOS desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/login.png"><img src="hybrid/desktop-macos/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/dashboard.png"><img src="hybrid/desktop-macos/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/settings.png"><img src="hybrid/desktop-macos/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/insets.png"><img src="hybrid/desktop-macos/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/settings-large-text.png"><img src="hybrid/desktop-macos/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/dashboard-rtl.png"><img src="hybrid/desktop-macos/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Windows desktop</h3><div class="screens"><article class="screen fail" data-status="fail">
+<header><h4>Log in</h4><span class="chip fail">Differs</span><span class="share">1.40% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/login.reference.png"><img src="hybrid/desktop-windows/login.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/login.png"><img src="hybrid/desktop-windows/login.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/login.diff.png"><img src="hybrid/desktop-windows/login.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip fail">Differs</span><span class="share">1.41% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/dashboard.reference.png"><img src="hybrid/desktop-windows/dashboard.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/dashboard.png"><img src="hybrid/desktop-windows/dashboard.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/dashboard.diff.png"><img src="hybrid/desktop-windows/dashboard.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Settings</h4><span class="chip fail">Differs</span><span class="share">1.41% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/settings.reference.png"><img src="hybrid/desktop-windows/settings.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/settings.png"><img src="hybrid/desktop-windows/settings.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/settings.diff.png"><img src="hybrid/desktop-windows/settings.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Safe areas</h4><span class="chip fail">Differs</span><span class="share">1.33% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/insets.reference.png"><img src="hybrid/desktop-windows/insets.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/insets.png"><img src="hybrid/desktop-windows/insets.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/insets.diff.png"><img src="hybrid/desktop-windows/insets.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Settings with a larger text size</h4><span class="chip fail">Differs</span><span class="share">1.33% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/settings-large-text.reference.png"><img src="hybrid/desktop-windows/settings-large-text.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/settings-large-text.png"><img src="hybrid/desktop-windows/settings-large-text.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/settings-large-text.diff.png"><img src="hybrid/desktop-windows/settings-large-text.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Dashboard, right to left</h4><span class="chip fail">Differs</span><span class="share">1.35% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-windows/dashboard-rtl.reference.png"><img src="hybrid/desktop-windows/dashboard-rtl.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/desktop-windows/dashboard-rtl.png"><img src="hybrid/desktop-windows/dashboard-rtl.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/desktop-windows/dashboard-rtl.diff.png"><img src="hybrid/desktop-windows/dashboard-rtl.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Linux desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/login.png"><img src="hybrid/desktop-linux/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/dashboard.png"><img src="hybrid/desktop-linux/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/settings.png"><img src="hybrid/desktop-linux/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/insets.png"><img src="hybrid/desktop-linux/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/settings-large-text.png"><img src="hybrid/desktop-linux/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/dashboard-rtl.png"><img src="hybrid/desktop-linux/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul></section>
+<footer>Each screen is the app made from a starter kit with the lairport CLI, run on GitHub's iOS simulator, Android emulator, and desktop runners, and compared with its reference in <code>tests/visual/references</code>. A screen fails when more than 0.5% of its pixels differ; the difference shows changed pixels in red and green over a faded copy.</footer>
+</main>
+<script>
+for (const button of document.querySelectorAll('[data-filter]')) {
+    button.addEventListener('click', () => {
+        for (const other of document.querySelectorAll('[data-filter]')) other.setAttribute('aria-pressed', other === button);
+        for (const screen of document.querySelectorAll('.screen')) {
+            screen.hidden = button.dataset.filter !== 'all' && screen.dataset.status !== button.dataset.filter;
+        }
+    });
+}
+</script>
+</body>
+</html>
