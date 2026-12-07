@@ -43,7 +43,7 @@ Examples:
 
 Documentation: https://docs.lairport.app";
 
-/// The CLI's version and the commit it was built from, such as `0.6.0 (d520674)`.
+/// The CLI's version and the commit it was built from, such as `0.6.0 (abc1234)`.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), env!("LAIRPORT_COMMIT"));
 
 /// Build native iOS, Android, and desktop apps from your Laravel Rust + Inertia app.

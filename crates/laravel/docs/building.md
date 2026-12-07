@@ -133,6 +133,10 @@ The command writes the installers for the system you run it on, as [Desktop Apps
 
 ## Build Profiles
 
+> **Warning**
+>
+> Build profiles, and the `profiles` and `environments` commands, are alpha, so they may change before 1.0.
+
 A profile builds a variant of your app from the same code, such as a staging app that loads your staging server and installs beside the production app. You define one in `lairport.toml` with the keys it changes, written as they are in the rest of the file:
 
 ```toml
@@ -167,7 +171,7 @@ echo "$SENTRY_AUTH_TOKEN" | lairport environments set staging SENTRY_AUTH_TOKEN 
 
 Run `lairport profiles` or `lairport environments` to list them, `unset` to remove keys, and `delete` to delete one. Without a terminal, `delete` needs the `--force` option.
 
-`build` refuses a `server.url` from `lairport dev --tunnel cloudflared`. Those quick tunnel addresses stop working when `dev` stops, and the next run gets a new one, so an app built to load one breaks. Point a profile at a server that stays up instead, such as a Laravel Cloud preview environment. A `--debug` build may still use one.
+A build may load a quick tunnel's address from `lairport dev --tunnel`, such as a `*.trycloudflare.com` or `*.sharedwithexpose.com` address, which is handy for trying a build on a phone for a few hours. Those addresses stop working when `dev` stops, and the next run gets a new one, so `build` warns you. For builds you share, point a profile at a server that stays up instead, such as a Laravel Cloud preview environment, or your own tunnel's lasting address from [Using Your Own Tunnel](/running/#using-your-own-tunnel), which builds may load without a warning. A store build, with `--release` or `--aab`, would break for everyone who installs it, so `build` refuses a quick tunnel there.
 
 ## Build Numbers
 

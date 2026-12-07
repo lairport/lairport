@@ -1,4 +1,4 @@
-//! Puts the commit the CLI was built from into `lairport --version`, such as `0.6.0 (d520674)`, so
+//! Puts the commit the CLI was built from into `lairport --version`, such as `0.6.0 (abc1234)`, so
 //! builds of one version can be told apart: from git in a checkout, or from the
 //! `.cargo_vcs_info.json` Cargo adds to a published crate.
 

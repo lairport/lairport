@@ -4,19 +4,18 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.6.1](https://github.com/lairport/lairport/compare/v0.6.0...v0.6.1) - 2026-12-07
 
-### Planned for 0.6.1
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.6.1, and the free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` 0.1.0-alpha.2.
 
-Documentation and starter kits only. No package changes.
+### Upgrading
 
-- The starter kit and the receipts example depend on `lairport-laravel` 0.6 and `@lairport/core` 0.6, and their CI installs the `lairport` crate.
-- The installation guide covers the Linux desktop packages and PostgreSQL for a new app.
-- The docs use the 0.6 crate names throughout: `cargo install lairport` for the CLI and `lairport-laravel` for your app.
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.6.1` in your app.
+- Run `lairport sync`, so your app gets the `dialog` and `os` plugins every app now has, and the Gradle settings that quiet Android builds.
 
-### Planned for 0.6.2
+### Added
 
-**Added** (Alpha)
+Everything in this section is Alpha.
 
 - Build profiles: a `[profiles.<name>]` table in `lairport.toml` changes any of its keys, such as `server.url`, `app.id`, or `app.name`, for `lairport build --profile <name>`. A staging app can install beside the production one. A bad value in a profile is reported at the profile's line, and an unknown profile name suggests the closest one.
 - `lairport profiles` and `lairport environments` list, set, unset, and delete the profiles and environments your Lairport Cloud dashboard keeps, so you don't need the browser. `profiles set` checks a profile against `lairport.toml` before it saves it, and `environments set --secret` reads the secret from standard input.
@@ -30,16 +29,16 @@ Documentation and starter kits only. No package changes.
 - `lairport emulator create` makes a Pixel 9 emulator from the newest system image the SDK has, in the folder `doctor` and `dev` look in. `doctor` suggests it when there is no emulator, and prints the `sdkmanager` line when there is no image either.
 - `lairport completions bash`, `zsh`, or `fish` completes commands and options, and `--device` with the connected devices, `emulator`, and your emulators. `doctor` says whether it's set up.
 - `lairport auth status` shows the plan credits and bonus Android builds you have left this month, and any pack credits. `--json` adds them under `credits`.
+- `[dev]` `url` in `lairport.toml`, or `lairport dev --url`, runs `dev` at your own tunnel's lasting address, such as a Cloudflare named tunnel, Tailscale Funnel, or an ngrok static domain, without starting a quick tunnel. Builds may load that address, and the dashboard's Build profiles page shows it and puts it in a profile.
+- Build profiles have two built in: `production`, which is `lairport.toml` itself, and `development`, which loads your own tunnel. `lairport profiles set production --url` sets `server.url`, and `lairport profiles set development --url` saves your tunnel as `LAIRPORT_DEV_URL` in `.env`, for you alone; neither needs a sign-in, and `profiles set <name> --url` works for any profile. When `server.url` is `localhost`, `lairport build --cloud` asks what to load instead of stopping, or loads your tunnel without a terminal. The dashboard's Build profiles page shows both, each environment names the profile it pairs with, and New build offers `development`.
 
-**Changed**
+### Changed
 
 - `lairport init` asks about six features most apps want: tabs, header, push notifications, camera, share, and biometrics. `--with` still takes any of them.
 - Every app has the `dialog` and `os` plugins, as it already had `opener`, so `native.dialog` and `native.os` work without a `[plugins]` line. Run `lairport sync` after upgrading.
 - `lairport build` warns when `server.url` is a quick tunnel's address (`*.trycloudflare.com` or `*.sharedwithexpose.com`), because that address stops working when `lairport dev` stops. A store build, with `--release` or `--aab`, refuses one with `build::tunnel_server_url`.
-- `[dev]` `url` in `lairport.toml`, or `lairport dev --url`, in alpha, runs `dev` at your own tunnel's lasting address, such as a Cloudflare named tunnel, Tailscale Funnel, or an ngrok static domain, without starting a quick tunnel. Builds may load that address, and the dashboard's Build profiles page shows it and puts it in a profile.
-- Build profiles have two built in: `production`, which is `lairport.toml` itself, and `development`, which loads your own tunnel. `lairport profiles set production --url` sets `server.url`, and `lairport profiles set development --url` saves your tunnel as `LAIRPORT_DEV_URL` in `.env`, for you alone; neither needs a sign-in, and `profiles set <name> --url` works for any profile. When `server.url` is `localhost`, `lairport build --cloud` asks what to load instead of stopping, or loads your tunnel without a terminal. The dashboard's Build profiles page shows both, each environment names the profile it pairs with, and New build offers `development`.
 
-**Fixed**
+### Fixed
 
 - `lairport dev android` opens the app on a phone whose Bluetooth name doesn't contain its model, such as a Nothing Phone. Before, Tauri didn't match the phone, then looked for an emulator and tried to open Android Studio. With one device connected, Tauri now gets no device name, and with several it gets the name Tauri itself gives the device.
 - `lairport dev android` says the app is running once it opens on the device, not when the server starts.
@@ -53,7 +52,10 @@ Documentation and starter kits only. No package changes.
 - Android 13 and newer get the predictive back gesture: the manifest turns on `enableOnBackInvokedCallback`.
 - `lairport dev` names the files it updates from `lairport.toml`.
 - When another program also listens on Vite's port on an IPv6 address, which `localhost` may reach first, `dev` names it, its process ID, and its folder.
-- `lairport --version` adds the commit it was built from, such as `0.6.2 (d520674)`.
+- `lairport --version` adds the commit it was built from, such as `0.6.1 (abc1234)`.
+- The starter kit and the receipts example depend on `lairport-laravel` 0.6 and `@lairport/core` 0.6, and their CI installs the `lairport` crate.
+- The installation guide covers the Linux desktop packages and PostgreSQL for a new app.
+- The docs use the 0.6 crate names throughout: `cargo install lairport` for the CLI and `lairport-laravel` for your app.
 
 ## [v0.6.0](https://github.com/lairport/lairport/compare/v0.5.0...v0.6.0) - 2026-12-06
 

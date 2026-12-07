@@ -29,7 +29,7 @@ This preview needs nothing but a phone on the same network, so it's a great way 
 
 > **Note**
 >
-> The browser preview is not Expo Go. Expo Go is a native app that runs the Expo SDK's native modules. Our equivalent, a prebuilt dev client app that runs your enabled plugins, is planned for v0.2. Until then, test native features in a simulator, an emulator, or on a device.
+> To try native features, run your app in a simulator, an emulator, or on a device with `lairport dev ios` or `lairport dev android`.
 
 ## Previewing from Another Network
 
