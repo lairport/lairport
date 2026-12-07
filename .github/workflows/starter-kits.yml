@@ -345,26 +345,23 @@ jobs:
           cargo build -q
           cargo run -q -- migrate --force
 
-      # A release build only loads HTTPS, so the app's server.url is a quick tunnel to the proxy
-      # that tests/visual/run.mjs starts on port 8000, the way `lairport dev --tunnel` works.
-      - name: Open a tunnel to the app
+      # A release build only loads HTTPS from a server that stays up, so the app's server.url is
+      # ci-device.lairport.app, whose DNS record is 127.0.0.1. On the emulator, adb reverse carries
+      # that to tests/visual/run.mjs, which answers HTTPS on 8443 with the name's certificate. No
+      # tunnel, so nothing outside the runner is involved.
+      - name: Point the app at ci-device.lairport.app
+        env:
+          CI_DEVICE_TLS_CERT: ${{ secrets.CI_DEVICE_TLS_CERT }}
+          CI_DEVICE_TLS_KEY: ${{ secrets.CI_DEVICE_TLS_KEY }}
         run: |
-          npm install -g --silent cloudflared
-          # Quick tunnels sometimes refuse a request (429); ask again after a pause.
-          for attempt in 1 2 3 4 5; do
-            nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > "$RUNNER_TEMP/tunnel.log" 2>&1 &
-            for _ in $(seq 30); do
-              url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare.com' "$RUNNER_TEMP/tunnel.log" | head -1)" && [[ -n "$url" ]] && break 2
-              kill -0 $! 2> /dev/null || break
-              sleep 2
-            done
-            cat "$RUNNER_TEMP/tunnel.log"
-            kill $! 2> /dev/null || true
-            sleep $((attempt * 30))
-          done
-          [[ -n "$url" ]] || { cat "$RUNNER_TEMP/tunnel.log"; exit 1; }
-          echo "Tunnel: $url"
-          echo "TUNNEL=$url" >> "$GITHUB_ENV"
+          [[ -n "$CI_DEVICE_TLS_CERT" && -n "$CI_DEVICE_TLS_KEY" ]] || { echo "::error::The cloud-build environment needs CI_DEVICE_TLS_CERT and CI_DEVICE_TLS_KEY."; exit 1; }
+          base64 -d <<< "$CI_DEVICE_TLS_CERT" > "$RUNNER_TEMP/ci-device.crt"
+          (umask 077; base64 -d <<< "$CI_DEVICE_TLS_KEY" > "$RUNNER_TEMP/ci-device.key")
+          openssl x509 -checkend 0 -noout -in "$RUNNER_TEMP/ci-device.crt" || { echo "::error::The ci-device.lairport.app certificate has expired. Renew it."; exit 1; }
+          openssl x509 -checkend $((21 * 86400)) -noout -in "$RUNNER_TEMP/ci-device.crt" \
+            || echo "::warning::The ci-device.lairport.app certificate expires within 21 days ($(openssl x509 -enddate -noout -in "$RUNNER_TEMP/ci-device.crt" | cut -d= -f2)). Renew it."
+          url=https://ci-device.lairport.app:8443
+          { echo "PUBLIC_URL=$url"; echo "TLS_CERT=$RUNNER_TEMP/ci-device.crt"; echo "TLS_KEY=$RUNNER_TEMP/ci-device.key"; } >> "$GITHUB_ENV"
           perl -pi -e "s|^url = \"http://127\.0\.0\.1:8000\"|url = \"$url\"|" "$APP/lairport.toml"
           grep -q "^url = \"$url\"" "$APP/lairport.toml"
 
@@ -385,7 +382,7 @@ jobs:
           profile: pixel_7
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: node tests/visual/run.mjs --platform android-cloud --kit hybrid --app "$APP" --bundle "$BUNDLE" --out "$OUT" --url "$TUNNEL"
+          script: node tests/visual/run.mjs --platform android-cloud --kit hybrid --app "$APP" --bundle "$BUNDLE" --out "$OUT" --url "$PUBLIC_URL"
 
       - uses: actions/upload-artifact@v4
         if: always()

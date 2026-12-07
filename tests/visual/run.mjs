@@ -5,8 +5,9 @@
 //
 //   node tests/visual/run.mjs --platform android --kit hybrid --app ../hybrid-app --bundle app.apk --out out/hybrid-android
 //
-// android-cloud checks an APK from `lairport build android --cloud`, whose server.url is a public
-// HTTPS address, such as a tunnel's to the proxy; pass that address as --url.
+// android-cloud checks an APK from `lairport build android --cloud`, whose server.url is an HTTPS
+// address that reaches the proxy, such as a tunnel's or a name for 127.0.0.1 with TLS_CERT and
+// TLS_KEY set; pass that address as --url.
 //
 // --upstream https://<demo> puts a deployed copy of the kit behind the proxy instead of a local
 // server, so the app signs in to and saves on a real server. There's no database to query, so the
@@ -245,6 +246,15 @@ await new Promise((done) => proxy.listen(port, '127.0.0.1', done));
 const proxy6 = http.createServer((request, response) => proxy.emit('request', request, response));
 proxy6.on('error', () => {});
 proxy6.listen(port, '::1');
+// With TLS_CERT and TLS_KEY (PEM files), the proxy also answers HTTPS on --url's port, for a
+// release build whose server.url names a host that resolves to 127.0.0.1, such as
+// ci-device.lairport.app: adb reverse carries the device's 127.0.0.1 to this machine.
+const tlsPort = publicUrl?.protocol === 'https:' && process.env.TLS_CERT ? Number(publicUrl.port || 443) : null;
+if (tlsPort) {
+    const secure = https.createServer({ cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
+        (request, response) => proxy.emit('request', request, response));
+    await new Promise((done) => secure.listen(tlsPort, '127.0.0.1', done));
+}
 
 async function waitFor(what, test, seconds) {
     const deadline = Date.now() + seconds * 1000;
@@ -306,6 +316,7 @@ const platforms = {
     android: {
         prepare() {
             adb('reverse', `tcp:${port}`, `tcp:${port}`);
+            if (tlsPort) adb('reverse', `tcp:${tlsPort}`, `tcp:${tlsPort}`);
             adb('install', '-r', args.bundle);
             adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
             adb('shell', 'cmd', 'uimode', 'night', 'no');
