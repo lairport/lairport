@@ -797,7 +797,9 @@ impl Quiet {
             let noise = ["Adreno", "cr_", "FilePhenotypeFlags", "ziparchive", "VideoCapabilities", "OpenGLRenderer"]
                 .iter()
                 .any(|start| tag.starts_with(start))
-                || ["s_gl", "Accessing hidden ", "HTTP Cache size is"].iter().any(|start| message.contains(start));
+                || ["s_gl", "Accessing hidden ", "HTTP Cache size is"].iter().any(|start| message.contains(start))
+                // Chromium's own info log, `[1207/000858.630921:INFO:…]`, which RustStdoutStderr repeats.
+                || (message.starts_with('[') && message.split(']').next().is_some_and(|head| head.contains(":INFO:")));
             let ours = tag.starts_with("Tauri")
                 || tag.starts_with("Lairport")
                 || ["RustStdoutStderr", "chromium"].contains(&tag);
@@ -1354,6 +1356,10 @@ mod tests {
         ));
         assert!(!shown(&mut quiet, "12-07 00:03:27.707 16615 16615 W ziparchive: Unable to open base.dm"));
         assert!(shown(&mut quiet, "12-07 00:03:27.707 16615 16615 W chromium: [WARNING:CONSOLE] slow page"));
+        let seed = "[1207/000858.630921:INFO:android_webview/browser/variations/variations_seed_loader.cc:67] Failed";
+        assert!(!shown(&mut quiet, &format!("12-07 00:08:58.630 16615 16640 I chromium: {seed}")));
+        assert!(!shown(&mut quiet, &format!("12-07 00:08:58.630 16615 16640 I RustStdoutStderr: {seed}")));
+        assert!(shown(&mut quiet, "12-07 00:08:58.630 16615 16615 I chromium: [INFO:CONSOLE(1)] \"page loaded\""));
         assert!(!shown(&mut quiet, &threadtime("E", "AdrenoGLES-0")));
         assert!(!shown(&mut quiet, &threadtime("I", "cr_AwContents")));
         assert!(!shown(&mut quiet, &threadtime("E", "FilePhenotypeFlags")));
