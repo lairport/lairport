@@ -49,7 +49,9 @@ pub struct Config {
     /// Links in the native header's menu, such as Help or Settings. Needs `[header]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuItem>,
-    /// Navigation rules, applied in order; later matches override earlier ones.
+    /// Navigation rules, applied in order. A page takes each key from the last matching rule that
+    /// sets it, then from the key's default, the way CSS cascades, so a rule that only sets
+    /// `pull_to_refresh = false` keeps the header an earlier rule turned off.
     #[serde(default)]
     pub rules: Vec<Rule>,
     /// How `lairport build --release` builds for the stores. Secrets never go here.
@@ -474,18 +476,24 @@ pub struct Rule {
     pub patterns: Vec<String>,
     /// How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over
     /// the page before, such as a form for a new record.
-    #[serde(default)]
-    pub presentation: Presentation,
+    // Each key is unset when a rule leaves it out, so it comes from the rules before; the schema
+    // shows the default a page ends up with when no rule sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Presentation", extend("default" = "push"))]
+    pub presentation: Option<Presentation>,
     /// Whether pulling down reloads matching pages.
-    #[serde(default = "default_true")]
-    pub pull_to_refresh: bool,
-    /// Whether matching pages show the native header from `[header]`. Set `false` for pages
-    /// with their own branding, such as the login page.
-    #[serde(default = "default_true")]
-    pub header: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool", extend("default" = true))]
+    pub pull_to_refresh: Option<bool>,
+    /// Whether matching pages show the native header from `[header]`. Set `false` for pages with
+    /// their own branding, such as the login page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool", extend("default" = true))]
+    pub header: Option<bool>,
     /// iOS only: show matching pages' titles large, as the top page of an iOS app does.
-    #[serde(default)]
-    pub large_title: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool", extend("default" = false))]
+    pub large_title: Option<bool>,
 }
 
 /// The native header. It has no settings yet: its title comes from each page, and its colors
@@ -606,12 +614,10 @@ fn default_ios_minimum() -> String {
 fn default_min_sdk() -> u32 {
     24
 }
+
 fn default_icon() -> String {
     crate::DEFAULT_ICON.into()
 }
 fn default_background() -> String {
     "#FFFFFF".into()
-}
-fn default_true() -> bool {
-    true
 }

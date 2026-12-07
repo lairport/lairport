@@ -179,13 +179,14 @@ struct Tab {
     let symbol: String
 }
 
-/// A rule from `[[rules]]` in lairport.toml; the last one that matches a page wins.
+/// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
+/// that sets it, so `nil` leaves it to the rules before.
 struct Rule {
     let patterns: [String]
-    let pullToRefresh: Bool
-    let header: Bool
-    let largeTitle: Bool
-    let modal: Bool
+    let pullToRefresh: Bool?
+    let header: Bool?
+    let largeTitle: Bool?
+    let modal: Bool?
 }
 
 class VisitArgs: Decodable {
@@ -423,11 +424,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return .topAttached
     }
 
+    // Every rule that matches, merged in order, the way CSS cascades: the first rule sets every key.
     private func rule(for path: String) -> Rule? {
         let page = path.isEmpty ? "/" : path
-        return rules.last { rule in
+        let matching = rules.filter { rule in
             rule.patterns.contains { page.range(of: $0, options: .regularExpression) != nil }
         }
+        func last(_ key: (Rule) -> Bool?) -> Bool? { matching.reversed().compactMap(key).first }
+        return Rule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, modal: last { $0.modal })
     }
 
     private func follow() {
@@ -766,8 +770,12 @@ class ShareArgs {
 /// A tab from `[[tabs]]`, or a link from `[[menu]]`, in lairport.toml.
 class Tab(val title: String, val path: String, val icon: Int)
 
-/// A rule from `[[rules]]` in lairport.toml; the last one that matches a page wins.
-class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean, val header: Boolean, val modal: Boolean)
+/// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
+/// that sets it, so `null` leaves it to the rules before.
+class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean?, val header: Boolean?, val modal: Boolean?)
+
+/// What a page's matching rules add up to.
+class PageRule(val pullToRefresh: Boolean, val header: Boolean, val modal: Boolean)
 
 @TauriPlugin
 class LairportPlugin(private val activity: Activity) : Plugin(activity) {
@@ -942,7 +950,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         android.webkit.CookieManager.getInstance().flush()
     }
 
-    private fun rule(path: String) = rules.last { rule -> rule.patterns.any { it.containsMatchIn(path) } }
+    // Every rule that matches, merged in order, the way CSS cascades: the first rule sets every key.
+    private fun rule(path: String): PageRule {
+        val matching = rules.filter { rule -> rule.patterns.any { it.containsMatchIn(path) } }.asReversed()
+        return PageRule(matching.firstNotNullOf { it.pullToRefresh }, matching.firstNotNullOf { it.header }, matching.firstNotNullOf { it.modal })
+    }
 
     private fun follow(webView: WebView) {
         val path = Uri.parse(webView.url ?: return).path ?: "/"
@@ -1629,16 +1641,21 @@ impl Config {
             "patterns": [".*"],
             "properties": { "presentation": "push", "pull_to_refresh": true, "header": true, "large_title": false },
         });
+        // Only the keys a rule sets: a page merges the properties of every rule that matches it, in
+        // order, so the ones left out come from the rules before.
         let rules = std::iter::once(default_rule).chain(self.rules.iter().map(|rule| {
-            json!({
-                "patterns": rule.patterns,
-                "properties": {
-                    "presentation": rule.presentation,
-                    "pull_to_refresh": rule.pull_to_refresh,
-                    "header": rule.header,
-                    "large_title": rule.large_title,
-                },
-            })
+            let mut properties = serde_json::Map::new();
+            for (key, value) in [
+                ("presentation", rule.presentation.map(|presentation| json!(presentation))),
+                ("pull_to_refresh", rule.pull_to_refresh.map(Value::from)),
+                ("header", rule.header.map(Value::from)),
+                ("large_title", rule.large_title.map(Value::from)),
+            ] {
+                if let Some(value) = value {
+                    properties.insert(key.into(), value);
+                }
+            }
+            json!({ "patterns": rule.patterns, "properties": properties })
         }));
         json!({
             "version": 1,
@@ -2058,9 +2075,9 @@ dependencies {{
                 format!(
                     "        Rule(listOf<Regex>({}), {}, {}, {}),",
                     patterns.join(", "),
-                    rule.pull_to_refresh,
-                    rule.header,
-                    rule.presentation == Presentation::Modal
+                    optional(rule.pull_to_refresh, "null"),
+                    optional(rule.header, "null"),
+                    optional(rule.presentation.map(|presentation| presentation == Presentation::Modal), "null")
                 )
             })
             .collect();
@@ -2112,10 +2129,10 @@ dependencies {{
                 format!(
                     "        Rule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, modal: {}),",
                     patterns.join(", "),
-                    rule.pull_to_refresh,
-                    rule.header,
-                    rule.large_title,
-                    rule.presentation == Presentation::Modal
+                    optional(rule.pull_to_refresh, "nil"),
+                    optional(rule.header, "nil"),
+                    optional(rule.large_title, "nil"),
+                    optional(rule.presentation.map(|presentation| presentation == Presentation::Modal), "nil")
                 )
             })
             .collect();
@@ -2949,4 +2966,9 @@ fn plist_value(plist: &mut String, value: &serde_json::Value, depth: usize) {
 
 fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// A rule's setting in a native shell: its value, or `none` when the rule leaves it to the rules before.
+fn optional(value: Option<bool>, none: &str) -> String {
+    value.map_or_else(|| none.to_owned(), |value| value.to_string())
 }

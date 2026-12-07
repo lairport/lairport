@@ -15,6 +15,10 @@ Everything in this section is Alpha.
 - The building-native-apps skill's suggestions list the files each one changes, in `files`, so applying one starts there instead of searching the app again.
 - `lairport link` links your app to the GitHub repo Lairport Cloud builds it from, so an app you built with `build --cloud` can also build from the dashboard and from automations. It reads the repo from your `origin` remote, or takes one such as `lairport link acme/notes --branch main`. `lairport unlink` removes the link, and `build --cloud` suggests `lairport link` when your checkout is on GitHub but the app isn't linked. The dashboard's new Integrations page does the same, and New app can add an app from a repo without building it.
 
+### Changed
+
+- `[[rules]]` cascade: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. Before, the last matching rule won outright, so a rule that only set `pull_to_refresh = false` turned an earlier rule's `header = false` back on. If a later rule relied on that reset, set `header = true` in it. The app's path-configuration.json, both native shells, and the server's `/.well-known/lairport/path-configuration.json` all follow the new order; a rule there lists only the keys it sets.
+
 ### Fixed
 
 - `lairport config check` warns when a tab's `material_icon` isn't one Lairport ships, and lists the ones it does. Before, the tab quietly showed its `icon`, and only `sync` said so.

@@ -87,13 +87,13 @@ fn the_full_example_parses() {
 
     assert_eq!(config.app.build, 7);
     assert_eq!(config.tabs[1].icon, TabIcon::Settings);
-    assert_eq!(config.rules[0].presentation, Presentation::Modal);
+    assert_eq!(config.rules[0].presentation, Some(Presentation::Modal));
     let native = Config::parse(
         &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n"),
         "lairport.toml",
     )
     .unwrap();
-    assert_eq!(native.rules[0].presentation, Presentation::Native);
+    assert_eq!(native.rules[0].presentation, Some(Presentation::Native));
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
     // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
     let external = Config::parse(
@@ -354,7 +354,7 @@ fn path_configuration_merges_defaults_tabs_and_rules() {
                 },
                 {
                     "patterns": ["/new$", "/edit$"],
-                    "properties": { "presentation": "modal", "pull_to_refresh": true, "header": true, "large_title": false },
+                    "properties": { "presentation": "modal" },
                 },
             ],
         })
@@ -451,7 +451,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
     assert!(
         plugin.contains(
-            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: true, header: true, largeTitle: false, modal: true),"#
+            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, modal: true),"#
         ),
         "{plugin}"
     );
@@ -468,7 +468,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(
-        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), true, true, true),"#),
+        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, true),"#),
         "{plugin}"
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
@@ -512,15 +512,15 @@ fn the_native_header_comes_from_header_menu_and_rules() {
         json!([{ "title": "Help", "path": "/help", "icon": { "ios": "bell", "android": "notifications" } }])
     );
     assert_eq!(paths["rules"][1]["properties"]["header"], false);
-    assert_eq!(paths["rules"][2]["properties"]["header"], true, "a rule shows the header unless it says not to");
-    assert_eq!(paths["rules"][2]["properties"]["large_title"], true);
+    // A key a rule leaves out comes from the rules before it, so it isn't written as a default.
+    assert_eq!(paths["rules"][2]["properties"], json!({ "large_title": true }));
 
     let android = config.android_plugin();
     assert!(android.contains("private val hasHeader = true"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
-    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), true, false, false),"#), "{android}");
+    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null),"#), "{android}");
     assert!(
         config.android_tab_icons().iter().any(|icon| icon.path.ends_with("lairport_tab_notifications.xml")),
         "menu icons ship as drawables"
@@ -529,7 +529,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
     assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(
-        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: true, header: true, largeTitle: true, modal: false),"#
+        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, modal: nil),"#
     ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.

@@ -120,7 +120,7 @@
       "items": {
         "$ref": "#/$defs/Rule"
       },
-      "description": "Navigation rules, applied in order; later matches override earlier ones.",
+      "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off.",
       "default": []
     },
     "release": {
@@ -692,7 +692,7 @@
         },
         "header": {
           "type": "boolean",
-          "description": "Whether matching pages show the native header from `[header]`. Set `false` for pages\nwith their own branding, such as the login page.",
+          "description": "Whether matching pages show the native header from `[header]`. Set `false` for pages with\ntheir own branding, such as the login page.",
           "default": true
         },
         "large_title": {

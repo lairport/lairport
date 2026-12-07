@@ -55,6 +55,8 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `credentials` — Create and check the keys the app stores need, on this machine
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
+* `link` — Link your app to the GitHub repo Lairport Cloud builds it from
+* `unlink` — Unlink your app's GitHub repo from Lairport Cloud
 * `agent` — Work with the Lairport Cloud agent's runs for your app
 * `login` — Sign in to your Lairport account on this machine
 * `logout` — Sign out of your Lairport account on this machine
@@ -687,6 +689,30 @@ Delete an environment and all its values from Lairport Cloud
 ### Options
 
 * `--force` — Delete it without asking, as in CI
+
+## `lairport link`
+
+Link your app to the GitHub repo Lairport Cloud builds it from.
+
+Takes the repo as owner/name, or reads it from the checkout's origin remote. The dashboard's New build and automations then build its default branch, or the one --branch names. Lairport's GitHub App must be installed on the repo, and its lairport.toml must have this app's id. Link again to change the repo or branch. Needs `lairport login`.
+
+**Usage:** `lairport link [OPTIONS] [REPO]`
+
+### Arguments
+
+* `<REPO>` — The repo, such as acme/notes
+
+### Options
+
+* `--branch <BRANCH>` — The branch to build, such as main
+
+## `lairport unlink`
+
+Unlink your app's GitHub repo from Lairport Cloud.
+
+`build --cloud` keeps working, since it uploads this checkout. Refused while an automation builds from the repo. Needs `lairport login`.
+
+**Usage:** `lairport unlink`
 
 ## `lairport agent`
 

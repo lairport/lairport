@@ -225,7 +225,7 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 >
 > Use one short word for each label, such as `Home` or `Alerts`. With a large system font, Android cuts a longer label short, so `Notifications` can show as `Notificatio…`.
 
-Built-in icons: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, `user`.
+Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, `user`.
 
 ## `[header]`
 
@@ -250,7 +250,7 @@ A link in the native header's menu.
 
 ## `[[rules]]`
 
-Navigation rules, applied in order; later matches override earlier ones.
+Navigation rules, applied in order. A page takes each key from the last matching rule that sets it, then from the key's default, the way CSS cascades, so a rule that only sets `pull_to_refresh = false` keeps the header an earlier rule turned off.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

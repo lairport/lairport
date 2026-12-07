@@ -93,7 +93,7 @@ The `large_title` key shows a page's title large, as the top page of an iOS app 
 
 The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it.
 
-Rules apply in order, and the last rule that matches a page wins. Every page starts with a rule that matches all of them, so you only write rules for the pages that differ. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
+Rules apply in order, the way CSS cascades: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. So you only write rules for the pages that differ, and a later rule changes only the keys it names. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
 
 ```toml title="lairport.toml"
 [[rules]]
@@ -108,6 +108,18 @@ large_title = true
 [[rules]]
 patterns = ["/create$", "/edit$"]
 presentation = "modal"
+```
+
+A later rule doesn't undo an earlier one's keys. Here the chat page keeps the header hidden and also turns off pull to refresh:
+
+```toml title="lairport.toml"
+[[rules]]
+patterns = ["^/chat"]
+header = false
+
+[[rules]]
+patterns = ["^/chat/\\d+$"]
+pull_to_refresh = false
 ```
 
 A sheet slides up over a picture of the page it leaves when your layout imports from `@lairport/core/react` or `@lairport/core/vue`, which connects the app to Inertia's router. Without that import, the page behind the sheet shows the app's background color instead.
