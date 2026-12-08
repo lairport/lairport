@@ -1,6 +1,6 @@
 //! `lairport:*` commands, which run the matching `lairport` command in the application's
 //! directory, so `lairport:dev android` does what `lairport dev android` does. The `mobile:*`
-//! names from before Lairport 0.5 still work, with a warning, until 0.7.
+//! names from before Lairport 0.5 still work, with a warning, until a later release removes them.
 
 use std::process::Command as Process;
 
@@ -33,10 +33,10 @@ macro_rules! renamed {
     ($name:ident, $command:literal, $verb:literal) => {
         #[derive(clap::Parser)]
         #[command(
-                    name = $command,
-                    about = concat!("Renamed to lairport:", $verb, "; this name stops working in Lairport 0.7."),
-                    disable_help_flag = true
-                )]
+                            name = $command,
+                            about = concat!("Renamed to lairport:", $verb, "; a later release removes this name."),
+                            disable_help_flag = true
+                        )]
         struct $name {
             #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
             arguments: Vec<String>,
@@ -45,12 +45,7 @@ macro_rules! renamed {
         #[laravel::console::command]
         impl $name {
             async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-                console.warn(concat!(
-                    $command,
-                    " is now lairport:",
-                    $verb,
-                    ". The old name stops working in Lairport 0.7."
-                ));
+                console.warn(concat!($command, " is now lairport:", $verb, ". A later release removes the old name."));
                 run($verb, &self.arguments, console)
             }
         }

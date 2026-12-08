@@ -8,7 +8,7 @@ Lairport has no migration command. Instead, the [changelog](/changelog/) lists w
 
 ## Upgrading to Lairport 0.6
 
-Lairport 0.6 changes which crates you install. The `lairport` crate is now the command-line tool, so `cargo install lairport` installs it, and `lairport-cli` still installs the same command. The library your app depends on moves to `lairport-laravel`. Your code still says `use lairport::…`, so only your `Cargo.toml` changes. The `mobile` names from 0.5 keep working through 0.6 and stop working in Lairport 0.7.
+Lairport 0.6 changes which crates you install. The `lairport` crate is now the command-line tool, so `cargo install lairport` installs it, and `lairport-cli` still installs the same command. The library your app depends on moves to `lairport-laravel`. Your code still says `use lairport::…`, so only your `Cargo.toml` changes. The `mobile` names from 0.5 keep working, with a warning, until a later release removes them.
 
 The `upgrade` command updates the dependency for you. Run it with the `--dry-run` option first, as in the section on 0.5 below:
 
@@ -29,7 +29,7 @@ To make the change by hand, replace the `lairport` line with that line. In a vir
 
 ## Upgrading to Lairport 0.5
 
-Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until Lairport 0.7, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
+Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until a later release removes it, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
 
 The quickest path is the `upgrade` command. Run it with the `--dry-run` option first, which shows each change without making it:
 

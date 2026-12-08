@@ -34,7 +34,7 @@ export interface NativeChrome {
     tabs: boolean;
 }
 
-/** @deprecated Renamed to `NativeProp`. Lairport 0.7 removes this name. */
+/** @deprecated Renamed to `NativeProp`. A later release removes this name. */
 export type MobileProp = NativeProp;
 
 /**
@@ -2104,7 +2104,7 @@ export const native = {
 
 export type Native = typeof native;
 
-/** @deprecated Renamed to `Native`. Lairport 0.7 removes this name. */
+/** @deprecated Renamed to `Native`. A later release removes this name. */
 export type Mobile = Native;
 
 let warnedAboutRename = false;
@@ -2117,13 +2117,13 @@ export function warnRenamed(old: string, current: string): void {
 
     warnedAboutRename = true;
     console.warn(
-        `[lairport] \`${old}\` is now \`${current}\`, and Lairport 0.7 removes the old name. Run \`lairport upgrade\`, then rename it in your pages.`,
+        `[lairport] \`${old}\` is now \`${current}\`, and a later release removes the old name. Run \`lairport upgrade\`, then rename it in your pages.`,
     );
 }
 
 /**
- * @deprecated Renamed to `native`, as in `import { native } from '@lairport/core'`. Lairport
- * 0.7 removes this name.
+ * @deprecated Renamed to `native`, as in `import { native } from '@lairport/core'`. A later
+ * release removes this name.
  */
 export const mobile: Native = new Proxy(native, {
     get(target, key, receiver) {

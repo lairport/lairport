@@ -4,7 +4,16 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.7.0](https://github.com/lairport/lairport/compare/v0.6.1...v0.7.0) - 2026-12-08
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.7.0. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI. In your app's `Cargo.toml`, set the `lairport` dependency's version to `"0.7"`, then run `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.7.0`.
+- Run `lairport sync`, so path-configuration.json follows the new `[[rules]]` order below.
+- Read the `[[rules]]` change below if a later rule in your `lairport.toml` relies on resetting a key an earlier rule set.
+- The `mobile` names from before 0.5 still work, with a warning. A later release removes them, so run `lairport upgrade` if `doctor` still lists any.
 
 ### Added
 
@@ -22,7 +31,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
-- `[[rules]]` cascade: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. Before, the last matching rule won outright, so a rule that only set `pull_to_refresh = false` turned an earlier rule's `header = false` back on. If a later rule relied on that reset, set `header = true` in it. The app's path-configuration.json, both native shells, and the server's `/.well-known/lairport/path-configuration.json` all follow the new order; a rule there lists only the keys it sets.
+- `[[rules]]` cascade: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. Before, the last matching rule won outright, so a rule that only set `pull_to_refresh = false` turned an earlier rule's `header = false` back on. If a later rule relied on that reset, set `header = true` in it. The app's path-configuration.json, both native shells, and the server's `/.well-known/lairport/path-configuration.json` all follow the new order; a rule there lists only the keys it sets. In `lairport-config`, `Rule`'s `presentation`, `pull_to_refresh`, `header`, and `large_title` are now `Option`s.
 
 ### Fixed
 

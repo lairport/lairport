@@ -24,7 +24,7 @@ pub fn warning(project: &Project) -> Option<String> {
     let (last, rest) = old.split_last()?;
     let list = if rest.is_empty() { last.to_string() } else { format!("{} and {last}", rest.join(", ")) };
     Some(format!(
-        "This app still uses {list}, the names from before Lairport 0.6. Run `lairport upgrade` to rename them; Lairport 0.7 stops reading them."
+        "This app still uses {list}, the names from before Lairport 0.6. Run `lairport upgrade` to rename them; a later release stops reading them."
     ))
 }
 
@@ -148,7 +148,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         .is_ok_and(|text| crate::source::without_comments(&text, b"\"").contains("Mobile::from"))
     {
         ui::info(format!(
-            "Pages still get the `mobile` prop, which works until Lairport 0.7. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
+            "Pages still get the `mobile` prop, which works until a later release removes it. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
         ));
     }
     ui::next_steps(&[("lairport sync", "regenerate the native files and the agent skill under the new names")]);

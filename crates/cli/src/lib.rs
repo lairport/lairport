@@ -126,7 +126,7 @@ pub enum Command {
     ///
     /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
     /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
-    /// match. Until Lairport 0.7, the old names keep working with a warning.
+    /// match. The old names keep working with a warning until a later release removes them.
     Upgrade(UpgradeArgs),
 
     /// Validate lairport.toml and print its schema or generated config.
