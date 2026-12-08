@@ -95,6 +95,18 @@ Now and then, an Android build fails while a plugin's build script copies Tauri'
 
 The `build` command recognizes this error and runs the build once more, which passes. If the second run fails the same way, run the build again yourself. A cloud build that fails this way doesn't use a build credit, so you may simply start it again from your dashboard or with `lairport build android --cloud`.
 
+## App Styles Appear a Moment Late With SSR
+
+If your controls show their web sizes for a moment before the `app:` styles apply, such as `app:h-11` touch targets, your app sets `data-app` from JavaScript while Inertia's server-side rendering is on. With `INERTIA_SSR=true`, the server's HTML paints before `resources/js/app.tsx` runs, so the attribute arrives a moment after the page appears.
+
+To fix it, let the root view set the attribute. Remove the `dataset.app` line from `resources/js/app.tsx`, then add `data-app` to the `<html>` tag in `resources/views/app.html` when the `native` prop says the page runs on a phone:
+
+```html
+<html{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %} lang="en">
+```
+
+The `native` prop comes from `HandleInertiaRequests`, which shares `native => lairport::Native::from(request)`. The hybrid starter kit's root view does this already.
+
 ## Live Camera Isn't Available in Dev
 
 If `navigator.mediaDevices.getUserMedia` fails with a `NotAllowedError` or reports that it's undefined in `dev`, your page isn't running in a secure context. `dev` loads your pages over plain `http://` on your network address, which browsers don't treat as secure, so live camera and microphone streams are unavailable.

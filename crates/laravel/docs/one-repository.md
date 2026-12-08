@@ -62,13 +62,13 @@ Ok(props! {
 })
 ```
 
-Third, mark the phone in your frontend. In `resources/js/app.tsx`, set `data-app` on the `<html>` element when the page runs on a phone, and add a variant to `resources/css/app.css` that styles that attribute:
+Third, mark the phone in your root view. In `resources/views/app.html`, add `data-app` to the `<html>` element when the `native` prop says the page runs on a phone. Because the server writes the attribute, a page rendered with SSR has it from the first paint too:
 
-```ts
-if (typeof document !== 'undefined' && ['ios', 'android'].includes(native.platform())) {
-    document.documentElement.dataset.app = '';
-}
+```html
+<html{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %} lang="en">
 ```
+
+Then add a variant to `resources/css/app.css` that styles that attribute:
 
 ```css
 @custom-variant app (&:where([data-app], [data-app] *));

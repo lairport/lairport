@@ -12,7 +12,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* In the iOS and Android app: <html data-app>, set by app.tsx before the first paint. */
+/* In the iOS and Android app: <html data-app>, which resources/views/app.html sets on the server. */
 @custom-variant app (&:where([data-app], [data-app] *));
 
 @theme {

@@ -35,6 +35,10 @@ const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/
 /// aren't merged, the last match decides everything, so login's rule turns the header off again.
 const NATIVE_PAGES: &[(&str, bool)] = &[("^/dashboard$", true), ("^/login$", false)];
 
+/// What the kit adds to the root view's `<html>` tag: `data-app` in the iOS and Android app.
+const APP_ATTRIBUTE: &str =
+    r#"{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %}"#;
+
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[
     ("dependencies", "@ui-sdk/core", "^0.1.0-beta.24"),
@@ -151,6 +155,15 @@ impl StarterKit {
             }
             std::fs::write(&full, contents)
                 .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
+        }
+        // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root
+        // view sets it from the `native` prop, so a page rendered on the server has them too.
+        let view_path = project.path("resources/views/app.html");
+        if let Ok(view) = std::fs::read_to_string(&view_path)
+            && !view.contains(" data-app")
+            && let Some(at) = view.find("<html").map(|at| at + "<html".len())
+        {
+            std::fs::write(&view_path, format!("{}{APP_ATTRIBUTE}{}", &view[..at], &view[at..])).into_diagnostic()?;
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)

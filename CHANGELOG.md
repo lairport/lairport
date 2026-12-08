@@ -12,6 +12,12 @@ Everything in this section is Alpha.
 
 - Lairport Cloud posts each build from a linked GitHub repo as the "Lairport Cloud" check on its commit: queued, building, then passed, failed, or canceled, with a link to the build. When an APK builds, each open pull request on that commit gets one comment with a QR code that installs it on an Android phone, and later builds update the same comment. It needs the GitHub App's new Checks permission, which you accept on GitHub; until then, builds run as before.
 
+## Unreleased
+
+### Fixed
+
+- The hybrid starter kit sets `<html data-app>` in `resources/views/app.html` from the `native` prop, instead of in `app.tsx`, so with Inertia's SSR on, the app's `app:` styles, such as its larger touch targets, apply from the first paint. The one-repository guide shows the same, and [Troubleshooting](https://docs.lairport.app/troubleshooting/#app-styles-appear-a-moment-late-with-ssr) shows how to move an existing app to it.
+
 ## [v0.7.0](https://github.com/lairport/lairport/compare/v0.6.1...v0.7.0) - 2026-12-08
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.7.0. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.
