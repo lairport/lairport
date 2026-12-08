@@ -1,6 +1,6 @@
 [package]
 name = "lairport-laravel"
-description = "Lairport's Laravel Rust side: lairport:* commands, well-known files and request helpers."
+description = "Native Android, iOS and desktop apps for Laravel Rust + Inertia: the server side of the lairport CLI."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

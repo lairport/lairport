@@ -1,6 +1,6 @@
 # Lairport for Laravel Rust
 
-The Laravel Rust side of [Lairport](https://lairport.app): the `lairport:*` commands, the app's well-known files, and request helpers that tell the app from a browser.
+[Lairport](https://lairport.app) turns a Laravel Rust + Inertia app into native Android, iOS and desktop apps. This crate is its server side: the `lairport:*` commands, the app's well-known files, and request helpers that tell the app from a browser.
 
 `lairport init` adds it to your app's `Cargo.toml` under the `lairport` name, so your code says `lairport::`:
 
