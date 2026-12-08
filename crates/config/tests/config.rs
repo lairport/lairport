@@ -603,6 +603,7 @@ fn the_schema_documents_every_table() {
             "menu",
             "rules",
             "release",
+            "cloud",
             "profiles"
         ]
     );
@@ -1395,6 +1396,83 @@ fn profiles_are_checked_like_the_file_and_errors_point_at_the_profile() {
     assert_eq!(error.issues()[0].help_text(), Some("did you mean `staging`?"));
     let error = Config::parse_profile(MINIMAL, "lairport.toml", Some("staging")).unwrap_err();
     assert_eq!(error.issues()[0].help_text(), Some("add `[profiles.staging]` with the keys it changes"));
+}
+
+#[test]
+fn cloud_settings_name_profiles_and_environments_the_file_defines() {
+    let valid = format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [cloud]
+            repo = "acme/notes"
+
+            [[cloud.automations]]
+            name = "Staging builds"
+            branch = "release/*"
+            profile = "staging"
+
+            [[cloud.automations]]
+            name = "Desktop"
+            branch = "main"
+            platform = "desktop"
+            format = "linux,windows"
+            profile = "development"
+
+            [cloud.environments.staging]
+            variables = ["SENTRY_DSN"]
+            secrets = ["STRIPE_SECRET"]
+
+            [profiles.staging]
+            server.url = "https://staging.acme.com"
+        "#}
+    );
+    let config = Config::parse(&valid, "lairport.toml").unwrap();
+    let cloud = config.cloud.unwrap();
+    assert_eq!(cloud.branch, None);
+    assert_eq!(cloud.automations[1].platform, lairport_config::AutomationPlatform::Desktop);
+    assert_eq!(cloud.environments["staging"].secrets, ["STRIPE_SECRET"]);
+
+    let error = errors(&format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [cloud]
+            repo = "https://github.com/acme/notes"
+
+            [[cloud.automations]]
+            name = "Builds"
+            branch = "main"
+            format = "linux"
+            profile = "staging"
+            environment = "staging"
+
+            [[cloud.automations]]
+            name = "Builds"
+            branch = "main"
+
+            [cloud.environments.qa]
+            variables = ["API_URL", "CARGO_HOME"]
+            secrets = ["API_URL"]
+        "#}
+    ));
+    let issues: Vec<(String, String, Option<String>)> =
+        summary(&error).into_iter().map(|(path, _, message, help)| (path, message, help)).collect();
+    let expected = [
+        ("cloud.repo", "try `acme/notes`"),
+        ("cloud.automations[0].format", "use `apk` or `aab`"),
+        ("cloud.automations[0].profile", "add `[profiles.staging]` with the keys it changes"),
+        ("cloud.automations[0].environment", "add `[cloud.environments.staging]` with the names of its variables"),
+        ("cloud.automations[1].name", "give each automation its own name"),
+        ("cloud.environments.qa.variables[1]", "choose another name"),
+        ("cloud.environments.qa.secrets[0]", "list each name once, as a variable or as a secret"),
+    ];
+    assert_eq!(issues.len(), expected.len(), "{issues:#?}");
+    for ((path, _, help), (want_path, want_help)) in issues.iter().zip(expected) {
+        assert_eq!((path.as_str(), help.as_deref()), (want_path, Some(want_help)));
+    }
+
+    // A profile changes the app, never where Lairport Cloud builds it from.
+    let error = errors(&format!("{MINIMAL}\n[profiles.staging]\ncloud.repo = \"acme/other\"\n"));
+    assert_eq!(summary(&error)[0].0, "profiles.staging.cloud");
 }
 
 #[test]

@@ -115,7 +115,10 @@ impl Config {
 fn check_profiles(document: &Document<String>, schema: &Value, issues: &mut Vec<Issue>) {
     let Some(profiles) = document.get("profiles").and_then(Item::as_table_like) else { return };
     let mut keys = schema.clone();
-    keys["properties"].as_object_mut().expect("the schema has properties").remove("profiles");
+    // A profile changes how the app builds, not where Lairport Cloud builds it from.
+    for key in ["profiles", "cloud"] {
+        keys["properties"].as_object_mut().expect("the schema has properties").remove(key);
+    }
     for (name, item) in profiles.iter() {
         let mut path = KeyPath::default().key("profiles").key(name);
         if !PROFILE_NAME.is_match(name) {

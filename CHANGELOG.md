@@ -10,7 +10,14 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 Everything in this section is Alpha.
 
+- Lairport Cloud's settings live in `lairport.toml` too, in both directions. `[cloud]` holds the linked repo and branch, `[[cloud.automations]]`, and `[cloud.environments.<name>]` with the names of each environment's variables and secrets, never their values. `lairport link` adds `[cloud]` to a file without one, and on a new account or machine creates the automations and environments it lists and asks for each missing value, hidden for secrets; it never removes what only Lairport Cloud has. A push to the linked branch applies additions and changes at once, and the dashboard asks before it removes what the file dropped. A change in the dashboard takes effect at once, shows "Not in lairport.toml yet", and comes back to the file in one pull request on `lairport/settings`; closing it without merging puts Lairport Cloud back to the file. When the two disagree, the file on the linked branch wins.
+- `lairport config set <key> <value>` sets one key in `lairport.toml`, keeping its comments, and checks the file afterwards.
+- `lairport doctor` lists where `lairport.toml` and Lairport Cloud differ, and warns when `[dev] url` is your own `LAIRPORT_DEV_URL`, which belongs in `.env`.
 - Lairport Cloud posts each build from a linked GitHub repo as the "Lairport Cloud" check on its commit: queued, building, then passed, failed, or canceled, with a link to the build. When an APK builds, each open pull request on that commit gets one comment with a QR code that installs it on an Android phone, and later builds update the same comment. It needs the GitHub App's new Checks permission, which you accept on GitHub; until then, builds run as before.
+
+### Changed
+
+- A build profile in both `lairport.toml` and the dashboard no longer fails the cloud build: the dashboard's keys go over the file's until its settings pull request merges.
 
 ## Unreleased
 

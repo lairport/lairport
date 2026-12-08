@@ -135,6 +135,17 @@
         "testflight_groups": []
       }
     },
+    "cloud": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CloudSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Lairport Cloud's settings for this app: the GitHub repo it builds, its automations, and the\nnames of each environment's variables. `lairport link` writes it, and a push to the linked\nbranch applies it. Dashboard changes come back as a pull request, and this file wins when\nthe two disagree. Values and secrets never go here: set them in the dashboard or with\n`lairport environments set`."
+    },
     "profiles": {
       "type": "object",
       "propertyNames": {
@@ -798,6 +809,107 @@
         }
       ],
       "description": "A Google Play release track."
+    },
+    "CloudSettings": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`."
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The branch whose pushes apply this section and that the dashboard's builds use. Defaults to\nthe repo's default branch."
+        },
+        "automations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Automation"
+          },
+          "description": "Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL."
+        },
+        "environments": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CloudEnvironment"
+          },
+          "description": "Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the\nvariables and secrets each build gets. A build uses the environment named like its profile."
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "Automation": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name the dashboard shows, such as `Staging builds`. Each automation has its own."
+        },
+        "branch": {
+          "type": "string",
+          "description": "The branch whose pushes start a build. `*` matches anything, as in `release/*`."
+        },
+        "platform": {
+          "$ref": "#/$defs/AutomationPlatform",
+          "description": "What it builds: `android` (the default) or `desktop`."
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`apk` (the default) or `aab` for Android; `linux`, `windows`, or `linux,windows` (the\ndefault) for the desktop."
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The build profile, such as `staging`: one under `[profiles]`, or `development` or `preview`."
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The environment whose values the build gets. Defaults to the one named like the profile."
+        }
+      },
+      "required": [
+        "name",
+        "branch"
+      ]
+    },
+    "AutomationPlatform": {
+      "type": "string",
+      "enum": [
+        "android",
+        "desktop"
+      ]
+    },
+    "CloudEnvironment": {
+      "type": "object",
+      "properties": {
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of the variables a build gets, such as `[\"SENTRY_DSN\"]`. Set their values in the\ndashboard or with `lairport environments set`."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of the secrets a build gets, such as `[\"STRIPE_SECRET\"]`. Their values are sealed in\nLairport Cloud and never read back."
+        }
+      }
     }
   }
 }

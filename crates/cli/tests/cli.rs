@@ -2496,8 +2496,16 @@ fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
     let mut server = mockito::Server::new();
     let linked = server
         .mock("PUT", "/v1/projects/com.acme.app/repo")
-        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "repo": "acme/notes", "ref": null })))
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "repo": "acme/notes" })))
         .with_body(r#"{"app_id":"com.acme.app","repo":"acme/notes","ref":"main"}"#)
+        .expect(2)
+        .create();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/settings")
+        .with_body(
+            r#"{"cloud":{"repo":"acme/notes","branch":"main","environments":{"staging":{"variables":[],"secrets":["STRIPE_SECRET"]}},
+                "automations":[{"name":"Staging builds","branch":"release/*","platform":"android","format":"apk","profile":"development","environment":null}]}}"#,
+        )
         .create();
     server
         .mock("PUT", "/v1/projects/com.acme.app/repo")
@@ -2505,12 +2513,13 @@ fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
         .with_status(403)
         .with_body(r#"{"error":"github_no_access","message":"The GitHub App can't read acme/private for you."}"#)
         .create();
+    let url = server.url();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
         command
             .args(args)
             .env("HOME", home.path())
-            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_URL", &url)
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
     };
@@ -2524,7 +2533,38 @@ fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
     lairport(&["link"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Linked com.acme.app to acme/notes, building its main branch."));
+        .stderr(predicate::str::contains("Linked com.acme.app to acme/notes, building its main branch."))
+        .stderr(predicate::str::contains("Added [cloud] to lairport.toml."));
+    // Written from what the cloud holds: names only, and no format an automation builds anyway.
+    let written = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    assert!(
+        written.ends_with(
+            "[cloud]\nrepo = \"acme/notes\"\nbranch = \"main\"\n\n[[cloud.automations]]\nname = \"Staging builds\"\n\
+             branch = \"release/*\"\nprofile = \"development\"\n\n[cloud.environments.staging]\nsecrets = [\"STRIPE_SECRET\"]\n"
+        ),
+        "{written}"
+    );
+
+    // With [cloud], link applies it, lists what only the cloud has, and never asks off a terminal.
+    let applied = server
+        .mock("PUT", "/v1/projects/com.acme.app/settings")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+            "cloud": { "repo": "acme/notes", "environments": { "staging": { "secrets": ["STRIPE_SECRET"] } } }
+        })))
+        .with_body(
+            r#"{"created":["the staging environment"],"changed":[],"removals":[],"only_in_cloud":["the automation Nightly"],
+                "missing_values":[{"environment":"staging","name":"STRIPE_SECRET","secret":true}]}"#,
+        )
+        .create();
+    lairport(&["link"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Created the staging environment from lairport.toml."))
+        .stderr(predicate::str::contains(
+            "Lairport Cloud also has the automation Nightly, which lairport.toml doesn't list.",
+        ))
+        .stderr(predicate::str::contains("STRIPE_SECRET in staging has no value yet."));
+    applied.assert();
     linked.assert();
     lairport(&["link", "acme/private", "--branch", "release"])
         .assert()

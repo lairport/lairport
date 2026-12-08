@@ -8,7 +8,7 @@ use regex::Regex;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, path};
-use crate::{Config, plugins::PLUGINS};
+use crate::{AutomationPlatform, Config, plugins::PLUGINS};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -381,6 +381,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     validate_tabs(config, &mut invalid);
     validate_menu(config, &mut invalid);
     validate_oauth(config, &mut invalid);
+    validate_cloud(config, &mut invalid);
 
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
@@ -509,6 +510,151 @@ fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
         );
     }
 }
+
+/// Profiles Lairport Cloud builds without a `[profiles]` table: production is the file itself.
+const BUILT_IN_PROFILES: [&str; 3] = ["production", "development", "preview"];
+
+fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
+    let Some(cloud) = &config.cloud else { return };
+    if !REPO.is_match(&cloud.repo) {
+        let bare = cloud.repo.trim().trim_end_matches('/').trim_end_matches(".git");
+        let bare = ["https://github.com/", "git@github.com:"].iter().find_map(|prefix| bare.strip_prefix(prefix));
+        let help = match bare {
+            Some(bare) if REPO.is_match(bare) => format!("try `{bare}`"),
+            _ => "write it as `owner/name`, such as `acme/notes`".into(),
+        };
+        invalid(path("cloud.repo"), format!("`{}` is not a GitHub repo", cloud.repo), "invalid repo", Some(help));
+    }
+    if let Some(branch) = &cloud.branch
+        && (branch.trim().is_empty() || branch.contains(char::is_whitespace) || branch.contains('*'))
+    {
+        invalid(
+            path("cloud.branch"),
+            format!("`{branch}` is not a branch name"),
+            "invalid branch",
+            Some("name one branch, such as `main`".into()),
+        );
+    }
+
+    let mut names = HashSet::new();
+    for (index, automation) in cloud.automations.iter().enumerate() {
+        let at = path("cloud.automations").index(index);
+        let name = automation.name.trim();
+        if name.is_empty() || name.chars().count() > 100 {
+            invalid(
+                at.clone().key("name"),
+                "an automation needs a name of 1 to 100 characters".into(),
+                "invalid name",
+                None,
+            );
+        } else if !names.insert(name) {
+            invalid(
+                at.clone().key("name"),
+                format!("two automations are named `{name}`"),
+                "duplicate name",
+                Some("give each automation its own name".into()),
+            );
+        }
+        if automation.branch.trim().is_empty() || automation.branch.contains(char::is_whitespace) {
+            invalid(
+                at.clone().key("branch"),
+                format!("`{}` is not a branch name", automation.branch),
+                "invalid branch",
+                Some("name a branch, such as `main`, or a pattern, such as `release/*`".into()),
+            );
+        }
+        if let Some(format) = &automation.format {
+            let (known, valid): (&[&str], bool) = match automation.platform {
+                AutomationPlatform::Android => (&["apk", "aab"], ["apk", "aab"].contains(&format.as_str())),
+                AutomationPlatform::Desktop => (
+                    &["linux", "windows", "linux,windows"],
+                    !format.is_empty() && format.split(',').all(|each| ["linux", "windows"].contains(&each.trim())),
+                ),
+            };
+            if !valid {
+                invalid(
+                    at.clone().key("format"),
+                    format!("`{format}` is not a format this automation builds"),
+                    "invalid format",
+                    Some(format!(
+                        "use {}",
+                        known.iter().map(|each| format!("`{each}`")).collect::<Vec<_>>().join(" or ")
+                    )),
+                );
+            }
+        }
+        if let Some(profile) = &automation.profile
+            && !BUILT_IN_PROFILES.contains(&profile.as_str())
+            && !config.profiles.contains_key(profile)
+        {
+            invalid(
+                at.clone().key("profile"),
+                format!("there is no profile named `{profile}`"),
+                "unknown profile",
+                Some(format!("add `[profiles.{profile}]` with the keys it changes")),
+            );
+        }
+        if let Some(environment) = &automation.environment
+            && !cloud.environments.contains_key(environment)
+        {
+            invalid(
+                at.clone().key("environment"),
+                format!("there is no environment named `{environment}`"),
+                "unknown environment",
+                Some(format!("add `[cloud.environments.{environment}]` with the names of its variables")),
+            );
+        }
+    }
+
+    for (name, environment) in &cloud.environments {
+        let at = path("cloud.environments").key(name);
+        if !PROFILE_NAME.is_match(name) {
+            invalid(
+                at.clone(),
+                format!("`{name}` is not a valid environment name"),
+                "invalid environment name",
+                Some("use lowercase letters, digits, and dashes, such as `staging`".into()),
+            );
+        }
+        let mut seen = HashSet::new();
+        for (list, keys) in [("variables", &environment.variables), ("secrets", &environment.secrets)] {
+            for (index, key) in keys.iter().enumerate() {
+                let at = at.clone().key(list).index(index);
+                if !VARIABLE.is_match(key) {
+                    invalid(
+                        at,
+                        format!("`{key}` is not a variable name"),
+                        "invalid name",
+                        Some(
+                            "use letters, digits, and underscores, not starting with a digit, such as `API_URL`".into(),
+                        ),
+                    );
+                } else if RESERVED_VARIABLE.is_match(key) {
+                    invalid(
+                        at,
+                        format!("`{key}` is set by the build itself"),
+                        "reserved name",
+                        Some("choose another name".into()),
+                    );
+                } else if !seen.insert(key.as_str()) {
+                    invalid(
+                        at,
+                        format!("`{key}` is listed twice in `{name}`"),
+                        "duplicate name",
+                        Some("list each name once, as a variable or as a secret".into()),
+                    );
+                }
+            }
+        }
+    }
+}
+
+static REPO: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"));
+static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z0-9][a-z0-9-]{0,39}$"));
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$"));
+/// Names a cloud build sets itself, or that its image depends on, as Lairport Cloud refuses them.
+static RESERVED_VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(LRM_|SCCACHE_|ANDROID_|NDK_|JAVA_|RUSTUP_|CARGO_|GRADLE_)|^(PATH|HOME|RUSTC_WRAPPER|CI)$"));
 
 fn validate_menu(config: &Config, invalid: &mut Report<'_>) {
     if !config.menu.is_empty() && config.header.is_none() {

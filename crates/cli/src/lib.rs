@@ -201,10 +201,15 @@ pub enum Command {
 
     /// Link your app to the GitHub repo Lairport Cloud builds it from.
     ///
-    /// Takes the repo as owner/name, or reads it from the checkout's origin remote. The dashboard's
-    /// New build and automations then build its default branch, or the one --branch names. Lairport's
-    /// GitHub App must be installed on the repo, and its lairport.toml must have this app's id.
-    /// Link again to change the repo or branch. Needs `lairport login`.
+    /// Takes the repo as owner/name, else `repo` under [cloud] in lairport.toml, else the checkout's
+    /// origin remote. The dashboard's New build and automations then build its default branch, or
+    /// the one --branch names. Lairport's GitHub App must be installed on the repo, and its
+    /// lairport.toml must have this app's id.
+    ///
+    /// Without [cloud], link adds it, with the automations and environment names Lairport Cloud
+    /// holds. With it, link creates the automations and environments it lists and asks for each
+    /// missing value, hidden for secrets; it never removes what only Lairport Cloud has. Link again
+    /// to change the repo or branch. Needs `lairport login`.
     Link {
         /// The repo, such as acme/notes.
         repo: Option<String>,
@@ -714,6 +719,18 @@ pub enum ConfigCommand {
     Schema,
     /// Print the path-configuration.json generated from lairport.toml.
     PathConfig,
+    /// Set one key in lairport.toml, keeping its comments and layout.
+    ///
+    /// Name the key as the file does, dotted, such as `server.url` or `profiles.staging.app.name`.
+    /// The value is text, a number, or true or false, whichever the key takes; write a list as
+    /// TOML, such as `'["SENTRY_DSN"]'`. The file is checked afterwards, and left as it was if the
+    /// value doesn't fit.
+    Set {
+        /// The key, such as server.url.
+        key: String,
+        /// Its new value.
+        value: String,
+    },
 }
 
 /// A system Lairport Cloud builds desktop installers for.

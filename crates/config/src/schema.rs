@@ -57,6 +57,13 @@ pub struct Config {
     /// How `lairport build --release` builds for the stores. Secrets never go here.
     #[serde(default)]
     pub release: Release,
+    /// Lairport Cloud's settings for this app: the GitHub repo it builds, its automations, and the
+    /// names of each environment's variables. `lairport link` writes it, and a push to the linked
+    /// branch applies it. Dashboard changes come back as a pull request, and this file wins when
+    /// the two disagree. Values and secrets never go here: set them in the dashboard or with
+    /// `lairport environments set`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<CloudSettings>,
     /// Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the
     /// builds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so
     /// a staging app installs beside the production one. Name them in lowercase letters, digits,
@@ -528,6 +535,70 @@ pub enum Presentation {
     /// page opens in the WebView until the native runtime lands, so the schema leaves it out.
     #[schemars(skip)]
     Native,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CloudSettings {
+    /// The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`.
+    pub repo: String,
+    /// The branch whose pushes apply this section and that the dashboard's builds use. Defaults to
+    /// the repo's default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<Automation>,
+    /// Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the
+    /// variables and secrets each build gets. A build uses the environment named like its profile.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub environments: std::collections::BTreeMap<String, CloudEnvironment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Automation {
+    /// The name the dashboard shows, such as `Staging builds`. Each automation has its own.
+    pub name: String,
+    /// The branch whose pushes start a build. `*` matches anything, as in `release/*`.
+    pub branch: String,
+    /// What it builds: `android` (the default) or `desktop`.
+    #[serde(default, skip_serializing_if = "AutomationPlatform::is_android")]
+    pub platform: AutomationPlatform,
+    /// `apk` (the default) or `aab` for Android; `linux`, `windows`, or `linux,windows` (the
+    /// default) for the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// The build profile, such as `staging`: one under `[profiles]`, or `development` or `preview`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The environment whose values the build gets. Defaults to the one named like the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AutomationPlatform {
+    #[default]
+    Android,
+    Desktop,
+}
+
+impl AutomationPlatform {
+    fn is_android(&self) -> bool {
+        *self == Self::Android
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CloudEnvironment {
+    /// Names of the variables a build gets, such as `["SENTRY_DSN"]`. Set their values in the
+    /// dashboard or with `lairport environments set`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<String>,
+    /// Names of the secrets a build gets, such as `["STRIPE_SECRET"]`. Their values are sealed in
+    /// Lairport Cloud and never read back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

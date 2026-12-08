@@ -181,7 +181,65 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     if let Some(check) = build_dir_check(&project) {
         checks.push(check);
     }
+    if let Ok(config) = project.config() {
+        checks.extend(dev_url_check(&project, &config));
+        checks.extend(cloud_settings_check(&project, &config));
+    }
     checks
+}
+
+/// `[dev] url` is shared with the team through the file; a developer's own tunnel belongs in
+/// `.env` as `LAIRPORT_DEV_URL`, which is theirs alone.
+fn dev_url_check(project: &Project, config: &Config) -> Option<Check> {
+    let shared = config.dev.url.as_deref()?.trim_end_matches('/');
+    let var = crate::project::DEV_URL_VAR;
+    let own = std::env::var(var).ok().or_else(|| project.env().get(var).cloned())?;
+    (own.trim().trim_end_matches('/') == shared).then(|| {
+        Check::warn(
+            "Project",
+            "[dev] url",
+            format!("{shared} is your own {var}, which everyone who clones the app shares"),
+        )
+        .hint(format!("remove `url` under [dev] in {} and keep it in .env only", project.config_file()))
+    })
+}
+
+/// Where lairport.toml's [cloud] and profiles differ from what Lairport Cloud builds with. Only
+/// when the app has [cloud] and you are signed in; an unreachable cloud skips it.
+fn cloud_settings_check(project: &Project, config: &Config) -> Option<Check> {
+    config.cloud.as_ref()?;
+    let cloud = crate::cloud::Cloud::connect().ok()?;
+    let settings = cloud.call("GET", &format!("/v1/projects/{}/settings", config.app.id), None).ok()?;
+    let file = project.config_file();
+    let differences: Vec<String> = settings["differences"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|each| {
+            let name = each["name"].as_str().unwrap_or_default().replace('/', " ");
+            let where_ = match (each["in_file"].is_null(), each["in_cloud"].is_null()) {
+                (true, _) => "only in Lairport Cloud".to_owned(),
+                (_, true) => format!("only in {file}"),
+                _ => format!("set differently in {file} and in Lairport Cloud"),
+            };
+            format!("the {} {name} is {where_}", each["kind"].as_str().unwrap_or_default())
+        })
+        .collect();
+    let removals = settings["removals"].as_array().map_or(0, Vec::len);
+    let pull = settings["pull_request"]["url"].as_str().map(str::to_owned);
+    if differences.is_empty() && removals == 0 {
+        return Some(Check::ok("Project", "Lairport Cloud settings", format!("match {file}")));
+    }
+    let mut detail = differences.join("; ");
+    if removals > 0 {
+        let removed = format!("{removals} removed from {file} and waiting for a confirm in the dashboard");
+        detail = if detail.is_empty() { removed } else { format!("{detail}; {removed}") };
+    }
+    let check = Check::warn("Project", "Lairport Cloud settings", detail);
+    Some(match pull {
+        Some(url) => check.hint(format!("merge {url} to bring the dashboard's changes into {file}")),
+        None => check.hint(format!("see them at {}", cloud.app_url(&config.app.id, "/settings"))),
+    })
 }
 
 /// Above this, the native build folder gets a warning that says it can be emptied.
