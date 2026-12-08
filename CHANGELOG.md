@@ -10,6 +10,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 Everything in this section is Alpha.
 
+- `lairport install` warns that a premium plugin's registry is read by your server's build too, and names the two `CARGO_REGISTRIES_LAIRPORT_*` variables a host without `lairport`, such as Laravel Cloud, needs. [Troubleshooting](https://docs.lairport.app/troubleshooting/#server-builds-fail-running-lairport-registry-token) shows them.
 - The built-in `preview` profile loads a server that deploys your repository's `lairport/preview` branch. Once `lairport profiles set preview --url` gives it an address, each Lairport Cloud agent run pushes every suggestion it applied to that branch and builds its APK with the profile, as `<app.id>.preview` beside your production app, so you can try pages and server code on a phone before you merge.
 - Your own `resources/native/offline.html` gets the `[splash]` colors as CSS variables: `--lairport-background`, `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`, so the app sets its colors once in `lairport.toml`.
 - `lairport verify` opens each dialog, drawer, and menu on a page, from its `aria-haspopup` buttons, and screenshots it. A page fails when one runs off the screen, and warns when one cuts off its buttons.

@@ -103,7 +103,15 @@ pub fn notice(key: &str) {
             plugin.crate_name
         ));
     }
+    ui::warn(format!(
+        "Cargo now reads the `lairport` registry for your whole workspace, server included. Where `lairport` isn't installed, such as on Laravel Cloud, set `{CREDENTIAL_PROVIDER_VAR}=cargo:token` and `{TOKEN_VAR}` to a read-only API token from your dashboard, or the server's build fails."
+    ));
 }
+
+/// What a server builder without `lairport`, such as Laravel Cloud, sets so Cargo reads the
+/// registry token from the environment instead of running `lairport registry-token`.
+const CREDENTIAL_PROVIDER_VAR: &str = "CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER";
+const TOKEN_VAR: &str = "CARGO_REGISTRIES_LAIRPORT_TOKEN";
 
 /// The cloud API token: LAIRPORT_CLOUD_TOKEN, as in CI, or the one `lairport login` saved.
 pub(crate) fn token() -> Option<String> {

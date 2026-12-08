@@ -168,6 +168,15 @@ lairport install offline
 
 The `install` command turns the plugin on in `lairport.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
 
+Cargo reads the registry for your whole workspace, so your server's own build needs it too, even though the server never uses the plugin. A host that builds your server without `lairport` installed, such as Laravel Cloud, can't run `lairport registry-token`, so give Cargo the token directly. Create a read-only API token in your dashboard, then add both of these variables to the server's environment:
+
+```sh
+CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token
+CARGO_REGISTRIES_LAIRPORT_TOKEN=lrm_...
+```
+
+The token alone isn't enough: the `credential-provider` in `.cargo/config.toml` wins over it until the first variable replaces it.
+
 Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `native.biometricLogin` returns `true`.
 
 ### Secure Storage
@@ -263,11 +272,21 @@ const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
 if (result.status === 'queued') {
     toast('Saved. It will sync when you are back online.');
+} else if (result.response.ok) {
+    router.reload({ only: ['drafts'] });
 }
 
 const stop = native.offline.onSync(({ failed }) => {
     if (failed > 0) router.visit('/drafts/failed');
 });
+```
+
+Only reload the page after a request was sent. An Inertia request made while the phone is offline can't reach your server, so the app shows its offline page in place of yours, hiding the message that the request was saved. For the same reason, a page that refreshes itself on a timer should skip the refresh while `native.network.online()` returns `false`:
+
+```ts
+setInterval(() => {
+    if (native.network.online()) router.reload({ only: ['messages'] });
+}, 4000);
 ```
 
 ### Offline Requests

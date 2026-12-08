@@ -186,6 +186,23 @@ rustup component add llvm-tools
 
 The `native::needs_macos` error means you tried to run or build the iOS app on a machine without macOS. Apple only ships Xcode for macOS, so native iOS work needs a Mac. You can still preview your pages on an iPhone's browser with `lairport dev`. The [running your app](/running/#developing-without-a-mac) documentation explains what works without a Mac.
 
+## Server Builds Fail Running `lairport registry-token`
+
+Once your app has a premium plugin, Cargo reads the `lairport` registry for your whole workspace, including when a host such as Laravel Cloud builds only your server. That host doesn't have `lairport`, so Cargo can't run `lairport registry-token` and the build fails with `No such file or directory`. Add both of these variables to the server's environment, with a read-only API token from your dashboard:
+
+```sh
+CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token
+CARGO_REGISTRIES_LAIRPORT_TOKEN=lrm_...
+```
+
+## An APK Won't Install Over the App
+
+If Android refuses an APK with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the app on the phone was signed with a different key, such as a local build when you install one from Lairport Cloud. Uninstall it once, which also deletes its data on the phone, then install the new one:
+
+```sh
+adb uninstall com.acme.app
+```
+
 ## Android Release Builds Need an Upload Key
 
 The `build::no_upload_key` error means `build android --release` couldn't find your upload key. The [building your app](/building/#your-upload-key) documentation explains how to create one and where it goes.
