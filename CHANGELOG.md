@@ -4,6 +4,14 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## Unreleased
+
+### Added
+
+Everything in this section is Alpha.
+
+- Lairport Cloud posts each build from a linked GitHub repo as the "Lairport Cloud" check on its commit: queued, building, then passed, failed, or canceled, with a link to the build. When an APK builds, each open pull request on that commit gets one comment with a QR code that installs it on an Android phone, and later builds update the same comment. It needs the GitHub App's new Checks permission, which you accept on GitHub; until then, builds run as before.
+
 ## [v0.7.0](https://github.com/lairport/lairport/compare/v0.6.1...v0.7.0) - 2026-12-08
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.7.0. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.
