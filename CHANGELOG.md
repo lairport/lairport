@@ -4,6 +4,20 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## [v0.8.1](https://github.com/lairport/lairport/compare/v0.8.0...v0.8.1) - 2026-12-08
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.8.1. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.8.1` in your app.
+
+### Fixed
+
+- Apps made with `laravel new --rust` since `laravel-rust` 0.3.0 came out on 8 December compile again after `lairport init`. `lairport-laravel` accepts `laravel-rust` 0.2 and 0.3, so Cargo builds one copy of the framework, your app's own. Before, a new app built 0.2 for Lairport and 0.3 for itself, and failed with trait errors. Apps on 0.2 stay on 0.2. If yours hit this, see [Troubleshooting](https://docs.lairport.app/troubleshooting/#your-server-builds-two-copies-of-laravel-rust).
+- `lairport doctor` fails the `laravel-rust` check when `Cargo.lock` holds two versions, and gives `cargo update -p lairport-laravel` as the fix.
+- Offline requests that `native.offline.sync()` sends recover from an expired CSRF token on `laravel-rust` 0.3, which answers with `403` and an `X-CSRF-Error: token-mismatch` header instead of `419`. `@lairport/core` fetches a fresh token and sends the request once more, as it did for `419`. Before, the request was marked failed. A `403` without the header still fails, as an authorization denial should.
+
 ## [v0.8.0](https://github.com/lairport/lairport/compare/v0.7.0...v0.8.0) - 2026-12-08
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.8.0. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.

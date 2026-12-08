@@ -86,6 +86,14 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
             Check::fail(G, "laravel-rust", format!("{version}; lairport needs 0.2 or newer"))
                 .hint(crate::project::LARAVEL_RUST_UPGRADE),
         ),
+        (None, Some(_)) if project.locked_laravel_rust().len() > 1 => checks.push(
+            Check::fail(
+                G,
+                "laravel-rust",
+                format!("{} in Cargo.lock, so the server won't compile", project.locked_laravel_rust().join(" and ")),
+            )
+            .fix("cargo update -p lairport-laravel"),
+        ),
         (None, Some(version)) => checks.push(Check::ok(G, "laravel-rust", version)),
         (None, None) => {}
     }

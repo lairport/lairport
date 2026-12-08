@@ -55,15 +55,24 @@ If your `.env` file's `APP_KEY` is empty, every page fails. The `dev` command wa
 cargo run -- key:generate
 ```
 
-## Cargo Reports a Duplicate `laravel` Crate
+## Your Server Builds Two Copies of `laravel-rust`
 
-If Cargo reports a duplicate `laravel` crate, or fails to select a version, your app still depends on `laravel-rust` 0.1. Lairport 0.2 needs `laravel-rust` 0.2, so the build ends up with two copies of the framework. Change the `laravel-rust` line in your `Cargo.toml` file to `0.2`, then update the lock file:
+If your server stops compiling after `lairport init` with errors such as "the trait bound is not satisfied" or "there are multiple different versions of crate `laravel`", Cargo is building two versions of `laravel-rust`: your app's own, and the one `lairport-laravel` asked for. The `doctor` command lists both under `laravel-rust`.
+
+If you created your app with `laravel new --rust` on or after 8 December 2026, it uses `laravel-rust` 0.3, which Lairport 0.8.0 and earlier didn't accept. Lairport 0.8.1 works with both 0.2 and 0.3, so update the CLI and the library, and Cargo goes back to one copy, your app's own:
+
+```sh
+cargo install lairport
+cargo update -p lairport-laravel
+```
+
+Make sure the `lairport` dependency in your `Cargo.toml` file asks for `"0.8"`, so the update can reach 0.8.1. The same `cargo update -p lairport-laravel` fixes an app on `laravel-rust` 0.2 whose lock file picked up 0.3 alongside it.
+
+If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or newer. Change the `laravel-rust` line in your `Cargo.toml` file to `0.2`, then update the lock file:
 
 ```sh
 cargo update -p laravel-rust
 ```
-
-Apps that `laravel new --rust` creates now already use 0.2.
 
 ## The Tauri CLI Isn't Installed
 

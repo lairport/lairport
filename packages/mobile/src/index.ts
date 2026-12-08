@@ -1592,13 +1592,13 @@ function sameOrigin(url: string): boolean {
 
 /**
  * Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key.
- * When the session's CSRF token has changed (`419`), it loads a page to get the new one, and
- * sends the request once more.
+ * When the session's CSRF token has changed, it loads a page to get the new one, and sends the
+ * request once more.
  */
 async function deliver(method: string, url: string, data: unknown, id: string): Promise<Response> {
     const response = await attempt(method, url, data, id);
 
-    if (response.status !== 419 || !sameOrigin(url)) {
+    if (!tokenMismatch(response) || !sameOrigin(url)) {
         return response;
     }
 
@@ -1606,6 +1606,14 @@ async function deliver(method: string, url: string, data: unknown, id: string): 
     await fetch(new URL('/', location.href).href, { method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
 
     return attempt(method, url, data, id);
+}
+
+/**
+ * Whether the server refused the CSRF token: `419` before laravel-rust 0.3, then `403` with an
+ * `X-CSRF-Error: token-mismatch` header.
+ */
+function tokenMismatch(response: Response): boolean {
+    return response.status === 419 || response.headers.get('X-CSRF-Error') === 'token-mismatch';
 }
 
 async function attempt(method: string, url: string, data: unknown, id: string): Promise<Response> {
@@ -1710,9 +1718,9 @@ async function flush(): Promise<SyncSummary> {
             continue;
         }
 
-        // Logged out (401, 419, or a redirect such as to the login page), the first attempt still
-        // running (409), rate limited, or a server error: try again later, in order.
-        const retry = redirected(response) || [401, 409, 419, 429].includes(response.status) || response.status >= 500;
+        // Logged out (401, an expired CSRF token, or a redirect such as to the login page), the first
+        // attempt still running (409), rate limited, or a server error: try again later, in order.
+        const retry = redirected(response) || tokenMismatch(response) || [401, 409, 429].includes(response.status) || response.status >= 500;
         await callPaid('Offline support', 'plugin:offline|record', {
             id: request.id,
             status: retry ? 'pending' : 'failed',

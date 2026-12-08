@@ -800,7 +800,11 @@ describe('offline support, a paid plugin', () => {
         expect(await native.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
     });
 
-    it('fetches a new CSRF token after a 419 and sends the request once more', async () => {
+    // laravel-rust 0.2 answers a stale token with 419; 0.3 with 403 and an X-CSRF-Error header.
+    it.each([
+        ['a 419', () => new Response('Page Expired', { status: 419 })],
+        ['a 403 token mismatch', () => new Response('{}', { status: 403, headers: { 'X-CSRF-Error': 'token-mismatch' } })],
+    ])('fetches a new CSRF token after %s and sends the request once more', async (_, expired) => {
         const cookies = { cookie: 'XSRF-TOKEN=old' };
         globals.document = cookies;
         const { fetch } = offlineApp((url, init) => {
@@ -810,7 +814,7 @@ describe('offline support, a paid plugin', () => {
                 return new Response('<html>', { status: 200 });
             }
 
-            return new Response('{}', { status: headers(init)['X-XSRF-TOKEN'] === 'new' ? 201 : 419 });
+            return headers(init)['X-XSRF-TOKEN'] === 'new' ? new Response('{}', { status: 201 }) : expired();
         });
 
         const result = await native.offline.post('/drafts', { title: 'Lunch' });
@@ -823,6 +827,16 @@ describe('offline support, a paid plugin', () => {
         ]);
         const keys = fetch.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => headers(init)['Idempotency-Key']);
         expect(keys[0]).toBe(keys[1]);
+    });
+
+    it('fails a 403 that is not a token mismatch without fetching a new token', async () => {
+        const { fetch, outbox } = offlineApp(() => new Response('{"message":"This action is unauthorized."}', { status: 403 }));
+
+        const result = await native.offline.post('/drafts', { title: 'Lunch' });
+
+        expect(result.status === 'sent' && result.response.status).toBe(403);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(outbox).toEqual([]);
     });
 
     it('sends the CSRF token only to the app itself', async () => {

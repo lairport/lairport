@@ -650,6 +650,16 @@ fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "ok");
     assert_eq!(check["detail"], "0.2.0");
+
+    // A 0.3 app whose lock still pins lairport to 0.2, as `init` left it before 0.8.1.
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}{}", package("0.3.0"), package("0.2.0")))
+        .unwrap();
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
+    assert_eq!(check["status"], "fail");
+    assert_eq!(check["detail"], "0.3.0 and 0.2.0 in Cargo.lock, so the server won't compile");
+    assert_eq!(check["fix"], "cargo update -p lairport-laravel");
 }
 
 #[test]

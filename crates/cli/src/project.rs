@@ -354,17 +354,7 @@ impl Project {
     /// The `laravel-rust` version the app builds with: the oldest in `Cargo.lock`, which is the
     /// app's own when lairport pulled in a second one, else the version `Cargo.toml` asks for.
     pub fn laravel_rust_version(&self) -> Option<String> {
-        let locked = std::fs::read_to_string(self.path("Cargo.lock"))
-            .ok()
-            .and_then(|text| text.parse::<DocumentMut>().ok())
-            .and_then(|lock| {
-                let packages = lock.get("package")?.as_array_of_tables()?;
-                packages
-                    .iter()
-                    .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some("laravel-rust"))
-                    .filter_map(|package| package.get("version")?.as_str().map(str::to_owned))
-                    .min_by_key(|version| minor_version(version))
-            });
+        let locked = self.locked_laravel_rust().into_iter().min_by_key(|version| minor_version(version));
         locked.or_else(|| {
             let root = self.manifest("")?;
             let dep = root
@@ -374,6 +364,25 @@ impl Project {
             let requirement = dep.as_str().or_else(|| dep.get("version")?.as_str())?.to_owned();
             Some(requirement.trim_start_matches(['^', '=', '~', '>', ' ']).to_owned())
         })
+    }
+
+    /// Every `laravel-rust` version in `Cargo.lock`. Two mean the server builds two `laravel`
+    /// crates and stops compiling.
+    pub fn locked_laravel_rust(&self) -> Vec<String> {
+        std::fs::read_to_string(self.path("Cargo.lock"))
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok())
+            .and_then(|lock| {
+                let packages = lock.get("package")?.as_array_of_tables()?;
+                Some(
+                    packages
+                        .iter()
+                        .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some("laravel-rust"))
+                        .filter_map(|package| package.get("version")?.as_str().map(str::to_owned))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default()
     }
 
     /// The app's `laravel-rust` version when it is older than 0.2, which lairport needs.

@@ -16,9 +16,9 @@ categories = ["web-programming"]
 name = "lairport"
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["inertia"] }
+laravel = { package = "laravel-rust", version = ">=0.2, <0.4", default-features = false, features = ["inertia"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
-lairport-config = { path = "../config", version = "0.8.0" }
+lairport-config = { path = "../config", version = "0.8.1" }
 # APNs only speaks HTTP/2; Laravel's HTTP client negotiates it once reqwest has it.
 reqwest = { version = "0.13", default-features = false, features = ["http2"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -26,5 +26,5 @@ serde_json = "1.0.154"
 sha2 = "0.11.3"
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["inertia"] }
+laravel = { package = "laravel-rust", version = ">=0.2, <0.4", default-features = false, features = ["inertia"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
