@@ -828,8 +828,15 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             val params = webView.layoutParams
             parent.removeView(webView)
 
+            // The page sits in a frame of its own, because plugins such as the barcode scanner put
+            // views beside it, in its parent, and pull to refresh lays out only its first child.
+            val frame = FrameLayout(activity).apply {
+                addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
             val refresh = SwipeRefreshLayout(activity).apply {
-                addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                addView(frame, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                // The frame never scrolls, so ask the page whether it's scrolled down.
+                setOnChildScrollUpCallback { _, _ -> webView.canScrollVertically(-1) }
                 setOnRefreshListener { webView.reload() }
             }
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
