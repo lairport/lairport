@@ -4,7 +4,15 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.8.0](https://github.com/lairport/lairport/compare/v0.7.0...v0.8.0) - 2026-12-08
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.8.0. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI. In your app's `Cargo.toml`, set the `lairport` dependency's version to `"0.8"`, then run `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.8.0`.
+- Everyone who builds the app, and its CI, needs this CLI once `lairport.toml` has `[cloud]`: 0.7.0 rejects it as an unknown key. Lairport Cloud never adds `[cloud]` on its own; `lairport link` does.
+- `lairport-config`'s `Config` has a new `cloud` field, so code that builds a `Config` by hand adds `cloud: None`.
 
 ### Added
 
@@ -18,8 +26,6 @@ Everything in this section is Alpha.
 ### Changed
 
 - A build profile in both `lairport.toml` and the dashboard no longer fails the cloud build: the dashboard's keys go over the file's until its settings pull request merges.
-
-## Unreleased
 
 ### Fixed
 

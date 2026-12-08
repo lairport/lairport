@@ -275,6 +275,17 @@ How `lairport build --release` builds for the stores. Secrets never go here.
 | `play_track` | `internal`, `alpha`, `beta`, `production` | `"internal"` | The Google Play track `lairport submit android` uploads to. |
 | `testflight_groups` | array of strings | `[]` | TestFlight groups that get each build `lairport submit ios` uploads. |
 
+## `[cloud]`
+
+Lairport Cloud's settings for this app: the GitHub repo it builds, its automations, and the names of each environment's variables. `lairport link` writes it, and a push to the linked branch applies it. Dashboard changes come back as a pull request, and this file wins when the two disagree. Values and secrets never go here: set them in the dashboard or with `lairport environments set`.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `repo` | string | required | The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`. |
+| `branch` | string | unset | The branch whose pushes apply this section and that the dashboard's builds use. Defaults to the repo's default branch. |
+| `automations` | array of objects | unset | Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL. |
+| `environments` | object | unset | Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the variables and secrets each build gets. A build uses the environment named like its profile. |
+
 ## `[profiles.<name>]`
 
 Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the builds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so a staging app installs beside the production one. Name them in lowercase letters, digits, and dashes.
