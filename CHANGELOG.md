@@ -23,6 +23,7 @@ Everything in this section is Alpha.
 
 ### Fixed
 
+- On Android, `native.scanner.scan()` shows the camera instead of a black screen. The page now sits in a frame of its own inside pull to refresh, so the scanner's camera preview, which goes beside the page, gets laid out. Run `lairport sync` to pick it up.
 - The hybrid starter kit sets `<html data-app>` in `resources/views/app.html` from the `native` prop, instead of in `app.tsx`, so with Inertia's SSR on, the app's `app:` styles, such as its larger touch targets, apply from the first paint. The one-repository guide shows the same, and [Troubleshooting](https://docs.lairport.app/troubleshooting/#app-styles-appear-a-moment-late-with-ssr) shows how to move an existing app to it.
 
 ## [v0.7.0](https://github.com/lairport/lairport/compare/v0.6.1...v0.7.0) - 2026-12-08
