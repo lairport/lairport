@@ -465,7 +465,7 @@ Captures the screen as it is now, such as while `lairport dev android` runs, and
 
 Open the app, visit its pages, and check and screenshot each one (alpha).
 
-Starts the Laravel Rust server, opens the app with `lairport dev`, and visits server.start_path and every tab's page, or the pages you pass with --path. Each page fails when it doesn't load, the server answers with an error, or it throws a JavaScript error. The screenshots, server log, and results.json go to target/lairport/verify. With no simulator, emulator, or phone, `verify browser` opens the pages in Chrome as a phone instead.
+Starts the Laravel Rust server, opens the app with `lairport dev`, and visits server.start_path and every tab's page, or the pages you pass with --path. Each page fails when it doesn't load, the server answers with an error, or it throws a JavaScript error. It warns when a page draws its own header, bottom bar, or Back under the app's, or a service worker serves it. The screenshots, server log, and results.json go to target/lairport/verify. With no simulator, emulator, or phone, `verify browser` opens the pages in Chrome as a phone instead.
 
 **Usage:** `lairport verify [OPTIONS] [TARGET]`
 

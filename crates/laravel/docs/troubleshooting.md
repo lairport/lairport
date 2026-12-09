@@ -86,6 +86,25 @@ cargo install lairport
 
 If no release supports that version yet, set the `laravel-rust` line in your `Cargo.toml` file back to the newest version Lairport names, such as `0.3`, and run `cargo update -p laravel-rust`.
 
+## The App Shows the Web Header and Navigation
+
+If a page in the app shows your web header or bottom navigation under the native header and tab bar, first make sure your layout hides them when `native.chrome.header` and `native.chrome.tabs` are `true`. The `lairport verify` command warns about each page that still draws its own header, bottom bar, or Back link.
+
+If only some pages show the web version, and `verify` says a service worker served them, your app registers a service worker, as a progressive web app does. A service worker answers requests itself, so the server never sees the app's user agent and sends the page it would send a browser. Register the service worker only outside the app, using the `native` prop that `HandleInertiaRequests` shares:
+
+```tsx
+const { native } = usePage().props;
+
+if ('serviceWorker' in navigator) {
+    if (!native?.is_app) {
+        navigator.serviceWorker.register('/sw.js');
+    } else {
+        // A build that registered one before keeps it until the app removes it.
+        navigator.serviceWorker.getRegistrations().then((all) => all.forEach((worker) => worker.unregister()));
+    }
+}
+```
+
 ## The Tauri CLI Isn't Installed
 
 The `tauri::not_installed` error means the Tauri CLI that `init` added to your `package.json` file hasn't been installed yet, which usually happens on a fresh clone. Install your project's dependencies:

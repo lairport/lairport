@@ -543,7 +543,19 @@ async function check(opened, path, landed, since, dark) {
         if (facts.errors.length) say('fail', `${facts.errors.length} JavaScript error${facts.errors.length === 1 ? '' : 's'}, the first: ${facts.errors[0].split('\n')[0]}`);
         if (facts.overflowX) say('warn', 'The page is wider than the screen and scrolls sideways.');
         if (facts.inertia && !('nativeProp' in facts)) say('warn', 'The page has no `native` prop. Share `native => lairport::Native::from(request)` from HandleInertiaRequests, so pages know they run in the app.');
-        else if (target !== 'desktop' && facts.nativeProp && !facts.nativeProp.is_app) say('warn', "The `native` prop says is_app is false, so the server didn't recognize the app's user agent.");
+        else if (target !== 'desktop' && facts.nativeProp && !facts.nativeProp.is_app) {
+            say('warn', facts.serviceWorker
+                ? "A service worker served this page, so the server never saw the app's user agent and sent the web version (the `native` prop says is_app is false). Register the service worker only outside the app: skip `navigator.serviceWorker.register()` when the `native` prop's is_app is true."
+                : "The `native` prop says is_app is false, so the server didn't recognize the app's user agent.");
+        } else if (target !== 'desktop' && facts.serviceWorker) {
+            say('warn', "A service worker controls this page. In the app it can serve pages it cached for the browser, with the web header and navigation. Skip `navigator.serviceWorker.register()` when the `native` prop's is_app is true.");
+        }
+        // The page's own header, bottom navigation, or Back under the app's.
+        const chrome = target === 'desktop' ? null : layout(landed.path);
+        const list = (names) => names.map((name) => `"${name}"`).join(', ');
+        if (chrome?.header && facts.headers?.length) say('warn', `The page draws its own header (${list(facts.headers)}) under the native one. Hide it when \`native.chrome.header\` is true, as with \`useNativeChrome()\`.`);
+        if (chrome?.tabBar && facts.bottomBars?.length) say('warn', `The page draws its own bottom bar (${list(facts.bottomBars)}) above the native tab bar. Hide it when \`native.chrome.tabs\` is true, as with \`useNativeChrome()\`.`);
+        if (chrome?.header && chrome.back && facts.backButtons?.length) say('warn', `The page has its own Back (${list(facts.backButtons)}) beside the native header's. Hide it when \`native.chrome.header\` is true.`);
         if (target !== 'browser' && !facts.nativeBridge) say('warn', "The page can't call native code: Tauri's bridge isn't on it.");
         // Dialogs, drawers, and menus look the same in dark mode, so they're opened once.
         if (!dark) await popups(opened, page, landed, say);
@@ -644,7 +656,7 @@ try {
         for (const listed of settings.paths) {
             const path = filled(listed);
             if (path.includes('{')) {
-                problem('warn', `${listed} wasn't checked: no page visited before it had a value for its route parameters. List a page that has them first, such as \`lairport verify browser /sunny-house/lists\`.`);
+                problem('warn', `${listed} wasn't checked: no page visited before it had a value for its route parameters. List a page that has them first with --path, such as \`lairport verify --path /sunny-house/lists\`.`);
                 continue;
             }
             const since = responses.length;
@@ -672,6 +684,14 @@ for (const line of serverLog.split('\n').filter((line) => line.includes('panicke
 }
 for (const name of ['server', 'dev', 'device', 'build']) {
     if (existsSync(join(out, `${name}.log`))) results.logs[name] = join(out, `${name}.log`);
+}
+// The native header shows each page's title, so one title everywhere says nothing.
+const titles = [...new Set(results.pages.filter((page) => !page.dark && page.title).map((page) => page.title))];
+if (settings.nativeChrome?.header && titles.length === 1 && results.pages.filter((page) => !page.dark).length >= 3) {
+    results.problems.push({ level: 'warn', message: `Every page's title is "${titles[0]}", which the native header shows. Give each page its own with Inertia's <Head title="...">.` });
+}
+if (results.pages.length && results.pages.every((page) => !page.dialogs?.length) && !results.pages.some((page) => page.problems.some((entry) => entry.message.startsWith('Tapping ')))) {
+    results.problems.push({ level: 'info', message: 'verify found no dialogs, drawers, or menus to open. It opens buttons with aria-haspopup, popovertarget, or commandfor, and <details> menus.' });
 }
 const failed = [...results.problems, ...results.pages.flatMap((page) => page.problems)].some((entry) => entry.level === 'fail');
 results.ok = !failed && results.pages.length > 0;

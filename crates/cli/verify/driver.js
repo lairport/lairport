@@ -60,15 +60,19 @@
     }
 
     // Dialogs, drawers, sheets, and menus, and the buttons that open them.
-    const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="drawer-content"], [data-slot="dialog-content"], [data-slot="sheet-content"]';
+    const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="drawer-content"], [data-slot="dialog-content"], [data-slot="sheet-content"], dialog[open], details[open]' +
+        // An older WebView rejects the whole list over a selector it doesn't know.
+        (CSS.supports?.('selector(:popover-open)') ? ', :popover-open' : '');
     const visible = (el) => {
         const box = el.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden' && (el.checkVisibility?.() ?? true);
     };
     const openPopups = () => [...document.querySelectorAll(POPUPS)].filter(visible);
     // At most eight per page, and only those on the page itself, not inside a dialog.
-    const triggers = () =>
-        [...document.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"])')].filter((el) => visible(el) && !el.closest(POPUPS)).slice(0, 8);
+    // Besides ARIA's aria-haspopup, a <details> menu's <summary>, and HTML's own popover and
+    // dialog buttons.
+    const TRIGGERS = '[aria-haspopup]:not([aria-haspopup="false"]), details > summary, [popovertarget], [commandfor]';
+    const triggers = () => [...document.querySelectorAll(TRIGGERS)].filter((el) => visible(el) && !el.closest(POPUPS)).slice(0, 8);
     const nameOf = (el) =>
         (el.getAttribute('aria-label') || el.textContent.trim().replace(/\s+/g, ' ') || el.getAttribute('title') || el.dataset.slot || el.tagName.toLowerCase()).slice(0, 40);
     // Whether `child` sits in a part of `popup` that scrolls, so it can be scrolled to.
@@ -79,6 +83,28 @@
         }
         return false;
     };
+    // The page's own bars across its top or bottom edge, such as a web header or bottom
+    // navigation, which the native header and tab bar would duplicate. A header counts when it is
+    // fixed, sticky, or a <header> or <nav> at the top; a bottom bar only when fixed or sticky.
+    const bars = (edge) => {
+        const found = [...document.body.querySelectorAll('*')].filter((el) => {
+            const pinned = ['fixed', 'sticky'].includes(getComputedStyle(el).position);
+            if (!pinned && (edge === 'bottom' || !el.matches('header, [role="banner"], nav, [role="navigation"]'))) return false;
+            if (!visible(el) || el.closest(POPUPS)) return false;
+            const box = el.getBoundingClientRect();
+            if (box.width < innerWidth * 0.6 || box.height < 32 || box.height > 160) return false;
+            return edge === 'top' ? box.top <= 8 : box.bottom >= innerHeight - 8;
+        });
+        // The outermost of nested matches, such as a header around its <nav>.
+        return found.filter((el) => !found.some((other) => other !== el && other.contains(el))).map(nameOf);
+    };
+    // Links and buttons near the top that go back, which the native header's Back duplicates.
+    const backButtons = () =>
+        [...document.querySelectorAll('a, button, [role="button"]')]
+            .filter((el) => visible(el) && !el.closest(POPUPS) && el.getBoundingClientRect().top < 120)
+            .filter((el) => /^(←\s*)?(back|go back|zurück|retour|atrás|terug)\b/i.test((el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent).trim()))
+            .map(nameOf);
+
     // What was open before the last `open`, so `close` can tell what it opened.
     let before = new Set();
 
@@ -193,7 +219,7 @@
                         .map(nameOf)
                         .slice(0, 5);
                     const round = Math.round;
-                    return { kind: el.dataset.slot ?? el.getAttribute('role'), top: round(box.top), bottom: round(box.bottom), left: round(box.left), right: round(box.right), clipped };
+                    return { kind: el.dataset.slot ?? el.getAttribute('role') ?? { DETAILS: 'menu', DIALOG: 'dialog' }[el.tagName] ?? 'popover', top: round(box.top), bottom: round(box.bottom), left: round(box.left), right: round(box.right), clipped };
                 }),
             };
             return report({ type: 'opened', id: command.id, message: JSON.stringify(facts) });
@@ -204,6 +230,9 @@
                 target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
             }
             await sleep(500);
+            await frame();
+            // Escape doesn't close a <details> menu.
+            for (const details of openPopups().filter((el) => el.tagName === 'DETAILS' && !before.has(el))) details.open = false;
             await frame();
             const open = openPopups().some((el) => !before.has(el));
             return report({ type: 'closed', id: command.id, message: JSON.stringify({ open }) });
@@ -222,6 +251,10 @@
                 inertia: Boolean(element),
                 nativeProp: props?.native ?? props?.mobile ?? undefined,
                 nativeBridge: Boolean(window.__TAURI_INTERNALS__),
+                serviceWorker: Boolean(navigator.serviceWorker?.controller),
+                headers: bars('top'),
+                bottomBars: bars('bottom'),
+                backButtons: backButtons(),
             };
             return report({ type: 'inspected', id: command.id, message: JSON.stringify(inspected) });
         }
