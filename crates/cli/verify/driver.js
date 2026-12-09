@@ -252,6 +252,13 @@
                 nativeProp: props?.native ?? props?.mobile ?? undefined,
                 nativeBridge: Boolean(window.__TAURI_INTERNALS__),
                 serviceWorker: Boolean(navigator.serviceWorker?.controller),
+                // The color painted at the page's left edge, halfway down, whichever element paints it.
+                background:
+                    document
+                        .elementsFromPoint(2, innerHeight / 2)
+                        .map((el) => getComputedStyle(el).backgroundColor.match(/[\d.]+/g)?.map(Number))
+                        .find((rgba) => rgba && (rgba[3] ?? 1) > 0)
+                        ?.slice(0, 3) ?? [255, 255, 255],
                 headers: bars('top'),
                 bottomBars: bars('bottom'),
                 backButtons: backButtons(),

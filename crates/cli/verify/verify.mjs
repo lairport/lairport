@@ -231,6 +231,13 @@ const routeValues = {};
 const learn = (path) => (settings.nativeChrome?.tabs ?? []).forEach((tab) => Object.assign(routeValues, parameters(tab.path, path ?? '') ?? {}));
 const filled = (path) => path.replace(/\{(\w+)\}/g, (match, name) => routeValues[name] ?? match);
 
+const hex = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+// Relative luminance, from 0 for black to 1 for white.
+const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
 const escape = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const icon = (path, size = 24) => `<svg viewBox="0 -960 960 960" width="${size}" height="${size}" fill="currentColor"><path d="${path}"/></svg>`;
 const ICONS = {
@@ -555,6 +562,11 @@ async function check(opened, path, landed, since, dark) {
         const list = (names) => names.map((name) => `"${name}"`).join(', ');
         if (chrome?.header && facts.headers?.length) say('warn', `The page draws its own header (${list(facts.headers)}) under the native one. Hide it when \`native.chrome.header\` is true, as with \`useNativeChrome()\`.`);
         if (chrome?.tabBar && facts.bottomBars?.length) say('warn', `The page draws its own bottom bar (${list(facts.bottomBars)}) above the native tab bar. Hide it when \`native.chrome.tabs\` is true, as with \`useNativeChrome()\`.`);
+        // Dark native chrome over a page that stays light, as when the app has its own theme switch.
+        const nativeDark = settings.nativeChrome?.dark?.background;
+        if (dark && nativeDark && (chrome?.header || chrome?.tabBar) && facts.background && Math.abs(luminance(facts.background) - luminance(hex(nativeDark))) > 0.5) {
+            say('warn', `In dark mode the app's header and tab bar are ${nativeDark}, but the page stays rgb(${facts.background.join(', ')}). Follow the phone's appearance with \`prefers-color-scheme\` or Tailwind's \`dark:\` variant, or set \`dark_background\` under \`[splash]\` to match the page.`);
+        }
         if (chrome?.header && chrome.back && facts.backButtons?.length) say('warn', `The page has its own Back (${list(facts.backButtons)}) beside the native header's. Hide it when \`native.chrome.header\` is true.`);
         if (target !== 'browser' && !facts.nativeBridge) say('warn', "The page can't call native code: Tauri's bridge isn't on it.");
         // Dialogs, drawers, and menus look the same in dark mode, so they're opened once.
