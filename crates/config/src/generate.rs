@@ -694,10 +694,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return missing ? "/" : "/" + parts.joined(separator: "/")
     }
 
-    // Another tab opens the page it last showed, as in other iOS apps. Tapping the current tab
-    // again goes back to its page, or reloads it when already there.
+    // Another tab opens the page it last showed, as in other iOS apps, unless that page was for
+    // other route values, such as another household. Tapping the current tab again goes back to
+    // its page, or reloads it when already there.
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        if item.tag != currentTab, let last = stacks[item.tag]?.last {
+        if item.tag != currentTab, let last = stacks[item.tag]?.last,
+            parameters(tabs[item.tag].path, last.path.isEmpty ? "/" : last.path)?.allSatisfy({ routeValues[$0.key] == $0.value }) == true {
             visit(last.absoluteString, fromTab: false)
         } else {
             open(filled(tabs[item.tag].path), fromTab: true)
@@ -903,9 +905,12 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 val tabBar = BottomNavigationView(activity).apply {
                     labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
                     tabs.forEachIndexed { index, tab -> menu.add(Menu.NONE, index, index, tab.title).setIcon(tab.icon) }
-                    // Another tab opens the page it last showed, as in other Android apps.
+                    // Another tab opens the page it last showed, as in other Android apps, unless
+                    // that page was for other route values, such as another household.
                     setOnItemSelectedListener { item ->
-                        val last = stacks[item.itemId]?.lastOrNull()
+                        val last = stacks[item.itemId]?.lastOrNull()?.takeIf { url ->
+                            parameters(tabs[item.itemId].path, Uri.parse(url).path ?: "/")?.all { (name, value) -> routeValues[name] == value } == true
+                        }
                         if (last != null) visit(webView, last, false) else open(webView, tabs[item.itemId])
                         true
                     }
