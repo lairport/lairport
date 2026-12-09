@@ -422,7 +422,8 @@ pub struct Tab {
     /// An SF Symbol name that overrides `icon` on iOS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sf_symbol: Option<String>,
-    /// A Material Symbols name that overrides `icon` on Android.
+    /// A Material Symbols name that overrides `icon` on Android. Only the names of the built-in
+    /// icons ship with the app, so another name shows `icon` instead, and `sync` warns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material_icon: Option<String>,
 }
@@ -445,11 +446,13 @@ pub enum TabIcon {
     Inbox,
     List,
     Map,
+    Money,
     Plus,
     Search,
     Settings,
     Star,
     User,
+    Wallet,
 }
 
 impl TabIcon {
@@ -470,11 +473,13 @@ impl TabIcon {
             Self::Inbox => ("tray", "inbox"),
             Self::List => ("list.bullet", "list"),
             Self::Map => ("map", "map"),
+            Self::Money => ("banknote", "payments"),
             Self::Plus => ("plus", "add"),
             Self::Search => ("magnifyingglass", "search"),
             Self::Settings => ("gearshape", "settings"),
             Self::Star => ("star", "star"),
             Self::User => ("person", "person"),
+            Self::Wallet => ("creditcard", "account_balance_wallet"),
         }
     }
 }

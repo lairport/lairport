@@ -620,7 +620,7 @@
             "string",
             "null"
           ],
-          "description": "A Material Symbols name that overrides `icon` on Android."
+          "description": "A Material Symbols name that overrides `icon` on Android. Only the names of the built-in\nicons ship with the app, so another name shows `icon` instead, and `sync` warns."
         }
       },
       "required": [
@@ -646,11 +646,13 @@
         "inbox",
         "list",
         "map",
+        "money",
         "plus",
         "search",
         "settings",
         "star",
-        "user"
+        "user",
+        "wallet"
       ],
       "description": "A built-in tab icon."
     },

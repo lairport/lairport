@@ -219,13 +219,13 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 | `path` | string | required | The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it matches any value, and the tab opens with the value from the last page that had one. |
 | `icon` | one of the icons below | required | A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android. |
 | `sf_symbol` | string | unset | An SF Symbol name that overrides `icon` on iOS. |
-| `material_icon` | string | unset | A Material Symbols name that overrides `icon` on Android. |
+| `material_icon` | string | unset | A Material Symbols name that overrides `icon` on Android. Only the names of the built-in icons ship with the app, so another name shows `icon` instead, and `sync` warns. |
 
 > **Tip**
 >
 > Use one short word for each label, such as `Home` or `Alerts`. With a large system font, Android cuts a longer label short, so `Notifications` can show as `Notificatio…`.
 
-Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, `user`.
+Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `star`, `user`, `wallet`.
 
 ## `[header]`
 

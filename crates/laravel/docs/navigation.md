@@ -27,7 +27,7 @@ path = "/settings"
 icon = "settings"
 ```
 
-The `icon` is one of these built-in names: `bell`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `plus`, `search`, `settings`, `star`, and `user`. Each one maps to an SF Symbol on iOS and a Material Symbol on Android. If one platform needs a different symbol, set `sf_symbol` or `material_icon`, which override `icon` on that platform only.
+The `icon` is one of these built-in names: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `star`, `user`, and `wallet`. Each one maps to an SF Symbol on iOS and a Material Symbol on Android. If one platform needs a different symbol, set `sf_symbol` or `material_icon`, which override `icon` on that platform only. On iOS, `sf_symbol` may be any SF Symbol. On Android, the app ships only the built-in icons' Material Symbols, so `material_icon` must be one of those, such as `payments` or `account_balance_wallet`; for another name, the tab shows its `icon`, and `lairport sync` warns you.
 
 A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport config check` reports either problem with the line to fix.
 
