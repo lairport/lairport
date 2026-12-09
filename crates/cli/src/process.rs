@@ -1,5 +1,6 @@
 //! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
 
+use std::io::IsTerminal;
 use std::process::{Command, Stdio};
 
 use miette::{Result, miette};
@@ -99,6 +100,14 @@ impl Process {
             // With --json, stdout is the JSON document alone.
             command.stdout(std::io::stderr());
         }
+        // Written to a file or a CI log, the output reads as plain text, unless you asked for color.
+        if !std::io::stderr().is_terminal() {
+            for (name, value) in [("NO_COLOR", "1"), ("FORCE_COLOR", "0"), ("CARGO_TERM_COLOR", "never")] {
+                if std::env::var_os(name).is_none() && std::env::var_os("FORCE_COLOR").is_none() {
+                    command.env(name, value);
+                }
+            }
+        }
         // In a terminal, Ctrl+C reaches the whole process group. A CI runner that cancels by
         // signalling only this process would orphan the build (Tauri, then Gradle or Xcode),
         // so outside a terminal the child leads its own group and the signal is passed on.
@@ -106,6 +115,9 @@ impl Process {
         #[cfg(unix)]
         if forward {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
+            // Outside the terminal's foreground group, a child that touches a terminal stdin is
+            // stopped (SIGTTIN), and the build hangs after its work is done.
+            command.stdin(Stdio::null());
         }
         let seen = std::sync::atomic::AtomicBool::new(false);
         let result = command.spawn().and_then(|mut child| {
