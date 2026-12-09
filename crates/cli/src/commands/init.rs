@@ -581,7 +581,13 @@ fn add_to_workspace(text: &str) -> Result<String> {
         .as_table_like_mut()
         .ok_or_else(|| invalid("the dependencies"))?;
     if !dependencies.contains_key(PACKAGE) {
+        // In alphabetical order when the list already is, as `cargo add` does.
+        let keys: Vec<String> = dependencies.iter().map(|(key, _)| key.to_owned()).collect();
+        let sorted = keys.is_sorted();
         dependencies.insert(PACKAGE, value(package()));
+        if sorted {
+            dependencies.sort_values();
+        }
     }
     Ok(doc.to_string())
 }
@@ -716,12 +722,18 @@ mod tests {
         assert!(!once.contains("shared ="), "{once}");
         assert!(
             once.contains(&format!(
-                "laravel-rust = \"0.1\" # pinned\nlairport = {{ package = \"lairport-laravel\", version = \"{}\" }}\n",
+                "lairport = {{ package = \"lairport-laravel\", version = \"{}\" }}\nlaravel-rust = \"0.1\" # pinned\n",
                 package_version()
             )),
             "{once}"
         );
         assert_eq!(add_to_workspace(&once).unwrap(), once);
+
+        // A list the developer keeps in their own order gets lairport at the end.
+        let unsorted =
+            add_to_workspace("[package]\nname = \"acme\"\n\n[dependencies]\ntokio = \"1\"\nlaravel-rust = \"0.3\"\n")
+                .unwrap();
+        assert!(unsorted.contains("tokio = \"1\"\nlaravel-rust = \"0.3\"\nlairport = "), "{unsorted}");
     }
 
     #[test]
