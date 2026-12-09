@@ -13,7 +13,7 @@ fn laravel_app() -> TempDir {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.2\", features = [\"database-postgres\"] }\n",
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"database-postgres\"] }\n",
     )
     .unwrap();
     std::fs::write(root.join("src/lib.rs"), "").unwrap();
@@ -110,7 +110,7 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
     let root = dir.path();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.2\", features = [\"reverb\"] }\n",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"reverb\"] }\n",
     )
     .unwrap();
     std::fs::create_dir_all(root.join("crates/billing/src")).unwrap();
@@ -434,7 +434,8 @@ fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
         .args(["dev", "android", "--dry-run", "--tunnel"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' npm run dev:server"))
+        // The tunnel holds idle connections longer than the server's 75 seconds.
+        .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' SERVER_IDLE_TIMEOUT=0 npm run dev:server"))
         .stderr(predicate::str::contains("npm run build -- --watch"))
         .stderr(predicate::str::contains("dev:vite").not())
         .stderr(predicate::str::contains(r#""url":"https://<tunnel address>/""#));
@@ -486,7 +487,7 @@ fn production_and_development_profiles_set_the_server_url_a_build_loads() {
     lairport(&["dev", "--dry-run"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("APP_URL=https://mine.acme.dev npm run dev:server"));
+        .stderr(predicate::str::contains("APP_URL=https://mine.acme.dev SERVER_IDLE_TIMEOUT=0 npm run dev:server"));
 
     // production is lairport.toml itself: --url rewrites server.url, and nothing else is set there.
     lairport(&["profiles", "set", "production", "--url", "http://localhost:9000"])
@@ -516,7 +517,7 @@ fn dev_url_uses_your_own_tunnel_and_builds_may_load_it() {
         .args(["dev", "android", "--dry-run", "--url", "https://dev.acme.com/"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com npm run dev:server"))
+        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com SERVER_IDLE_TIMEOUT=0 npm run dev:server"))
         .stderr(predicate::str::contains("npm run build -- --watch"))
         .stderr(predicate::str::contains(r#""url":"https://dev.acme.com/""#));
     cli(root)
@@ -536,12 +537,15 @@ fn dev_url_uses_your_own_tunnel_and_builds_may_load_it() {
         .args(["dev", "--dry-run"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com npm run dev:server"));
+        .stderr(predicate::str::contains("APP_URL=https://dev.acme.com SERVER_IDLE_TIMEOUT=0 npm run dev:server"));
     cli(root)
         .args(["dev", "--dry-run", "--tunnel"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' npm run dev:server"));
+        // The tunnel holds idle connections longer than the server's 75 seconds.
+        .stderr(predicate::str::contains(
+            "APP_URL='https://<tunnel address>' SERVER_IDLE_TIMEOUT=0 npm run dev:server",
+        ));
 
     // A profile may load it in a build, store builds included, because the address doesn't change.
     std::fs::write(
@@ -619,17 +623,18 @@ fn doctor_json_reports_project_checks() {
 }
 
 #[test]
-fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
+fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let app = laravel_app();
     let root = app.path();
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.2\"", "version = \"0.1\"")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.1\"")).unwrap();
 
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport needs 0.2 or newer"))
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport works with 0.2 and 0.3"))
+        .stderr(predicate::str::contains("laravel-rust = \"0.3\""))
         .stderr(predicate::str::contains("cargo update -p laravel-rust"));
     assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.1 app");
 
@@ -641,7 +646,7 @@ fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "fail");
-    assert_eq!(check["detail"], "0.1.4; lairport needs 0.2 or newer");
+    assert_eq!(check["detail"], "0.1.4; lairport works with 0.2 and 0.3");
     assert_eq!(output.status.code(), Some(1));
 
     std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.2.0"))).unwrap();
@@ -660,6 +665,26 @@ fn init_and_doctor_send_a_laravel_rust_0_1_app_to_upgrade_first() {
     assert_eq!(check["status"], "fail");
     assert_eq!(check["detail"], "0.3.0 and 0.2.0 in Cargo.lock, so the server won't compile");
     assert_eq!(check["fix"], "cargo update -p lairport-laravel");
+
+    // A laravel-rust that came out after this lairport: the app's lairport-laravel accepts it, or
+    // the lock would hold two versions, so only the CLI needs updating.
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.4.0"))).unwrap();
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
+    assert_eq!(check["status"], "warn");
+    assert_eq!(check["detail"], "0.4.0, newer than this lairport was tested with (0.2 and 0.3)");
+
+    // init would add a lairport-laravel that can't take it, so it stops first.
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.4\"")).unwrap();
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.4, which came out after this lairport"))
+        .stderr(predicate::str::contains("cargo install lairport"));
+    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.4 app");
 }
 
 #[test]

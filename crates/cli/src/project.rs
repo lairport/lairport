@@ -385,9 +385,15 @@ impl Project {
             .unwrap_or_default()
     }
 
-    /// The app's `laravel-rust` version when it is older than 0.2, which lairport needs.
+    /// The app's `laravel-rust` version when it is older than the oldest Lairport works with.
     pub fn outdated_laravel_rust(&self) -> Option<String> {
-        self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v < (0, 2)))
+        self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v < LARAVEL_RUST.0))
+    }
+
+    /// The app's `laravel-rust` version when it is newer than the newest this release of Lairport
+    /// works with, such as a release that came out after it.
+    pub fn newer_laravel_rust(&self) -> Option<String> {
+        self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v > LARAVEL_RUST.1))
     }
 
     /// The directories of the workspace's members, with globs such as `crates/*` expanded.
@@ -423,8 +429,26 @@ impl Project {
     }
 }
 
-/// How to move an app to the `laravel-rust` lairport needs.
-pub const LARAVEL_RUST_UPGRADE: &str = "set `laravel-rust = \"0.2\"` in Cargo.toml and run `cargo update -p laravel-rust`; Laravel Rust's upgrade guide (docs/upgrade.md) lists the code changes";
+/// The oldest and newest `laravel-rust` minor versions this release works with. `lairport-laravel`
+/// asks Cargo for the same range, and a test keeps the two in step.
+pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 3));
+
+/// The versions in [`LARAVEL_RUST`], as messages name them: "0.2 and 0.3".
+pub fn laravel_rust_range() -> String {
+    let ((a, b), (c, d)) = LARAVEL_RUST;
+    format!("{a}.{b} and {c}.{d}")
+}
+
+/// How to move an app to the newest `laravel-rust` lairport works with.
+pub fn laravel_rust_upgrade() -> String {
+    let (major, minor) = LARAVEL_RUST.1;
+    format!(
+        "set `laravel-rust = \"{major}.{minor}\"` in Cargo.toml and run `cargo update -p laravel-rust`; Laravel Rust's upgrade guide lists the code changes: https://docs.rs/crate/laravel-rust/latest/source/docs/upgrade.md"
+    )
+}
+
+/// How to get a Lairport that works with a newer `laravel-rust`.
+pub const LAIRPORT_UPDATE: &str = "run `cargo install lairport` and `cargo update -p lairport-laravel` for a release that works with it, or stay on the older laravel-rust until one is out";
 
 /// The major and minor parts of a version such as `0.1.4` or `0.2`.
 fn minor_version(version: &str) -> Option<(u64, u64)> {
@@ -441,4 +465,18 @@ fn depends_on_laravel(doc: &DocumentMut) -> bool {
                     == Some("laravel-rust")
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_supported_laravel_rust_matches_lairport_laravels_requirement() {
+        let manifest: DocumentMut =
+            include_str!("../../laravel/Cargo.toml").parse().expect("crates/laravel/Cargo.toml parses");
+        let requirement = manifest["dependencies"]["laravel"]["version"].as_str().unwrap();
+        let ((a, b), (c, d)) = LARAVEL_RUST;
+        assert_eq!(requirement, format!(">={a}.{b}, <{c}.{}", d + 1));
+    }
 }

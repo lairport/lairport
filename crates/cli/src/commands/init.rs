@@ -80,13 +80,24 @@ impl Answers {
 pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
 
-    // lairport depends on laravel-rust 0.2, so a 0.1 app would build two `laravel` crates and its
-    // server would stop compiling. Phone-only builds never compile the server, so say it now.
+    // The lairport-laravel that init adds asks for laravel-rust 0.2 or 0.3, so any other version
+    // builds two `laravel` crates and the server stops compiling. Phone-only builds never compile
+    // the server, so say it now.
     if let Some(version) = project.outdated_laravel_rust() {
         return Err(miette!(
             code = "init::laravel_rust_outdated",
-            help = format!("upgrade first: {}", crate::project::LARAVEL_RUST_UPGRADE),
-            "this app uses laravel-rust {version}, and lairport needs 0.2 or newer"
+            help = format!("upgrade first: {}", crate::project::laravel_rust_upgrade()),
+            "this app uses laravel-rust {version}, and lairport works with {}",
+            crate::project::laravel_rust_range()
+        ));
+    }
+
+    if let Some(version) = project.newer_laravel_rust() {
+        return Err(miette!(
+            code = "init::laravel_rust_newer",
+            help = crate::project::LAIRPORT_UPDATE,
+            "this app uses laravel-rust {version}, which came out after this lairport; it works with {}",
+            crate::project::laravel_rust_range()
         ));
     }
 

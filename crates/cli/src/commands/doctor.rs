@@ -81,21 +81,39 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         }
     };
     let mut checks = vec![Check::ok(G, "Laravel Rust project", project.root.display().to_string())];
-    match (project.outdated_laravel_rust(), project.laravel_rust_version()) {
-        (Some(version), _) => checks.push(
-            Check::fail(G, "laravel-rust", format!("{version}; lairport needs 0.2 or newer"))
-                .hint(crate::project::LARAVEL_RUST_UPGRADE),
-        ),
-        (None, Some(_)) if project.locked_laravel_rust().len() > 1 => checks.push(
+    let locked = project.locked_laravel_rust();
+    match project.laravel_rust_version() {
+        Some(version) if project.outdated_laravel_rust().is_some() => checks.push(
             Check::fail(
                 G,
                 "laravel-rust",
-                format!("{} in Cargo.lock, so the server won't compile", project.locked_laravel_rust().join(" and ")),
+                format!("{version}; lairport works with {}", crate::project::laravel_rust_range()),
+            )
+            .hint(crate::project::laravel_rust_upgrade()),
+        ),
+        Some(_) if locked.len() > 1 => checks.push(
+            Check::fail(
+                G,
+                "laravel-rust",
+                format!("{} in Cargo.lock, so the server won't compile", locked.join(" and ")),
             )
             .fix("cargo update -p lairport-laravel"),
         ),
-        (None, Some(version)) => checks.push(Check::ok(G, "laravel-rust", version)),
-        (None, None) => {}
+        // The app's lairport-laravel already accepts it, or Cargo.lock would hold two versions, so
+        // only this CLI is behind.
+        Some(version) if project.newer_laravel_rust().is_some() => checks.push(
+            Check::warn(
+                G,
+                "laravel-rust",
+                format!(
+                    "{version}, newer than this lairport was tested with ({})",
+                    crate::project::laravel_rust_range()
+                ),
+            )
+            .fix("cargo install lairport"),
+        ),
+        Some(version) => checks.push(Check::ok(G, "laravel-rust", version)),
+        None => {}
     }
 
     let config_file = project.config_file();

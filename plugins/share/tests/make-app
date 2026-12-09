@@ -24,7 +24,7 @@ edition = "2024"
 name = "app"
 
 [dependencies]
-laravel-rust = "0.2"
+laravel-rust = "0.3"
 TOML
 touch src/lib.rs
 echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json

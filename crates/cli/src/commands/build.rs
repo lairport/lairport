@@ -55,8 +55,9 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     if let Some(version) = project.outdated_laravel_rust() {
         return Err(miette!(
             code = "build::laravel_rust_outdated",
-            help = format!("upgrade first: {}", crate::project::LARAVEL_RUST_UPGRADE),
-            "this app uses laravel-rust {version}, and lairport needs 0.2 or newer"
+            help = format!("upgrade first: {}", crate::project::laravel_rust_upgrade()),
+            "this app uses laravel-rust {version}, and lairport works with {}",
+            crate::project::laravel_rust_range()
         ));
     }
     let store = args.release || args.aab;

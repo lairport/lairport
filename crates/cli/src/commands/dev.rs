@@ -200,11 +200,16 @@ pub fn plan(
             }
         }
         let manager = PackageManager::detect(&project.root);
-        let server_env = vec![
+        let mut server_env = vec![
             ("SERVER_HOST".to_owned(), "0.0.0.0".to_owned()),
             ("SERVER_PORT".to_owned(), port.to_string()),
             ("APP_URL".to_owned(), url.clone()),
         ];
+        // laravel-rust 0.3 closes connections idle for 75 seconds, while a tunnel keeps them for
+        // longer (cloudflared 90), so the tunnel would send a request down a closed connection.
+        if endpoints.public_url.is_some() {
+            server_env.push(("SERVER_IDLE_TIMEOUT".to_owned(), "0".to_owned()));
+        }
         let npm = |name, script: &str, extra: Vec<String>, env: Vec<(String, String)>, color| Process {
             name,
             program: manager.name().into(),
@@ -292,7 +297,7 @@ fn finish(
         // either into tauri.conf.json. The window opens the LAN URL itself rather than through
         // `devUrl`: Tauri serves a localhost or IP `devUrl` through its own protocol on phones,
         // and Android's WebView and WKWebView drop Set-Cookie on those responses, so sessions
-        // and CSRF tokens never stuck and every form POST failed with 419.
+        // and CSRF tokens never stuck and every form POST failed its CSRF check.
         let origin = [format!("{url}/*")];
         let dev = match platform {
             Platform::Desktop => config.desktop_capability("dev", &origin),
