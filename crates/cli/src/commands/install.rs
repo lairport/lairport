@@ -192,8 +192,8 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         let mut created = Vec::new();
         match feature {
             Feature::Tabs => {
-                if add_tabs(&mut document) {
-                    changes.push("[[tabs]] Home /dashboard and Settings /settings".to_owned());
+                if let Some(tabs) = add_tabs(&mut document, &suggested_tabs(project)) {
+                    changes.push(format!("[[tabs]] {tabs}"));
                 }
             }
             Feature::Header => {
@@ -222,7 +222,16 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         results.push((feature, Installed { feature: name, added, changes, files: created }));
     }
 
-    let updated = document.to_string();
+    let mut updated = document.to_string();
+    // The stub's commented examples, once a live table replaces them.
+    for (feature, example) in [(Feature::Tabs, TABS_EXAMPLE), (Feature::Header, HEADER_EXAMPLE)] {
+        if results.iter().any(|(added, installed)| *added == feature && installed.added) {
+            updated = updated.replacen(example, "", 1);
+            while updated.contains("\n\n\n") {
+                updated = updated.replace("\n\n\n", "\n\n");
+            }
+        }
+    }
     // Every problem the features leave in lairport.toml, before anything is written.
     Config::parse(&updated, project.config_file())?;
     ui::data("features", results.iter().map(|(_, installed)| installed).collect::<Vec<_>>());
@@ -267,14 +276,13 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         }
         match feature {
             Feature::Tabs => {
-                // A starter kit's routes already have both pages; only other apps need to point the tabs.
-                let routes = std::fs::read_to_string(project.server_path("src/routes/web.rs")).unwrap_or_default();
-                let has_pages = ["\"/dashboard\"", "\"/settings\""].iter().all(|path| routes.contains(path));
-                ui::success(if has_pages {
-                    format!("Added a Home tab for /dashboard and a Settings tab for /settings to {config_file}.")
+                let tabs =
+                    installed.changes.first().map(|change| change.trim_start_matches("[[tabs]] ")).unwrap_or_default();
+                ui::success(if suggested_tabs(project).len() >= 2 {
+                    format!("Added tabs from your routes to {config_file}: {tabs}. Change or reorder them there.")
                 } else {
                     format!(
-                        "Added a Home and a Settings tab to {config_file}. Point each tab's `path` at a page your app has."
+                        "Added {tabs} to {config_file}, since your routes don't name two pages for tabs. Point each tab's `path` at a page your app has."
                     )
                 })
             }
@@ -308,21 +316,138 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     Ok(())
 }
 
-/// Two tabs, when `lairport.toml` has none.
-fn add_tabs(document: &mut DocumentMut) -> bool {
+/// The stub's commented `[[tabs]]` example, which `install tabs` removes.
+const TABS_EXAMPLE: &str = "# A native tab bar needs 2 to 5 tabs.\n# [[tabs]]\n# title = \"Home\"\n# path = \"/\"\n# icon = \"home\"\n#\n# [[tabs]]\n# title = \"Settings\"\n# path = \"/settings\"\n# icon = \"settings\"\n\n";
+/// The stub's commented `[header]` example, which `install header` removes.
+const HEADER_EXAMPLE: &str = "# A native header with each page's title and a back button.\n# [header]\n";
+
+/// A tab: its title, path, and built-in icon.
+type SuggestedTab = (String, String, &'static str);
+
+/// Tabs when `lairport.toml` has none: the suggested ones, or with fewer than two, Home on `/`
+/// and Settings. Returns them as the change to report, such as "Lists /{household}/lists".
+fn add_tabs(document: &mut DocumentMut, suggested: &[SuggestedTab]) -> Option<String> {
     if document.contains_key("tabs") {
-        return false;
+        return None;
     }
+    let fallback =
+        [("Home".to_owned(), "/".to_owned(), "home"), ("Settings".to_owned(), "/settings".to_owned(), "settings")];
+    let chosen: Vec<SuggestedTab> = match suggested.len() {
+        0 => fallback.to_vec(),
+        1 => [fallback[0].clone(), suggested[0].clone()].to_vec(),
+        _ => suggested.to_vec(),
+    };
     let mut tabs = ArrayOfTables::new();
-    for (title, path, icon) in [("Home", "/dashboard", "home"), ("Settings", "/settings", "settings")] {
+    for (title, path, icon) in &chosen {
         let mut tab = Table::new();
-        tab.insert("title", value(title));
-        tab.insert("path", value(path));
-        tab.insert("icon", value(icon));
+        tab.insert("title", value(title.as_str()));
+        tab.insert("path", value(path.as_str()));
+        tab.insert("icon", value(*icon));
         tabs.push(tab);
     }
     document.insert("tabs", Item::ArrayOfTables(tabs));
-    true
+    Some(chosen.iter().map(|(title, path, _)| format!("{title} {path}")).collect::<Vec<_>>().join(", "))
+}
+
+/// Up to four tabs from the app's GET routes in `src/routes`: one per section, skipping the
+/// welcome page, auth pages, create and edit forms, and pages for one record. A section's tab
+/// opens its own path when that is a route, such as `/settings` for `/settings/profile`.
+fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
+    let Ok(entries) = std::fs::read_dir(project.path(&project.server_path("src/routes"))) else { return Vec::new() };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    // api.rs routes live under /api, and channels.rs holds broadcast channels, not pages.
+    files.retain(|path| path.file_stem().is_none_or(|stem| stem != "api" && stem != "channels"));
+    // web.rs first, as it holds the pages.
+    files.sort_by_key(|path| (path.file_stem().is_none_or(|stem| stem != "web"), path.clone()));
+    let mut routes: Vec<String> = Vec::new();
+    for source in files.iter().filter_map(|path| std::fs::read_to_string(path).ok()) {
+        let mut found: Vec<(usize, String)> = [".get(\"", ".redirect(\"", ".inertia(\"", ".view(\""]
+            .iter()
+            .flat_map(|call| {
+                source.match_indices(call).filter_map(|(at, _)| {
+                    let rest = &source[at + call.len()..];
+                    Some((at, rest.split('"').next()?.to_owned()))
+                })
+            })
+            .collect();
+        found.sort();
+        routes.extend(found.into_iter().map(|(_, path)| path).filter(|path| path.starts_with('/')));
+    }
+
+    const SKIP: [&str; 11] = [
+        "login",
+        "register",
+        "logout",
+        "forgot-password",
+        "reset-password",
+        "verify-email",
+        "confirm-password",
+        "two-factor",
+        "api",
+        ".well-known",
+        "up",
+    ];
+    let mut tabs: Vec<SuggestedTab> = Vec::new();
+    for path in &routes {
+        let segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
+        let parameter = |segment: &&str| segment.starts_with('{');
+        let Some(at) = segments.iter().position(|segment| !parameter(segment)) else { continue };
+        let section = segments[at];
+        // "Home", as phone apps name their first tab, for a dashboard.
+        let title = if ["dashboard", "home"].contains(&section) { "Home".to_owned() } else { title_case(section) };
+        if SKIP.contains(&section)
+            || segments.last().is_some_and(parameter)
+            || segments.iter().any(|segment| ["create", "edit"].contains(segment))
+            || tabs.iter().any(|(other, _, _)| *other == title)
+        {
+            continue;
+        }
+        let base = format!("/{}", segments[..=at].join("/"));
+        let path = if routes.contains(&base) { base } else { path.clone() };
+        tabs.push((title, path, icon_for(section)));
+        if tabs.len() == 4 {
+            break;
+        }
+    }
+    tabs
+}
+
+fn title_case(segment: &str) -> String {
+    segment
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The built-in icon that suits a section's name, such as `user` for `profile`.
+fn icon_for(section: &str) -> &'static str {
+    const ICONS: &[(&[&str], &str)] = &[
+        (&["dashboard", "home", "overview"], "home"),
+        (&["settings", "preferences"], "settings"),
+        (&["profile", "account", "user", "users", "me"], "user"),
+        (&["list", "lists", "tasks", "todos", "items"], "list"),
+        (&["notes", "inbox", "mail"], "inbox"),
+        (&["calendar", "events", "schedule"], "calendar"),
+        (&["notifications", "alerts"], "bell"),
+        (&["chat", "chats", "messages"], "chat"),
+        (&["cart", "orders", "shop", "store"], "cart"),
+        (&["reports", "stats", "analytics", "expenses", "budget"], "chart"),
+        (&["search", "explore"], "search"),
+        (&["favorites", "likes"], "heart"),
+        (&["map", "places", "locations"], "map"),
+        (&["photos", "camera", "gallery"], "camera"),
+        (&["bookmarks", "saved"], "bookmark"),
+    ];
+    ICONS.iter().find(|(names, _)| names.contains(&section)).map_or("folder", |(_, icon)| icon)
 }
 
 /// `[plugins] key = true`, and the `[permissions]` entry the plugin needs when there is none.

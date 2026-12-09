@@ -2010,16 +2010,39 @@ fn install_adds_features_once_and_keeps_the_app_in_sync() {
     init(root);
     let mobile = || std::fs::read_to_string(root.join("lairport.toml")).unwrap();
 
+    // Tabs come from the app's own pages: one per section, at the section's own route when it
+    // has one, skipping auth pages, forms, and single records.
+    std::fs::create_dir_all(root.join("src/routes")).unwrap();
+    std::fs::write(
+        root.join("src/routes/web.rs"),
+        r#"route.get("/", welcome::show);
+route.get("/login", sessions::create);
+route.get("/{household}/lists", lists::index);
+route.get("/{household}/lists/{list}", lists::show);
+route.get("/notes/create", notes::create);
+route.inertia("/notes", "notes/Index");
+route.redirect("/settings", "/settings/profile");
+route.get("/settings/profile", profile::edit);
+route.get("/settings/password", passwords::edit);
+"#,
+    )
+    .unwrap();
     cli(root)
         .args(["install", "tabs"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Added a Home and a Settings tab"));
-    assert!(mobile().contains("[[tabs]]\ntitle = \"Home\"\npath = \"/dashboard\"\nicon = \"home\""), "{}", mobile());
+        .stderr(predicate::str::contains("Lists /{household}/lists, Notes /notes, Settings /settings"));
+    assert!(
+        mobile().contains("[[tabs]]\ntitle = \"Lists\"\npath = \"/{household}/lists\"\nicon = \"list\""),
+        "{}",
+        mobile()
+    );
+    assert!(mobile().contains("title = \"Notes\"\npath = \"/notes\"\nicon = \"inbox\""), "{}", mobile());
     assert!(mobile().contains("# Each permission's text"), "comments are kept");
+    assert!(!mobile().contains("# A native tab bar needs"), "the commented example goes: {}", mobile());
     cli(root).args(["sync", "--check"]).assert().success();
     cli(root).args(["install", "tabs"]).assert().success().stderr(predicate::str::contains("already has tabs"));
-    assert_eq!(mobile().matches("[[tabs]]\ntitle").count(), 2, "installing again adds nothing");
+    assert_eq!(mobile().matches("[[tabs]]\ntitle").count(), 3, "installing again adds nothing");
 
     // A paid plugin: its [plugins] key, a Face ID reason, and where its crate comes from.
     cli(root)
@@ -2811,7 +2834,7 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Added the hybrid starter kit's"))
-        .stderr(predicate::str::contains("Added a Home tab for /dashboard"))
+        .stderr(predicate::str::contains("Home /dashboard, Settings /settings"))
         .stderr(predicate::str::contains("Point each tab").not());
     let routes = std::fs::read_to_string(root.join("src/routes/web.rs")).unwrap();
     assert!(routes.contains("route.get(\"/login\", sessions::create);"), "{routes}");
