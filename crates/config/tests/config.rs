@@ -554,6 +554,11 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
     assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null),"#), "{android}");
+    // The server's rules replace these once they arrive, so a deploy changes navigation without a new build.
+    assert!(
+        android.contains("private var rules = listOf<Rule>(")
+            && android.contains("/.well-known/lairport/path-configuration.json")
+    );
     assert!(
         config.android_tab_icons().iter().any(|icon| icon.path.ends_with("lairport_tab_notifications.xml")),
         "menu icons ship as drawables"

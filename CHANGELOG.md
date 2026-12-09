@@ -24,6 +24,7 @@ Everything in this section is Alpha.
 - `orientation` under `[app]` in `lairport.toml` keeps the app `portrait` or `landscape` on phones, in the Android manifest and the iPhone's `Info.plist`; `any`, the default, turns with the phone. `native.screen.lock()` and `unlock()` lock it at runtime, within those ways. See [Screen Orientation](https://docs.lairport.app/screen-orientation/).
 - The paid `privacy-screen` and `oauth` plugins are available, on the Starter and Pro plans, with `lairport install privacy-screen` and `lairport install oauth`.
 - `native.privacyScreen.lockAfterIdle(seconds)` locks the app after that long without a touch or a keystroke while it stays open. `lockAfter(seconds)` still locks it when it comes back after that long away.
+- On Android, the app fetches `/.well-known/lairport/path-configuration.json` from its server at launch and uses those `[[rules]]` instead of the ones built into it, so deploying a changed `lairport.toml` changes which pages get a header, pull to refresh, or a sheet, without a new build. The built-in rules stay when the server can't be reached or serves none. iOS follows.
 
 ### Changed
 

@@ -1035,12 +1035,31 @@ class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean?, val header: B
 /// What a page's matching rules add up to.
 class PageRule(val pullToRefresh: Boolean, val header: Boolean, val modal: Boolean)
 
+/// The rules in a server's path-configuration.json, or null when they can't stand in for the
+/// built-in ones: the first rule must set every key, as the built-in first rule does.
+fun parseRules(text: String): List<Rule>? {
+    val json = org.json.JSONObject(text)
+    if (json.optInt("version") != 1) return null
+    val list = json.getJSONArray("rules")
+    val parsed = (0 until list.length()).map { index ->
+        val rule = list.getJSONObject(index)
+        val patterns = rule.getJSONArray("patterns")
+        val properties = rule.optJSONObject("properties") ?: org.json.JSONObject()
+        fun flag(key: String): Boolean? = if (properties.has(key)) properties.getBoolean(key) else null
+        val modal = if (properties.has("presentation")) properties.getString("presentation") == "modal" else null
+        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), modal)
+    }
+    val first = parsed.firstOrNull() ?: return null
+    return if (first.pullToRefresh != null && first.header != null && first.modal != null) parsed else null
+}
+
 @TauriPlugin
 class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private val tabs = listOf<Tab>(
         TABS
     )
-    private val rules = listOf<Rule>(
+    // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
+    private var rules = listOf<Rule>(
         Rule(listOf(Regex(".*")), true, true, false),
         RULES
     )
@@ -1226,8 +1245,38 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         return PageRule(matching.firstNotNullOf { it.pullToRefresh }, matching.firstNotNullOf { it.header }, matching.firstNotNullOf { it.modal })
     }
 
+    // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
+    // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
+    // server has none, can't be reached, or sends rules this app can't read.
+    private var liveRulesFetched = false
+    private fun fetchRules(webView: WebView, url: String) {
+        if (liveRulesFetched) return
+        val page = Uri.parse(url)
+        if (page.scheme != "https" && page.scheme != "http") return
+        liveRulesFetched = true
+        val address = "${page.scheme}://${page.encodedAuthority}/.well-known/lairport/path-configuration.json"
+        Thread {
+            val fetched = runCatching {
+                val connection = java.net.URL(address).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                try {
+                    if (connection.responseCode == 200) parseRules(connection.inputStream.bufferedReader().readText()) else null
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrNull() ?: return@Thread
+            activity.runOnUiThread {
+                rules = fetched
+                follow(webView)
+            }
+        }.start()
+    }
+
     private fun follow(webView: WebView) {
-        val path = Uri.parse(webView.url ?: return).path ?: "/"
+        val page = webView.url ?: return
+        fetchRules(webView, page)
+        val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
         refresh?.isRefreshing = false
         refresh?.isEnabled = rule.pullToRefresh
