@@ -200,14 +200,36 @@ function layout(path) {
     // The tab whose path is the longest prefix of the page's, as the app picks it.
     const tab = native.tabs
         .map((tab, index) => ({ ...tab, index }))
-        .filter((tab) => path === tab.path || path.startsWith(`${tab.path.replace(/\/$/, '')}/`))
+        .filter((tab) => parameters(tab.path, path))
         .sort((a, b) => b.path.length - a.path.length)[0];
     const header = native.header && rule.header !== false;
     const tabBar = Boolean(tab) && !modal;
     const height = PHONE.height - PHONE.statusBar - PHONE.navigationBar - (header ? PHONE.header : 0) - (tabBar ? PHONE.tabBar : 0);
-    const root = path === settings.startPath || native.tabs.some((other) => other.path === path);
+    const root = path === settings.startPath || native.tabs.some((other) => parameters(other.path, path) && segments(other.path).length === segments(path).length);
     return { key: `${header}-${tabBar}`, header, tabBar, tab: tab?.index ?? null, modal, back: !root, height };
 }
+
+const segments = (path) => path.split('/').filter(Boolean);
+
+// The values a tab's path takes from a page under it, such as { household: 'sunny-house' } for
+// /{household}/lists and /sunny-house/lists/7, or null when the page isn't under it, as the app
+// matches them.
+function parameters(pattern, path) {
+    const [want, have] = [segments(pattern), segments(path)];
+    if (want.length > have.length) return null;
+    const values = {};
+    for (const [index, part] of want.entries()) {
+        const name = /^\{(\w+)\}$/.exec(part)?.[1];
+        if (name) values[name] = have[index];
+        else if (part !== have[index]) return null;
+    }
+    return values;
+}
+
+// Route parameters from the pages visited so far, which fill tab paths such as /{household}/lists.
+const routeValues = {};
+const learn = (path) => (settings.nativeChrome?.tabs ?? []).forEach((tab) => Object.assign(routeValues, parameters(tab.path, path ?? '') ?? {}));
+const filled = (path) => path.replace(/\{(\w+)\}/g, (match, name) => routeValues[name] ?? match);
 
 const escape = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const icon = (path, size = 24) => `<svg viewBox="0 -960 960 960" width="${size}" height="${size}" fill="currentColor"><path d="${path}"/></svg>`;
@@ -598,10 +620,12 @@ try {
     if (settings.login) {
         emit('step', `Logging in as ${settings.login.email}...`);
         const login = await command({ type: 'visit', path: settings.loginPath });
+        learn(login?.path);
         if (login?.type === 'ready' && login.path !== settings.loginPath) {
             emit('info', `The app is already logged in: ${settings.loginPath} sent it to ${login.path}.`);
         } else {
             const landed = await command({ type: 'fill', fields: { email: settings.login.email, password: settings.login.password } });
+            learn(landed?.path);
             if (!landed || landed.type !== 'ready') {
                 problem('fail', `The login page at ${settings.loginPath} never finished submitting${landed?.message ? `: ${landed.message}` : ''}.`);
             } else if (landed.path === settings.loginPath) {
@@ -617,10 +641,16 @@ try {
             await opened.dark(true);
             await sleep(1500);
         }
-        for (const path of settings.paths) {
+        for (const listed of settings.paths) {
+            const path = filled(listed);
+            if (path.includes('{')) {
+                problem('warn', `${listed} wasn't checked: no page visited before it had a value for its route parameters. List a page that has them first, such as \`lairport verify browser /sunny-house/lists\`.`);
+                continue;
+            }
             const since = responses.length;
             await opened.fit?.(path);
             const landed = await command({ type: 'visit', path });
+            learn(landed?.path);
             await check(opened, path, landed, since, dark);
         }
         if (dark) await opened.dark(false);

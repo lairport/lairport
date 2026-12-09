@@ -305,6 +305,14 @@ fn tab_bars_need_two_to_five_unique_tabs() {
     assert_eq!(duplicate.issues()[0].line(), Some(15));
 
     assert!(Config::parse(&format!("{MINIMAL}{}{}", tab("/a"), tab("/b")), "m").is_ok());
+
+    // Route parameters wrap a whole segment.
+    assert!(
+        Config::parse(&format!("{MINIMAL}{}{}", tab("/{household}/lists"), tab("/{household}/notes")), "m").is_ok()
+    );
+    let partial = errors(&format!("{MINIMAL}{}{}", tab("/house-{id}/lists"), tab("/b")));
+    assert_eq!(partial.issues()[0].path(), "tabs[0].path");
+    assert_eq!(partial.issues()[0].message(), "`house-{id}` in tab path `/house-{id}/lists` isn't a route parameter");
 }
 
 #[test]

@@ -255,6 +255,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // stack again.
     private var currentTab: Int?
     private var stacks: [Int: [URL]] = [:]
+    // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
+    private var routeValues: [String: String] = [:]
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
     // before it, taken as `@lairport/core` starts the visit.
     private var sheet: UINavigationController?
@@ -457,10 +459,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         backdrop?.removeFromSuperview()
         backdrop = nil
 
-        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42.
+        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42,
+        // or /{household}/lists for /sunny-house/lists/7.
         let current = tabs.indices
-            .filter { page == tabs[$0].path || page.hasPrefix(tabs[$0].path.hasSuffix("/") ? tabs[$0].path : tabs[$0].path + "/") }
+            .filter { parameters(tabs[$0].path, page) != nil }
             .max { tabs[$0].path.count < tabs[$1].path.count }
+        for index in tabs.indices {
+            routeValues.merge(parameters(tabs[index].path, page) ?? [:]) { $1 }
+        }
         // Until the tab's page finishes loading, its last address is where the tap landed.
         if tabTapped {
             tabLanding = webview.url
@@ -471,7 +477,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
         currentTab = current
         if let current = current, let url = webview.url {
-            stacks[current] = stacked(url, on: stacks[current] ?? [], root: trimmed(page) == trimmed(tabs[current].path) || url == tabLanding)
+            stacks[current] = stacked(url, on: stacks[current] ?? [], root: segments(page).count == segments(tabs[current].path).count || url == tabLanding)
         }
         if hasHeader {
             let shown = rule?.header ?? true
@@ -653,8 +659,39 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
     }
 
-    private func trimmed(_ path: String) -> String {
-        path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    private func segments(_ path: String) -> [Substring] {
+        path.split(separator: "/")
+    }
+
+    // The values a tab's path takes from a page under it, such as ["household": "sunny-house"]
+    // for /{household}/lists and /sunny-house/lists/7, or nil when the page isn't under it.
+    private func parameters(_ pattern: String, _ page: String) -> [String: String]? {
+        let (want, have) = (segments(pattern), segments(page))
+        guard want.count <= have.count else { return nil }
+        var values: [String: String] = [:]
+        for (part, segment) in zip(want, have) {
+            if part.hasPrefix("{") && part.hasSuffix("}") {
+                values[String(part.dropFirst().dropLast())] = String(segment)
+            } else if part != segment {
+                return nil
+            }
+        }
+        return values
+    }
+
+    // A tab's path with its route parameters filled from the pages seen so far, or the start
+    // page while one is still unknown.
+    private func filled(_ pattern: String) -> String {
+        var missing = false
+        let parts = segments(pattern).map { part -> String in
+            guard part.hasPrefix("{") && part.hasSuffix("}") else { return String(part) }
+            guard let value = routeValues[String(part.dropFirst().dropLast())] else {
+                missing = true
+                return ""
+            }
+            return value
+        }
+        return missing ? "/" : "/" + parts.joined(separator: "/")
     }
 
     // Another tab opens the page it last showed, as in other iOS apps. Tapping the current tab
@@ -663,7 +700,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if item.tag != currentTab, let last = stacks[item.tag]?.last {
             visit(last.absoluteString, fromTab: false)
         } else {
-            open(tabs[item.tag].path, fromTab: true)
+            open(filled(tabs[item.tag].path), fromTab: true)
         }
     }
 
@@ -796,6 +833,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // The tab the page is under, and each tab's stack of pages. Tapping a tab opens the top of
     // its stack again.
     private var currentTab: Int? = null
+    // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
+    private val routeValues = mutableMapOf<String, String>()
     private val stacks = mutableMapOf<Int, List<String>>()
     private var header: MaterialToolbar? = null
     private var backIcon: android.graphics.drawable.Drawable? = null
@@ -976,10 +1015,12 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         closeSheet()
-        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42.
+        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42,
+        // or /{household}/lists for /sunny-house/lists/7.
         val current = tabs.indices
-            .filter { path == tabs[it].path || path.startsWith(tabs[it].path.trimEnd('/') + "/") }
+            .filter { parameters(tabs[it].path, path) != null }
             .maxByOrNull { tabs[it].path.length }
+        tabs.forEach { tab -> parameters(tab.path, path)?.let { routeValues.putAll(it) } }
         if (tabTapped) {
             tabLanding = webView.url
             tabTapped = false
@@ -987,7 +1028,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         currentTab = current
         val url = webView.url
         if (current != null && url != null) {
-            val root = path.trimEnd('/') == tabs[current].path.trimEnd('/') || url == tabLanding
+            val root = segments(path).size == segments(tabs[current].path).size || url == tabLanding
             stacks[current] = stacked(url, stacks[current].orEmpty(), root)
         }
         header?.let { header ->
@@ -1177,11 +1218,36 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
     private fun open(webView: WebView, tab: Tab) {
         val current = Uri.parse(webView.url ?: return)
-        val target = current.buildUpon().encodedPath(tab.path).encodedQuery(null).fragment(null).build()
+        val target = current.buildUpon().encodedPath(filled(tab.path)).encodedQuery(null).fragment(null).build()
         val fromTab = tabs.contains(tab)
         val landedHere = fromTab && webView.url == tabLanding && tabs.indexOf(tab) == currentTab
         if (target.toString() == webView.url || landedHere) return webView.reload()
         visit(webView, target.toString(), fromTab)
+    }
+
+    private fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
+
+    // The values a tab's path takes from a page under it, such as {household=sunny-house} for
+    // /{household}/lists and /sunny-house/lists/7, or null when the page isn't under it.
+    private fun parameters(pattern: String, page: String): Map<String, String>? {
+        val (want, have) = segments(pattern) to segments(page)
+        if (want.size > have.size) return null
+        val values = mutableMapOf<String, String>()
+        for ((part, segment) in want.zip(have)) {
+            if (part.startsWith("{") && part.endsWith("}")) values[part.removeSurrounding("{", "}")] = segment
+            else if (part != segment) return null
+        }
+        return values
+    }
+
+    // A tab's path with its route parameters filled from the pages seen so far, or the start
+    // page while one is still unknown.
+    private fun filled(pattern: String): String {
+        val parts = segments(pattern).map { part ->
+            if (part.startsWith("{") && part.endsWith("}")) routeValues[part.removeSurrounding("{", "}")] ?: return "/"
+            else part
+        }
+        return "/" + parts.joinToString("/")
     }
 
     // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state

@@ -216,7 +216,7 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | string | required | The tab's label. |
-| `path` | string | required | The page the tab opens, such as `/dashboard`. |
+| `path` | string | required | The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it matches any value, and the tab opens with the value from the last page that had one. |
 | `icon` | one of the icons below | required | A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android. |
 | `sf_symbol` | string | unset | An SF Symbol name that overrides `icon` on iOS. |
 | `material_icon` | string | unset | A Material Symbols name that overrides `icon` on Android. |

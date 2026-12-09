@@ -602,7 +602,7 @@
         },
         "path": {
           "type": "string",
-          "description": "The page the tab opens, such as `/dashboard`."
+          "description": "The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages\nunder it. A segment in braces, such as `/{household}/lists`, is a route parameter: it\nmatches any value, and the tab opens with the value from the last page that had one."
         },
         "icon": {
           "$ref": "#/$defs/TabIcon",

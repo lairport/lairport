@@ -33,6 +33,24 @@ A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport c
 
 The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping another tab returns to the page it last showed, and tapping the selected tab returns to its own page, or reloads it when already there. When your layout imports from `@lairport/core/react` or `@lairport/core/vue`, each tap is an Inertia visit, so your layout keeps its state. Each tab keeps its own history, so Back goes to the previous page in the same tab. On Android, Back on another tab's own page goes to the first tab, and on the first tab's own page it leaves the app. On Android, the tab bar hides while the keyboard is open.
 
+### Tabs With Route Parameters
+
+If your pages live under a value from the URL, such as `/sunny-house/lists` for a household, give the tab's `path` a route parameter in braces, as you would in a route:
+
+```toml title="lairport.toml"
+[[tabs]]
+title = "Lists"
+path = "/{household}/lists"
+icon = "list"
+
+[[tabs]]
+title = "Notes"
+path = "/{household}/notes"
+icon = "inbox"
+```
+
+A route parameter matches any value, so the Lists tab is selected on `/sunny-house/lists` and `/beach-house/lists/7` alike. When you tap a tab, the app fills each parameter with the value from the last page it showed that had one, so moving from `/sunny-house/lists` to the Notes tab opens `/sunny-house/notes`. Until a page has given a value, the tab opens your start page. A parameter wraps a whole segment, so `/house-{id}` isn't one, and `lairport config check` says so.
+
 If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Beta on Android and Alpha on iOS.
 
 ## Adding a Native Header

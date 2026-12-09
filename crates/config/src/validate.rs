@@ -709,6 +709,14 @@ fn validate_tabs(config: &Config, invalid: &mut Report<'_>) {
                 "not an absolute path",
                 Some(format!("use `/{}`", tab.path)),
             );
+        } else if let Some(segment) = tab.path.split('/').find(|segment| !route_segment(segment)) {
+            let name: String = segment.chars().filter(|c| !matches!(c, '{' | '}')).collect();
+            invalid(
+                at.clone().key("path"),
+                format!("`{segment}` in tab path `{}` isn't a route parameter", tab.path),
+                "braces must wrap a whole segment",
+                Some(format!("use `{{{name}}}` as its own segment, such as `/{{{name}}}/lists`")),
+            );
         } else if !seen.insert(tab.path.as_str()) {
             invalid(
                 at.clone().key("path"),
@@ -717,5 +725,13 @@ fn validate_tabs(config: &Config, invalid: &mut Report<'_>) {
                 Some("each tab needs its own path".into()),
             );
         }
+    }
+}
+
+/// Whether a path segment is plain text, or a whole `{name}` route parameter such as `{household}`.
+fn route_segment(segment: &str) -> bool {
+    match segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) {
+        Some(name) => !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        None => !segment.contains(['{', '}']),
     }
 }

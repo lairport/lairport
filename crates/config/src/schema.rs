@@ -413,7 +413,9 @@ pub struct Plugins {
 pub struct Tab {
     /// The tab's label.
     pub title: String,
-    /// The page the tab opens, such as `/dashboard`.
+    /// The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages
+    /// under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it
+    /// matches any value, and the tab opens with the value from the last page that had one.
     pub path: String,
     /// A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android.
     pub icon: TabIcon,
