@@ -68,11 +68,23 @@ cargo update -p lairport-laravel
 
 Make sure the `lairport` dependency in your `Cargo.toml` file asks for `"0.8"`, so the update can reach 0.8.1. The same `cargo update -p lairport-laravel` fixes an app on `laravel-rust` 0.2 whose lock file picked up 0.3 alongside it.
 
-If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or newer. Change the `laravel-rust` line in your `Cargo.toml` file to `0.2`, then update the lock file:
+If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or 0.3. Change the `laravel-rust` line in your `Cargo.toml` file to `0.3`, then update the lock file:
 
 ```sh
 cargo update -p laravel-rust
 ```
+
+## Init Stops for a Newer Laravel Rust
+
+If `init` reports that your app uses a `laravel-rust` version that came out after your Lairport, Laravel Rust has released a version this Lairport hasn't been checked against yet. Adding Lairport anyway would build two copies of the framework, so `init` stops before it changes anything, and `doctor` shows a warning.
+
+Update Lairport, then run `init` again:
+
+```sh
+cargo install lairport
+```
+
+If no release supports that version yet, set the `laravel-rust` line in your `Cargo.toml` file back to the newest version Lairport names, such as `0.3`, and run `cargo update -p laravel-rust`.
 
 ## The Tauri CLI Isn't Installed
 

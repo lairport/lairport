@@ -116,7 +116,7 @@ The command names the fix for each problem it finds. These are the ones you are 
 | Not signed in | Run `lairport login`, or set `LAIRPORT_CLOUD_TOKEN` in CI. |
 | No credits left | Buy a credit pack, or upgrade your plan. |
 | Too large for your plan | Remove what the build doesn't need. The free plan uploads up to 500 MB. |
-| The app uses laravel-rust 0.1 | Upgrade to `laravel-rust` 0.2 first, as [Installation](/installation/) explains. |
+| The app uses laravel-rust 0.1 | Upgrade to `laravel-rust` 0.3 first, as [Upgrading](/upgrading/) explains. |
 | Cloud builds are for Android only for now | Build iOS on a Mac for now. |
 | `server.url` is `localhost` | Set `server.url` in `lairport.toml` to your production URL. |
 | The app already has a key in the cloud | Replace it on the Signing page of your dashboard. |

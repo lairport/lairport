@@ -11,6 +11,9 @@
 #   shadcn    laravel new --rust, then shadcn's UI SDK kit (use case 2)
 #   hybrid    laravel new --rust, then lairport init --starter-kit=hybrid (use case 4)
 #   native    laravel new --rust, then lairport init --starter-kit=native (use case 3)
+#
+# With LARAVEL_RUST_BRANCH set, such as `0.x`, the app builds laravel-rust from that branch of
+# laravel/rust-framework instead of crates.io, as tests/starter-kits/next-laravel-rust does.
 set -euo pipefail
 
 kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native> <dir>}"
@@ -63,6 +66,11 @@ esac
 
 cd "$dir"
 printf '\n[patch.crates-io]\nlairport-laravel = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
+if [[ -n "${LARAVEL_RUST_BRANCH:-}" ]]; then
+    printf 'laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "%s" }\n' "$LARAVEL_RUST_BRANCH" >> Cargo.toml
+    # Whatever version the branch is at.
+    perl -pi -e 's/^laravel-rust = \{ version = "[^"]*"/laravel-rust = { version = ">=0.2"/' Cargo.toml
+fi
 # macOS ships bash 3.2, which calls an empty array unbound.
 "$lairport" init --yes --no-install --url http://127.0.0.1:8000 ${starter_kit[@]+"${starter_kit[@]}"}
 # A deep link scheme, so the screenshot check can open pages from links.

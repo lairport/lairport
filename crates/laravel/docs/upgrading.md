@@ -73,7 +73,9 @@ The `init` command added the `lairport-laravel` crate to your app's `Cargo.toml`
 cargo update -p lairport-laravel
 ```
 
-The crate needs Laravel Rust 0.2 or newer. If your app still uses 0.1, `init` and `doctor` tell you so. To upgrade, set `laravel-rust = "0.2"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow Laravel Rust's upgrade guide for its code changes. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
+The crate works with Laravel Rust 0.2 and 0.3, and new apps from `laravel new --rust` use 0.3. If your app still uses 0.1, `init` and `doctor` tell you so. To upgrade, set `laravel-rust = "0.3"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow [Laravel Rust's upgrade guide](https://docs.rs/crate/laravel-rust/latest/source/docs/upgrade.md) for its code changes.
+
+When Laravel Rust releases a version newer than your Lairport knows, `init` stops and `doctor` warns you, rather than letting your server fail to compile. Update Lairport with `cargo install lairport` and `cargo update -p lairport-laravel` once a release supports it, or stay on the version you have until then. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
 
 ## Upgrading the JavaScript Adapter
 
@@ -124,7 +126,7 @@ Then build the app for one platform to confirm the new version compiles.
 
 Some releases need more than an upgrade and a sync. Read the [changelog](/changelog/) entries after the version you had. Two recent changes need action, and one needs a note:
 
-- Lairport needs Laravel Rust 0.2 or newer, as described above.
+- Lairport works with Laravel Rust 0.2 and 0.3, as described above.
 - An app that adds `[header]` or `[[menu]]` needs `lairport` 0.2.1 on the server. Version 0.2.0 rejects those tables.
 - An app built before the native header reported its chrome has no `chrome` field on its `native` prop. `useNativeChrome()` treats such an app as having a tab bar and no native header.
 

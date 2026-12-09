@@ -1,0 +1,70 @@
+# Checks Lairport against laravel-rust versions newer than the range it accepts: the newest
+# release on crates.io, and the unreleased code on laravel/rust-framework's 0.x branch. A breaking
+# change shows up here, often before its release, instead of in developers' new apps. Each job
+# lifts the range for the run, makes a `laravel new --rust` app with `lairport init`, and runs the
+# app's checks (tests/starter-kits/next-laravel-rust).
+#
+# A scheduled failure opens an issue, unless one is already open. A pass on a newer release
+# means widening the range in crates/laravel/Cargo.toml and LARAVEL_RUST in
+# crates/cli/src/project.rs is all it needs.
+name: Newer laravel-rust
+
+on:
+  push:
+    branches: [dev]
+  schedule:
+    - cron: "30 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: laravel-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Newest release, branch: "" }
+          - { name: Unreleased 0.x, branch: "0.x" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Laravel CLI
+        run: |
+          curl -fsSL https://laravel.com/install.sh | sh
+          echo "$HOME/.laravel/bin" >> "$GITHUB_PATH"
+
+      - run: tests/starter-kits/start-postgres
+
+      - name: Make and check an app
+        run: tests/starter-kits/next-laravel-rust "$RUNNER_TEMP/app" ${{ matrix.branch }}
+
+      - name: Open an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "laravel-rust (${{ matrix.name }}) breaks Lairport"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="A new \`laravel new --rust\` app with \`lairport init\` fails against laravel-rust's ${{ matrix.name }}: $RUN"
+          number="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number')"
+          [[ -n "$number" ]] || gh issue create --title "$TITLE" --body "$body"
