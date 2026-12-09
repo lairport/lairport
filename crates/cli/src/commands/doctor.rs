@@ -531,11 +531,14 @@ fn android_checks() -> Vec<Check> {
         None => {
             let default = crate::android::default_sdk().map_or("~/Android/Sdk".into(), |p| p.display().to_string());
             checks.push(Check::fail(G, "Android SDK", "not found").hint(format!(
-                "install it with Android Studio or the command-line tools at {default}, or set ANDROID_HOME to where it is"
+                "install Android Studio, or without it, unzip the command-line tools from https://developer.android.com/studio#command-line-tools-only into {default}/cmdline-tools/latest, then run `sdkmanager --licenses` and `sdkmanager {SDK_PACKAGES}`; or set ANDROID_HOME to an SDK you have"
             )))
         }
     }
     let sdk_path = sdk.as_ref().map(|sdk| sdk.path.as_path());
+    if let Some(sdk) = sdk_path {
+        checks.extend(sdk_package_checks(sdk));
+    }
     match crate::android::ndk(sdk_path) {
         Some(path) => checks.push(Check::ok(G, "Android NDK", path.display().to_string())),
         None if std::env::var_os("NDK_HOME").is_some() => checks.push(
@@ -560,7 +563,9 @@ fn android_checks() -> Vec<Check> {
                 .hint("install the SDK's platform tools to launch on emulators and devices"),
         ),
     }
-    if let Some(avds) = crate::android::avds() {
+    // Without KVM the emulator can't start, so doctor never offers to download one.
+    let no_kvm = cfg!(target_os = "linux") && !Path::new("/dev/kvm").exists();
+    if let Some(avds) = crate::android::avds().filter(|avds| !(no_kvm && avds.count == 0 && avds.hidden.is_none())) {
         let plural = |n: usize| if n == 1 { "1 emulator".to_owned() } else { format!("{n} emulators") };
         match avds.hidden {
             Some((xdg, n)) if avds.count == 0 => checks.push(
@@ -584,6 +589,51 @@ fn android_checks() -> Vec<Check> {
                 ),
             }),
         }
+    }
+    if no_kvm && crate::android::avds().is_none_or(|avds| avds.count == 0 && avds.hidden.is_none()) {
+        checks
+            .push(Check::warn(G, "Emulators", "none, and this machine has no KVM, so the emulator can't run here").hint(
+            "connect a phone with USB debugging on, or build on Lairport Cloud with `lairport build android --cloud`",
+        ));
+    }
+    checks
+}
+
+/// The SDK packages a build needs, as `sdkmanager` names them. Gradle can download the platform
+/// and build tools itself, but only once the licenses are accepted.
+const SDK_PACKAGES: &str = "\"platform-tools\" \"platforms;android-36\" \"build-tools;36.0.0\"";
+
+fn sdk_package_checks(sdk: &Path) -> Vec<Check> {
+    const G: &str = "Android";
+    let sdkmanager = crate::android::sdkmanager(sdk);
+    let manager = sdkmanager.exists().then(|| format!("\"{}\"", sdkmanager.display()));
+    let mut checks = Vec::new();
+    checks.push(if sdk.join("licenses/android-sdk-license").is_file() {
+        Check::ok(G, "SDK licenses", "accepted")
+    } else {
+        let check = Check::fail(G, "SDK licenses", "not accepted, so Gradle can't download what the build needs");
+        match &manager {
+            // `yes` answers each license's prompt; Windows' cmd has none.
+            Some(manager) if cfg!(unix) => check.fix(format!("yes | {manager} --licenses")),
+            Some(manager) => check.hint(format!("run `{manager} --licenses` and accept each one")),
+            None => check.hint("accept them in Android Studio's SDK Manager, or install the command-line tools and run `sdkmanager --licenses`"),
+        }
+    });
+    let installed =
+        |folder: &str| std::fs::read_dir(sdk.join(folder)).is_ok_and(|mut entries| entries.next().is_some());
+    let missing: Vec<&str> = [("platforms", "platform"), ("build-tools", "build tools")]
+        .into_iter()
+        .filter(|(folder, _)| !installed(folder))
+        .map(|(_, name)| name)
+        .collect();
+    if missing.is_empty() {
+        checks.push(Check::ok(G, "SDK packages", "a platform and build tools"));
+    } else {
+        let check = Check::warn(G, "SDK packages", format!("no {} installed", missing.join(" or ")));
+        checks.push(match &manager {
+            Some(manager) => check.fix(format!("{manager} {SDK_PACKAGES}")),
+            None => check.hint("install them in Android Studio's SDK Manager, under SDK Platforms and SDK Tools"),
+        });
     }
     checks
 }

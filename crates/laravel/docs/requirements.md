@@ -59,4 +59,13 @@ To build and run your Android app, you'll need:
 - The Rust target `aarch64-linux-android`, plus `armv7-linux-androideabi`, `i686-linux-android`, and `x86_64-linux-android` to cover every device and emulator.
 - `adb` on your `PATH`, to launch your app on devices.
 
+If you would rather not install Android Studio, such as on a server, you may install the SDK with Google's [command-line tools](https://developer.android.com/studio#command-line-tools-only). Unzip them into `cmdline-tools/latest` inside your SDK folder, set `ANDROID_HOME` to that folder, then accept the licenses and install the packages a build needs:
+
+```sh
+yes | sdkmanager --licenses
+sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13846066"
+```
+
+The `doctor` command checks the licenses and packages too. The Android emulator needs hardware virtualization, which on Linux is KVM, so on a machine without it, such as a container or most cloud servers, connect a phone over USB or build with `lairport build android --cloud`.
+
 By default, your app supports Android 7.0 (API level 24) and newer. You may raise this using the `android.min_sdk` option.
