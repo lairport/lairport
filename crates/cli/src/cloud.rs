@@ -175,6 +175,8 @@ impl Kind {
 }
 
 /// `build android --cloud` and `build desktop --cloud`.
+// Each argument is one of `build`'s flags, passed through as it is.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     project: &Project,
     config: &Config,
@@ -183,12 +185,16 @@ pub fn build(
     profile: Option<&str>,
     environment: Option<&str>,
     wait: bool,
+    submit: Option<&str>,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
     let format = kind.format();
     let format = format.as_str();
     if let Kind::Android(format) = kind {
         check_signing(&cloud, config, format)?;
+    }
+    if submit.is_some() {
+        check_submission(&cloud, config)?;
     }
     let root = &project.root;
     let dir = root.join(OUTPUT_DIR);
@@ -218,7 +224,8 @@ pub fn build(
         && pending["format"] == json!(format)
         && pending["build_number"] == json!(build_number)
         && pending["profile"] == json!(profile)
-        && pending["environment"] == json!(environment);
+        && pending["environment"] == json!(environment)
+        && pending["submit"] == json!(submit);
     let resumed = match pending["id"].as_str() {
         Some(id) if same => cloud
             .call("GET", &format!("/v1/builds/{id}/source"), None)
@@ -244,6 +251,7 @@ pub fn build(
                     "build_number": build_number,
                     "profile": profile,
                     "environment": environment,
+                    "submit": submit,
                     "size": size,
                     "git": commit(root),
                     "dev_url": config.dev.url,
@@ -265,6 +273,7 @@ pub fn build(
                 "build_number": build_number,
                 "profile": profile,
                 "environment": environment,
+                "submit": submit,
             });
             std::fs::write(&pending_file, pending.to_string()).into_diagnostic()?;
             let mut source = build["upload"].clone();
@@ -300,7 +309,135 @@ pub fn build(
     }
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     ui::step("Following its log...");
-    follow(&cloud, project, &id, &kind)
+    let code = follow(&cloud, project, &id, &kind)?;
+    match submit {
+        Some(track) => follow_submission(&cloud, config, &id, track),
+        None => Ok(code),
+    }
+}
+
+/// Before a build with --submit, makes sure the cloud has what Google Play needs, so a build
+/// that can't be submitted isn't charged: the upload key, and a Play service account it can send
+/// from this machine when it has one.
+fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
+    let projects = cloud.call("GET", "/v1/projects", None)?;
+    let kinds: Vec<String> = projects
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["app_id"] == json!(config.app.id))
+        .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
+        .filter_map(|credential| credential["kind"].as_str().map(str::to_owned))
+        .collect();
+    if !kinds.iter().any(|kind| kind == "android-upload-key") {
+        return Err(miette!(
+            code = "cloud::no_upload_key",
+            help = "run `lairport credentials android push` to send this machine's upload key, or `lairport credentials android create --cloud` for an app Google Play hasn't seen",
+            "Google Play only takes bundles signed with the app's upload key, and Lairport Cloud has none for {}",
+            config.app.id
+        ));
+    }
+    if kinds.iter().any(|kind| kind == "play-service-account") {
+        return Ok(());
+    }
+    let local = crate::commands::submit::play_key().ok();
+    if let Some(path) = local.filter(|_| ui::interactive()) {
+        let send = cliclack::confirm(format!(
+            "Lairport Cloud has no Google Play service account for {}. Send the one in {}?",
+            config.app.id,
+            path.display()
+        ))
+        .initial_value(true)
+        .interact()
+        .into_diagnostic()?;
+        if send {
+            return push_play_key(cloud, config, &path);
+        }
+    }
+    Err(miette!(
+        code = "cloud::no_service_account",
+        help = format!(
+            "run `lairport credentials android push` with the service account's JSON key in ~/{}, or add it on the app's Submissions page at {}",
+            crate::commands::submit::PLAY_KEY_FILE,
+            cloud.app_url(&config.app.id, "/submissions")
+        ),
+        "Lairport Cloud needs a Google Play service account to upload {}",
+        config.app.id
+    ))
+}
+
+/// After a build with --submit: waits for Google Play's answer to the upload the cloud started.
+fn follow_submission(cloud: &Cloud, config: &Config, id: &str, track: &str) -> Result<u8> {
+    ui::step(format!("Sending it to the {track} track on Google Play..."));
+    let started = std::time::Instant::now();
+    let submission = loop {
+        let build = cloud.call("GET", &format!("/v1/builds/{id}"), None)?;
+        let latest = build["submissions"].get(0).cloned().unwrap_or(Value::Null);
+        if latest["state"] == "succeeded" || latest["state"] == "failed" {
+            break latest;
+        }
+        // The build queues its submission as it succeeds; none a minute later means it couldn't,
+        // and the build's log says why, such as a key removed while it built.
+        if latest.is_null() && started.elapsed() > Duration::from_secs(60) {
+            return Err(miette!(
+                code = "cloud::not_submitted",
+                help = format!("see the end of the build's log at {}", cloud.build_url(id)),
+                "Lairport Cloud didn't send the build to Google Play"
+            ));
+        }
+        if started.elapsed() > Duration::from_secs(20 * 60) {
+            ui::info(format!(
+                "Google Play is still taking it. See how it went at {}.",
+                cloud.app_url(&config.app.id, "/submissions")
+            ));
+            return Ok(0);
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    };
+    if submission["state"] == "failed" {
+        return Err(miette!(
+            code = "cloud::submit_failed",
+            help = format!("resubmit it from {}", cloud.build_url(id)),
+            "{}",
+            submission["error"].as_str().unwrap_or("Google Play didn't take the build.")
+        ));
+    }
+    ui::success(format!(
+        "Sent {} version code {} to the {track} track on Google Play.",
+        config.app.name,
+        submission["version_code"].as_u64().unwrap_or_default()
+    ));
+    if submission["release_status"] == "draft" {
+        ui::warn(
+            "Google Play keeps releases of an app that has never been released as drafts. Roll this one out in \
+             Play Console (Test and release, then the track), and later uploads go out on their own.",
+        );
+    }
+    if submission["sent_for_review"] == false {
+        ui::warn(
+            "Google Play would not send this change for review on its own. Send it from Play Console \
+             (Publishing overview, then Send changes for review).",
+        );
+    }
+    Ok(0)
+}
+
+/// Sends the Play service account's JSON key at `path` to Lairport Cloud for this app.
+fn push_play_key(cloud: &Cloud, config: &Config, path: &Path) -> Result<()> {
+    let key = std::fs::read_to_string(path).map_err(|error| {
+        miette!(code = "cloud::no_service_account", "couldn't read the service account key {}: {error}", path.display())
+    })?;
+    let sent = cloud.call(
+        "PUT",
+        &format!("/v1/projects/{}/credentials/google-play", config.app.id),
+        Some(json!({ "key": key })),
+    )?;
+    ui::success(format!(
+        "Sent the Google Play service account {} for {} to Lairport Cloud.",
+        sent["client_email"].as_str().unwrap_or("key"),
+        config.app.id
+    ));
+    Ok(())
 }
 
 /// Before an Android build, says so when Lairport Cloud has no upload key for the app and offers
@@ -733,6 +870,32 @@ pub fn push_android_key(config: &Config) -> Result<u8> {
         "Sent the upload key {alias} for {} to Lairport Cloud. Cloud builds of this app are now signed.",
         config.app.id
     ));
+    Ok(0)
+}
+
+/// `credentials android push`: sends this machine's upload key and Play service account, whichever
+/// it has, to Lairport Cloud.
+pub fn push_credentials(config: &Config) -> Result<u8> {
+    let upload_key = local_key(config).iter().any(|(key, _)| key == "storeFile");
+    let play = crate::commands::submit::play_key().ok();
+    if !upload_key && play.is_none() {
+        return Err(miette!(
+            code = "cloud::nothing_to_push",
+            help = format!(
+                "run `lairport credentials android create` to make an upload key here, and save the Play service \
+                 account's JSON key to ~/{}",
+                crate::commands::submit::PLAY_KEY_FILE
+            ),
+            "this machine has no upload key in ~/{} and no Google Play service account",
+            config.android_key_file()
+        ));
+    }
+    if upload_key {
+        push_android_key(config)?;
+    }
+    if let Some(path) = play {
+        push_play_key(&Cloud::connect()?, config, &path)?;
+    }
     Ok(0)
 }
 

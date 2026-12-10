@@ -426,9 +426,12 @@ pub enum AndroidCredentialsCommand {
         cloud: bool,
     },
 
-    /// Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+    /// Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud
+    /// builds are signed with the key and `build --cloud --submit` can upload to Google Play.
     ///
-    /// Reads the key `create` wrote to ~/.lairport/keystores/<app.id>. Needs `lairport login`.
+    /// Reads the key `create` wrote to ~/.lairport/keystores/<app.id>, and the service account's
+    /// JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one
+    /// `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
     Push,
 }
 
@@ -673,6 +676,20 @@ pub struct BuildArgs {
     /// With --cloud: start the build and return, instead of following its log and downloading it.
     #[arg(long, requires = "cloud")]
     pub no_wait: bool,
+
+    /// Android with --cloud: build an AAB and send it to Google Play once it's signed, to this
+    /// track or release.play_track (internal by default). Needs the app's upload key and a Play
+    /// service account in Lairport Cloud; `lairport credentials android push` sends both.
+    #[arg(
+        long,
+        requires = "cloud",
+        value_name = "TRACK",
+        num_args = 0..=1,
+        require_equals = true,
+        value_parser = ["internal", "alpha", "beta", "production"],
+        conflicts_with = "apk"
+    )]
+    pub submit: Option<Option<String>>,
 
     /// Print the commands build would run, then exit.
     #[arg(long)]

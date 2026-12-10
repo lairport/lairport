@@ -355,6 +355,10 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
+* `--submit <TRACK>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this track or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android push` sends both
+
+  Possible values: `internal`, `alpha`, `beta`, `production`
+
 * `--dry-run` — Print the commands build would run, then exit
 
 
@@ -652,7 +656,7 @@ Android upload keys
 ###### **Subcommands:**
 
 * `create` — Create the upload key that signs release builds for Google Play
-* `push` — Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it
+* `push` — Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud builds are signed with the key and `build --cloud --submit` can upload to Google Play
 
 
 
@@ -673,9 +677,9 @@ Writes a keystore and its password to ~/.lairport/keystores/<app.id>, outside th
 
 ## `lairport credentials android push`
 
-Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud builds are signed with the key and `build --cloud --submit` can upload to Google Play.
 
-Reads the key `create` wrote to ~/.lairport/keystores/<app.id>. Needs `lairport login`.
+Reads the key `create` wrote to ~/.lairport/keystores/<app.id>, and the service account's JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
 
 **Usage:** `lairport credentials android push`
 

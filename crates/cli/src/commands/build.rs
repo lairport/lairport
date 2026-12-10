@@ -23,6 +23,13 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             "iOS cloud builds are coming soon"
         ));
     }
+    if args.submit.is_some() && args.platform != Platform::Android {
+        return Err(miette!(
+            code = "build::submit_android_only",
+            help = "build on a Mac with `lairport build ios --release`, then run `lairport submit ios`",
+            "--submit sends Android builds to Google Play; iOS cloud builds are coming soon"
+        ));
+    }
     if args.platform == Platform::Desktop && args.target.contains(&DesktopTarget::Macos) {
         return Err(miette!(
             code = "build::cloud_macos_soon",
@@ -112,10 +119,18 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         crate::cloud::Kind::Desktop(targets)
     } else {
         ui::warn("Cloud builds are in beta, so expect rough edges.");
-        crate::cloud::Kind::Android(if args.aab || args.release { "aab" } else { "apk" })
+        crate::cloud::Kind::Android(if args.aab || args.release || args.submit.is_some() { "aab" } else { "apk" })
     };
     // The prompt may have saved a new server.url, which the build reports to the cloud.
     let config = &project.config()?;
+    let track = args.submit.as_ref().map(|track| {
+        track.clone().unwrap_or_else(|| {
+            serde_json::to_value(config.release.play_track)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "internal".into())
+        })
+    });
     crate::cloud::build(
         project,
         config,
@@ -124,6 +139,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         profile.as_deref().filter(|name| *name != PRODUCTION),
         args.environment.as_deref(),
         !args.no_wait,
+        track.as_deref(),
     )
 }
 
