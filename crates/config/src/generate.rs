@@ -1054,7 +1054,16 @@ import android.os.Build
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ClientCertRequest
+import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SafeBrowsingResponse
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -1206,7 +1215,12 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         this.webView = webView
         // Added after Tauri's own, so it handles Back first.
         (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
+        restorePage = preferences.getString(RESTORE_PAGE, null)
+        if (restorePage != null) preferences.edit().remove(RESTORE_PAGE).apply()
         webView.post {
+            // Tauri's client has no answer for a renderer Android stopped, so Android would end the
+            // whole app. This one forwards everything else to Tauri's.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) webView.webViewClient = Survivor(webView.webViewClient)
             val parent = webView.parent as? ViewGroup ?: return@post
             val index = parent.indexOfChild(webView)
             val params = webView.layoutParams
@@ -1289,6 +1303,89 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // `native.setTheme`: the app's own Appearance setting, kept for the next launch, which the
     // header, tab bar, and system bars follow instead of the phone's.
     private val preferences = activity.getSharedPreferences("lairport", Context.MODE_PRIVATE)
+
+    // When Android stops the page's renderer, such as for memory while the app is away, the page
+    // is kept here and the app ends, starting again at once if it's on screen. The next launch
+    // reopens the page on the same server, or for an app that picks its server, on any server it
+    // still reaches; otherwise it stays on its first page.
+    private val RESTORE_PAGE = "restorePage"
+    private var restorePage: String? = null
+    private var onScreen = true
+
+    private fun renderProcessGone(view: WebView): Boolean {
+        view.url?.takeIf { it.startsWith("http") && Uri.parse(it).host != "tauri.localhost" }?.let {
+            preferences.edit().putString(RESTORE_PAGE, it).commit()
+        }
+        if (onScreen) {
+            activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.let {
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                activity.startActivity(it)
+            }
+        }
+        android.os.Process.killProcess(android.os.Process.myPid())
+        return true
+    }
+
+    private fun restore(view: WebView, url: String) {
+        val saved = restorePage ?: return
+        restorePage = null
+        val first = Uri.parse(url)
+        val page = Uri.parse(saved)
+        if (first.scheme == page.scheme && first.encodedAuthority == page.encodedAuthority) {
+            if (url != saved) view.loadUrl(saved)
+        } else if (picksServer && first.host == "tauri.localhost") {
+            Thread {
+                val reached = runCatching {
+                    val connection = java.net.URL(saved).openConnection() as java.net.HttpURLConnection
+                    connection.connectTimeout = 3000
+                    connection.readTimeout = 3000
+                    connection.requestMethod = "HEAD"
+                    connection.responseCode
+                    connection.disconnect()
+                }.isSuccess
+                if (reached) activity.runOnUiThread { view.loadUrl(saved) }
+            }.start()
+        }
+    }
+
+    // Tauri's own client, with the renderer's end handled and the saved page restored. Every other
+    // call goes to Tauri's, which serves the app's own pages and reports each visit.
+    private inner class Survivor(private val tauri: WebViewClient) : WebViewClient() {
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view)
+        override fun onPageFinished(view: WebView, url: String) {
+            tauri.onPageFinished(view, url)
+            restore(view, url)
+        }
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            tauri.shouldInterceptRequest(view, request)
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+            tauri.shouldOverrideUrlLoading(view, request)
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = tauri.onPageStarted(view, url, favicon)
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+            tauri.doUpdateVisitedHistory(view, url, isReload)
+        override fun onLoadResource(view: WebView, url: String) = tauri.onLoadResource(view, url)
+        override fun onPageCommitVisible(view: WebView, url: String) = tauri.onPageCommitVisible(view, url)
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+            tauri.onReceivedError(view, request, error)
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+            tauri.onReceivedHttpError(view, request, response)
+        override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) =
+            tauri.onFormResubmission(view, dontResend, resend)
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) =
+            tauri.onReceivedSslError(view, handler, error)
+        override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) =
+            tauri.onReceivedClientCertRequest(view, request)
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) =
+            tauri.onReceivedHttpAuthRequest(view, handler, host, realm)
+        override fun shouldOverrideKeyEvent(view: WebView, event: android.view.KeyEvent) = tauri.shouldOverrideKeyEvent(view, event)
+        override fun onUnhandledKeyEvent(view: WebView, event: android.view.KeyEvent) = tauri.onUnhandledKeyEvent(view, event)
+        override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) = tauri.onScaleChanged(view, oldScale, newScale)
+        override fun onReceivedLoginRequest(view: WebView, realm: String, account: String?, args: String) =
+            tauri.onReceivedLoginRequest(view, realm, account, args)
+        override fun onSafeBrowsingHit(view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) tauri.onSafeBrowsingHit(view, request, threatType, callback)
+        }
+    }
 
     @Command
     fun setTheme(invoke: Invoke) {
@@ -1869,10 +1966,12 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // The permission dialog pauses the activity, and the answer arrives as it resumes.
     override fun onPause() {
+        onScreen = false
         if (localNetworkPage != null) localNetworkDialogShown = true
     }
 
     override fun onResume() {
+        onScreen = true
         val page = localNetworkPage ?: return
         if (!localNetworkDialogShown) return
         localNetworkPage = null

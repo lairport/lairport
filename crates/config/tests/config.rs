@@ -427,6 +427,19 @@ fn native_files_carry_the_config() {
     assert!(plugins.contains(r#"register_android_plugin("com.acme.app", "LairportPlugin")"#), "{plugins}");
     assert_eq!(config.android_plugin_path(), "gen/android/app/src/main/java/com/acme/app/LairportPlugin.kt");
     assert!(config.android_plugin().contains("package com.acme.app\n"));
+    // Android ends the app when its renderer stops, unless a client answers for it. Tauri's client
+    // must still serve the app's pages and report each visit, which the tabs and rules follow.
+    let android = config.android_plugin();
+    assert!(android.contains(
+        "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view)"
+    ));
+    for call in [
+        "tauri.shouldInterceptRequest(view, request)",
+        "tauri.doUpdateVisitedHistory(view, url, isReload)",
+        "tauri.onPageFinished(view, url)",
+    ] {
+        assert!(android.contains(call), "{call}");
+    }
     // [deep_links] opens each link on its page, which is how OAuth returns to the app.
     assert!(plugins.contains("builder.plugin(deep_links())"));
     // Only the app's own schemes and app link hosts are pages of the app, so a shared file:// URL
