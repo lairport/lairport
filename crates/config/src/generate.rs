@@ -945,6 +945,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -961,6 +962,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.ColorUtils
@@ -973,7 +975,6 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
-import app.tauri.PermissionState
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -1293,6 +1294,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun follow(webView: WebView) {
         val page = webView.url ?: return
+        askForLocalNetwork(webView, page)
         fetchRules(webView, page)
         // The connect page belongs to no server: it shows no header or tabs, and the next server
         // starts its tabs' stacks afresh.
@@ -1528,16 +1530,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private fun onConnectPage(webView: WebView): Boolean =
         picksServer && Uri.parse(webView.url ?: "").host == "tauri.localhost"
 
-    // Goes back through history to the connect page, the first page the app loaded, rather than
-    // loading it again, so Back there leaves the app instead of returning to the server.
+    // Loads the connect page, the first page the app loaded, again. Going back to it through
+    // history did nothing once a tab's visit had added entries without a tap in the page. Back on
+    // the connect page leaves the app, so the server's pages under it are never reached again.
     private fun changeServer(webView: WebView) {
-        val history = webView.copyBackForwardList()
-        val first = history.getItemAtIndex(0)?.url ?: return
-        if (Uri.parse(first).host == "tauri.localhost" && history.currentIndex > 0) {
-            webView.goBackOrForward(-history.currentIndex)
-        } else {
-            webView.loadUrl(first)
-        }
+        webView.copyBackForwardList().getItemAtIndex(0)?.url?.let { webView.loadUrl(it) }
     }
 
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
@@ -1741,8 +1738,49 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("granted", localNetworkAllowed()))
     }
 
-    private fun localNetworkAllowed() =
-        Build.VERSION.SDK_INT < 37 || getPermissionState("localNetwork") == PermissionState.GRANTED
+    private fun localNetworkAllowed() = Build.VERSION.SDK_INT < 37 ||
+        activity.checkSelfPermission(localNetworkPermission) == PackageManager.PERMISSION_GRANTED
+
+    // At launch, a build that declares the permission, such as `lairport dev android`'s debug build,
+    // asks for it when its first page is on this Wi-Fi, then loads that page again. Store builds
+    // don't declare it, so they never ask. The connect page asks for itself, above.
+    private val localNetworkPermission = "android.permission.ACCESS_LOCAL_NETWORK"
+    private var localNetworkAsked = false
+    private var localNetworkPage: String? = null
+    private var localNetworkDialogShown = false
+
+    private fun askForLocalNetwork(webView: WebView, url: String) {
+        if (localNetworkAsked) return
+        localNetworkAsked = true
+        val host = Uri.parse(url).host?.lowercase() ?: return
+        if (!onLocalNetwork(host) || localNetworkAllowed()) return
+        val declared = runCatching {
+            activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+        }.getOrNull()?.contains(localNetworkPermission) == true
+        if (!declared) return
+        localNetworkPage = url
+        activity.requestPermissions(arrayOf(localNetworkPermission), 0x4C4E)
+    }
+
+    // A private, link-local, or `.local` address, such as the computer running `lairport dev`.
+    private fun onLocalNetwork(host: String) = host == "localhost" || host.endsWith(".local") ||
+        Regex("^(10|127)\\.|^192\\.168\\.|^172\\.(1[6-9]|2\\d|3[01])\\.|^169\\.254\\.").containsMatchIn(host)
+
+    // The permission dialog pauses the activity, and the answer arrives as it resumes.
+    override fun onPause() {
+        if (localNetworkPage != null) localNetworkDialogShown = true
+    }
+
+    override fun onResume() {
+        val page = localNetworkPage ?: return
+        if (!localNetworkDialogShown) return
+        localNetworkPage = null
+        if (localNetworkAllowed()) {
+            webView?.loadUrl(page)
+        } else {
+            Toast.makeText(activity, "Allow Nearby devices for this app in Settings to reach your computer.", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 "#;
 
