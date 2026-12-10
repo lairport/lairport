@@ -27,6 +27,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
+- When an Android check fails, `lairport doctor` says that `lairport build android --cloud` builds the APK on Lairport Cloud with no SDK, NDK, or JDK on your machine.
 - When `APP_URL` is `localhost`, `lairport init` first asks for the production URL the app should load, and suggests the bundle ID from your answer. <kbd>Enter</kbd> keeps the local address.
 - `lairport profiles set development --url <url> --cloud` also saves your tunnel as the app's dev URL in Lairport Cloud, so development builds started from the dashboard load it.
 

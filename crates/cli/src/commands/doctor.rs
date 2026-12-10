@@ -869,6 +869,13 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         } else {
             ui::error(format!("{} failed, {}.", count(failed, "check"), count(warned, "warning")));
         }
+        // Lairport Cloud builds Android with none of this machine's toolchain.
+        if results.iter().any(|c| c.group == "Android" && c.status == Status::Fail) {
+            ui::info(format!(
+                "You can build without the Android toolchain: {} builds the APK on Lairport Cloud, with no SDK, NDK, or JDK on this machine.",
+                ui::cyan("lairport build android --cloud")
+            ));
+        }
         // --fix runs the fix of every failure and warning that has one.
         let fixable = results.iter().filter(|c| c.status != Status::Ok && c.fix.is_some()).count();
         if fixable > 0 && !args.fix {
