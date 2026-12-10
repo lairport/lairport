@@ -331,10 +331,22 @@
           "markdownDescription": "Denies the register_listener command without any pre-configured scope."
         },
         {
-          "description": "Hide the keyboard, show or hide its accessory bar on iOS, and hear when it opens and closes.\n#### This default permission set includes:\n\n- `allow-hide`\n- `allow-accessory-bar`\n- `allow-register-listener`",
+          "description": "Enables the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-listener",
+          "markdownDescription": "Enables the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-listener",
+          "markdownDescription": "Denies the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Hide the keyboard, show or hide its accessory bar on iOS, hear when it opens and closes, and stop listening.\n#### This default permission set includes:\n\n- `allow-hide`\n- `allow-accessory-bar`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Hide the keyboard, show or hide its accessory bar on iOS, and hear when it opens and closes.\n#### This default permission set includes:\n\n- `allow-hide`\n- `allow-accessory-bar`\n- `allow-register-listener`"
+          "markdownDescription": "Hide the keyboard, show or hide its accessory bar on iOS, hear when it opens and closes, and stop listening.\n#### This default permission set includes:\n\n- `allow-hide`\n- `allow-accessory-bar`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

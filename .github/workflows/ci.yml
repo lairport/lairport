@@ -100,3 +100,12 @@ jobs:
       - run: npm test
       - run: npm run types:check
       - run: npm run build
+
+      # The free plugins' own packages, such as @lairport/plugin-camera.
+      - name: Test the plugin packages
+        working-directory: plugins
+        run: |
+          npm ci
+          npm test
+          npm run types:check
+          npm run build

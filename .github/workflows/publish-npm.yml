@@ -6,7 +6,7 @@
 # It publishes only a commit tagged v<version>, the version in packages/mobile/package.json, so
 # npm serves exactly what the release tag holds. A pre-release version, such as 0.7.0-beta.1,
 # publishes under the `next` dist-tag, never `latest`. A version already on npm is skipped.
-name: Publish @lairport/core
+name: Publish @lairport/core and the plugin packages
 
 on:
   workflow_dispatch:
@@ -67,3 +67,28 @@ jobs:
       - name: Confirm
         if: steps.version.outputs.published != 'true'
         run: echo "::notice::Published @lairport/core ${{ steps.version.outputs.version }}."
+
+      # The free plugins' packages, @lairport/plugin-browser, -camera, -keyboard, and -share, keep
+      # their crates' versions and publish whenever theirs is new, as the crates do. They go out as
+      # `latest`: each plugin has only its alpha line. Trusted publishing can't create a package, so
+      # a new one's first version is published by hand, then given this workflow as its trusted
+      # publisher; until then it is skipped here.
+      - name: Publish the plugin packages
+        working-directory: plugins
+        run: |
+          npm ci
+          npm test
+          npm run types:check
+          for manifest in */package.json; do
+            dir="$(dirname "$manifest")"
+            name="$(node -p "require('./$manifest').name")"
+            version="$(node -p "require('./$manifest').version")"
+            if npm view "$name@$version" version > /dev/null 2>&1; then
+              echo "::notice::$name $version is already on npm, so it was skipped."
+            elif ! npm view "$name" name > /dev/null 2>&1; then
+              echo "::warning::$name isn't on npm yet, so it was skipped. Publish its first version by hand, then add this workflow as its trusted publisher."
+            else
+              (cd "$dir" && npm publish --access public --tag latest)
+              echo "::notice::Published $name $version."
+            fi
+          done

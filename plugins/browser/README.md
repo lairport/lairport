@@ -19,6 +19,29 @@ await native.browser.open('https://acme.com/terms');
 
 Read the [In-App Browser](https://docs.lairport.app/in-app-browser/) guide.
 
+## In Any Tauri App
+
+The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+
+```sh
+cargo add lairport-browser@0.1.0-alpha.2
+npm install @lairport/plugin-browser
+```
+
+Register the plugin with your app's builder:
+
+```rust
+tauri::Builder::default().plugin(lairport_browser::init())
+```
+
+Then grant `browser:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+
+```js
+import { open } from '@lairport/plugin-browser';
+
+await open('https://acme.com/terms');
+```
+
 ## License
 
 Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

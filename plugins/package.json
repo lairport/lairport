@@ -1,0 +1,22 @@
+{
+    "name": "lairport-plugins",
+    "private": true,
+    "description": "The JavaScript packages of the free plugins, which any Tauri app can use without @lairport/core.",
+    "workspaces": [
+        "browser",
+        "camera",
+        "keyboard",
+        "share"
+    ],
+    "scripts": {
+        "build": "npm run build --workspaces",
+        "test": "vitest run",
+        "types:check": "tsc --noEmit -p tsconfig.json"
+    },
+    "devDependencies": {
+        "@tauri-apps/api": "^2.8.0",
+        "esbuild": "^0.28.2",
+        "typescript": "^7.0.2",
+        "vitest": "^5.1.2"
+    }
+}

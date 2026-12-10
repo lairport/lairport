@@ -12,6 +12,11 @@ Everything in this section is Alpha.
 
 - `native.device`, with `device = true` under `[plugins]` or `lairport install device`: `installId()` resolves a random ID for this install of the app, which a reinstall or a backup restored onto a new phone replaces; `model()` resolves the maker, the model, and whether it's a simulator; `battery()` resolves the level from 0 to 1 and whether it's charging; `flashlight(on)` turns the flashlight on or off and resolves whether the phone has one; and `openSettings()` opens the app's own page in the phone's Settings, where people turn a refused permission back on. It comes from the new free plugin `lairport-device` 0.1.0-alpha.1, licensed under MIT or Apache-2.0. In a browser, the install ID lives in `localStorage`.
 - `native.files.download()` and `native.files.upload()`, with `transfer = true` under `[plugins]` or `lairport install transfer`, on Tauri's official upload plugin. A download goes into the app's documents folder (Downloads in the desktop app) and resolves its `path`, `name`, and `size`. An upload posts a `File` as a form with your session and CSRF token, so a handler takes it as an `UploadedFile`, or sends a downloaded `path` as the request's body, for `storage::temporary_upload_url`. Both take an `onProgress` callback with `{ loaded, total }`, and throw a `TransferError` with the server's `status` and `body` when it refuses. Downloads carry no session cookie, so use a signed URL for your own routes.
+- `@lairport/plugin-browser`, `@lairport/plugin-camera`, `@lairport/plugin-keyboard`, and `@lairport/plugin-share`, the free plugins' own JavaScript packages, so any Tauri 2 app can use the plugins without `@lairport/core`. Each crate's README shows how to add it. They keep their crates' versions: 0.1.0-alpha.3 for the keyboard and 0.1.0-alpha.2 for the others.
+
+### Fixed
+
+- `lairport-keyboard` 0.1.0-alpha.3 allows its `remove_listener` command, so a listener from `@lairport/plugin-keyboard` stops when you unregister it. Before, Tauri refused the call. `@lairport/core` never makes it, so Lairport apps weren't affected.
 
 ## [v0.8.1](https://github.com/lairport/lairport/compare/v0.8.0...v0.8.1) - 2026-12-08
 

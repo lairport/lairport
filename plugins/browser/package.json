@@ -1,0 +1,40 @@
+{
+    "name": "@lairport/plugin-browser",
+    "version": "0.1.0-alpha.2",
+    "description": "An in-app browser for Tauri apps: a web page over the app, in a Custom Tab on Android and a Safari view on iOS.",
+    "license": "MIT OR Apache-2.0",
+    "type": "module",
+    "files": [
+        "dist-js",
+        "LICENSE-MIT",
+        "LICENSE-APACHE"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist-js/index.d.ts",
+            "import": "./dist-js/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "prepack": "npm run build"
+    },
+    "dependencies": {
+        "@tauri-apps/api": "^2.8.0"
+    },
+    "keywords": [
+        "tauri",
+        "tauri-plugin",
+        "lairport",
+        "browser"
+    ],
+    "homepage": "https://github.com/lairport/lairport/tree/main/plugins/browser#readme",
+    "publishConfig": {
+        "access": "public"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/lairport/lairport.git",
+        "directory": "plugins/browser"
+    }
+}

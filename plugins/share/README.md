@@ -19,6 +19,29 @@ await native.share({ title: 'Receipt 42', files: [receipt] });
 
 Read the [Sharing](https://docs.lairport.app/sharing/) guide.
 
+## In Any Tauri App
+
+The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+
+```sh
+cargo add lairport-share@0.1.0-alpha.2
+npm install @lairport/plugin-share
+```
+
+Register the plugin with your app's builder:
+
+```rust
+tauri::Builder::default().plugin(lairport_share::init())
+```
+
+Then grant `share:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+
+```js
+import { share } from '@lairport/plugin-share';
+
+await share({ title: 'Receipt 42', files: [receipt] });
+```
+
 ## License
 
 Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

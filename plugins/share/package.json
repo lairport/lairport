@@ -1,0 +1,40 @@
+{
+    "name": "@lairport/plugin-share",
+    "version": "0.1.0-alpha.2",
+    "description": "The system share sheet for Tauri apps, for text, links, and files.",
+    "license": "MIT OR Apache-2.0",
+    "type": "module",
+    "files": [
+        "dist-js",
+        "LICENSE-MIT",
+        "LICENSE-APACHE"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist-js/index.d.ts",
+            "import": "./dist-js/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "prepack": "npm run build"
+    },
+    "dependencies": {
+        "@tauri-apps/api": "^2.8.0"
+    },
+    "keywords": [
+        "tauri",
+        "tauri-plugin",
+        "lairport",
+        "share"
+    ],
+    "homepage": "https://github.com/lairport/lairport/tree/main/plugins/share#readme",
+    "publishConfig": {
+        "access": "public"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/lairport/lairport.git",
+        "directory": "plugins/share"
+    }
+}

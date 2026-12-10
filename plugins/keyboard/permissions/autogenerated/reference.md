@@ -1,12 +1,13 @@
 ## Default Permission
 
-Hide the keyboard, show or hide its accessory bar on iOS, and hear when it opens and closes.
+Hide the keyboard, show or hide its accessory bar on iOS, hear when it opens and closes, and stop listening.
 
 #### This default permission set includes the following:
 
 - `allow-hide`
 - `allow-accessory-bar`
 - `allow-register-listener`
+- `allow-remove-listener`
 
 ## Permission Table
 
@@ -91,6 +92,32 @@ Enables the register_listener command without any pre-configured scope.
 <td>
 
 Denies the register_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-keyboard:allow-remove-listener`
+
+</td>
+<td>
+
+Enables the remove_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-keyboard:deny-remove-listener`
+
+</td>
+<td>
+
+Denies the remove_listener command without any pre-configured scope.
 
 </td>
 </tr>

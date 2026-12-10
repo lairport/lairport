@@ -22,6 +22,32 @@ form.setData('photo', await native.camera.takePhoto({ maxSize: 2000 }));
 
 Read the [Camera and Photos](https://docs.lairport.app/camera/) guide.
 
+## In Any Tauri App
+
+The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+
+```sh
+cargo add lairport-camera@0.1.0-alpha.2
+npm install @lairport/plugin-camera
+```
+
+Register the plugin with your app's builder:
+
+```rust
+tauri::Builder::default().plugin(lairport_camera::init())
+```
+
+Then grant `camera:default` in your capability, such as `src-tauri/capabilities/default.json`. The camera needs a reason on each phone: `NSCameraUsageDescription` in your `Info.plist` (and `NSMicrophoneUsageDescription` to record video), and `<uses-permission android:name="android.permission.CAMERA" />` in your `AndroidManifest.xml`. The photo library needs neither.
+
+Now call it from your frontend:
+
+```js
+import { takePhoto, pick } from '@lairport/plugin-camera';
+
+const photo = await takePhoto({ maxSize: 2000 });
+const photos = await pick({ limit: 5 });
+```
+
 ## License
 
 Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.
