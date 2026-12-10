@@ -405,10 +405,30 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
 
     if ui::interactive() && !args.yes {
         cliclack::intro("lairport init").into_diagnostic()?;
+        // A localhost APP_URL is this machine, which phones can't reach, so ask for the production
+        // URL before offering the rest. Enter keeps it, and the warning below says what to do later.
+        let asked_url = args.url.is_none() && is_local(&answers.url);
+        if asked_url {
+            let current = answers.clone();
+            let url: String = cliclack::input("Production URL the app loads")
+                .placeholder("https://acme.com")
+                .default_input(&answers.url)
+                .validate(move |input: &String| -> Result<(), String> {
+                    let mut candidate = current.clone();
+                    set(&mut candidate, "server.url", input.trim());
+                    candidate.problem("server.url").map_or(Ok(()), Err)
+                })
+                .interact()
+                .into_diagnostic()?;
+            set(&mut answers, "server.url", url.trim());
+            if args.id.is_none() {
+                answers.id = suggested_id(&answers.url, &project.package_name);
+            }
+        }
         // The URL comes before the bundle ID, which is suggested from it.
         let prompts: [(&str, &str, bool); 3] = [
             ("app.name", "App name, shown under its icon", args.name.is_none()),
-            ("server.url", "Production URL the app loads", args.url.is_none()),
+            ("server.url", "Production URL the app loads", args.url.is_none() && !asked_url),
             ("app.id", "Bundle ID, used by the App Store and Google Play", args.id.is_none()),
         ];
         let valid = ["app.name", "app.id", "server.url"].iter().all(|path| answers.problem(path).is_none());
@@ -523,7 +543,7 @@ fn title_case(package: &str) -> String {
 /// and `my-app` suggest `com.acme.myapp`. Local and shared hosting addresses aren't the
 /// developer's own domain, so they fall back to `com.example`.
 fn suggested_id(url: &str, package: &str) -> String {
-    let host = url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?', '#']).next().unwrap_or("");
+    let host = host(url);
     let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty() && *label != "www").collect();
     let local = labels.last().is_none_or(|tld| ["localhost", "test", "local", "internal"].contains(tld))
         || labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit()));
@@ -536,6 +556,16 @@ fn suggested_id(url: &str, package: &str) -> String {
         labels.iter().rev().map(|label| id_segment(label)).collect::<Vec<_>>().join(".")
     };
     format!("{domain}.{}", id_segment(package))
+}
+
+/// The host of `url`, such as `acme.com` for `https://acme.com:8443/home`.
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?', '#']).next().unwrap_or("")
+}
+
+/// Whether `url` is this machine, which phones can't reach.
+fn is_local(url: &str) -> bool {
+    matches!(host(url), "localhost" | "127.0.0.1")
 }
 
 /// `my-app` → `my_app`, a valid app ID segment.
