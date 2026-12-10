@@ -185,6 +185,12 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
             // Tauri's upload plugin is `transfer` in lairport.toml.
             const key = plugin === 'upload' ? 'transfer' : plugin;
 
+            // The app's own plugin comes with every app, and only an app synced before this
+            // version of @lairport/core lacks the command.
+            if (plugin === 'lairport') {
+                throw new Error(`${message}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`);
+            }
+
             throw new Error(
                 `${message}. Enable it with \`${key} = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
             );
@@ -478,6 +484,247 @@ const dialog = {
         }
 
         return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(message);
+    },
+
+    /**
+     * Offers a list of actions, resolving the chosen one's label, or `null` when the user cancels.
+     * A bottom sheet on Android and the system's action sheet on iOS, which need no plugin. The
+     * desktop app and a browser show a dialog in the page instead.
+     *
+     * ```ts
+     * const choice = await native.dialog.actionSheet({
+     *     title: 'Receipt',
+     *     actions: ['Share', 'Duplicate', { label: 'Delete', destructive: true }],
+     * });
+     *
+     * if (choice === 'Delete') { ... }
+     * ```
+     */
+    async actionSheet(options: ActionSheetOptions): Promise<string | null> {
+        const actions = options.actions.map((action) => (typeof action === 'string' ? { label: action } : action));
+        let index: number | null | undefined;
+
+        if (native.isMobile()) {
+            const chosen = await call<{ index?: number | null }>('plugin:lairport|action_sheet', {
+                title: options.title,
+                message: options.message,
+                actions: actions.map(({ label, destructive }) => ({ label, destructive: destructive === true })),
+                cancelLabel: options.cancelLabel,
+            });
+            index = chosen?.index;
+        } else {
+            index = await sheetInPage(options, actions);
+        }
+
+        return typeof index === 'number' ? (actions[index]?.label ?? null) : null;
+    },
+};
+
+export interface SheetAction {
+    label: string;
+    /** Shows it in red, for actions such as Delete. */
+    destructive?: boolean;
+}
+
+export interface ActionSheetOptions {
+    title?: string;
+    message?: string;
+    /** Each action's label, or the label with `destructive: true`. */
+    actions: (string | SheetAction)[];
+    /** The cancel button's label on iOS, the desktop, and in a browser. Defaults to Cancel. Android has none. */
+    cancelLabel?: string;
+}
+
+/** The action sheet as a `<dialog>` in the page, for the desktop app and a browser. */
+function sheetInPage(options: ActionSheetOptions, actions: SheetAction[]): Promise<number | null> {
+    if (typeof document === 'undefined' || typeof HTMLDialogElement === 'undefined') {
+        return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+        let chosen: number | null = null;
+        const dialog = document.createElement('dialog');
+        dialog.setAttribute('aria-label', options.title ?? options.message ?? 'Actions');
+        dialog.style.cssText =
+            'border:none;border-radius:14px;padding:8px;min-width:260px;max-width:min(360px,calc(100% - 32px));font:15px/1.4 system-ui,sans-serif;color:CanvasText;background:Canvas;box-shadow:0 12px 40px rgba(0,0,0,.25);color-scheme:light dark';
+
+        const text = (content: string, css: string) => {
+            const element = document.createElement('p');
+            element.textContent = content;
+            element.style.cssText = `margin:0;padding:8px 12px 4px;text-align:center;${css}`;
+            dialog.append(element);
+        };
+        const button = (label: string, css: string, index: number | null) => {
+            const element = document.createElement('button');
+            element.type = 'button';
+            element.textContent = label;
+            element.style.cssText = `display:block;width:100%;margin:4px 0 0;padding:10px 12px;border:none;border-radius:10px;background:color-mix(in srgb,CanvasText 6%,transparent);font:inherit;cursor:pointer;${css}`;
+            element.addEventListener('click', () => {
+                chosen = index;
+                dialog.close();
+            });
+            dialog.append(element);
+        };
+
+        if (options.title) {
+            text(options.title, 'font-weight:600');
+        }
+
+        if (options.message) {
+            text(options.message, 'opacity:.7;font-size:13px');
+        }
+
+        actions.forEach((action, index) => button(action.label, action.destructive ? 'color:#dc2626' : 'color:inherit', index));
+        button(options.cancelLabel ?? 'Cancel', 'color:inherit;font-weight:600;margin-top:8px', null);
+        // A click on the backdrop lands on the dialog itself, and cancels, as Escape does.
+        dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            resolve(chosen);
+        });
+        document.body.append(dialog);
+        dialog.showModal();
+    });
+}
+
+export interface ToastOptions {
+    /** How long it stays: `'short'` (the default, about 2 seconds) or `'long'` (about 3.5). */
+    duration?: 'short' | 'long';
+}
+
+/** A toast at the bottom of the page, for the desktop app and a browser. */
+function toastInPage(message: string, seconds: number): void {
+    if (typeof document === 'undefined') {
+        return;
+    }
+
+    document.querySelector('[data-lairport-toast]')?.remove();
+    const toast = document.createElement('div');
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('data-lairport-toast', '');
+    toast.textContent = message;
+    toast.style.cssText =
+        'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100% - 32px);padding:12px 20px;border-radius:12px;background:rgba(24,24,27,.92);color:#fafafa;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s';
+    document.body.append(toast);
+    requestAnimationFrame(() => (toast.style.opacity = '1'));
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 250);
+    }, seconds * 1000);
+}
+
+/** The ways the app turns, as `native.screen.lock` takes them. */
+export type ScreenOrientation = 'portrait' | 'landscape';
+
+/**
+ * Which way the screen turns. Locks stay within `orientation` under [app] in lairport.toml, and
+ * last until `unlock()` or the app restarts. A browser and the desktop app don't turn, so there
+ * both do nothing.
+ */
+const screenTurns = {
+    /** Keeps the app upright or on its side, such as for a video, until `unlock()`. */
+    async lock(orientation: ScreenOrientation): Promise<void> {
+        if (native.isMobile()) {
+            await call('plugin:lairport|lock_orientation', { orientation });
+        }
+    },
+
+    /** Lets the app turn the ways lairport.toml allows again. */
+    async unlock(): Promise<void> {
+        if (native.isMobile()) {
+            await call('plugin:lairport|lock_orientation', {});
+        }
+    },
+};
+
+const lifecycleCallbacks = {
+    pause: new Set<() => void>(),
+    resume: new Set<() => void>(),
+};
+const lifecycleListening = new Set<string>();
+
+/** Adds `callback` to the event's callbacks, listening to the app once per event. */
+function onLifecycle(event: 'pause' | 'resume', callback: () => void): () => void {
+    lifecycleCallbacks[event].add(callback);
+
+    if (!lifecycleListening.has(event)) {
+        lifecycleListening.add(event);
+        const run = () => lifecycleCallbacks[event].forEach((each) => each());
+
+        if (phone()) {
+            listen('lairport', event, run).catch((error) =>
+                console.error(
+                    `${error instanceof Error ? error.message : String(error)}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`,
+                ),
+            );
+        } else if (typeof document !== 'undefined') {
+            // A browser and the desktop app have no app to leave, so the page's own visibility stands in.
+            document.addEventListener('visibilitychange', () => {
+                if ((document.visibilityState === 'hidden') === (event === 'pause')) {
+                    run();
+                }
+            });
+        }
+    }
+
+    return () => {
+        lifecycleCallbacks[event].delete(callback);
+    };
+}
+
+const backHandlers: (() => boolean | void)[] = [];
+
+/** Asks the page's Back handlers, the last added first, until one takes the Back. */
+function handleBack(): boolean {
+    for (const handler of [...backHandlers].reverse()) {
+        try {
+            if (handler() === true) {
+                return true;
+            }
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
+    return false;
+}
+
+/**
+ * The app's lifecycle and the Back button. A browser and the desktop app have no app lifecycle,
+ * so there `onPause` and `onResume` follow the page's visibility, and `onBack` never calls back.
+ */
+const app = {
+    /** Calls `callback` each time the app leaves the screen. Returns a function that stops calling it. */
+    onPause(callback: () => void): () => void {
+        return onLifecycle('pause', callback);
+    },
+
+    /** Calls `callback` each time the app comes back to the screen. Returns a function that stops calling it. */
+    onResume(callback: () => void): () => void {
+        return onLifecycle('resume', callback);
+    },
+
+    /**
+     * Calls `handler` when the user presses Back: Android's Back button or gesture, or the header's
+     * Back on either phone. Return `true` to take the Back yourself, such as to close a menu, and
+     * the app stays on the page; return nothing to let the app go back. The handler added last
+     * goes first. On Android, Back closes an open `<dialog>` or popover before it asks. Returns a
+     * function that removes the handler, which a page should call as it leaves.
+     */
+    onBack(handler: () => boolean | void): () => void {
+        backHandlers.push(handler);
+
+        if (typeof window !== 'undefined') {
+            (window as unknown as { __lairportBack?: () => boolean }).__lairportBack = handleBack;
+        }
+
+        return () => {
+            const at = backHandlers.lastIndexOf(handler);
+
+            if (at !== -1) {
+                backHandlers.splice(at, 1);
+            }
+        };
     },
 };
 
@@ -1321,6 +1568,8 @@ export interface PrivacyScreenState {
     enabled: boolean;
     /** Seconds away before the app locks, or `0` when it never locks. */
     lockAfter: number;
+    /** Seconds without a touch or a keystroke, while the app is open, before it locks, or `0`. */
+    lockAfterIdle: number;
     /** Whether the app is locked now. */
     locked: boolean;
 }
@@ -1328,13 +1577,15 @@ export interface PrivacyScreenState {
 /**
  * Keeps what's on screen private. `enable()` hides the app's pages in the app switcher, and on
  * Android also in screenshots and screen recordings. `lockAfter(seconds)` locks the app when it
- * comes back after that long away, including after a restart: the app stays covered until the
- * user unlocks it with Face ID, a fingerprint, or the phone's passcode. Both settings stay on
- * until you change them, so call them once, such as after login.
+ * comes back after that long away, including after a restart, and `lockAfterIdle(seconds)` locks
+ * it after that long untouched while it stays open: the app stays covered until the user unlocks
+ * it with Face ID, a fingerprint, or the phone's passcode. The settings stay on until you change
+ * them, so call them once, such as after login.
  *
  * ```ts
  * await native.privacyScreen.enable();
  * await native.privacyScreen.lockAfter(5 * 60);
+ * await native.privacyScreen.lockAfterIdle(10 * 60);
  *
  * // With biometric login, sign back in if the session ended while the app was locked:
  * native.privacyScreen.onUnlock(() => native.biometricLogin.login('Log in to Acme'));
@@ -1359,12 +1610,21 @@ const privacyScreen = {
         await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { lockAfter: Math.max(0, Math.round(seconds ?? 0)) });
     },
 
+    /**
+     * Locks the app after `seconds` without a touch or a keystroke while it stays open, and when it
+     * comes back after that long since the last one; `null` or `0` turns this lock off.
+     */
+    async lockAfterIdle(seconds: number | null): Promise<void> {
+        await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { lockAfterIdle: Math.max(0, Math.round(seconds ?? 0)) });
+    },
+
     /** Whether the screen is hidden, when the app locks, and whether it is locked now. */
     async status(): Promise<PrivacyScreenState> {
         return (
             (await callPaid<PrivacyScreenState>('Privacy screen', 'plugin:privacy-screen|status')) ?? {
                 enabled: false,
                 lockAfter: 0,
+                lockAfterIdle: 0,
                 locked: false,
             }
         );
@@ -1381,7 +1641,7 @@ const privacyScreen = {
         return result?.unlocked ?? true;
     },
 
-    /** Calls `callback` each time the app locks after time away. Returns a function that stops listening. */
+    /** Calls `callback` each time the app locks, after time away or idle. Returns a function that stops listening. */
     onLock(callback: (state: PrivacyScreenState) => void): () => void {
         return onPrivacyScreen('lock', callback);
     },
@@ -2351,6 +2611,25 @@ export const native = {
         }
     },
 
+    /**
+     * Shows `message` briefly without interrupting the user, such as "Receipt saved": a Snackbar
+     * on Android and a banner at the top on iOS, which need no plugin. The desktop app and a
+     * browser show it at the bottom of the page.
+     */
+    async toast(message: string, options: ToastOptions = {}): Promise<void> {
+        const duration = options.duration ?? 'short';
+
+        if (native.isMobile()) {
+            await call('plugin:lairport|toast', { message, duration });
+
+            return;
+        }
+
+        toastInPage(message, duration === 'long' ? 3.5 : 2);
+    },
+
+    app,
+    screen: screenTurns,
     haptics,
     biometrics,
     browser,
@@ -2467,6 +2746,17 @@ export const mobile: Native = new Proxy(native, {
         return Reflect.get(target, key, receiver);
     },
 });
+
+// The privacy screen's idle lock counts typing as use, which only the page sees: the keyboard
+// isn't part of the app.
+if (typeof document !== 'undefined' && typeof performance !== 'undefined') {
+    let typedAt: number | null = null;
+    const typed = () => (typedAt = performance.now());
+    document.addEventListener('keydown', typed, { capture: true, passive: true });
+    document.addEventListener('input', typed, { capture: true, passive: true });
+    (window as unknown as { __lairportSinceInput?: () => number | null }).__lairportSinceInput = () =>
+        typedAt === null ? null : Math.round(performance.now() - typedAt);
+}
 
 // The answer the user gave on an earlier launch, so `notifications.granted()` knows it without asking again.
 if (throughPush()) {

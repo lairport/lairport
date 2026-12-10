@@ -351,7 +351,7 @@ fn config_errors_show_the_line_and_suggestion() {
         .stderr(predicate::str::contains("lairport.toml has a problem"))
         .stderr(predicate::str::contains("unknown key `plugin`"))
         .stderr(predicate::str::contains("did you mean `plugins`?"))
-        .stderr(predicate::str::contains("[lairport.toml:20:2]"));
+        .stderr(predicate::str::contains("[lairport.toml:22:2]"));
 }
 
 #[test]

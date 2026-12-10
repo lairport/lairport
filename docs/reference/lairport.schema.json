@@ -210,6 +210,11 @@
             "null"
           ],
           "description": "The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux\npackages list it, and list `unknown` without it."
+        },
+        "orientation": {
+          "$ref": "#/$defs/Orientation",
+          "description": "Which way the app turns on a phone: `portrait`, `landscape`, or `any`, which turns with the\nphone. iPads always turn with the iPad, as iPadOS expects. A page can lock it further with\n`native.screen.lock()`, within the ways this allows.",
+          "default": "any"
         }
       },
       "required": [
@@ -243,6 +248,26 @@
         "weather"
       ],
       "description": "The kind of app, for the Linux menu section and the macOS app category."
+    },
+    "Orientation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "portrait",
+          "description": "Upright only."
+        },
+        {
+          "type": "string",
+          "const": "landscape",
+          "description": "On its side only, either way."
+        },
+        {
+          "type": "string",
+          "const": "any",
+          "description": "Turns with the phone."
+        }
+      ],
+      "description": "Which way the app turns on a phone."
     },
     "Server": {
       "type": "object",

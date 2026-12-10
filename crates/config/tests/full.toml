@@ -6,6 +6,7 @@ build = 7
 description = "Expenses for teams that travel."
 category = "finance"
 license = "MIT"
+orientation = "portrait"
 
 [server]
 url = "https://acme.com"

@@ -675,6 +675,55 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
 }
 
 #[test]
+fn orientation_reaches_the_manifest_and_the_iphone_info_plist() {
+    let template = include_str!("AndroidManifest.xml");
+    let with = |orientation: &str| {
+        Config::parse(
+            &MINIMAL.replacen(
+                "id = \"com.acme.app\"",
+                &format!("id = \"com.acme.app\"\norientation = \"{orientation}\""),
+                1,
+            ),
+            "lairport.toml",
+        )
+        .unwrap()
+    };
+
+    let portrait = with("portrait");
+    let patched = portrait.patch_android_manifest(template);
+    assert!(patched.contains(r#"|fontScale|density" android:screenOrientation="portrait""#), "{patched}");
+    assert_eq!(portrait.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    // Changing it replaces the attribute, and `any` removes it.
+    let landscape = with("landscape").patch_android_manifest(&patched);
+    assert_eq!(landscape.matches("android:screenOrientation=").count(), 1);
+    assert!(landscape.contains(r#"android:screenOrientation="sensorLandscape""#));
+    let any = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert_eq!(any.patch_android_manifest(&patched), any.patch_android_manifest(template));
+    assert!(!any.patch_android_manifest(template).contains("screenOrientation"));
+
+    // The iPhone's ways only: an iPad keeps its own key, with every way.
+    assert!(portrait.info_plist().contains(
+        "<key>UISupportedInterfaceOrientations</key>\n    <array>\n        <string>UIInterfaceOrientationPortrait</string>\n    </array>\n"
+    ));
+    assert!(with("landscape").info_plist().contains(
+        "<string>UIInterfaceOrientationLandscapeLeft</string>\n        <string>UIInterfaceOrientationLandscapeRight</string>"
+    ));
+    assert!(!any.info_plist().contains("UISupportedInterfaceOrientations"));
+    assert!(!portrait.info_plist().contains("~ipad"));
+    // An app that already sets the key in [ios.info_plist] keeps its own.
+    let own = Config::parse(
+        &format!(
+            "{}\n[ios.info_plist]\nUISupportedInterfaceOrientations = [\"UIInterfaceOrientationPortraitUpsideDown\"]\n",
+            MINIMAL.replacen("id = \"com.acme.app\"", "id = \"com.acme.app\"\norientation = \"portrait\"", 1)
+        ),
+        "lairport.toml",
+    )
+    .unwrap();
+    assert_eq!(own.info_plist().matches("UISupportedInterfaceOrientations").count(), 1);
+    assert!(own.info_plist().contains("UIInterfaceOrientationPortraitUpsideDown"));
+}
+
+#[test]
 fn names_with_file_name_characters_still_build_and_show_in_full() {
     // Tauri refuses `/ \ : * ? " < > |` in productName, which also names files (catalog GEN-01).
     let config =

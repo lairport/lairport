@@ -110,6 +110,24 @@ pub struct App {
     /// packages list it, and list `unknown` without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// Which way the app turns on a phone: `portrait`, `landscape`, or `any`, which turns with the
+    /// phone. iPads always turn with the iPad, as iPadOS expects. A page can lock it further with
+    /// `native.screen.lock()`, within the ways this allows.
+    #[serde(default)]
+    pub orientation: Orientation,
+}
+
+/// Which way the app turns on a phone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Orientation {
+    /// Upright only.
+    Portrait,
+    /// On its side only, either way.
+    Landscape,
+    /// Turns with the phone.
+    #[default]
+    Any,
 }
 
 /// The kind of app, for the Linux menu section and the macOS app category.

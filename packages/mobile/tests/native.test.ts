@@ -1395,7 +1395,7 @@ describe('native chrome, from the mobile prop', () => {
 
 describe('native.privacyScreen', () => {
     it('does nothing outside the app, where nothing is locked', async () => {
-        expect(await native.privacyScreen.status()).toEqual({ enabled: false, lockAfter: 0, locked: false });
+        expect(await native.privacyScreen.status()).toEqual({ enabled: false, lockAfter: 0, lockAfterIdle: 0, locked: false });
         expect(await native.privacyScreen.unlock()).toBe(true);
         await native.privacyScreen.enable();
     });
@@ -1412,11 +1412,15 @@ describe('native.privacyScreen', () => {
         await native.privacyScreen.lockAfter(90.4);
         await native.privacyScreen.lockAfter(-5);
         await native.privacyScreen.lockAfter(null);
+        await native.privacyScreen.lockAfterIdle(299.6);
+        await native.privacyScreen.lockAfterIdle(null);
         expect(invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|configure').map(([, args]) => args)).toEqual([
             { enabled: true },
             { lockAfter: 90 },
             { lockAfter: 0 },
             { lockAfter: 0 },
+            { lockAfterIdle: 300 },
+            { lockAfterIdle: 0 },
         ]);
 
         // A cancelled prompt leaves the app locked.
@@ -1437,6 +1441,131 @@ describe('native.privacyScreen', () => {
         callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 1 });
         expect(locked).toHaveBeenCalledTimes(1);
         expect(alsoLocked).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('native.app', () => {
+    it('asks the Back handlers last added first, until one takes the Back', () => {
+        inApp('Mozilla/5.0 (Linux; Android 14)');
+        const back = () => (globals.window as { __lairportBack: () => boolean }).__lairportBack();
+        const taken: string[] = [];
+        let menuOpen = true;
+
+        const stopPage = native.app.onBack(() => {
+            taken.push('page');
+        });
+        const stopMenu = native.app.onBack(() => {
+            taken.push('menu');
+            if (menuOpen) {
+                menuOpen = false;
+
+                return true;
+            }
+        });
+        native.app.onBack(() => {
+            throw new Error('broken handler');
+        });
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        // The menu closes and the app stays; then, with it closed, the app goes back.
+        expect(back()).toBe(true);
+        expect(back()).toBe(false);
+        expect(taken).toEqual(['menu', 'menu', 'page']);
+        expect(error).toHaveBeenCalledTimes(2);
+
+        stopMenu();
+        stopPage();
+        menuOpen = true;
+        expect(back()).toBe(false);
+        expect(taken).toEqual(['menu', 'menu', 'page']);
+        error.mockRestore();
+    });
+
+    it('hears the app leave and come back from the app\'s own plugin', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)');
+        const callbacks: Array<(raw: unknown) => void> = [];
+        const window = globals.window as Record<string, Record<string, unknown>>;
+        window.__TAURI_INTERNALS__.transformCallback = (callback: (raw: unknown) => void) => callbacks.push(callback) - 1;
+
+        const paused = vi.fn();
+        const resumed = vi.fn();
+        native.app.onPause(paused);
+        const stop = native.app.onResume(resumed);
+        await Promise.resolve();
+        expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
+            { event: 'pause', handler: '__CHANNEL__:0' },
+            { event: 'resume', handler: '__CHANNEL__:1' },
+        ]);
+        expect(invoke.mock.calls.every(([command]) => command === 'plugin:lairport|register_listener')).toBe(true);
+
+        callbacks[0]({ message: {}, index: 0 });
+        expect(paused).toHaveBeenCalledTimes(1);
+        expect(resumed).not.toHaveBeenCalled();
+        stop();
+        callbacks[1]({ message: {}, index: 0 });
+        expect(resumed).not.toHaveBeenCalled();
+    });
+});
+
+describe('toasts, action sheets, and the screen lock', () => {
+    it('shows the native toast, sheet, and lock on phones', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command, args) => {
+            if (command === 'plugin:lairport|action_sheet') {
+                return (args?.title as string) === 'Cancelled' ? {} : { index: 2 };
+            }
+        });
+
+        await native.toast('Receipt saved');
+        await native.toast('Uploaded', { duration: 'long' });
+        const actions = ['Share', 'Duplicate', { label: 'Delete', destructive: true }];
+        expect(await native.dialog.actionSheet({ title: 'Receipt', actions })).toBe('Delete');
+        expect(await native.dialog.actionSheet({ title: 'Cancelled', actions })).toBeNull();
+        await native.screen.lock('landscape');
+        await native.screen.unlock();
+
+        expect(invoke.mock.calls.slice(0, 3)).toEqual([
+            ['plugin:lairport|toast', { message: 'Receipt saved', duration: 'short' }],
+            ['plugin:lairport|toast', { message: 'Uploaded', duration: 'long' }],
+            [
+                'plugin:lairport|action_sheet',
+                {
+                    title: 'Receipt',
+                    message: undefined,
+                    actions: [
+                        { label: 'Share', destructive: false },
+                        { label: 'Duplicate', destructive: false },
+                        { label: 'Delete', destructive: true },
+                    ],
+                    cancelLabel: undefined,
+                },
+            ],
+        ]);
+        expect(invoke.mock.calls.slice(4)).toEqual([
+            ['plugin:lairport|lock_orientation', { orientation: 'landscape' }],
+            ['plugin:lairport|lock_orientation', {}],
+        ]);
+    });
+
+    it('says to sync an app whose own plugin is older than the page', async () => {
+        inApp('Mozilla/5.0 (Linux; Android 14)', () => {
+            throw new Error('lairport.toast not allowed');
+        });
+
+        await expect(native.toast('Saved')).rejects.toThrow(
+            'lairport.toast not allowed. Run `lairport sync` and rebuild the app, so it has this version of @lairport/core.',
+        );
+    });
+
+    it('does nothing native in the desktop app or outside the app', async () => {
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)');
+
+        await native.screen.lock('portrait');
+        await native.screen.unlock();
+        expect(invoke).not.toHaveBeenCalled();
+
+        delete globals.window;
+        expect(await native.dialog.actionSheet({ actions: ['Share'] })).toBeNull();
+        await native.toast('Saved');
     });
 });
 

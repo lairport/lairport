@@ -6,6 +6,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Upgrading
+
+- Run `lairport sync` and rebuild your app so it has the native side of `native.app`, `native.toast`, `native.dialog.actionSheet`, and `native.screen`. An app synced with an older CLI throws an error that says so.
+
 ### Added
 
 Everything in this section is Alpha.
@@ -13,6 +17,12 @@ Everything in this section is Alpha.
 - `native.device`, with `device = true` under `[plugins]` or `lairport install device`: `installId()` resolves a random ID for this install of the app, which a reinstall or a backup restored onto a new phone replaces; `model()` resolves the maker, the model, and whether it's a simulator; `battery()` resolves the level from 0 to 1 and whether it's charging; `flashlight(on)` turns the flashlight on or off and resolves whether the phone has one; and `openSettings()` opens the app's own page in the phone's Settings, where people turn a refused permission back on. It comes from the new free plugin `lairport-device` 0.1.0-alpha.1, licensed under MIT or Apache-2.0. In a browser, the install ID lives in `localStorage`.
 - `native.files.download()` and `native.files.upload()`, with `transfer = true` under `[plugins]` or `lairport install transfer`, on Tauri's official upload plugin. A download goes into the app's documents folder (Downloads in the desktop app) and resolves its `path`, `name`, and `size`. An upload posts a `File` as a form with your session and CSRF token, so a handler takes it as an `UploadedFile`, or sends a downloaded `path` as the request's body, for `storage::temporary_upload_url`. Both take an `onProgress` callback with `{ loaded, total }`, and throw a `TransferError` with the server's `status` and `body` when it refuses. Downloads carry no session cookie, so use a signed URL for your own routes.
 - `@lairport/plugin-browser`, `@lairport/plugin-camera`, `@lairport/plugin-keyboard`, and `@lairport/plugin-share`, the free plugins' own JavaScript packages, so any Tauri 2 app can use the plugins without `@lairport/core`. Each crate's README shows how to add it. They keep their crates' versions: 0.1.0-alpha.3 for the keyboard and 0.1.0-alpha.2 for the others.
+- `native.app.onPause()` and `onResume()` tell a page when the app leaves the screen and comes back. In a browser and the desktop app they follow the page's visibility. See [The App Lifecycle and Back](https://docs.lairport.app/app-lifecycle/).
+- `native.app.onBack(handler)` lets a page take a Back press, such as to close its own menu: a handler that returns `true` keeps the page. It hears Android's Back button and predictive back gesture, and the header's Back on iOS. Back still closes an open `<dialog>` or popover first, and walks each tab's own history as before.
+- `native.toast(message)` shows a Snackbar on Android and a banner on iOS, and `native.dialog.actionSheet({ title, actions })` a bottom sheet on Android and the system action sheet on iOS. The desktop app and a browser show both in the page. See [Toasts and Action Sheets](https://docs.lairport.app/toasts-and-action-sheets/).
+- `orientation` under `[app]` in `lairport.toml` keeps the app `portrait` or `landscape` on phones, in the Android manifest and the iPhone's `Info.plist`; `any`, the default, turns with the phone. `native.screen.lock()` and `unlock()` lock it at runtime, within those ways. See [Screen Orientation](https://docs.lairport.app/screen-orientation/).
+- The paid `privacy-screen` and `oauth` plugins are available, on the Starter and Pro plans, with `lairport install privacy-screen` and `lairport install oauth`.
+- `native.privacyScreen.lockAfterIdle(seconds)` locks the app after that long without a touch or a keystroke while it stays open. `lockAfter(seconds)` still locks it when it comes back after that long away.
 
 ### Fixed
 
