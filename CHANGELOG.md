@@ -8,6 +8,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Upgrading
 
+- The names from before Lairport 0.5 are gone. An app with `mobile.toml`, `apps/mobile`, or `resources/mobile` stops at every command but `lairport upgrade`, which renames them, and its server refuses to boot with only `mobile.toml`. The `mobile:*` Artisan commands, `MobileServiceProvider`, `lairport::mobile`, `Mobile`, `MobileRequest`, `MobileConfig`, the `mobile` Inertia prop, and `mobile`, `useMobile()`, `Mobile`, and `MobileProp` in `@lairport/core` are removed; [Upgrading](https://docs.lairport.app/upgrading/) lists each new name.
 - Run `lairport sync` and rebuild your app so it has the native side of `native.app`, `native.toast`, `native.dialog.actionSheet`, and `native.screen`. An app synced with an older CLI throws an error that says so.
 
 ### Added
@@ -23,6 +24,11 @@ Everything in this section is Alpha.
 - `orientation` under `[app]` in `lairport.toml` keeps the app `portrait` or `landscape` on phones, in the Android manifest and the iPhone's `Info.plist`; `any`, the default, turns with the phone. `native.screen.lock()` and `unlock()` lock it at runtime, within those ways. See [Screen Orientation](https://docs.lairport.app/screen-orientation/).
 - The paid `privacy-screen` and `oauth` plugins are available, on the Starter and Pro plans, with `lairport install privacy-screen` and `lairport install oauth`.
 - `native.privacyScreen.lockAfterIdle(seconds)` locks the app after that long without a touch or a keystroke while it stays open. `lockAfter(seconds)` still locks it when it comes back after that long away.
+
+### Changed
+
+- When `APP_URL` is `localhost`, `lairport init` first asks for the production URL the app should load, and suggests the bundle ID from your answer. <kbd>Enter</kbd> keeps the local address.
+- `lairport profiles set development --url <url> --cloud` also saves your tunnel as the app's dev URL in Lairport Cloud, so development builds started from the dashboard load it.
 
 ### Fixed
 

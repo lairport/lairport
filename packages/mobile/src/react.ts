@@ -1,7 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { connectRouter, native, nativeChrome, warnRenamed, type Native, type NativeChrome, type NativeProp } from './index.js';
+import { connectRouter, native, nativeChrome, type Native, type NativeChrome, type NativeProp } from './index.js';
 
 connectRouter(router);
 
@@ -17,13 +17,6 @@ export * from './index.js';
  * ```
  */
 export function useNative(): Native {
-    return native;
-}
-
-/** @deprecated Renamed to `useNative()`. A later release removes this name. */
-export function useMobile(): Native {
-    warnRenamed('useMobile()', 'useNative()');
-
     return native;
 }
 
@@ -51,9 +44,7 @@ export function WebOnly({ children }: { children?: ReactNode }): ReactNode {
     return useNativeProp()?.is_app ? null : children;
 }
 
-/** The `native` prop, or the `mobile` prop a server shares until it moves to Lairport 0.5's name. */
+/** The `native` prop the server shares. */
 function useNativeProp(): NativeProp | undefined {
-    const props = usePage().props as { native?: NativeProp; mobile?: NativeProp };
-
-    return props.native ?? props.mobile;
+    return (usePage().props as { native?: NativeProp }).native;
 }

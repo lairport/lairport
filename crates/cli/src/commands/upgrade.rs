@@ -15,17 +15,14 @@ use crate::project::{NATIVE_DIR, Project, RENAMED};
 use crate::tauri::CORE_VERSION;
 use crate::ui;
 
-/// One line saying which old names the app still uses, or `None` when it uses none.
+/// One line when the app depends on the `lairport` crate, the library's name before 0.6, or
+/// `None` when it uses `lairport-laravel`.
 pub fn warning(project: &Project) -> Option<String> {
-    let mut old: Vec<String> = project.old_names().iter().map(|name| name.to_string()).collect();
-    if cargo_files(project).iter().any(|(_, text)| upgrade_cargo(text).is_ok_and(|updated| updated != *text)) {
-        old.push(format!("the `lairport` crate instead of `{PACKAGE_NAME}`"));
-    }
-    let (last, rest) = old.split_last()?;
-    let list = if rest.is_empty() { last.to_string() } else { format!("{} and {last}", rest.join(", ")) };
-    Some(format!(
-        "This app still uses {list}, the names from before Lairport 0.6. Run `lairport upgrade` to rename them; a later release stops reading them."
-    ))
+    cargo_files(project).iter().any(|(_, text)| upgrade_cargo(text).is_ok_and(|updated| updated != *text)).then(|| {
+        format!(
+            "This app depends on the `lairport` crate, the library's name before Lairport 0.6. Run `lairport upgrade` to use `{PACKAGE_NAME}`."
+        )
+    })
 }
 
 /// The workspace's `Cargo.toml` and the server crate's, when it has its own, with their text.
@@ -67,7 +64,10 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     }
 
     // The config file, wherever it ends up: its schema comment and an icon under resources/mobile.
-    let config_file = project.config_file();
+    let config_file = [lairport_config::FILE_NAME, lairport_config::LEGACY_FILE_NAME]
+        .into_iter()
+        .find(|name| project.path(name).exists())
+        .unwrap_or(lairport_config::FILE_NAME);
     if let Ok(source) = std::fs::read_to_string(project.path(config_file)) {
         let updated = upgrade_config(&source);
         if updated != source {

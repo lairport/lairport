@@ -23,6 +23,7 @@ build = 7
 description = "Expenses for teams that travel."
 category = "finance"
 license = "MIT"
+orientation = "portrait"
 
 [server]
 url = "https://acme.com"
@@ -91,6 +92,7 @@ The app's name, identifier, and version. Required.
 | `description` | string | unset | One line about the app, at most 80 characters, such as `Keep every receipt with a photo.` Linux shows it under the app's name in menus and package managers. |
 | `category` | `business`, `developer-tool`, `education`, `entertainment`, `finance`, `game`, `graphics-and-design`, `healthcare-and-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utility`, `video`, `weather` | `"productivity"` | Where the desktop app is filed: the Linux menu section and the macOS app category. |
 | `license` | string | unset | The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux packages list it, and list `unknown` without it. |
+| `orientation` | `portrait`, `landscape`, `any` | `"any"` | Which way the app turns on a phone: `portrait`, `landscape`, or `any`, which turns with the phone. iPads always turn with the iPad, as iPadOS expects. A page can lock it further with `native.screen.lock()`, within the ways this allows. |
 
 ## `[server]`
 

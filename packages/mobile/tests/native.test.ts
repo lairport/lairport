@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mobile, native, nativeChrome } from '../src/index';
-import { useMobile as useReactMobile, useNative as useReactNative } from '../src/react';
-import { useMobile as useVueMobile, useNative as useVueNative } from '../src/vue';
+import { native, nativeChrome } from '../src/index';
+import { useNative as useReactNative } from '../src/react';
+import { useNative as useVueNative } from '../src/vue';
 
 const globals = globalThis as Record<string, unknown>;
 
@@ -1378,7 +1378,7 @@ describe('push notifications', () => {
     });
 });
 
-describe('native chrome, from the mobile prop', () => {
+describe('native chrome, from the native prop', () => {
     it('is none in a browser', () => {
         expect(nativeChrome({ is_app: false })).toEqual({ header: false, tabs: false });
         expect(nativeChrome(undefined)).toEqual({ header: false, tabs: false });
@@ -1758,19 +1758,6 @@ describe('the camera and the photo library', () => {
     });
 });
 
-it('keeps the names from before Lairport 0.5 working, with one warning', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    inApp('Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android)');
-
-    expect(mobile.isNative()).toBe(true);
-    expect(mobile.platform()).toBe(native.platform());
-    expect(useReactMobile()).toBe(native);
-    expect(useVueMobile()).toBe(native);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('`mobile` is now `native`');
-    warn.mockRestore();
-});
-
 it('tells phones from the desktop app', () => {
     expect(native.isMobile()).toBe(false);
     inApp('Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android)');
@@ -1845,11 +1832,11 @@ describe('Vue layout helpers', () => {
         expect(await render(layout())).toBe('Log out');
         expect(chrome?.value).toEqual({ header: true, tabs: false });
 
-        // A server still on the 0.4 name shares `mobile`.
+        // The 0.4 name, `mobile`, is no longer read.
         page.props = { mobile: { is_app: true } };
         await nextTick();
-        expect(chrome?.value).toEqual({ header: false, tabs: true });
-        expect(await render(layout())).toBe('Log out');
+        expect(chrome?.value).toEqual({ header: false, tabs: false });
+        expect(await render(layout())).toBe('Sidebar');
         vi.doUnmock('@inertiajs/vue3');
     });
 });

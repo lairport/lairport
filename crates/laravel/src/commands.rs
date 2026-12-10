@@ -1,6 +1,5 @@
 //! `lairport:*` commands, which run the matching `lairport` command in the application's
-//! directory, so `lairport:dev android` does what `lairport dev android` does. The `mobile:*`
-//! names from before Lairport 0.5 still work, with a warning, until a later release removes them.
+//! directory, so `lairport:dev android` does what `lairport dev android` does.
 
 use std::process::Command as Process;
 
@@ -28,30 +27,6 @@ macro_rules! forward {
     };
 }
 
-/// Declares the `mobile:<verb>` name a command had before Lairport 0.5.
-macro_rules! renamed {
-    ($name:ident, $command:literal, $verb:literal) => {
-        #[derive(clap::Parser)]
-        #[command(
-                            name = $command,
-                            about = concat!("Renamed to lairport:", $verb, "; a later release removes this name."),
-                            disable_help_flag = true
-                        )]
-        struct $name {
-            #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-            arguments: Vec<String>,
-        }
-
-        #[laravel::console::command]
-        impl $name {
-            async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-                console.warn(concat!($command, " is now lairport:", $verb, ". A later release removes the old name."));
-                run($verb, &self.arguments, console)
-            }
-        }
-    };
-}
-
 forward!(Init, "lairport:init", "init", "Add the iOS, Android, and desktop apps to this Laravel Rust application.");
 forward!(Doctor, "lairport:doctor", "doctor", "Check this machine and lairport.toml for building the app.");
 forward!(
@@ -70,23 +45,9 @@ forward!(Upgrade, "lairport:upgrade", "upgrade", "Move an app made before Lairpo
 forward!(Login, "lairport:login", "login", "Sign in to your Lairport account on this machine.");
 forward!(Logout, "lairport:logout", "logout", "Sign out of your Lairport account on this machine.");
 
-renamed!(MobileInit, "mobile:init", "init");
-renamed!(MobileDoctor, "mobile:doctor", "doctor");
-renamed!(MobileDev, "mobile:dev", "dev");
-renamed!(MobileSync, "mobile:sync", "sync");
-renamed!(MobileBuild, "mobile:build", "build");
-renamed!(MobileSubmit, "mobile:submit", "submit");
-
 pub fn register(commands: &mut Commands) {
     commands.add::<Init>().add::<Doctor>().add::<Dev>().add::<Sync>().add::<Build>().add::<Submit>();
     commands.add::<Install>().add::<Config>().add::<Credentials>().add::<Upgrade>().add::<Login>().add::<Logout>();
-    commands
-        .add::<MobileInit>()
-        .add::<MobileDoctor>()
-        .add::<MobileDev>()
-        .add::<MobileSync>()
-        .add::<MobileBuild>()
-        .add::<MobileSubmit>();
 }
 
 fn run(verb: &str, arguments: &[String], console: &mut Console) -> laravel::Result<u8> {

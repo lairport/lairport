@@ -11,7 +11,7 @@ use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::sync;
-use crate::project::{NATIVE_DIR, Project, RENAMED, SHARED_DIR};
+use crate::project::{NATIVE_DIR, Project, SHARED_DIR};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
 
@@ -101,11 +101,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    let existing: Vec<&str> = [FILE_NAME, NATIVE_DIR, SHARED_DIR]
-        .into_iter()
-        .chain(RENAMED.iter().take(2).map(|(old, _)| *old))
-        .filter(|path| project.path(path).exists())
-        .collect();
+    let existing: Vec<&str> =
+        [FILE_NAME, NATIVE_DIR, SHARED_DIR].into_iter().filter(|path| project.path(path).exists()).collect();
     if !existing.is_empty() && !args.force {
         return Err(miette!(
             code = "init::already_initialized",

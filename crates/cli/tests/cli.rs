@@ -2903,7 +2903,7 @@ fn init_starter_kit_goes_on_a_new_app_only() {
 }
 
 #[test]
-fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
+fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
     let app = laravel_app();
     let root = app.path();
     init(root);
@@ -2924,20 +2924,18 @@ fn apps_from_before_0_5_keep_working_until_upgrade_renames_them() {
     )
     .unwrap();
 
-    cli(root)
-        .args(["config", "check"])
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("mobile.toml is valid."))
-        .stderr(predicate::str::contains(
-            "This app still uses mobile.toml, apps/mobile, resources/mobile and the `lairport` crate instead of `lairport-laravel`, the names from before Lairport 0.6. Run `lairport upgrade`",
-        ));
-    // Messages name the file the app has, not the new one.
-    cli(root)
-        .args(["doctor", "--json"])
-        .assert()
-        .stdout(predicate::str::contains("up to date with mobile.toml"))
-        .stdout(predicate::str::contains("lairport.toml\"").not());
+    // Every command but upgrade stops and names it.
+    for args in [&["config", "check"][..], &["doctor", "--json"], &["sync"]] {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("project::old_names"))
+            .stderr(predicate::str::contains(
+                "this app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5",
+            ))
+            .stderr(predicate::str::contains("run `lairport upgrade`"));
+    }
     cli(root)
         .args(["upgrade", "--dry-run"])
         .assert()

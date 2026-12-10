@@ -11,8 +11,8 @@ use toml_edit::DocumentMut;
 pub const NATIVE_DIR: &str = "apps/native";
 /// The app's own native files, such as its icon, relative to the project root.
 pub const RESOURCES_DIR: &str = "resources/native";
-/// The names from before Lairport 0.5, newest first, each with the name that replaced it. An app
-/// that still uses one keeps working, with a warning, until a later release; `lairport upgrade` renames them.
+/// The names from before Lairport 0.5, newest first, each with the name that replaced it. Only
+/// `lairport upgrade` reads them, to rename them; every other command asks for it first.
 pub const RENAMED: [(&str, &str); 3] =
     [(LEGACY_FILE_NAME, FILE_NAME), ("apps/mobile", NATIVE_DIR), ("resources/mobile", RESOURCES_DIR)];
 /// The directory of the crate shared by the server and the app, relative to the project root.
@@ -120,39 +120,45 @@ impl Project {
         relative.split('/').fold(self.root.clone(), |path, part| path.join(part))
     }
 
-    /// `name`, or the name it had before Lairport 0.5 when only that one exists, such as
-    /// `apps/mobile` for `apps/native`.
-    fn current(&self, name: &'static str) -> &'static str {
-        match RENAMED.iter().find(|(_, new)| *new == name) {
-            Some((old, _)) if !self.path(name).exists() && self.path(old).exists() => old,
-            _ => name,
-        }
-    }
-
-    /// The config file: `lairport.toml`, or `mobile.toml` in an app from before Lairport 0.5.
+    /// The config file, `lairport.toml`.
     pub fn config_file(&self) -> &'static str {
-        self.current(FILE_NAME)
+        FILE_NAME
     }
 
-    /// The Tauri shell's directory, relative to the root: `apps/native`, or `apps/mobile` in an
-    /// app from before Lairport 0.5.
+    /// The Tauri shell's directory, relative to the root: `apps/native`.
     pub fn native_dir_name(&self) -> &'static str {
-        self.current(NATIVE_DIR)
+        NATIVE_DIR
     }
 
     pub fn native_dir(&self) -> PathBuf {
-        self.path(self.native_dir_name())
+        self.path(NATIVE_DIR)
     }
 
     /// `name` in the app's own native files, relative to the root, such as
-    /// `resources/native/offline.html`, or under `resources/mobile` before Lairport 0.5.
+    /// `resources/native/offline.html`.
     pub fn resource(&self, name: &str) -> String {
-        format!("{}/{name}", self.current(RESOURCES_DIR))
+        format!("{RESOURCES_DIR}/{name}")
     }
 
     /// The names from before Lairport 0.5 this app still uses, such as `mobile.toml`.
     pub fn old_names(&self) -> Vec<&'static str> {
-        RENAMED.iter().filter(|(old, new)| self.current(new) == *old).map(|(old, _)| *old).collect()
+        RENAMED
+            .iter()
+            .filter(|(old, new)| !self.path(new).exists() && self.path(old).exists())
+            .map(|(old, _)| *old)
+            .collect()
+    }
+
+    /// Stops a command in an app that still uses the names from before Lairport 0.5.
+    pub fn require_current_names(&self) -> Result<()> {
+        let old = self.old_names();
+        let Some((last, rest)) = old.split_last() else { return Ok(()) };
+        let list = if rest.is_empty() { last.to_string() } else { format!("{} and {last}", rest.join(", ")) };
+        Err(miette!(
+            code = "project::old_names",
+            help = "run `lairport upgrade` to rename them, then run this command again",
+            "this app still uses {list}, the names from before Lairport 0.5, which Lairport 0.9 no longer reads"
+        ))
     }
 
     /// Reads and validates `lairport.toml`.

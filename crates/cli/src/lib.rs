@@ -126,7 +126,7 @@ pub enum Command {
     ///
     /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
     /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
-    /// match. The old names keep working with a warning until a later release removes them.
+    /// match. Since Lairport 0.9, every other command stops until the old names are gone.
     Upgrade(UpgradeArgs),
 
     /// Validate lairport.toml and print its schema or generated config.
@@ -881,12 +881,15 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
     {
         ui::warn(warning);
     }
-    if !cli.json
-        && !matches!(cli.command, Command::Upgrade(_) | Command::RegistryToken)
+    if !matches!(cli.command, Command::Upgrade(_) | Command::RegistryToken)
         && let Ok(project) = project::Project::find(&cwd)
-        && let Some(warning) = commands::upgrade::warning(&project)
     {
-        ui::warn(warning);
+        project.require_current_names()?;
+        if !cli.json
+            && let Some(warning) = commands::upgrade::warning(&project)
+        {
+            ui::warn(warning);
+        }
     }
     let result = match cli.command {
         Command::Init(args) => commands::init::run(&cwd, args),

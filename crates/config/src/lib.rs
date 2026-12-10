@@ -38,15 +38,11 @@ pub use schema::*;
 /// The name of the config file at the project root.
 pub const FILE_NAME: &str = "lairport.toml";
 
-/// The config file's name before 0.5. Still read, with a warning to run `lairport upgrade`,
-/// when an app has no `lairport.toml`.
+/// The config file's name before 0.5. Only `lairport upgrade` reads it, to rename it.
 pub const LEGACY_FILE_NAME: &str = "mobile.toml";
 
 /// The default `app.icon`.
 pub const DEFAULT_ICON: &str = "resources/native/icon.png";
-
-#[deprecated(since = "0.4.0", note = "renamed to `lairport_config::Config`")]
-pub type MobileConfig = Config;
 
 /// The JSON Schema of `lairport.toml`, for editor completion through Taplo or Even Better TOML.
 pub fn json_schema() -> serde_json::Value {

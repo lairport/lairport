@@ -82,20 +82,13 @@ async fn an_application_without_an_app_serves_no_native_routes() {
 }
 
 #[tokio::test]
-#[allow(deprecated)]
-async fn apps_from_before_the_rename_keep_working() {
+#[should_panic(expected = "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it.")]
+async fn an_app_with_only_mobile_toml_names_the_upgrade() {
     let app = Application::configure()
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/legacy"))
         .with_providers(|providers| {
-            providers.add(lairport::MobileServiceProvider);
-        })
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
-                route.get("/scan", async || "Scanner").middleware(lairport::mobile);
-            });
+            providers.add(lairport::NativeServiceProvider);
         })
         .create();
-    app.get("/.well-known/assetlinks.json").await.assert_ok();
-    app.get("/scan").header("user-agent", ANDROID).await.assert_ok();
-    app.get("/scan").header("user-agent", BROWSER).await.assert_status(404);
+    app.get("/.well-known/assetlinks.json").await;
 }

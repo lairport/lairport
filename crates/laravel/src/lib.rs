@@ -28,8 +28,7 @@ use laravel::http::{Json, Next, Request, Response, middleware};
 use serde_json::Value;
 
 pub use idempotency::idempotent;
-#[allow(deprecated)]
-pub use request::{Chrome, Mobile, MobileRequest, Native, NativeRequest, Platform};
+pub use request::{Chrome, Native, NativeRequest, Platform};
 
 /// Registers the `lairport:*` commands and the routes below, which come from `lairport.toml` at
 /// the application's base path:
@@ -42,38 +41,36 @@ pub use request::{Chrome, Mobile, MobileRequest, Native, NativeRequest, Platform
 ///   once `ios.team_id` is set.
 pub struct NativeServiceProvider;
 
-#[deprecated(since = "0.3.0", note = "renamed to `lairport::NativeServiceProvider`; run `lairport upgrade`")]
-#[allow(non_upper_case_globals)]
-pub const MobileServiceProvider: NativeServiceProvider = NativeServiceProvider;
-
 /// The application's `lairport.toml`, or the error that kept it from loading.
 struct Manifest(Result<Arc<lairport_config::Config>, String>);
 
-/// The application's config file and its name: `lairport.toml`, or `mobile.toml` from before
-/// Lairport 0.5. `None` before `lairport init`.
-fn manifest_source(base_path: &Path) -> Option<(String, &'static str)> {
-    [lairport_config::FILE_NAME, lairport_config::LEGACY_FILE_NAME]
-        .into_iter()
-        .find_map(|name| std::fs::read_to_string(base_path.join(name)).ok().map(|source| (source, name)))
+/// The application's `lairport.toml`. `None` before `lairport init`.
+fn manifest_source(base_path: &Path) -> Option<String> {
+    std::fs::read_to_string(base_path.join(lairport_config::FILE_NAME)).ok()
 }
 
 impl ServiceProvider for NativeServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         let manifest = manifest_source(&config.app.base_path)
-            .and_then(|(source, name)| lairport_config::Config::parse(&source, name).ok());
+            .and_then(|source| lairport_config::Config::parse(&source, lairport_config::FILE_NAME).ok());
         push::configure(config, env, manifest.as_ref());
     }
 
     fn register(&self, app: &mut Registrar) {
         commands::register(app.commands());
 
-        // Without a config file there is no app yet; `lairport init` makes one.
-        let Some((source, name)) = manifest_source(&app.config().app.base_path) else { return };
-        if name == lairport_config::LEGACY_FILE_NAME {
-            eprintln!(
-                "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it; a later release stops reading mobile.toml."
-            );
-        }
+        let base_path = app.config().app.base_path.clone();
+        // Without a config file there is no app yet; `lairport init` makes one. An app from
+        // before Lairport 0.5 has only mobile.toml, which the server no longer reads.
+        let Some(source) = manifest_source(&base_path) else {
+            if base_path.join("mobile.toml").exists() {
+                app.instance(Manifest(Err(
+                    "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it.".to_owned()
+                )));
+            }
+            return;
+        };
+        let name = lairport_config::FILE_NAME;
         let config = lairport_config::Config::parse(&source, name)
             .map(Arc::new)
             .map_err(|error| format!("{name} is invalid; run `lairport config check` to see why: {error}"));
@@ -129,7 +126,3 @@ pub async fn native(request: Request, next: Next) -> laravel::Result<Response> {
     }
     Ok(next.run(request).await)
 }
-
-#[deprecated(since = "0.3.0", note = "renamed to `lairport::native`; run `lairport upgrade`")]
-#[allow(non_upper_case_globals)]
-pub const mobile: native = native;

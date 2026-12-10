@@ -29,7 +29,7 @@ To make the change by hand, replace the `lairport` line with that line. In a vir
 
 ## Upgrading to Lairport 0.5
 
-Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Every old name still works until a later release removes it, so you can upgrade at your own pace. Each command warns you while your app uses an old name, and `doctor` lists them.
+Lairport 0.5 renames the parts of your app that say `mobile`, because the app now covers phones and desktops alike. The new names are `lairport.toml`, `apps/native`, `resources/native`, `native` in your Inertia props and JavaScript, and `lairport:*` for the Artisan commands. Since Lairport 0.9, the old names no longer work: every command except `upgrade` stops until your app uses the new ones, and your server refuses to boot with only a `mobile.toml` file. The `upgrade` command below renames them for you.
 
 The quickest path is the `upgrade` command. Run it with the `--dry-run` option first, which shows each change without making it:
 

@@ -113,31 +113,3 @@ impl NativeRequest for Request {
         Native::from(self).version
     }
 }
-
-#[deprecated(since = "0.3.0", note = "renamed to `lairport::Native`; run `lairport upgrade`")]
-pub type Mobile = Native;
-
-#[deprecated(
-    since = "0.3.0",
-    note = "renamed to `lairport::NativeRequest`, with `is_native_app`, `native_platform`, and `native_app_version`"
-)]
-pub trait MobileRequest {
-    fn is_mobile_app(&self) -> bool;
-    fn mobile_platform(&self) -> Option<Platform>;
-    fn mobile_app_version(&self) -> Option<String>;
-}
-
-#[allow(deprecated)]
-impl MobileRequest for Request {
-    fn is_mobile_app(&self) -> bool {
-        self.is_native_app()
-    }
-
-    fn mobile_platform(&self) -> Option<Platform> {
-        self.native_platform()
-    }
-
-    fn mobile_app_version(&self) -> Option<String> {
-        self.native_app_version()
-    }
-}

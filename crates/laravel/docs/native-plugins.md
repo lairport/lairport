@@ -148,7 +148,7 @@ The header is beta on Android. On iOS it is alpha: it typechecks against the iOS
 
 ## Premium Plugins
 
-Six paid plugins add features that the free plugins don't cover. They come with a [Lairport Cloud](/cloud-services/) plan: Starter and Pro include all of them, and the free plan includes none of them. The first four are available now, and `oauth` and `privacy-screen` come in the next release. Biometric login and secure storage are in alpha, and offline and SQLite are in beta. Try them in a test app first, and expect their settings to change before they are stable.
+Six paid plugins add features that the free plugins don't cover. They come with a [Lairport Cloud](/cloud-services/) plan: Starter and Pro include all of them, and the free plan includes none of them. Biometric login, secure storage, the privacy screen, and OAuth are in alpha, and offline and SQLite are in beta. Try them in a test app first, and expect their settings to change before they are stable.
 
 | Plugin | Provides | Stage |
 | --- | --- | --- |
@@ -156,8 +156,8 @@ Six paid plugins add features that the free plugins don't cover. They come with 
 | `secure-storage` | Keeps tokens and secrets in the iOS Keychain and the Android Keystore. | Alpha |
 | `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Beta |
 | `sqlite` | A local SQLite database, with migrations. | Beta |
-| `oauth` | Signs people in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system browser. | Next release |
-| `privacy-screen` | Hides the app in the app switcher, and locks it after time away. | Next release |
+| `oauth` | Signs people in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system browser. | Alpha |
+| `privacy-screen` | Hides the app in the app switcher, and locks it after time away or idle. | Alpha |
 
 > **Caution**
 >
@@ -218,7 +218,7 @@ await native.biometricLogin.disable();
 
 ### Privacy Screen
 
-The `privacy-screen` plugin hides the app in the app switcher, and locks it after time away. Turn it on, choose how long the app may be away before it locks, and listen for the unlock:
+The `privacy-screen` plugin hides the app in the app switcher, and locks it after time away or idle. Turn it on, choose how long the app may be away before it locks, and listen for the unlock:
 
 ```ts
 await native.privacyScreen.enable();
@@ -228,6 +228,12 @@ const stop = native.privacyScreen.onUnlock(() => router.reload());
 
 // Later, such as when the page unmounts:
 stop();
+```
+
+If you would also like the app to lock while it stays open, after a while without a touch or a keystroke, pass the number of seconds to `lockAfterIdle`. The time keeps counting while the app is away, so it locks when it comes back after that long too:
+
+```ts
+await native.privacyScreen.lockAfterIdle(10 * 60);
 ```
 
 ### OAuth Sign-In

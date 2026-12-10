@@ -4,11 +4,14 @@ These guides match the version of `lairport` this application depends on.
 
 - [Installation](installation.md): Install the lairport CLI, add mobile to your Laravel Rust application, and open it on your phone.
 - [Requirements](requirements.md): The toolchains your machine needs to run your app on iOS and Android, and how lairport doctor checks and fixes them.
+- [The App Lifecycle and Back](app-lifecycle.md): Hear when your app leaves the screen and comes back, and let a page handle Back itself, such as to close its own menu.
 - [Camera and Photos](camera.md): Take photos and videos with the phone's camera, or let your users pick them from their photo library, and upload them with an Inertia form.
 - [In-App Browser](in-app-browser.md): Open web pages, such as your terms or a help article, over your app in a Custom Tab on Android and a Safari view on iOS, so your users never leave it.
 - [The Keyboard](keyboard.md): Hear when the on-screen keyboard opens and closes, read its height, hide it, and keep your pages clear of it on iOS.
 - [Running Your App](running.md): Preview your app in a phone's browser, run it natively in the iOS simulator, an Android emulator, or on a device, and learn what each one can test.
+- [Screen Orientation](screen-orientation.md): Choose which way your app turns on a phone, and lock it at runtime, such as for a video.
 - [Sharing](sharing.md): Open the phone's share sheet from your Inertia pages to share text, links, and files such as a photo or a PDF with any other app.
+- [Toasts and Action Sheets](toasts-and-action-sheets.md): Show a short message that goes by itself, and offer a list of actions from the bottom of the screen.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
 - [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.

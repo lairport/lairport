@@ -34,9 +34,6 @@ export interface NativeChrome {
     tabs: boolean;
 }
 
-/** @deprecated Renamed to `NativeProp`. A later release removes this name. */
-export type MobileProp = NativeProp;
-
 /**
  * The chrome the app draws natively for a request, read from its `native` prop. In a browser,
  * both are false. Apps that don't report their chrome yet have no native header, and a native
@@ -2717,35 +2714,6 @@ export const native = {
 };
 
 export type Native = typeof native;
-
-/** @deprecated Renamed to `Native`. A later release removes this name. */
-export type Mobile = Native;
-
-let warnedAboutRename = false;
-
-/** @internal Says once per page load that a name from before Lairport 0.5 is in use. */
-export function warnRenamed(old: string, current: string): void {
-    if (warnedAboutRename) {
-        return;
-    }
-
-    warnedAboutRename = true;
-    console.warn(
-        `[lairport] \`${old}\` is now \`${current}\`, and a later release removes the old name. Run \`lairport upgrade\`, then rename it in your pages.`,
-    );
-}
-
-/**
- * @deprecated Renamed to `native`, as in `import { native } from '@lairport/core'`. A later
- * release removes this name.
- */
-export const mobile: Native = new Proxy(native, {
-    get(target, key, receiver) {
-        warnRenamed('mobile', 'native');
-
-        return Reflect.get(target, key, receiver);
-    },
-});
 
 // The privacy screen's idle lock counts typing as use, which only the page sees: the keyboard
 // isn't part of the app.
