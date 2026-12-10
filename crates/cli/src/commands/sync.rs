@@ -29,12 +29,39 @@ pub const GOOGLE_SERVICES: &str = "google-services.json";
 /// The app's own Android notification icon, white on transparent, in `resources/native`.
 pub const OWN_NOTIFICATION_ICON: &str = "notification-icon.png";
 
+/// Files for the Android app's `assets` folder, in `resources/native`, such as the
+/// `adi-registration.properties` Google's developer verification asks for.
+pub const ANDROID_ASSETS: &str = "android/assets";
+
+/// Where `sync` copies them in the Android project.
+const ANDROID_ASSETS_TARGET: &str = "gen/android/app/src/main/assets";
+
+/// The names `sync` copied there last time, outside the folder Gradle packs.
+const ANDROID_ASSETS_RECORD: &str = "gen/android/app/lairport-assets.txt";
+
 /// The app's own offline page, in `resources/native`.
 pub const OWN_OFFLINE_PAGE: &str = "offline.html";
+
+/// Every file under `dir`, in its folders too; none when it doesn't exist.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_under(&entry.path()),
+            Ok(kind) if kind.is_file() => vec![entry.path()],
+            _ => Vec::new(),
+        })
+        .collect()
+}
 
 /// The files that differ from what `lairport.toml` generates.
 pub struct Plan {
     pub writes: Vec<(PathBuf, Vec<u8>)>,
+    /// Files `sync` copied earlier whose source is gone. Each removal comes with a write of the
+    /// record of copied assets, so a plan with removals is never empty.
+    pub removals: Vec<PathBuf>,
     pub warnings: Vec<String>,
 }
 
@@ -139,6 +166,34 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
         }
     }
 
+    // Copied as they are into the Android project, which Gradle packs into the APK and AAB. A
+    // record of what was copied lets a file deleted from the folder leave the build too.
+    let mut removals = Vec::new();
+    if dir.join("gen/android/app").is_dir() {
+        let source = project.path(&project.resource(ANDROID_ASSETS));
+        let target = dir.join(ANDROID_ASSETS_TARGET);
+        let copied: Vec<(String, Vec<u8>)> = files_under(&source)
+            .into_iter()
+            .filter_map(|path| {
+                let name = path.strip_prefix(&source).ok()?.to_string_lossy().replace('\\', "/");
+                Some((name, std::fs::read(&path).ok()?))
+            })
+            .collect();
+        let record = dir.join(ANDROID_ASSETS_RECORD);
+        let mut names: Vec<&str> = copied.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort();
+        let previous = std::fs::read_to_string(&record).unwrap_or_default();
+        removals.extend(
+            previous.lines().filter(|name| !name.is_empty() && !names.contains(name)).map(|name| target.join(name)),
+        );
+        removals.retain(|path| path.exists());
+        if !names.is_empty() || !previous.is_empty() {
+            let text = names.iter().map(|name| format!("{name}\n")).collect::<String>();
+            files.push((record, text.into_bytes()));
+        }
+        files.extend(copied.into_iter().map(|(name, bytes)| (target.join(name), bytes)));
+    }
+
     let mut warnings = Vec::new();
     if config.push_notifications() {
         let google_services = project.resource(GOOGLE_SERVICES);
@@ -181,7 +236,7 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
     files.extend(paid::configure(project, config)?);
 
     let writes = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
-    Ok(Plan { writes, warnings })
+    Ok(Plan { writes, removals, warnings })
 }
 
 /// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
@@ -237,6 +292,10 @@ fn handler_commands(text: &str) -> Vec<String> {
 }
 
 pub fn write(plan: &Plan) -> Result<()> {
+    for path in &plan.removals {
+        std::fs::remove_file(path)
+            .map_err(|error| miette!(code = "sync::cannot_write", "cannot remove {}: {error}", path.display()))?;
+    }
     for (path, contents) in &plan.writes {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).into_diagnostic()?;

@@ -71,6 +71,8 @@ By default, you'll receive both an APK, which you may install directly on a devi
 lairport build android --aab
 ```
 
+To ship files in the Android app's `assets` folder, such as fonts or the `adi-registration.properties` file Google Play asks for when you register your package name, put them in `resources/native/android/assets`. The `sync` command copies them into the Android project, which every APK and AAB packs, and removes a copy once you delete its file. Lairport Cloud builds pick the folder up once they run Lairport 0.9.
+
 ### Building on Lairport Cloud
 
 > **Note**

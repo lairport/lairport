@@ -2180,6 +2180,47 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
 }
 
 #[test]
+fn sync_copies_android_assets_into_the_android_project() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // Before the Android project exists, there is nowhere to copy them, and sync still succeeds.
+    let assets = root.join("resources/native/android/assets");
+    std::fs::create_dir_all(assets.join("fonts")).unwrap();
+    std::fs::write(assets.join("adi-registration.properties"), "CSB7OBR75W6HUAAAAAAAAAAAAA\n").unwrap();
+    std::fs::write(assets.join("fonts/brand.ttf"), [0u8, 1, 2]).unwrap();
+    cli(root).arg("sync").assert().success();
+    let copied = root.join("apps/native/gen/android/app/src/main/assets");
+    assert!(!copied.exists());
+
+    std::fs::create_dir_all(root.join("apps/native/gen/android/app")).unwrap();
+    cli(root).args(["sync", "--check"]).assert().failure();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(copied.join("adi-registration.properties")).unwrap(),
+        "CSB7OBR75W6HUAAAAAAAAAAAAA\n"
+    );
+    assert_eq!(std::fs::read(copied.join("fonts/brand.ttf")).unwrap(), [0u8, 1, 2]);
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // A changed asset is stale until sync copies it again.
+    std::fs::write(assets.join("fonts/brand.ttf"), [9u8]).unwrap();
+    cli(root).args(["sync", "--check"]).assert().failure();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read(copied.join("fonts/brand.ttf")).unwrap(), [9u8]);
+
+    // A deleted asset leaves the build, and files sync never copied stay.
+    std::fs::write(copied.join("not-ours.txt"), "kept").unwrap();
+    std::fs::remove_file(assets.join("adi-registration.properties")).unwrap();
+    cli(root).args(["sync", "--check"]).assert().failure();
+    cli(root).arg("sync").assert().success();
+    assert!(!copied.join("adi-registration.properties").exists());
+    assert!(copied.join("fonts/brand.ttf").exists());
+    assert!(copied.join("not-ours.txt").exists());
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
 fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
     let app = laravel_app();
     let root = app.path();

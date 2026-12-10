@@ -147,7 +147,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     let mut writes: Vec<(String, Vec<u8>)> = vec![(FILE_NAME.into(), answers.render().into_bytes())];
     writes.extend(TEMPLATES.iter().map(|(path, contents)| ((*path).to_owned(), contents.to_vec())));
-    writes.extend(skill::files().into_iter().map(|(path, contents)| (path.to_owned(), contents.to_vec())));
+    writes.extend(skill::files().into_iter().map(|(path, contents)| (path, contents.to_vec())));
     if !project.path(ICON_PATH).exists() {
         writes.push((ICON_PATH.into(), ICON.to_vec()));
     }
@@ -206,7 +206,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             .and_then(|agents| skill::list_in_agents(&agents))
             .is_some()
         {
-            eprintln!("  update AGENTS.md: list the building-native-apps skill");
+            eprintln!("  update AGENTS.md: list the building-native-apps and releasing-to-the-stores skills");
         }
         let config = Config::parse(&answers.render(), FILE_NAME)?;
         for file in config.generated_files(&[]) {
