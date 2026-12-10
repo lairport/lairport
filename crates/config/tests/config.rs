@@ -568,6 +568,9 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert_eq!(paths["rules"][2]["properties"], json!({ "large_title": true }));
 
     let android = config.android_plugin();
+    // Back goes through the page's own history: Chromium's goBack and goBackOrForward skip the
+    // entries a tab's visit adds, so Back stuck on a tab's page (meir's phone, Dec 2026).
+    assert!(!android.contains("webView.goBack") && !android.contains("canGoBack"), "{android}");
     assert!(android.contains("private val hasHeader = true"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));

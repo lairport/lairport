@@ -1342,7 +1342,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             header.visibility = if (rule.header) View.VISIBLE else View.GONE
             webView.title?.let { header.title = it }
             // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
-            val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.canGoBack()
+            // Chromium's own Back check skips entries a page added without a tap, such as a tab's visit, so it
+            // reads the whole list instead.
+            val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.copyBackForwardList().currentIndex > 0
             header.navigationIcon = if (back) backIcon else null
             header.navigationContentDescription = if (back) "Back" else null
         }
@@ -1486,7 +1488,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 // Back on a server's first page returns to the connect page.
                 currentTab == 0 && sheet == null && page.host != "lairport.localhost" ->
                     if (picksServer) changeServer(webView) else leave()
-                webView.canGoBackOrForward(steps) -> webView.goBackOrForward(steps)
+                // The page's own history.go, because Chromium's goBackOrForward skips entries a page
+                // added without a tap, which every visit a tab starts is.
+                history.currentIndex + steps >= 0 -> webView.evaluateJavascript("history.go($steps)", null)
                 // The app opened on the sheet's page, from a link, so there is no page under it.
                 sheet != null -> visit(webView, page.buildUpon().encodedPath(tabs.firstOrNull()?.path ?: "/").encodedQuery(null).fragment(null).build().toString(), false)
                 else -> leave()
@@ -1512,7 +1516,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             stacks[tab] = stack.dropLast(1)
             val page = stack[stack.size - 2]
             // The WebView's own history keeps the page's scroll position, so it goes back when it agrees.
-            if (previous == page) webView.goBack() else visit(webView, page, false)
+            if (previous == page) webView.evaluateJavascript("history.back()", null) else visit(webView, page, false)
             return true
         }
         if (tab == 0) return false
