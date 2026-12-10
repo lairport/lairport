@@ -1059,14 +1059,17 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         TABS
     )
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
-    private var rules = listOf<Rule>(
+    private val builtInRules = listOf<Rule>(
         Rule(listOf(Regex(".*")), true, true, false),
         RULES
     )
+    private var rules = builtInRules
     private val links = listOf<Tab>(
         MENU
     )
     private val hasHeader = HAS_HEADER
+    // The app opens on its connect page and picks its server there: Preview and development builds.
+    private val picksServer = PICKS_SERVER
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: String? = null
     private var tabTapped = false
@@ -1133,7 +1136,13 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                         menu.add(Menu.NONE, index, index, link.title).setIcon(link.icon)
                             .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
                     }
-                    setOnMenuItemClickListener { item -> open(webView, links[item.itemId]); true }
+                    // Last, out of the way in the overflow menu.
+                    if (picksServer) menu.add(Menu.NONE, links.size, links.size, "Change server")
+                        .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
+                    setOnMenuItemClickListener { item ->
+                        if (item.itemId == links.size) changeServer(webView) else open(webView, links[item.itemId])
+                        true
+                    }
                 }
                 column.addView(header, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 this.header = header
@@ -1247,14 +1256,18 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
     // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
-    // server has none, can't be reached, or sends rules this app can't read.
-    private var liveRulesFetched = false
+    // server has none, can't be reached, or sends rules this app can't read. An app that picks its
+    // server on the phone fetches again from each new server, starting over from the built-in rules.
+    private var rulesFrom: String? = null
     private fun fetchRules(webView: WebView, url: String) {
-        if (liveRulesFetched) return
         val page = Uri.parse(url)
-        if (page.scheme != "https" && page.scheme != "http") return
-        liveRulesFetched = true
-        val address = "${page.scheme}://${page.encodedAuthority}/.well-known/lairport/path-configuration.json"
+        // tauri.localhost is the bundled connect page.
+        if (page.scheme != "https" && page.scheme != "http" || page.host == "tauri.localhost") return
+        val origin = "${page.scheme}://${page.encodedAuthority}"
+        if (origin == rulesFrom || (rulesFrom != null && !picksServer)) return
+        rulesFrom = origin
+        rules = builtInRules
+        val address = "$origin/.well-known/lairport/path-configuration.json"
         Thread {
             val fetched = runCatching {
                 val connection = java.net.URL(address).openConnection() as java.net.HttpURLConnection
@@ -1267,6 +1280,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             }.getOrNull() ?: return@Thread
             activity.runOnUiThread {
+                if (rulesFrom != origin) return@runOnUiThread
                 rules = fetched
                 follow(webView)
             }
@@ -1448,7 +1462,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             val steps = if (failedVisitBehind) -2 else -1
             when {
                 sheet == null && page.host != "lairport.localhost" && backInTab(webView, previous) -> Unit
-                currentTab == 0 && sheet == null && page.host != "lairport.localhost" -> leave()
+                // Back on a server's first page returns to the connect page, which is always first in history.
+                currentTab == 0 && sheet == null && page.host != "lairport.localhost" ->
+                    if (picksServer && webView.url != connectPage(webView)) changeServer(webView) else leave()
                 webView.canGoBackOrForward(steps) -> webView.goBackOrForward(steps)
                 // The app opened on the sheet's page, from a link, so there is no page under it.
                 sheet != null -> visit(webView, page.buildUpon().encodedPath(tabs.firstOrNull()?.path ?: "/").encodedQuery(null).fragment(null).build().toString(), false)
@@ -1487,6 +1503,13 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // What Back does on an app's first page since Android 12: the app goes to the background.
     private fun leave() {
         activity.moveTaskToBack(true)
+    }
+
+    // The bundled connect page, the first page the app loaded.
+    private fun connectPage(webView: WebView): String? = webView.copyBackForwardList().getItemAtIndex(0)?.url
+
+    private fun changeServer(webView: WebView) {
+        connectPage(webView)?.let { webView.loadUrl(it) }
     }
 
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
@@ -1724,11 +1747,11 @@ impl Config {
             },
             GeneratedFile {
                 path: "capabilities/mobile.json".into(),
-                contents: pretty(&self.capability("mobile", &[self.origin_pattern()])),
+                contents: pretty(&self.capability("mobile", &self.native_origins())),
             },
             GeneratedFile {
                 path: "capabilities/desktop.json".into(),
-                contents: pretty(&self.desktop_capability("desktop", &[self.origin_pattern()])),
+                contents: pretty(&self.desktop_capability("desktop", &self.native_origins())),
             },
             GeneratedFile { path: "Info.ios.plist".into(), contents: self.info_plist() },
             GeneratedFile { path: "Info.plist".into(), contents: self.macos_info_plist() },
@@ -1747,9 +1770,10 @@ impl Config {
         files
     }
 
-    /// Whether the app picks its server on the phone, as a `development` profile build does.
+    /// Whether the app picks its server on the phone, as a `development` profile build and
+    /// Lairport Preview do.
     pub fn picks_server(&self) -> bool {
-        self.server.connect.is_some()
+        self.server.connect.is_some() || self.server.preview
     }
 
     /// The page a build that picks its server opens on, with the servers to offer first: a
@@ -1774,6 +1798,17 @@ impl Config {
     /// The URL pattern that may call native code, such as `https://acme.com/*`.
     pub fn origin_pattern(&self) -> String {
         format!("{}/*", self.server.url.trim_end_matches('/'))
+    }
+
+    /// The URL patterns whose pages may call native code: the server's own, and every server for
+    /// an app that picks its server on the phone. `https://*/*` would miss explicit ports, and
+    /// Tauri's patterns can't single out the local network, so these two allow any server.
+    pub fn native_origins(&self) -> Vec<String> {
+        let mut origins = vec![self.origin_pattern()];
+        if self.picks_server() {
+            origins.extend(["https://*:*/*".to_owned(), "http://*:*/*".to_owned()]);
+        }
+        origins
     }
 
     /// The app's one window. Phones ignore its size.
@@ -2594,6 +2629,7 @@ dependencies {{
         ANDROID_PLUGIN
             .replace("PACKAGE", &self.app.id)
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
+            .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        MENU\n", &links.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())
@@ -2886,7 +2922,7 @@ dependencies {{
         source.push_str(
             &LINKS_RS
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
-                .replace("PREVIEW_PLACEHOLDER", if self.server.preview { "true" } else { "false" })
+                .replace("PREVIEW_PLACEHOLDER", if self.picks_server() { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
                 .replace("    HEADER_TITLES\n", if self.header.is_some() { HEADER_TITLES } else { "" }),
         );
@@ -3320,7 +3356,7 @@ tauri::ios_plugin_binding!(init_plugin_lairport);
 /// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
-/// `server.preview`: every server's pages stay in the app, since it opens other apps' servers.
+/// The app picks its server on the phone: every server's pages stay in the app.
 const PREVIEW: bool = PREVIEW_PLACEHOLDER;
 
 /// The app's own plugin. It keeps the app's pages in the app and opens every other link with the

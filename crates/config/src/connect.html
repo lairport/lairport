@@ -1,41 +1,184 @@
 <!doctype html>
+<!-- The connect screen of Lairport Preview and of every `development` build: scan the code
+     `lairport dev` prints, type an address, or pick an offered or recent server. The CLI writes
+     the offered servers in as `window.__LAIRPORT_CONNECT__` at the marker below. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>Connect</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { margin: 0; padding: max(24px, env(safe-area-inset-top)) 20px 24px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p { margin: 0 0 20px; opacity: .7; }
-  form { display: flex; gap: 8px; margin-bottom: 20px; }
-  input { flex: 1; font: inherit; padding: 12px; border-radius: 10px; border: 1px solid #8886; }
-  button, a.server { font: inherit; padding: 12px 16px; border-radius: 10px; border: 0; background: #f53003; color: #fff; text-decoration: none; }
-  a.server { display: block; margin-bottom: 8px; background: #8882; color: inherit; overflow-wrap: anywhere; }
+    :root { --bg: #fafafa; --card: #fff; --text: #18181b; --muted: #71717a; --line: #e4e4e7; --accent: #f53003; --error: #dc2626; }
+    @media (prefers-color-scheme: dark) {
+        :root { --bg: #0a0a0a; --card: #18181b; --text: #fafafa; --muted: #a1a1aa; --line: #27272a; --accent: #ff4433; --error: #f87171; }
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+        font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: calc(env(safe-area-inset-top) + 32px) 20px calc(env(safe-area-inset-bottom) + 24px);
+    }
+    main { max-width: 440px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 4px; }
+    h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 28px 0 8px; }
+    p { margin: 0; color: var(--muted); }
+    button, input { font: inherit; }
+    .primary {
+        width: 100%; margin-top: 24px; padding: 14px; border: 0; border-radius: 12px;
+        background: var(--accent); color: #fff; font-weight: 600;
+    }
+    form { display: flex; gap: 8px; margin-top: 12px; }
+    input {
+        flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
+        background: var(--card); color: var(--text);
+    }
+    form button { padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font-weight: 600; }
+    ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+    li + li { border-top: 1px solid var(--line); }
+    li button { display: block; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--text); text-align: left; }
+    li small { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+    .error { color: var(--error); margin-top: 8px; }
+    dialog { border: 0; border-radius: 16px; padding: 24px; background: var(--card); color: var(--text); width: min(92vw, 400px); }
+    dialog::backdrop { background: rgb(0 0 0 / .5); }
+    dialog strong { display: block; font-size: 20px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+    dialog .actions { display: flex; gap: 8px; margin-top: 20px; }
+    dialog .actions button { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: none; color: var(--text); font-weight: 600; }
+    dialog .actions .go { background: var(--accent); border-color: var(--accent); color: #fff; }
+    [hidden] { display: none !important; }
 </style>
 <!-- LAIRPORT_CONNECT -->
 </head>
 <body>
-<h1>Connect to a server</h1>
-<p>Run <code>lairport dev</code> and type the address it prints.</p>
-<form id="connect">
-  <input id="address" type="url" inputmode="url" autocapitalize="off" placeholder="http://192.168.1.20:8000" required>
-  <button>Open</button>
-</form>
-<div id="servers"></div>
+<main>
+    <h1>Connect to your app</h1>
+    <p>Run <code>lairport dev</code> on your computer, then scan the code it prints.</p>
+
+    <button class="primary" id="scan" type="button" hidden>Scan QR code</button>
+
+    <form id="address">
+        <input name="address" type="text" inputmode="url" autocapitalize="off" autocomplete="off"
+               spellcheck="false" placeholder="192.168.1.20:8000" aria-label="Server address">
+        <button type="submit">Open</button>
+    </form>
+    <p class="error" id="error" hidden></p>
+
+    <section id="offered" hidden><h2>This app's servers</h2><ul></ul></section>
+    <section id="recent" hidden><h2>Recent</h2><ul></ul></section>
+</main>
+
+<dialog id="confirm">
+    <p>Open this server? It can use the app's native features.</p>
+    <strong id="host"></strong>
+    <div class="actions">
+        <button type="button" value="cancel">Cancel</button>
+        <button type="button" value="go" class="go">Open</button>
+    </div>
+</dialog>
+
 <script>
-  const { servers = [], startPath = "/" } = window.__LAIRPORT_CONNECT__ || {};
-  const open = (address) => { location.href = address.replace(/\/+$/, "") + startPath; };
-  for (const server of servers) {
-    const link = Object.assign(document.createElement("a"), { className: "server", href: "#", textContent: server });
-    link.addEventListener("click", (event) => { event.preventDefault(); open(server); });
-    document.getElementById("servers").append(link);
-  }
-  document.getElementById("connect").addEventListener("submit", (event) => {
-    event.preventDefault();
-    open(document.getElementById("address").value.trim());
-  });
+(() => {
+    const settings = Object.assign({ servers: [], startPath: '/' }, window.__LAIRPORT_CONNECT__);
+    const RECENT = 'lairport.connect.recent';
+    const tauri = window.__TAURI_INTERNALS__;
+    const $ = (selector) => document.querySelector(selector);
+
+    // An address as typed or scanned, made into a URL: the link `lairport dev` prints for
+    // Preview, a full URL, or a bare host, which gets http on the local network and https elsewhere.
+    function parse(input) {
+        let text = String(input || '').trim();
+        if (!text) return null;
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+            const host = text.split(/[/:?#]/)[0].toLowerCase();
+            const local = host === 'localhost' || host.endsWith('.local') || /^(10|127)\./.test(host) ||
+                /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+            text = (local ? 'http://' : 'https://') + text;
+        }
+        let url;
+        try { url = new URL(text); } catch { return null; }
+        if (url.hostname === 'preview.lairport.app' && url.pathname === '/open' && url.searchParams.get('url')) {
+            return parse(url.searchParams.get('url'));
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+        if (url.pathname === '/' && !url.search) url = new URL(settings.startPath || '/', url.origin);
+        return url;
+    }
+
+    function recent() {
+        try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; }
+    }
+
+    function remember(url) {
+        const list = [url.href, ...recent().filter((href) => new URL(href).origin !== url.origin)].slice(0, 5);
+        localStorage.setItem(RECENT, JSON.stringify(list));
+    }
+
+    function open(url) {
+        remember(url);
+        location.href = url.href;
+    }
+
+    // Every server gets the app's native features, so a scanned or typed one shows its host first.
+    function confirmOpen(url) {
+        const dialog = $('#confirm');
+        $('#host').textContent = url.host;
+        dialog.querySelectorAll('button').forEach((button) => {
+            button.onclick = () => { dialog.close(); if (button.value === 'go') open(url); };
+        });
+        dialog.showModal();
+    }
+
+    function fail(message) {
+        const error = $('#error');
+        error.textContent = message;
+        error.hidden = !message;
+    }
+
+    function list(section, hrefs) {
+        const items = hrefs.map(parse).filter(Boolean);
+        section.hidden = items.length === 0;
+        section.querySelector('ul').replaceChildren(...items.map((url) => {
+            const item = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.append(url.host);
+            const detail = document.createElement('small');
+            detail.textContent = url.href;
+            button.append(detail);
+            button.onclick = () => open(url);
+            item.append(button);
+            return item;
+        }));
+    }
+
+    async function scan() {
+        fail('');
+        try {
+            const status = await tauri.invoke('plugin:barcode-scanner|check_permissions');
+            if (status?.camera !== 'granted') {
+                const asked = await tauri.invoke('plugin:barcode-scanner|request_permissions');
+                if (asked?.camera !== 'granted') return fail('Allow the camera in Settings to scan.');
+            }
+            const scanned = await tauri.invoke('plugin:barcode-scanner|scan', { windowed: false, formats: ['QR_CODE'] });
+            const url = parse(scanned?.content);
+            url ? confirmOpen(url) : fail('That code has no server address in it.');
+        } catch (error) {
+            if (!/cancel/i.test(String(error))) fail('The scanner didn\u2019t open: ' + error);
+        }
+    }
+
+    if (tauri) {
+        $('#scan').hidden = false;
+        $('#scan').onclick = scan;
+    }
+    $('#address').onsubmit = (event) => {
+        event.preventDefault();
+        const url = parse(event.target.address.value);
+        url ? (fail(''), confirmOpen(url)) : fail('Type an address such as 192.168.1.20:8000.');
+    };
+    list($('#offered'), settings.servers);
+    list($('#recent'), recent());
+})();
 </script>
 </body>
 </html>

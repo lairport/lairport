@@ -451,8 +451,16 @@ fn native_files_carry_the_config() {
     assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
     assert!(minimal.contains("const PREVIEW: bool = false;"));
     // An app that opens other apps' servers keeps every server's pages inside it.
-    let preview = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap().plugins_rs();
-    assert!(preview.contains("const PREVIEW: bool = true;"), "{preview}");
+    let preview = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap();
+    assert!(preview.plugins_rs().contains("const PREVIEW: bool = true;"));
+    // It lets any server call native code, with or without a port, and every other app only its own.
+    let urls = |config: &Config| config.capability("mobile", &config.native_origins())["remote"]["urls"].clone();
+    assert_eq!(urls(&preview), json!([preview.origin_pattern(), "https://*:*/*", "http://*:*/*"]));
+    assert_eq!(urls(&Config::parse(MINIMAL, "lairport.toml").unwrap()), json!([preview.origin_pattern()]));
+    assert!(preview.android_plugin().contains("private val picksServer = true"));
+    // Preview opens on the connect page, which offers its own server, the demo, first.
+    let page = preview.connect_page().unwrap();
+    assert!(page.contains(&format!("{{\"servers\":[\"{}\"]", preview.server.url)), "{page}");
 }
 
 #[test]
@@ -560,7 +568,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null),"#), "{android}");
     // The server's rules replace these once they arrive, so a deploy changes navigation without a new build.
     assert!(
-        android.contains("private var rules = listOf<Rule>(")
+        android.contains("private val builtInRules = listOf<Rule>(")
             && android.contains("/.well-known/lairport/path-configuration.json")
     );
     assert!(
