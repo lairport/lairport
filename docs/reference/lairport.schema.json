@@ -288,6 +288,11 @@
           },
           "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that\npages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
           "default": []
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Keeps the pages of any server the app opens inside it, with that server's own tabs and\n`[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as\nLairport Preview that opens other developers' apps. Defaults to `false`.",
+          "default": false
         }
       },
       "required": [

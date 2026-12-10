@@ -449,6 +449,10 @@ fn native_files_carry_the_config() {
     assert!(minimal.contains("builder.plugin(lairport())"));
     assert!(!minimal.contains("deep_link"), "the deep-link crate is only a dependency with [deep_links]");
     assert!(minimal.contains("fn page_for"), "the link hook has a page_for to call either way");
+    assert!(minimal.contains("const PREVIEW: bool = false;"));
+    // An app that opens other apps' servers keeps every server's pages inside it.
+    let preview = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap().plugins_rs();
+    assert!(preview.contains("const PREVIEW: bool = true;"), "{preview}");
 }
 
 #[test]

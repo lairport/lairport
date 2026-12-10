@@ -2886,6 +2886,7 @@ dependencies {{
         source.push_str(
             &LINKS_RS
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
+                .replace("PREVIEW_PLACEHOLDER", if self.server.preview { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
                 .replace("    HEADER_TITLES\n", if self.header.is_some() { HEADER_TITLES } else { "" }),
         );
@@ -3319,6 +3320,9 @@ tauri::ios_plugin_binding!(init_plugin_lairport);
 /// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
+/// `server.preview`: every server's pages stay in the app, since it opens other apps' servers.
+const PREVIEW: bool = PREVIEW_PLACEHOLDER;
+
 /// The app's own plugin. It keeps the app's pages in the app and opens every other link with the
 /// system: other websites in the browser, `mailto:` in the mail app, and `tel:` in the phone app.
 /// It also loads the native side of the app and `@lairport/core`: `LairportPlugin.kt`
@@ -3438,7 +3442,7 @@ fn stays_in_app(config: &tauri::Config, url: &tauri::Url) -> bool {
         tauri::WebviewUrl::External(start) => start.host_str(),
         _ => None,
     });
-    if window_hosts.any(|start| start.eq_ignore_ascii_case(host)) {
+    if window_hosts.any(|start| start.eq_ignore_ascii_case(host)) || PREVIEW {
         return true;
     }
     // A store build keeps other hosts' pages only over https, so nobody on the network can change them.

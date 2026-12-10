@@ -176,6 +176,11 @@ pub struct Server {
     #[serde(skip)]
     #[schemars(skip)]
     pub connect: Option<Vec<String>>,
+    /// Keeps the pages of any server the app opens inside it, with that server's own tabs and
+    /// `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as
+    /// Lairport Preview that opens other developers' apps. Defaults to `false`.
+    #[serde(default)]
+    pub preview: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
