@@ -1290,6 +1290,20 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private fun follow(webView: WebView) {
         val page = webView.url ?: return
         fetchRules(webView, page)
+        // The connect page belongs to no server: it shows no header or tabs, and the next server
+        // starts its tabs' stacks afresh.
+        if (onConnectPage(webView)) {
+            refresh?.isRefreshing = false
+            refresh?.isEnabled = false
+            closeSheet()
+            currentTab = null
+            stacks.clear()
+            tabLanding = null
+            header?.visibility = View.GONE
+            onTabPage = false
+            showTabBar()
+            return
+        }
         val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
         refresh?.isRefreshing = false
@@ -1461,10 +1475,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 previous != null && previous == page.getQueryParameter("to")
             val steps = if (failedVisitBehind) -2 else -1
             when {
+                onConnectPage(webView) -> leave()
                 sheet == null && page.host != "lairport.localhost" && backInTab(webView, previous) -> Unit
-                // Back on a server's first page returns to the connect page, which is always first in history.
+                // Back on a server's first page returns to the connect page.
                 currentTab == 0 && sheet == null && page.host != "lairport.localhost" ->
-                    if (picksServer && webView.url != connectPage(webView)) changeServer(webView) else leave()
+                    if (picksServer) changeServer(webView) else leave()
                 webView.canGoBackOrForward(steps) -> webView.goBackOrForward(steps)
                 // The app opened on the sheet's page, from a link, so there is no page under it.
                 sheet != null -> visit(webView, page.buildUpon().encodedPath(tabs.firstOrNull()?.path ?: "/").encodedQuery(null).fragment(null).build().toString(), false)
@@ -1505,11 +1520,20 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         activity.moveTaskToBack(true)
     }
 
-    // The bundled connect page, the first page the app loaded.
-    private fun connectPage(webView: WebView): String? = webView.copyBackForwardList().getItemAtIndex(0)?.url
+    // The bundled connect page, which Tauri serves from tauri.localhost and the app opens on.
+    private fun onConnectPage(webView: WebView): Boolean =
+        picksServer && Uri.parse(webView.url ?: "").host == "tauri.localhost"
 
+    // Goes back through history to the connect page, the first page the app loaded, rather than
+    // loading it again, so Back there leaves the app instead of returning to the server.
     private fun changeServer(webView: WebView) {
-        connectPage(webView)?.let { webView.loadUrl(it) }
+        val history = webView.copyBackForwardList()
+        val first = history.getItemAtIndex(0)?.url ?: return
+        if (Uri.parse(first).host == "tauri.localhost" && history.currentIndex > 0) {
+            webView.goBackOrForward(-history.currentIndex)
+        } else {
+            webView.loadUrl(first)
+        }
     }
 
     // A tab opens its page on the server the WebView shows, which is this machine under `dev`.

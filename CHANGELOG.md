@@ -25,7 +25,7 @@ Everything in this section is Alpha.
 - The paid `privacy-screen` and `oauth` plugins are available, on the Starter and Pro plans, with `lairport install privacy-screen` and `lairport install oauth`.
 - `native.privacyScreen.lockAfterIdle(seconds)` locks the app after that long without a touch or a keystroke while it stays open. `lockAfter(seconds)` still locks it when it comes back after that long away.
 - On Android, the app fetches `/.well-known/lairport/path-configuration.json` from its server at launch and uses those `[[rules]]` instead of the ones built into it, so deploying a changed `lairport.toml` changes which pages get a header, pull to refresh, or a sheet, without a new build. The built-in rules stay when the server can't be reached or serves none. iOS follows.
-- `[server] preview = true`, for Lairport Preview, lets any server the app opens call native code, keeps its pages in the app, and takes each server's own `[[rules]]`. On Android the header menu gets Change server, and Back on a server's first page returns to the connect page.
+- `[server] preview = true`, for Lairport Preview, lets any server the app opens call native code, keeps its pages in the app, and takes each server's own `[[rules]]`. On Android the header menu gets Change server, and Back on a server's first page returns to the connect page, where Back leaves the app. The connect page shows no header or tab bar.
 
 ### Changed
 

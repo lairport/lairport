@@ -457,7 +457,10 @@ fn native_files_carry_the_config() {
     let urls = |config: &Config| config.capability("mobile", &config.native_origins())["remote"]["urls"].clone();
     assert_eq!(urls(&preview), json!([preview.origin_pattern(), "https://*:*/*", "http://*:*/*"]));
     assert_eq!(urls(&Config::parse(MINIMAL, "lairport.toml").unwrap()), json!([preview.origin_pattern()]));
-    assert!(preview.android_plugin().contains("private val picksServer = true"));
+    let android = preview.android_plugin();
+    assert!(android.contains("private val picksServer = true"));
+    // Back on the connect page leaves the app, rather than returning to the server it came from.
+    assert!(android.contains("onConnectPage(webView) -> leave()"), "{android}");
     // Preview opens on the connect page, which offers its own server, the demo, first.
     let page = preview.connect_page().unwrap();
     assert!(page.contains(&format!("{{\"servers\":[\"{}\"]", preview.server.url)), "{page}");
