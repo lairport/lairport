@@ -34,8 +34,8 @@ The groups are these:
 | Notifications | `push-notifications`, `notification` |
 | Camera | `camera`, `barcode-scanner` |
 | Sign-in | `biometric` |
-| Sharing and links | `share`, `browser`, `clipboard-manager` |
-| Device | `haptics`, `geolocation`, `keyboard`, `store` |
+| Sharing and links | `share`, `browser`, `clipboard-manager`, `transfer` |
+| Device | `haptics`, `geolocation`, `keyboard`, `device`, `store` |
 | Paid, with a Starter or Pro plan | `biometric-login`, `privacy-screen`, `oauth`, `secure-storage`, `sqlite`, `offline` |
 
 To add more than one feature at a time, name them all, such as `lairport install camera share`.
@@ -56,6 +56,7 @@ The following official plugins are available today:
 | `camera` | Photos and videos from the camera and the photo library. See [Camera and Photos](/camera/). Alpha |
 | `clipboard-manager` | Reading and writing the clipboard. |
 | `deep-link` | Handling deep links. |
+| `device` | An ID for this install, the model, the battery, the flashlight, and your app's page in Settings. See [The Device](/device/). Alpha |
 | `dialog` | The system's alert and confirm dialogs, for `native.dialog`. Every app has it. |
 | `geolocation` | The device's location. |
 | `haptics` | Vibration and haptic feedback. |
@@ -65,12 +66,13 @@ The following official plugins are available today:
 | `os` | The operating system's version, architecture, and locale, for `native.os`. Every app has it. |
 | `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
+| `transfer` | Downloads and uploads with progress, through Tauri's upload plugin. See [Uploads and Downloads](/transfers/). Alpha |
 
 The [configuration](/configuration/#plugins) documentation describes each of them in detail. To call them from your pages, use the [JavaScript adapter](/js-adapter/).
 
 Three of these plugins come with every app, so you never add a `[plugins]` line for them: `dialog`, `opener`, and `os`. Use them with `native.dialog.alert()` and `native.dialog.confirm()`, `native.opener.open()`, and `native.os.version()`, `native.os.arch()`, and `native.os.locale()`.
 
-The `browser`, `camera`, `keyboard`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
+The `browser`, `camera`, `device`, `keyboard`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
 
 ## Plugin Permissions
 

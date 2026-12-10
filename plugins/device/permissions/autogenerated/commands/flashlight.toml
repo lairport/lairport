@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-flashlight"
+description = "Enables the flashlight command without any pre-configured scope."
+commands.allow = ["flashlight"]
+
+[[permission]]
+identifier = "deny-flashlight"
+description = "Denies the flashlight command without any pre-configured scope."
+commands.deny = ["flashlight"]

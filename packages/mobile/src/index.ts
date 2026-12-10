@@ -182,9 +182,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
         // not installed at all.
         if (/not allowed|plugin .* not found/i.test(message)) {
             const plugin = command.slice('plugin:'.length).split('|')[0];
+            // Tauri's upload plugin is `transfer` in lairport.toml.
+            const key = plugin === 'upload' ? 'transfer' : plugin;
 
             throw new Error(
-                `${message}. Enable it with \`${plugin} = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+                `${message}. Enable it with \`${key} = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
             );
         }
 
@@ -537,6 +539,91 @@ const os = {
         }
 
         return typeof navigator === 'undefined' ? null : navigator.language || null;
+    },
+};
+
+/** The phone's maker and model, as `native.device.model()` reports them. */
+export interface DeviceModel {
+    /** Such as `'Google'`, `'Samsung'`, or `'Apple'`. */
+    manufacturer: string;
+    /** Such as `'Pixel 8'` on Android, or the model identifier `'iPhone16,1'` on iOS. */
+    model: string;
+    /** Whether the app runs in the iOS simulator or an Android emulator. */
+    simulator: boolean;
+}
+
+/** The battery, as `native.device.battery()` reports it. */
+export interface BatteryState {
+    /** How full it is, from 0 to 1, or `null` when the device can't say, as in the iOS simulator. */
+    level: number | null;
+    /** Whether it's plugged in and charging, or full. */
+    charging: boolean;
+}
+
+const INSTALL_ID = 'lairport.installId';
+
+/**
+ * The device the app runs on. Needs `device = true` under [plugins]. Alpha. In a browser and the
+ * desktop app, `installId` is kept in the browser's storage, `battery` uses the browser's battery
+ * API where it has one, and the rest do nothing.
+ */
+const device = {
+    /**
+     * A random ID for this install of the app, the same on every launch. Reinstalling the app, or
+     * restoring a backup onto a new phone, gives a new one, so it names an install, not a person.
+     */
+    async installId(): Promise<string> {
+        const saved = await callPhone<{ id: string }>('plugin:device|install_id');
+
+        if (saved) {
+            return saved.id;
+        }
+
+        const storage = webStorage();
+        const id = storage?.getItem(INSTALL_ID) ?? requestId();
+        storage?.setItem(INSTALL_ID, id);
+
+        return id;
+    },
+
+    /** The phone's maker and model, or `null` in a browser and the desktop app. */
+    async model(): Promise<DeviceModel | null> {
+        return (await callPhone<DeviceModel>('plugin:device|model')) ?? null;
+    },
+
+    /** The battery's level and whether it's charging, or `null` when there is no way to tell. */
+    async battery(): Promise<BatteryState | null> {
+        const battery = await callPhone<BatteryState>('plugin:device|battery');
+
+        if (battery) {
+            return battery;
+        }
+
+        const browser = typeof navigator === 'undefined' ? undefined : (navigator as { getBattery?: () => Promise<{ level: number; charging: boolean }> }).getBattery;
+
+        if (!browser) {
+            return null;
+        }
+
+        const { level, charging } = await browser.call(navigator);
+
+        return { level, charging };
+    },
+
+    /**
+     * Turns the flashlight on or off, resolving whether the phone has one. It needs no permission.
+     * Resolves `false` in a browser, the desktop app, and the simulators.
+     */
+    async flashlight(on: boolean): Promise<boolean> {
+        return (await callPhone<{ available: boolean }>('plugin:device|flashlight', { on }))?.available ?? false;
+    },
+
+    /**
+     * Opens the app's own page in the phone's Settings, where your user turns a permission back on
+     * after refusing it. Does nothing in a browser or the desktop app.
+     */
+    async openSettings(): Promise<void> {
+        await callPhone('plugin:device|open_settings');
     },
 };
 
@@ -1553,9 +1640,9 @@ function syncWhenOnline(): void {
 }
 
 /**
- * A random idempotency key. `randomUUID` needs a secure context, which a page served over plain
- * http on the local network under `lairport dev` isn't, so the key falls back to the same UUID
- * built from `getRandomValues`.
+ * A random UUID, for idempotency keys and the browser's install ID. `randomUUID` needs a secure
+ * context, which a page served over plain http on the local network under `lairport dev` isn't,
+ * so it falls back to the same UUID built from `getRandomValues`.
  */
 function requestId(): string {
     if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -1894,6 +1981,244 @@ const gallery = {
     },
 };
 
+/** How far an upload or download has got, as `onProgress` hears it. */
+export interface TransferProgress {
+    /** The bytes sent or received so far. */
+    loaded: number;
+    /** The whole size in bytes, or `null` when the server doesn't say. */
+    total: number | null;
+}
+
+export interface DownloadOptions {
+    /** The file's name on the device. Defaults to the last part of the URL, such as `report.pdf`. */
+    name?: string;
+    /** Headers to send, such as an `Authorization` token. */
+    headers?: Record<string, string>;
+    /** Called as the file arrives. */
+    onProgress?: (progress: TransferProgress) => void;
+}
+
+/** A file `native.files.download` saved. */
+export interface DownloadedFile {
+    /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which saves it to its own downloads. */
+    path: string | null;
+    name: string;
+    /** Its size in bytes. */
+    size: number;
+}
+
+export interface UploadOptions {
+    /** `'POST'` (the default), `'PUT'`, or `'PATCH'`. A `File` is always posted, with `_method` set for the others, as Inertia does. */
+    method?: 'POST' | 'PUT' | 'PATCH';
+    /** The form field a `File` is sent in. Defaults to `'file'`. */
+    field?: string;
+    /** Other form fields sent with a `File`, such as `{ album: '4' }`. */
+    data?: Record<string, string | Blob>;
+    /** Headers to send. */
+    headers?: Record<string, string>;
+    /** Called as the file goes. */
+    onProgress?: (progress: TransferProgress) => void;
+}
+
+/** A transfer the server refused. `status` and `body` are its answer, such as `422` and the validation errors. */
+export class TransferError extends Error {
+    constructor(
+        message: string,
+        public readonly status: number,
+        public readonly body: string,
+    ) {
+        super(message);
+        this.name = 'TransferError';
+    }
+}
+
+/** The name a download is saved under, which can't leave the folder. */
+function downloadName(url: string, name?: string): string {
+    const last = name ?? decodeURIComponent(new URL(url, 'http://localhost').pathname.split('/').pop() ?? '');
+    const safe = last.replace(/[/\\]/g, '-').trim();
+
+    return safe === '' || safe === '.' || safe === '..' ? 'download' : safe;
+}
+
+/** A channel for the upload plugin's progress, which reports each chunk as it goes. */
+function progressChannel(onProgress: (progress: TransferProgress) => void): string {
+    const tauri = internals() as TauriInternals & { transformCallback(callback: (raw: unknown) => void): number };
+    let loaded = 0;
+    const id = tauri.transformCallback((raw) => {
+        const message = (raw && typeof raw === 'object' && 'index' in raw ? (raw as ChannelMessage).message : raw) as
+            | { progressTotal?: number; total?: number }
+            | undefined;
+
+        // Messages may arrive out of order; progress only moves forward.
+        if (typeof message?.progressTotal === 'number' && message.progressTotal > loaded) {
+            loaded = message.progressTotal;
+            onProgress({ loaded, total: message.total || null });
+        }
+    });
+
+    return `__CHANNEL__:${id}`;
+}
+
+/** The upload plugin's error, such as "request failed with status code 422: {...}", as a `TransferError`. */
+function transferError(error: unknown, url: string): unknown {
+    const match = String(error instanceof Error ? error.message : error).match(/status code (\d+): ([\s\S]*)$/);
+
+    return match ? new TransferError(`The server answered ${url} with ${match[1]}.`, Number(match[1]), match[2]) : error;
+}
+
+/** Posts `file` as a Laravel form would, with the session cookie and CSRF token, reporting progress. */
+function postForm(url: string, file: File, options: UploadOptions): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const form = new FormData();
+        const method = options.method ?? 'POST';
+
+        for (const [name, value] of Object.entries(options.data ?? {})) {
+            form.append(name, value);
+        }
+
+        if (method !== 'POST') {
+            form.append('_method', method);
+        }
+
+        form.append(options.field ?? 'file', file, file.name);
+
+        const request = new XMLHttpRequest();
+        const token = sameOrigin(url) ? xsrfToken() : undefined;
+        request.open('POST', url);
+        request.setRequestHeader('Accept', 'application/json');
+        request.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+
+        if (token) {
+            request.setRequestHeader('X-XSRF-TOKEN', token);
+        }
+
+        for (const [name, value] of Object.entries(options.headers ?? {})) {
+            request.setRequestHeader(name, value);
+        }
+
+        request.upload.onprogress = (event) =>
+            options.onProgress?.({ loaded: event.loaded, total: event.lengthComputable ? event.total : null });
+        request.onload = () =>
+            request.status >= 200 && request.status < 300
+                ? resolve(request.responseText)
+                : reject(new TransferError(`The server answered ${url} with ${request.status}.`, request.status, request.responseText));
+        request.onerror = () => reject(new Error(`The upload to ${url} failed, as the server couldn't be reached.`));
+        request.send(form);
+    });
+}
+
+/** Downloads in a browser, then hands the file to the browser's own downloads. */
+async function downloadInBrowser(url: string, name: string, options: DownloadOptions): Promise<DownloadedFile> {
+    const response = await fetch(url, { headers: options.headers, credentials: 'same-origin' });
+
+    if (!response.ok) {
+        throw new TransferError(`The server answered ${url} with ${response.status}.`, response.status, await response.text());
+    }
+
+    const total = Number(response.headers.get('Content-Length')) || null;
+    const chunks: BlobPart[] = [];
+    const reader = response.body?.getReader();
+    let loaded = 0;
+
+    while (reader) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            break;
+        }
+
+        chunks.push(value);
+        loaded += value.length;
+        options.onProgress?.({ loaded, total });
+    }
+
+    const blob = reader ? new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' }) : await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+
+    return { path: null, name, size: blob.size };
+}
+
+/**
+ * Downloads and uploads with progress, for files too big to wait on without a progress bar. Needs
+ * `transfer = true` under [plugins]. Alpha.
+ *
+ * ```ts
+ * const report = await native.files.download(signedUrl, {
+ *     onProgress: ({ loaded, total }) => setProgress(total ? loaded / total : null),
+ * });
+ * ```
+ */
+const files = {
+    /**
+     * Downloads `url` into the app's own documents folder (Downloads on the desktop), resolving
+     * where it saved the file. The app sends no session cookie, so download your own routes
+     * through a signed URL, as you would link from an email. In a browser, the file goes to the
+     * browser's downloads.
+     */
+    async download(url: string, options: DownloadOptions = {}): Promise<DownloadedFile> {
+        const name = downloadName(url, options.name);
+
+        if (!internals()) {
+            return downloadInBrowser(url, name, options);
+        }
+
+        const directory = native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY;
+        const path = (await call<string>('plugin:path|resolve_directory', { directory, path: name })) as string;
+        let size = 0;
+        const onProgress = progressChannel((progress) => {
+            size = progress.loaded;
+            options.onProgress?.(progress);
+        });
+
+        try {
+            await call('plugin:upload|download', { url: absolute(url), filePath: path, headers: options.headers ?? {}, onProgress });
+        } catch (error) {
+            throw transferError(error, url);
+        }
+
+        return { path, name, size };
+    },
+
+    /**
+     * Uploads a file, resolving the server's answer as text. A `File`, such as a photo from
+     * `native.camera`, is posted as a form with your session, as an Inertia form is, so a
+     * handler takes it as an `UploadedFile`. A `path` from `native.files.download` is sent by the
+     * app itself as the request's body, which suits `storage::temporary_upload_url`. A refusal
+     * throws a `TransferError` with the server's status and answer.
+     */
+    async upload(url: string, file: File | string, options: UploadOptions = {}): Promise<string> {
+        if (typeof file !== 'string') {
+            return postForm(url, file, options);
+        }
+
+        if (!internals()) {
+            throw new Error('Only the app can upload a file by its path. In a browser, pass a File instead.');
+        }
+
+        const onProgress = progressChannel((progress) => options.onProgress?.(progress));
+
+        try {
+            return (await call<string>('plugin:upload|upload', {
+                url: absolute(url),
+                filePath: file,
+                headers: options.headers ?? {},
+                method: options.method ?? 'POST',
+                onProgress,
+            })) as string;
+        } catch (error) {
+            throw transferError(error, url);
+        }
+    },
+};
+
+/** Tauri's `BaseDirectory` values: the user's documents, which on a phone are the app's own, and downloads. */
+const DOCUMENT_DIRECTORY = 6;
+const DOWNLOAD_DIRECTORY = 7;
+
 /**
  * Requests that keep working offline. `post`, `put`, `patch`, and `delete` send a JSON request
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
@@ -2030,6 +2355,8 @@ export const native = {
     biometrics,
     browser,
     deepLink,
+    device,
+    files,
     keyboard,
     notifications,
     push,

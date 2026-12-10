@@ -10,7 +10,9 @@ These guides match the version of `lairport` this application depends on.
 - [Running Your App](running.md): Preview your app in a phone's browser, run it natively in the iOS simulator, an Android emulator, or on a device, and learn what each one can test.
 - [Sharing](sharing.md): Open the phone's share sheet from your Inertia pages to share text, links, and files such as a photo or a PDF with any other app.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
+- [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
+- [Uploads and Downloads](transfers.md): Download files onto the phone and upload them with a progress bar, through Tauri's upload plugin.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the lairport build command.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.

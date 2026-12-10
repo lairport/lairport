@@ -155,8 +155,12 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     The device's location, with `native.location`
   - `keyboard`:
     Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `device`:
+    An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `transfer`:
+    Downloads and uploads with progress, with `native.files`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:
@@ -220,8 +224,12 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     The device's location, with `native.location`
   - `keyboard`:
     Keyboard events and the iOS accessory bar, with `native.keyboard`
+  - `device`:
+    An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `transfer`:
+    Downloads and uploads with progress, with `native.files`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:

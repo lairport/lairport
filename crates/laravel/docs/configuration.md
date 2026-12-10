@@ -193,6 +193,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. The photo library needs no permission. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
+| `device` | boolean | `false` | The device for `native.device`: an ID for this install, the model, the battery's level and charging, the flashlight, and opening the app's page in Settings. Needs no permission. Alpha. |
 | `dialog` | boolean | `false` | The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it. |
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
@@ -208,6 +209,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `share` | boolean | `false` | The system share sheet for text, links, and files, for `native.share`. Without it, `native.share` still shares text and links. Alpha. |
 | `sqlite` | boolean | `false` | A local SQLite database with migrations, for `native.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
+| `transfer` | boolean | `false` | Downloads into the app's own folder and uploads with progress, for `native.files`, through Tauri's upload plugin. Alpha. |
 
 ## `[[tabs]]`
 

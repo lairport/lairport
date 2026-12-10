@@ -149,6 +149,19 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         true,
     ),
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.device`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "device",
+            "lairport-device",
+            "lairport_device::init()",
+            &["device:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     plugin(
         "dialog",
         "tauri-plugin-dialog",
@@ -269,6 +282,16 @@ pub const PLUGINS: &[Plugin] = &[
         None,
         true,
     ),
+    // Tauri's upload plugin, which also downloads. Pages use `native.files`.
+    plugin(
+        "transfer",
+        "tauri-plugin-upload",
+        "tauri_plugin_upload::init()",
+        &["upload:default"],
+        "@lairport/core",
+        None,
+        true,
+    ),
 ];
 
 impl Plugins {
@@ -281,6 +304,7 @@ impl Plugins {
             "camera" => self.camera,
             "clipboard-manager" => self.clipboard_manager,
             "deep-link" => self.deep_link,
+            "device" => self.device,
             "dialog" => self.dialog,
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
@@ -296,6 +320,7 @@ impl Plugins {
             "secure-storage" => self.secure_storage,
             "share" => self.share,
             "sqlite" => self.sqlite,
+            "transfer" => self.transfer,
             _ => false,
         }
     }

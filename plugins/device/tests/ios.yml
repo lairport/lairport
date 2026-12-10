@@ -1,0 +1,28 @@
+# Builds the device plugin's Swift for the iOS simulator, against the iOS SDK and Tauri's
+# own iOS API. plugins/device/tests/export pushes it.
+name: Device plugin on iOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Copy Tauri's iOS API to plugins/device/.tauri, as a Tauri build does
+        run: |
+          cd plugins
+          cargo fetch
+          tauri="$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "tauri") | .manifest_path' | xargs dirname)"
+          mkdir -p device/.tauri
+          cp -R "$tauri/mobile/ios-api" device/.tauri/tauri-api
+
+      - name: Build the plugin for the iOS simulator
+        working-directory: plugins/device/ios
+        run: xcodebuild -scheme lairport-device -destination 'generic/platform=iOS Simulator' -quiet build

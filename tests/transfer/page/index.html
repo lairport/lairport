@@ -1,0 +1,112 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transfer check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+progress { width: 100%; }
+li { overflow-wrap: anywhere; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Uploads and downloads</h1>
+<p id="step">Starting...</p>
+<progress id="bar" max="1" value="0"></progress>
+<ol id="results"></ol>
+<script type="module">
+// Downloads a 4 MiB file with native.files, uploads it back by its path, posts a File as a form,
+// and checks that refusals throw a TransferError. server.py checks the bytes and the form.
+import { native, TransferError } from './core.js';
+
+const list = document.getElementById('results');
+const bar = document.getElementById('bar');
+const SIZE = 4 * 1024 * 1024;
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, `${error?.name}: ${error?.message ?? error}`);
+    }
+}
+
+/** Collects progress, and checks it only moved forward and ended at the whole size. */
+function tracker() {
+    const seen = [];
+    return {
+        onProgress: (progress) => {
+            seen.push(progress);
+            bar.value = progress.total ? progress.loaded / progress.total : 0;
+        },
+        check: () => {
+            const forward = seen.every((progress, index) => index === 0 || progress.loaded > seen[index - 1].loaded);
+            const last = seen.at(-1);
+            return [seen.length > 1 && forward && last?.loaded === SIZE && last?.total === SIZE, `${seen.length} updates, last ${JSON.stringify(last)}`];
+        },
+    };
+}
+
+await step('runs in the app', async () => [native.isNative(), native.platform()]);
+
+let saved;
+await step('download', async () => {
+    const progress = tracker();
+    saved = await native.files.download('/big.bin', { name: 'big check.bin', onProgress: progress.onProgress });
+    const [moved, detail] = progress.check();
+    return [moved && saved.name === 'big check.bin' && saved.size === SIZE && saved.path.endsWith('/big check.bin'), `${detail}; ${JSON.stringify(saved)}`];
+});
+
+await step('upload a path', async () => {
+    const progress = tracker();
+    const answer = JSON.parse(
+        await native.files.upload('/raw', saved.path, { method: 'PUT', headers: { 'X-Check': 'yes' }, onProgress: progress.onProgress }),
+    );
+    const [moved, detail] = progress.check();
+    return [moved && answer.ok && answer.header === 'yes', `${detail}; ${JSON.stringify(answer)}`];
+});
+
+await step('upload a File', async () => {
+    const big = await (await fetch('/big.bin')).arrayBuffer();
+    const progress = [];
+    const answer = JSON.parse(
+        await native.files.upload('/form', new File([big], 'clip.bin'), {
+            method: 'PUT',
+            field: 'clip',
+            data: { caption: 'Lunch' },
+            onProgress: (update) => progress.push(update),
+        }),
+    );
+    const last = progress.at(-1);
+    return [answer.ok && progress.length > 0 && last.loaded === last.total, `${progress.length} updates, last ${JSON.stringify(last)}; ${JSON.stringify(answer.checks)}`];
+});
+
+await step('a refused download throws', async () => {
+    const error = await native.files.download('/expired.pdf').then(() => null, (error) => error);
+    return [error instanceof TransferError && error.status === 403 && error.body.includes('Invalid signature'), `${error?.name} ${error?.status} ${error?.body}`];
+});
+
+await step('a refused upload throws', async () => {
+    const error = await native.files.upload('/invalid', new File(['x'], 'a.txt')).then(() => null, (error) => error);
+    return [error instanceof TransferError && error.status === 422, `${error?.name} ${error?.status} ${error?.body}`];
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>

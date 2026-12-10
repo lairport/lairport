@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Runs the device check page on a running Android emulator or phone. Sets the emulator's battery to
+# 42% and charging first, checks the page reads it, and checks that `openSettings` shows the app's
+# own Settings page. Then launches the app again for the same install ID, and reinstalls it for a
+# new one. Screenshots go into out/, and it exits non-zero unless every check passes.
+#
+#   plugins/device/tests/check-android out/device.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.devicecheck
+mkdir -p "$out"
+: > "$log"
+
+emulator=false
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.hardware | tr -d '\r')" == ranchu ]] && emulator=true
+
+# Leaves the phone as it was found: its real battery back, the port forward removed, and the server stopped.
+finish() {
+    adb shell dumpsys battery reset > /dev/null 2>&1 || true
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+    rm -f "$here/page/expect.json"
+}
+trap finish EXIT
+adb logcat -c || true
+
+if $emulator; then
+    adb shell dumpsys battery set ac 1
+    adb shell dumpsys battery set status 2
+    adb shell dumpsys battery set level 42
+    echo '{ "level": 0.42, "charging": true, "simulator": true }' > "$here/page/expect.json"
+else
+    echo '{ "simulator": false }' > "$here/page/expect.json"
+fi
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000
+
+screenshot() {
+    adb exec-out screencap -p > "$out/$1.png"
+}
+
+launch() {
+    adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+}
+
+# Waits until the page has finished `count` runs.
+wait_for_runs() {
+    for _ in $(seq 1 120); do
+        [[ "$(grep -c '^PASS done' "$log" || true)" -ge "$1" ]] && return 0
+        sleep 1
+    done
+    screenshot "stuck-run-$1"
+    echo "The page never finished run $1."
+    cat "$log"
+    return 1
+}
+
+# The install ID the page read on run `n`.
+install_id() {
+    grep -E '^(PASS|FAIL) install id' "$log" | sed -n "${1}p" | awk '{ print $4 }'
+}
+
+failures=0
+check() {
+    if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
+}
+
+adb install -r "$apk" > /dev/null
+launch
+wait_for_runs 1
+sleep 2
+focus="$(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')"
+screenshot settings
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+check "open settings shows the app's own page ($focus)" \
+    '[[ "$focus" == *com.android.settings* ]] && adb shell cat /sdcard/ui.xml | grep -q "Device Check"'
+
+# Back in the app, the page shows its results.
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+screenshot done
+
+adb shell am force-stop "$app"
+launch
+wait_for_runs 2
+check "a second launch keeps the install ID ($(install_id 1))" '[[ -n "$(install_id 1)" && "$(install_id 1)" == "$(install_id 2)" ]]'
+
+adb shell am force-stop "$app"
+adb uninstall "$app" > /dev/null
+adb install "$apk" > /dev/null
+launch
+wait_for_runs 3
+check "a reinstall gets a new install ID ($(install_id 3))" '[[ -n "$(install_id 3)" && "$(install_id 3)" != "$(install_id 1)" ]]'
+adb shell am force-stop "$app"
+
+cat "$log"
+grep -q '^FAIL' "$log" && failures=$((failures + 1))
+[[ "$failures" == 0 ]]

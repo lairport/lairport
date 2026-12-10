@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs the transfer check page on a running Android emulator or phone: a 4 MiB download with
+# progress, uploading it back by its path, a File posted as a form, and two refusals. Takes a
+# screenshot into out/, and exits non-zero unless every check passes.
+#
+#   tests/transfer/check-android out/transfer.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.transfercheck
+mkdir -p "$out"
+
+finish() {
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+}
+trap finish EXIT
+adb logcat -c || true
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+adb shell am force-stop "$app"
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+for _ in $(seq 1 120); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+sleep 1
+adb exec-out screencap -p > "$out/done.png"
+# The download is in the app's own documents folder, the size it should be.
+size="$(adb shell run-as "$app" stat -c %s "/storage/emulated/0/Android/data/$app/files/Documents/big check.bin" 2>/dev/null \
+    || adb shell stat -c %s "'/storage/emulated/0/Android/data/$app/files/Documents/big check.bin'" | tr -d '\r')"
+echo "The download on the phone is $size bytes."
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log" && [[ "$size" == 4194304 ]]

@@ -405,6 +405,94 @@ describe('inside the app', () => {
         expect(changes).toEqual([{ open: true, height: 291 }]);
     });
 
+    it('reads the device from the device plugin', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) => {
+            switch (command) {
+                case 'plugin:device|install_id':
+                    return { id: 'b2c1' };
+                case 'plugin:device|model':
+                    return { manufacturer: 'Google', model: 'Pixel 8', simulator: false };
+                case 'plugin:device|battery':
+                    return { level: 0.42, charging: true };
+                case 'plugin:device|flashlight':
+                    return { available: true };
+            }
+        });
+
+        expect(await native.device.installId()).toBe('b2c1');
+        expect(await native.device.model()).toEqual({ manufacturer: 'Google', model: 'Pixel 8', simulator: false });
+        expect(await native.device.battery()).toEqual({ level: 0.42, charging: true });
+        expect(await native.device.flashlight(true)).toBe(true);
+        expect(invoke).toHaveBeenCalledWith('plugin:device|flashlight', { on: true });
+        await native.device.openSettings();
+        expect(invoke).toHaveBeenCalledWith('plugin:device|open_settings', undefined);
+    });
+
+    it('says how to enable the device plugin when the app lacks it', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce('plugin device not found');
+
+        await expect(native.device.installId()).rejects.toThrow('`device = true` under [plugins] in lairport.toml');
+    });
+
+    it('downloads into the documents folder, reporting progress as the plugin sends it', async () => {
+        let channel: (raw: unknown) => void = () => {};
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command, args) => {
+            if (command === 'plugin:path|resolve_directory') {
+                return `/data/user/0/app.acme/files/Documents/${args?.path}`;
+            }
+            if (command === 'plugin:upload|download') {
+                channel({ index: 1, message: { progress: 6, progressTotal: 10, total: 10, transferSpeed: 0 } });
+                channel({ index: 0, message: { progress: 4, progressTotal: 4, total: 10, transferSpeed: 0 } });
+            }
+        });
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => {
+                channel = callback;
+                return 9;
+            },
+        };
+        globals.location = new URL('https://acme.com/reports');
+        const progress: unknown[] = [];
+
+        const file = await native.files.download('/reports/march%202026.pdf?signature=abc', { onProgress: (p) => progress.push(p) });
+
+        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'march 2026.pdf' });
+        expect(invoke).toHaveBeenCalledWith('plugin:upload|download', {
+            url: 'https://acme.com/reports/march%202026.pdf?signature=abc',
+            filePath: '/data/user/0/app.acme/files/Documents/march 2026.pdf',
+            headers: {},
+            onProgress: '__CHANNEL__:9',
+        });
+        // The late, smaller message doesn't move progress backwards.
+        expect(progress).toEqual([{ loaded: 10, total: 10 }]);
+        expect(file).toEqual({ path: '/data/user/0/app.acme/files/Documents/march 2026.pdf', name: 'march 2026.pdf', size: 10 });
+        delete globals.location;
+    });
+
+    it('keeps a download inside its folder, whatever the URL or name says', async () => {
+        const invoke = inApp(undefined, (command, args) => (command === 'plugin:path|resolve_directory' ? `/docs/${args?.path}` : undefined));
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+
+        await native.files.download('https://acme.com/files/..%2F..%2Fsecrets');
+        await native.files.download('https://acme.com/', { name: '..' });
+        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: '..-..-secrets' });
+        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'download' });
+    });
+
+    it('turns a refused transfer into a TransferError with the status and answer', async () => {
+        const invoke = inApp();
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+        invoke.mockResolvedValueOnce('/docs/a.txt').mockRejectedValueOnce('request failed with status code 403: {"message":"Invalid signature."}');
+
+        const error = await native.files.download('https://acme.com/a.txt').catch((error) => error);
+        expect(error).toMatchObject({ name: 'TransferError', status: 403, body: '{"message":"Invalid signature."}' });
+
+        invoke.mockRejectedValueOnce('plugin upload not found');
+        await expect(native.files.upload('https://acme.com/up', '/docs/a.txt')).rejects.toThrow('`transfer = true` under [plugins]');
+    });
+
     it('hides the keyboard, and its accessory bar only on iOS', async () => {
         const invoke = inApp();
 
@@ -1022,6 +1110,63 @@ describe('web APIs the app and browsers share', () => {
 
         await native.browser.open('https://acme.com/terms');
         expect(open).toHaveBeenCalledWith('https://acme.com/terms', '_blank', 'noopener');
+    });
+
+    it('keeps one install ID in a browser, and has no model or flashlight', async () => {
+        const items = new Map<string, string>();
+        globals.localStorage = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => items.set(key, value) };
+
+        const id = await native.device.installId();
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(await native.device.installId()).toBe(id);
+        expect(await native.device.model()).toBeNull();
+        expect(await native.device.battery()).toBeNull();
+        expect(await native.device.flashlight(true)).toBe(false);
+        delete globals.localStorage;
+    });
+
+    it('uploads a File as a Laravel form, with the CSRF token and progress', async () => {
+        const sent: { url?: string; method?: string; headers: Record<string, string>; body?: FormData } = { headers: {} };
+        class FakeRequest {
+            status = 0;
+            responseText = '';
+            upload: { onprogress?: (event: unknown) => void } = {};
+            onload?: () => void;
+            open(method: string, url: string) {
+                Object.assign(sent, { method, url });
+            }
+            setRequestHeader(name: string, value: string) {
+                sent.headers[name] = value;
+            }
+            send(body: FormData) {
+                sent.body = body;
+                this.upload.onprogress?.({ loaded: 5, total: 12, lengthComputable: true });
+                Object.assign(this, { status: 201, responseText: '{"path":"photos/a.jpg"}' });
+                this.onload?.();
+            }
+        }
+        globals.XMLHttpRequest = FakeRequest;
+        globals.location = new URL('https://acme.com/albums/4');
+        globals.document = { cookie: 'XSRF-TOKEN=t%3D1; other=2' };
+        const progress: unknown[] = [];
+
+        const answer = await native.files.upload('/albums/4/photos', new File(['hello world!'], 'a.jpg', { type: 'image/jpeg' }), {
+            method: 'PUT',
+            field: 'photo',
+            data: { caption: 'Lunch' },
+            onProgress: (p) => progress.push(p),
+        });
+
+        expect(answer).toBe('{"path":"photos/a.jpg"}');
+        expect(sent).toMatchObject({ method: 'POST', url: '/albums/4/photos', headers: { 'X-XSRF-TOKEN': 't=1', Accept: 'application/json' } });
+        expect(sent.body?.get('_method')).toBe('PUT');
+        expect(sent.body?.get('caption')).toBe('Lunch');
+        expect((sent.body?.get('photo') as File).name).toBe('a.jpg');
+        expect(progress).toEqual([{ loaded: 5, total: 12 }]);
+        await expect(native.files.upload('/albums/4/photos', '/docs/a.jpg')).rejects.toThrow('In a browser, pass a File instead.');
+        delete globals.XMLHttpRequest;
+        delete globals.location;
+        delete globals.document;
     });
 
     it('hides the keyboard in a browser by taking the focus off the field', async () => {

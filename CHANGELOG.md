@@ -4,6 +4,15 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## Unreleased
+
+### Added
+
+Everything in this section is Alpha.
+
+- `native.device`, with `device = true` under `[plugins]` or `lairport install device`: `installId()` resolves a random ID for this install of the app, which a reinstall or a backup restored onto a new phone replaces; `model()` resolves the maker, the model, and whether it's a simulator; `battery()` resolves the level from 0 to 1 and whether it's charging; `flashlight(on)` turns the flashlight on or off and resolves whether the phone has one; and `openSettings()` opens the app's own page in the phone's Settings, where people turn a refused permission back on. It comes from the new free plugin `lairport-device` 0.1.0-alpha.1, licensed under MIT or Apache-2.0. In a browser, the install ID lives in `localStorage`.
+- `native.files.download()` and `native.files.upload()`, with `transfer = true` under `[plugins]` or `lairport install transfer`, on Tauri's official upload plugin. A download goes into the app's documents folder (Downloads in the desktop app) and resolves its `path`, `name`, and `size`. An upload posts a `File` as a form with your session and CSRF token, so a handler takes it as an `UploadedFile`, or sends a downloaded `path` as the request's body, for `storage::temporary_upload_url`. Both take an `onProgress` callback with `{ loaded, total }`, and throw a `TransferError` with the server's `status` and `body` when it refuses. Downloads carry no session cookie, so use a signed URL for your own routes.
+
 ## [v0.8.1](https://github.com/lairport/lairport/compare/v0.8.0...v0.8.1) - 2026-12-08
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.8.1. The free plugins `lairport-browser`, `lairport-camera`, `lairport-keyboard`, and `lairport-share` stay at 0.1.0-alpha.2.

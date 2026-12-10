@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The transfer check on the iOS simulator, as check-android runs it: a 4 MiB download with
+# progress, uploading it back by its path, a File posted as a form, and two refusals. Writes
+# server.log and a screenshot to out/, and exits non-zero unless every check passes. Runs on
+# macOS with Xcode.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+out="$here/out"
+log="$out/server.log"
+app_id=app.lairport.transfercheck
+rm -rf "$out" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+"$here/make-app" /tmp/transfer-app
+(cd /tmp/transfer-app && "$repo/target/debug/lairport" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find /tmp/transfer-app/apps/native/gen/apple/build -name '*.app' -type d | head -1)"
+xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+xcrun simctl install "$device" "$app"
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+sleep 2
+
+xcrun simctl launch "$device" "$app_id" > /dev/null
+for _ in $(seq 1 120); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+sleep 1
+xcrun simctl io "$device" screenshot "$out/done.png" > /dev/null 2>&1
+# The download is in the app's own Documents folder, the size it should be.
+size="$(stat -f %z "$(xcrun simctl get_app_container "$device" "$app_id" data)/Documents/big check.bin")"
+echo "The download on the simulator is $size bytes."
+xcrun simctl terminate "$device" "$app_id" || true
+
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log" && [[ "$size" == 4194304 ]]

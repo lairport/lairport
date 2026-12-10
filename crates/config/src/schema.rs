@@ -349,6 +349,11 @@ pub struct Plugins {
     /// Handle deep links. Installed automatically when `[deep_links]` is set.
     #[serde(default)]
     pub deep_link: bool,
+    /// The device for `native.device`: an ID for this install, the model, the battery's level
+    /// and charging, the flashlight, and opening the app's page in Settings. Needs no permission.
+    /// Alpha.
+    #[serde(default)]
+    pub device: bool,
     /// The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.
     #[serde(default)]
     pub dialog: bool,
@@ -407,6 +412,10 @@ pub struct Plugins {
     /// A persistent key-value store.
     #[serde(default)]
     pub store: bool,
+    /// Downloads into the app's own folder and uploads with progress, for `native.files`, through
+    /// Tauri's upload plugin. Alpha.
+    #[serde(default)]
+    pub transfer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

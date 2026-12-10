@@ -1522,6 +1522,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lairport-device"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "lairport-keyboard"
 version = "0.1.0-alpha.2"
 dependencies = [

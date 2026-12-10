@@ -72,6 +72,7 @@
         "camera": false,
         "clipboard-manager": false,
         "deep-link": false,
+        "device": false,
         "dialog": false,
         "geolocation": false,
         "haptics": false,
@@ -86,7 +87,8 @@
         "secure-storage": false,
         "share": false,
         "sqlite": false,
-        "store": false
+        "store": false,
+        "transfer": false
       }
     },
     "tabs": {
@@ -515,6 +517,11 @@
           "description": "Handle deep links. Installed automatically when `[deep_links]` is set.",
           "default": false
         },
+        "device": {
+          "type": "boolean",
+          "description": "The device for `native.device`: an ID for this install, the model, the battery's level\nand charging, the flashlight, and opening the app's page in Settings. Needs no permission.\nAlpha.",
+          "default": false
+        },
         "dialog": {
           "type": "boolean",
           "description": "The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.",
@@ -588,6 +595,11 @@
         "store": {
           "type": "boolean",
           "description": "A persistent key-value store.",
+          "default": false
+        },
+        "transfer": {
+          "type": "boolean",
+          "description": "Downloads into the app's own folder and uploads with progress, for `native.files`, through\nTauri's upload plugin. Alpha.",
           "default": false
         }
       },

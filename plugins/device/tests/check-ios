@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# The device check on the iOS simulator, as check-android runs it: builds the check app, runs the
+# page, screenshots the Settings page it opens, then launches again for the same install ID and
+# reinstalls for a new one. The simulator has no battery level and no flashlight. Writes
+# server.log and screenshots to out/, and exits non-zero unless every check passes. Runs on
+# macOS with Xcode.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+out="$here/out"
+log="$out/server.log"
+app_id=app.lairport.devicecheck
+rm -rf "$out" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+"$here/make-app" /tmp/device-app
+(cd /tmp/device-app && "$repo/target/debug/lairport" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find /tmp/device-app/apps/native/gen/apple/build -name '*.app' -type d | head -1)"
+echo "App: $app"
+xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+xcrun simctl install "$device" "$app"
+
+echo '{ "level": null, "charging": false, "simulator": true, "flashlight": false }' > "$here/page/expect.json"
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true; rm -f "$here/page/expect.json"' EXIT
+sleep 1
+
+wait_for_runs() {
+    for _ in $(seq 1 90); do
+        [[ "$(grep -c '^PASS done' "$log" || true)" -ge "$1" ]] && return 0
+        sleep 1
+    done
+    echo "The page never finished run $1."
+    return 1
+}
+install_id() { grep -E '^(PASS|FAIL) install id' "$log" | sed -n "${1}p" | awk '{ print $4 }'; }
+screenshot() { xcrun simctl io "$device" screenshot "$out/$1.png" > /dev/null 2>&1; }
+failures=0
+check() {
+    if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
+}
+
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for_runs 1
+sleep 3
+screenshot settings
+xcrun simctl launch "$device" "$app_id" > /dev/null
+sleep 2
+screenshot done
+
+xcrun simctl terminate "$device" "$app_id"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for_runs 2
+check "a second launch keeps the install ID ($(install_id 1))" '[[ -n "$(install_id 1)" && "$(install_id 1)" == "$(install_id 2)" ]]'
+
+xcrun simctl terminate "$device" "$app_id"
+xcrun simctl uninstall "$device" "$app_id"
+xcrun simctl install "$device" "$app"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for_runs 3
+check "a reinstall gets a new install ID ($(install_id 3))" '[[ -n "$(install_id 3)" && "$(install_id 3)" != "$(install_id 1)" ]]'
+xcrun simctl terminate "$device" "$app_id" || true
+
+cat "$log"
+grep -q '^FAIL' "$log" && failures=$((failures + 1))
+[[ "$failures" == 0 ]]

@@ -1,0 +1,87 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+li { overflow-wrap: anywhere; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Device</h1>
+<p id="step">Starting...</p>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order and reports it to server.py. The check script reads the install ID from
+// the log on each launch, and checks the Settings page itself. `expect.json`, when the script
+// writes one, holds the battery it set on the emulator.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+const expected = await fetch('/expect.json').then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, String(error?.message ?? error));
+    }
+}
+
+await step('runs in the app', async () => [native.isMobile(), native.platform()]);
+
+await step('install id', async () => {
+    const id = await native.device.installId();
+    const again = await native.device.installId();
+    return [/^[0-9a-f-]{36}$/.test(id) && id === again, id];
+});
+
+await step('model', async () => {
+    const model = await native.device.model();
+    const ok = typeof model?.manufacturer === 'string' && model.model.length > 0 && typeof model.simulator === 'boolean';
+    return [ok && (expected.simulator === undefined || model.simulator === expected.simulator), JSON.stringify(model)];
+});
+
+await step('battery', async () => {
+    const battery = await native.device.battery();
+    const ok = battery !== null && (battery.level === null || (battery.level >= 0 && battery.level <= 1)) && typeof battery.charging === 'boolean';
+    const matches =
+        (expected.level === undefined || battery.level === expected.level) &&
+        (expected.charging === undefined || battery.charging === expected.charging);
+    return [ok && matches, JSON.stringify(battery)];
+});
+
+await step('flashlight', async () => {
+    const on = await native.device.flashlight(true);
+    const off = await native.device.flashlight(false);
+    const ok = on === off && (expected.flashlight === undefined || on === expected.flashlight);
+    return [ok, `available=${on}`];
+});
+
+// Leaves the app, so the check script looks at the screen and comes back.
+await step('open settings', async () => {
+    await native.device.openSettings();
+    return [true, ''];
+});
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>

@@ -46,8 +46,12 @@ pub enum Feature {
     Geolocation,
     /// Keyboard events and the iOS accessory bar, with `native.keyboard`.
     Keyboard,
+    /// An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`.
+    Device,
     /// A key-value store on the device, with `native.storage`.
     Store,
+    /// Downloads and uploads with progress, with `native.files`.
+    Transfer,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: hide the app in the app switcher, and lock it after time away.
@@ -91,8 +95,8 @@ impl Feature {
             Feature::PushNotifications | Feature::Notification => "Notifications",
             Feature::Camera | Feature::BarcodeScanner => "Camera",
             Feature::Biometric => "Sign-in",
-            Feature::Share | Feature::Browser | Feature::ClipboardManager => "Sharing and links",
-            Feature::Haptics | Feature::Geolocation | Feature::Keyboard | Feature::Store => "Device",
+            Feature::Share | Feature::Browser | Feature::ClipboardManager | Feature::Transfer => "Sharing and links",
+            Feature::Haptics | Feature::Geolocation | Feature::Keyboard | Feature::Device | Feature::Store => "Device",
             Feature::BiometricLogin
             | Feature::PrivacyScreen
             | Feature::Oauth
