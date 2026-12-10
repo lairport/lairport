@@ -85,7 +85,11 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
         }
         files.push((manifest, filled.patch_android_manifest(&current).into_bytes()));
         files.extend(
-            config.android_backup_rules().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())),
+            config
+                .android_backup_rules()
+                .into_iter()
+                .chain([config.android_debug_manifest()])
+                .map(|file| (dir.join(file.path), file.contents.into_bytes())),
         );
     }
     let strings = dir.join(ANDROID_STRINGS);

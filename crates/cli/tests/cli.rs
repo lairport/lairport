@@ -2006,6 +2006,11 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
         written.contains(r#"android:name="com.google.android.geo.API_KEY" android:value="from-dotenv""#),
         "{written}"
     );
+    // Debug builds, which `dev android` loads over the Wi-Fi, ask for the local network; store builds don't.
+    assert!(!written.contains("ACCESS_LOCAL_NETWORK"), "{written}");
+    let debug =
+        std::fs::read_to_string(root.join("apps/native/gen/android/app/src/debug/AndroidManifest.xml")).unwrap();
+    assert!(debug.contains(r#"<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />"#));
 
     // The environment wins over .env, as in Laravel, and the key never reaches a committed file.
     cli(root).arg("sync").env("GOOGLE_MAPS_KEY", "from-environment").assert().success();
