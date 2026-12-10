@@ -515,7 +515,10 @@ const check = (label, ok, expected, got) => {
     results.checks.push({ label, status: ok ? 'pass' : 'fail', expected, got });
     log(`${label}: ${ok ? 'pass' : 'fail'} (expected ${expected}, got ${got})`);
 };
+// The pages visited since the app last launched, which build each tab's history and its Back.
+const visited = [];
 async function relaunch() {
+    visited.length = 0;
     device.stop?.();
     await sleep(1000);
     const after = reports.length;
@@ -591,7 +594,10 @@ try {
         }
         if (step.link) {
             if (!device.link || !scheme) return;
-            if (step.cold) device.stop();
+            if (step.cold) {
+                device.stop();
+                visited.length = 0;
+            }
             await sleep(1000);
             const key = `${step.expectPath}${step.expectSearch}`;
             const loadsBefore = pageLoads.get(key) ?? 0;
@@ -637,7 +643,9 @@ try {
             return;
         }
         if (step.visit) {
-            landed = await command({ type: 'visit', path: step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl) });
+            const path = step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl);
+            visited.push(path);
+            landed = await command({ type: 'visit', path });
             // The simulator and emulator switch appearance a moment after asked; wait until the
             // page sees it, so a screenshot never shows the wrong mode.
             for (let tries = 0; device.dark && landed && step.screen && landed.dark !== dark && tries < 10; tries++) {
@@ -680,7 +688,7 @@ try {
         if (step.screen) await screen(step, landed);
     };
     for (const step of plan) {
-        const marks = [results.screens.length, results.checks.length];
+        const marks = [results.screens.length, results.checks.length, visited.length];
         await runStep(step);
         // An emulator can close the app under a step for reasons of its own, such as Google Play
         // services restarting, which takes every WebView app with it. Relaunch it and take the
@@ -692,7 +700,14 @@ try {
         results.checks.length = marks[1];
         (results.retries ??= []).push({ step: name, reason });
         log(`The app left the screen during "${name}": ${reason}. Relaunching it to take the step again.`);
+        // The step expects the history of the pages before it, such as Settings' Back on its
+        // Appearance page, so visit them again first.
+        const before = visited.slice(0, marks[2]);
         landed = await relaunch();
+        for (const path of before) {
+            visited.push(path);
+            landed = await command({ type: 'visit', path });
+        }
         await runStep(step);
         const again = device.leftApp?.();
         if (again) {
