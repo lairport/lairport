@@ -594,6 +594,20 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
                 Some(format!("add `[profiles.{profile}]` with the keys it changes")),
             );
         }
+        // A development build picks its server on the phone, unless the file's own profile names one.
+        let picks_server = automation.profile.as_deref() == Some("development")
+            && !config
+                .profiles
+                .get("development")
+                .is_some_and(|table| table.get("server").and_then(|server| server.get("url")).is_some());
+        if picks_server && automation.format.as_deref() == Some("aab") {
+            invalid(
+                at.clone().key("format"),
+                "a development build picks its server on the phone, so it can't go to Google Play".into(),
+                "development build for the stores",
+                Some("use `format = \"apk\"`, or build the bundle with a profile that has its own server".into()),
+            );
+        }
         if let Some(environment) = &automation.environment
             && !cloud.environments.contains_key(environment)
         {

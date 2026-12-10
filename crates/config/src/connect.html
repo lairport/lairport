@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connect</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: max(24px, env(safe-area-inset-top)) 20px 24px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 20px; opacity: .7; }
+  form { display: flex; gap: 8px; margin-bottom: 20px; }
+  input { flex: 1; font: inherit; padding: 12px; border-radius: 10px; border: 1px solid #8886; }
+  button, a.server { font: inherit; padding: 12px 16px; border-radius: 10px; border: 0; background: #f53003; color: #fff; text-decoration: none; }
+  a.server { display: block; margin-bottom: 8px; background: #8882; color: inherit; overflow-wrap: anywhere; }
+</style>
+<!-- LAIRPORT_CONNECT -->
+</head>
+<body>
+<h1>Connect to a server</h1>
+<p>Run <code>lairport dev</code> and type the address it prints.</p>
+<form id="connect">
+  <input id="address" type="url" inputmode="url" autocapitalize="off" placeholder="http://192.168.1.20:8000" required>
+  <button>Open</button>
+</form>
+<div id="servers"></div>
+<script>
+  const { servers = [], startPath = "/" } = window.__LAIRPORT_CONNECT__ || {};
+  const open = (address) => { location.href = address.replace(/\/+$/, "") + startPath; };
+  for (const server of servers) {
+    const link = Object.assign(document.createElement("a"), { className: "server", href: "#", textContent: server });
+    link.addEventListener("click", (event) => { event.preventDefault(); open(server); });
+    document.getElementById("servers").append(link);
+  }
+  document.getElementById("connect").addEventListener("submit", (event) => {
+    event.preventDefault();
+    open(document.getElementById("address").value.trim());
+  });
+</script>
+</body>
+</html>

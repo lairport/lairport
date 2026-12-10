@@ -171,6 +171,11 @@ pub struct Server {
     /// pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
+    /// Set by the CLI for a build with the built-in `development` profile, never in the file: the
+    /// app opens on a connect screen and picks its server on the phone, offering these first.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub connect: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

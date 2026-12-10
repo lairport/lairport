@@ -352,7 +352,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
   - `macos`:
     The .dmg, which needs a Mac builder (coming soon)
 
-* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
+* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. `development` builds pick their server on the phone, offering LAIRPORT_DEV_URL and [dev] url first. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--submit <TRACK>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this track or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android push` sends both
@@ -729,7 +729,7 @@ Set keys a profile changes, creating it, such as `set staging server.url=https:/
 
 Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
 
-Three profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard. `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url` gives it one, each dashboard agent run pushes every step it applied to that branch and builds its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
+Three profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` builds pick their server on the phone, so one build serves the whole team: `set development --url` saves the address they offer first as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard. `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url` gives it one, each dashboard agent run pushes every step it applied to that branch and builds its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
 
 **Usage:** `lairport profiles set [OPTIONS] <NAME> [KEY=VALUE]...`
 
@@ -741,7 +741,7 @@ Three profiles are built in. `production` is lairport.toml itself: `set producti
 ###### **Options:**
 
 * `--url <URL>` — The server the profile's builds load, the same as server.url=URL
-* `--cloud` — With `set development --url`, also save the address as the app's dev URL in Lairport Cloud, so builds started from the dashboard load it too
+* `--cloud` — With `set development --url`, also save the address as the app's dev URL in Lairport Cloud, so builds started from the dashboard offer it too
 
 
 

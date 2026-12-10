@@ -305,8 +305,9 @@ pub enum ProfilesCommand {
     /// and server.url, which are always text.
     ///
     /// Three profiles are built in. `production` is lairport.toml itself: `set production --url`
-    /// changes its server.url. `development` loads your own tunnel: `set development --url` saves
-    /// the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
+    /// changes its server.url. `development` builds pick their server on the phone, so one build
+    /// serves the whole team: `set development --url` saves the address they offer first as
+    /// LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard.
     /// `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url`
     /// gives it one, each dashboard agent run pushes every step it applied to that branch and builds
     /// its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
@@ -320,7 +321,7 @@ pub enum ProfilesCommand {
         #[arg(long, value_name = "URL")]
         url: Option<String>,
         /// With `set development --url`, also save the address as the app's dev URL in Lairport
-        /// Cloud, so builds started from the dashboard load it too.
+        /// Cloud, so builds started from the dashboard offer it too.
         #[arg(long, requires = "url")]
         cloud: bool,
     },
@@ -663,7 +664,8 @@ pub struct BuildArgs {
     pub target: Vec<DesktopTarget>,
 
     /// Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name,
-    /// replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with
+    /// replace lairport.toml's own. `development` builds pick their server on the phone, offering
+    /// LAIRPORT_DEV_URL and [dev] url first. Profiles are `[profiles.<name>]` in lairport.toml, or, with
     /// --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same
     /// name, when there is one, unless --environment names another.
     #[arg(long, value_name = "NAME")]

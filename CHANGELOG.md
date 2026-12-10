@@ -27,6 +27,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
+- A build with the built-in `development` profile picks its server on the phone. It opens on a connect screen that offers `LAIRPORT_DEV_URL` and `[dev] url` first, so one development build serves a whole team, and `--release` and `--aab` refuse it with `build::development_for_stores`. `lairport build android --cloud` makes one when `server.url` is localhost, with or without a terminal. A `server.url` in `[profiles.development]` still bakes that server in. See [Build Profiles](https://docs.lairport.app/building/#build-profiles).
 - When an Android check fails, `lairport doctor` says that `lairport build android --cloud` builds the APK on Lairport Cloud with no SDK, NDK, or JDK on your machine.
 - When `APP_URL` is `localhost`, `lairport init` first asks for the production URL the app should load, and suggests the bundle ID from your answer. <kbd>Enter</kbd> keeps the local address.
 - `lairport profiles set development --url <url> --cloud` also saves your tunnel as the app's dev URL in Lairport Cloud, so development builds started from the dashboard load it.

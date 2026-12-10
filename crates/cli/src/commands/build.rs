@@ -10,7 +10,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{DEV_URL_VAR, DEVELOPMENT, DevState, PRODUCTION, Project};
+use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project};
 use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
@@ -71,18 +71,26 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     let mut profile = args.profile.clone();
     // The profile's server.url, when this machine can tell it; the cloud checks a dashboard profile's.
     let local = |profile: Option<&str>| match profile {
-        None | Some(PRODUCTION) => true,
-        Some(DEVELOPMENT) => config.profiles.contains_key(DEVELOPMENT) || project.development_url(config).is_some(),
+        None | Some(PRODUCTION) | Some(DEVELOPMENT) => true,
         Some(name) => config.profiles.contains_key(name),
     };
-    if local(profile.as_deref()) && is_local(&project.config_with(profile.as_deref())?) {
-        profile = Some(pick_server(project, config, args.platform, store)?);
+    let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { config.clone() };
+    if !built.picks_server() && is_local(&built) {
+        if store {
+            set_production_url(project, &built, args.platform)?;
+        } else {
+            ui::info(format!(
+                "server.url is {}, so this is a development build, which picks its server on the phone.",
+                built.server.url
+            ));
+            profile = Some(DEVELOPMENT.to_owned());
+        }
     }
-    let built = match profile.as_deref() {
-        name if local(name) => project.config_with(name)?,
-        _ => config.clone(),
-    };
-    check_quick_tunnel(project, &built, args.release || args.aab)?;
+    let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { built };
+    refuse_development_for_stores(&built, store)?;
+    if !built.picks_server() {
+        check_quick_tunnel(project, &built, store)?;
+    }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
     if crate::tauri::PackageManager::detect(&project.root) == crate::tauri::PackageManager::Npm {
@@ -168,71 +176,51 @@ fn local_url(url: &str) -> bool {
     }
 }
 
-/// What a cloud build loads when server.url is this machine, which a phone can't reach: your
-/// tunnel, a profile, or a production URL you set now. A store build needs the production URL.
-fn pick_server(project: &Project, config: &Config, platform: Platform, store: bool) -> Result<String> {
+/// A store build needs the server everyone who installs the app reaches: ask for it in a terminal
+/// and save it as server.url, or say how to set it.
+fn set_production_url(project: &Project, config: &Config, platform: Platform) -> Result<()> {
     let who = if platform.is_phone() { "a phone" } else { "other computers" };
     let file = project.config_file();
-    let tunnel = project.development_url(config).filter(|_| !store);
-    let refuse = || {
-        let mut fixes =
-            vec!["set your production URL with `lairport profiles set production --url https://acme.com`".to_owned()];
-        if !store {
-            fixes.push("build with your tunnel: `lairport profiles set development --url https://dev.acme.com`, then `--profile development`".into());
-            fixes
-                .push("build with another profile, such as `--profile staging`; `lairport profiles` lists them".into());
-        }
-        miette!(
+    if !ui::interactive() {
+        return Err(miette!(
             code = "build::local_server_url",
-            help = fixes.join(", or "),
+            help = "set your production URL with `lairport profiles set production --url https://acme.com`, or \
+                    build with a profile that has one, such as `--profile staging`",
             "server.url in {file} is {}, which {who} cannot reach",
             config.server.url
-        )
-    };
-    if !ui::interactive() {
-        // Only the tunnel in your own environment: a `[dev] url` committed for the team would
-        // point a CI build at someone's laptop.
-        let Some((url, from)) = tunnel.clone().filter(|(_, from)| *from == DEV_URL_VAR) else { return Err(refuse()) };
-        ui::info(format!(
-            "server.url is {}, so this build loads your tunnel at {url}, from {from}.",
-            config.server.url
         ));
-        return Ok(DEVELOPMENT.to_owned());
     }
     ui::warn(format!("server.url in {file} is {}, which {who} cannot reach.", config.server.url));
-    let mut choice = cliclack::select("What should this build load?");
-    if let Some((url, _)) = &tunnel {
-        choice = choice.item(DEVELOPMENT.to_owned(), "Your tunnel", url.clone());
-    }
-    if !store {
-        // A profile without its own server.url loads this machine too, so it isn't offered.
-        for (name, table) in config.profiles.iter().filter(|(name, _)| name.as_str() != DEVELOPMENT) {
-            let url = table.get("server").and_then(|server| server.get("url")).and_then(|url| url.as_str());
-            if let Some(url) = url.filter(|url| !local_url(url)) {
-                choice = choice.item(name.clone(), format!("The {name} profile"), url.to_owned());
+    let url: String = cliclack::input("Your production URL")
+        .placeholder("https://acme.com")
+        .validate(|text: &String| {
+            if !text.trim().starts_with("https://") {
+                Err("Use the https address of your server.")
+            } else if local_url(text.trim()) {
+                Err("That address is this machine, which phones can't reach. Use your server's public address.")
+            } else {
+                Ok(())
             }
-        }
+        })
+        .interact()
+        .into_diagnostic()?;
+    let url = url.trim().trim_end_matches('/');
+    project.set_server_url(url)?;
+    ui::success(format!("Set server.url to {url} in {file}."));
+    Ok(())
+}
+
+/// A development build opens on a connect screen that can load any server, so it never goes to a store.
+fn refuse_development_for_stores(config: &Config, store: bool) -> Result<()> {
+    if store && config.picks_server() {
+        return Err(miette!(
+            code = "build::development_for_stores",
+            help = "drop --release and --aab to install it yourself, or build for the stores with your production \
+                    server and no --profile",
+            "a development build picks its server on the phone, so it can't go to the stores"
+        ));
     }
-    choice = choice.item(PRODUCTION.to_owned(), "Set your production URL", format!("saved as server.url in {file}"));
-    let picked = choice.interact().into_diagnostic()?;
-    if picked == PRODUCTION {
-        let url: String = cliclack::input("Your production URL")
-            .placeholder("https://acme.com")
-            .validate(|text: &String| {
-                if !text.trim().starts_with("https://") {
-                    Err("Use the https address of your server.")
-                } else if local_url(text.trim()) {
-                    Err("That address is this machine, which phones can't reach. Use your server's public address.")
-                } else {
-                    Ok(())
-                }
-            })
-            .interact()
-            .into_diagnostic()?;
-        project.set_server_url(url.trim().trim_end_matches('/'))?;
-        ui::success(format!("Set server.url to {} in {file}.", url.trim().trim_end_matches('/')));
-    }
-    Ok(picked)
+    Ok(())
 }
 
 /// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs, so
@@ -288,8 +276,9 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
         _ => {}
     }
 
+    refuse_development_for_stores(config, args.release || args.aab)?;
     let host = config.server_host();
-    if !args.debug && (host == "localhost" || host == "127.0.0.1") {
+    if !args.debug && !config.picks_server() && (host == "localhost" || host == "127.0.0.1") {
         let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
         return Err(miette!(
             code = "build::local_server_url",
@@ -298,7 +287,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
             config.server.url
         ));
     }
-    if !args.debug {
+    if !args.debug && !config.picks_server() {
         check_quick_tunnel(project, config, args.release || args.aab)?;
     }
 
@@ -610,8 +599,9 @@ fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
 fn local_url_help(project: &Project, platform: Platform) -> String {
     let p = platform.tauri();
     let mut help = format!(
-        "set your production URL with `lairport profiles set production --url https://acme.com` (server.url in {}), \
-         or build with your own tunnel with `--profile development`.\nTo try the app instead, run `lairport dev {p}`",
+        "make a development build, which picks its server on the phone, with `lairport build {p} --profile development`, \
+         or set your production URL with `lairport profiles set production --url https://acme.com` (server.url in {}).\n\
+         To try the app instead, run `lairport dev {p}`",
         project.config_file()
     );
     if platform.is_phone() {

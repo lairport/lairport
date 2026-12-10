@@ -1659,7 +1659,7 @@ impl Config {
     /// Every file `lairport sync` writes into `apps/native`. `commands` are the app's own
     /// Tauri commands, from its `generate_handler!` calls.
     pub fn generated_files(&self, commands: &[String]) -> Vec<GeneratedFile> {
-        vec![
+        let mut files = vec![
             GeneratedFile { path: "tauri.conf.json".into(), contents: pretty(&self.tauri_config()) },
             GeneratedFile {
                 path: "tauri.macos.conf.json".into(),
@@ -1691,7 +1691,30 @@ impl Config {
             GeneratedFile { path: "build.rs".into(), contents: BUILD_RS.to_owned() },
             GeneratedFile { path: IOS_PLUGIN_PATH.into(), contents: self.ios_plugin() },
             GeneratedFile { path: OFFLINE_PAGE_PATH.into(), contents: self.offline_page() },
-        ]
+        ];
+        if let Some(page) = self.connect_page() {
+            files.push(GeneratedFile { path: CONNECT_PAGE_PATH.into(), contents: page });
+        }
+        files
+    }
+
+    /// Whether the app picks its server on the phone, as a `development` profile build does.
+    pub fn picks_server(&self) -> bool {
+        self.server.connect.is_some()
+    }
+
+    /// The page a build that picks its server opens on, with the servers to offer first: a
+    /// development build's, else the app's own server, as Lairport Preview offers its demo.
+    pub fn connect_page(&self) -> Option<String> {
+        if !self.picks_server() {
+            return None;
+        }
+        let servers = self.server.connect.clone().unwrap_or_else(|| vec![self.server.url.clone()]);
+        let settings = json!({ "servers": servers, "startPath": self.server.start_path });
+        // `</` can't end the script early inside a JSON string.
+        let script =
+            format!("<script>window.__LAIRPORT_CONNECT__ = {};</script>", settings.to_string().replace("</", "<\\/"));
+        Some(CONNECT_PAGE.replace("<!-- LAIRPORT_CONNECT -->", &script))
     }
 
     /// The server's host, such as `acme.com`.
@@ -1709,7 +1732,7 @@ impl Config {
         json!({
             "label": MAIN_WINDOW,
             "title": self.app.name,
-            "url": self.server.start_path,
+            "url": if self.picks_server() { "index.html" } else { self.server.start_path.as_str() },
             "width": 1200,
             "height": 800,
             "minWidth": 360,
@@ -1752,7 +1775,8 @@ impl Config {
             "mainBinaryName": self.binary_name(),
             "version": self.app.version,
             "identifier": self.app.id,
-            "build": { "frontendDist": self.server.url },
+            // A build that picks its server opens on the connect page bundled beside this file.
+            "build": { "frontendDist": if self.picks_server() { "connect" } else { self.server.url.as_str() } },
             "app": {
                 "windows": [self.main_window()],
                 "security": { "capabilities": ["mobile", "desktop"] },
@@ -1930,6 +1954,15 @@ impl Config {
                 plist.push_str(&format!("        <string>{orientation}</string>\n"));
             }
             plist.push_str("    </array>\n");
+        }
+        // `lairport dev` serves plain http on the local network, so a build that picks its server allows it.
+        if self.picks_server() && !self.ios.info_plist.contains_key("NSAppTransportSecurity") {
+            plist.push_str(concat!(
+                "    <key>NSAppTransportSecurity</key>\n    <dict>\n",
+                "        <key>NSAllowsArbitraryLoads</key>\n        <true/>\n",
+                "        <key>NSAllowsLocalNetworking</key>\n        <true/>\n",
+                "    </dict>\n",
+            ));
         }
         for (key, value) in &self.ios.info_plist {
             plist.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
@@ -2333,7 +2366,7 @@ if (lairportSigning.getProperty("storeFile") != null) {{
         }}
     }}
 }}
-{sdk}{push}// Pull to refresh, from the rules in lairport.toml.
+{sdk}{push}{cleartext}// Pull to refresh, from the rules in lairport.toml.
 dependencies {{
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }}
@@ -2342,6 +2375,12 @@ dependencies {{
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
             sdk = self.android_sdk_levels(),
+            cleartext = if self.picks_server() {
+                "// A development build reaches `lairport dev` over plain http on the local network.\n\
+                 android {\n    buildTypes {\n        getByName(\"release\") { manifestPlaceholders[\"usesCleartextTraffic\"] = \"true\" }\n    }\n}\n"
+            } else {
+                ""
+            },
             push = if self.push_notifications() {
                 "// Firebase, for push notifications, once resources/native/google-services.json exists.\n\
                  if (file(\"google-services.json\").exists()) apply(plugin = \"com.google.gms.google-services\")\n"
@@ -2987,6 +3026,9 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
 /// The page the app shows when it can't reach the server, which `sync` writes and `plugins.rs`
 /// bundles. Put your own at `resources/native/offline.html` to replace it.
 pub const OFFLINE_PAGE_PATH: &str = "offline.html";
+/// Where a build that picks its server keeps its connect page, inside `apps/native`.
+pub const CONNECT_PAGE_PATH: &str = "connect/index.html";
+const CONNECT_PAGE: &str = include_str!("connect.html");
 
 /// The offline page in `src/plugins.rs`.
 const OFFLINE_RS: &str = r#"

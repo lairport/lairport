@@ -27,7 +27,7 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
         return Err(miette!(
             code = "profiles::cloud_is_for_development",
             help = "run `lairport profiles set development --url <url> --cloud`, or drop --cloud",
-            "--cloud saves the development profile's tunnel; the {name} profile is already in {}",
+            "--cloud saves the address development builds offer first; the {name} profile is already in {}",
             if name == PRODUCTION { project.config_file().to_string() } else { "Lairport Cloud".to_owned() }
         ));
     }
@@ -126,7 +126,8 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     }
 }
 
-/// production's server.url in lairport.toml, or your tunnel as LAIRPORT_DEV_URL in .env.
+/// production's server.url in lairport.toml, or the server development builds offer you first, as
+/// LAIRPORT_DEV_URL in .env.
 fn set_locally(project: &Project, name: &str, url: &str) -> Result<()> {
     let url = origin(url)?;
     if name == PRODUCTION {
@@ -138,12 +139,12 @@ fn set_locally(project: &Project, name: &str, url: &str) -> Result<()> {
     project.set_env(DEV_URL_VAR, &url)?;
     ui::data("profile", json!({ "name": DEVELOPMENT, "server_url": url, "from": DEV_URL_VAR }));
     ui::success(format!(
-        "Saved your tunnel, {url}, as {DEV_URL_VAR} in .env, for you alone. To share it with your team, set `url` under [dev] in {}.",
+        "Saved {url} as {DEV_URL_VAR} in .env, for you alone. Development builds offer it first on your phone. To offer it to your team, set `url` under [dev] in {}.",
         project.config_file()
     ));
     ui::next_steps(&[
-        ("lairport dev", "serve the app at your tunnel"),
-        ("lairport build android --cloud --profile development", "build an APK that loads it"),
+        ("lairport dev", "serve the app at that address"),
+        ("lairport build android --cloud --profile development", "build an APK that picks its server on the phone"),
     ]);
     Ok(())
 }
@@ -176,9 +177,9 @@ fn origin(text: &str) -> Result<String> {
 fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, environments: &Value) -> Result<u8> {
     let mut rows: Vec<(String, &str, Vec<String>)> =
         vec![(PRODUCTION.to_owned(), "lairport.toml", vec![format!("server.url = {:?}", config.server.url)])];
-    let tunnel = match project.development_url(config) {
-        Some((url, from)) => format!("server.url = {url:?} ({from})"),
-        None => "server.url = your tunnel, not set yet".to_owned(),
+    let tunnel = match project.development_urls(config).as_slice() {
+        [] => "picks its server on the phone".to_owned(),
+        urls => format!("picks its server on the phone, offering {} first", urls.join(" and ")),
     };
     if !config.profiles.contains_key(DEVELOPMENT) {
         let dashboard = profiles.as_array().into_iter().flatten().any(|profile| profile["name"] == DEVELOPMENT);

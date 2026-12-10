@@ -23,22 +23,10 @@ pub const KEY_GENERATE: &str = "cargo run -- key:generate";
 
 /// The built-in profile that is `lairport.toml` as it is.
 pub const PRODUCTION: &str = "production";
-/// The built-in profile that loads your own tunnel's address.
+/// The built-in profile whose builds pick their server on the phone.
 pub const DEVELOPMENT: &str = "development";
-/// Your own tunnel's address, in `.env`, for you alone.
+/// Your own server's address, in `.env`, which development builds offer first.
 pub const DEV_URL_VAR: &str = "LAIRPORT_DEV_URL";
-
-fn no_development_url(project: &Project) -> miette::Report {
-    miette!(
-        code = "project::no_development_url",
-        help = format!(
-            "run `lairport profiles set development --url https://dev.acme.com` with your tunnel's address, or set \
-             `url` under [dev] in {}",
-            project.config_file()
-        ),
-        "the development profile loads your tunnel's address, and none is set"
-    )
-}
 
 /// Where a running `dev` writes its process ID, next to the build it holds.
 const DEV_PID_DIR: &str = "target/mobile-build";
@@ -174,15 +162,18 @@ impl Project {
         let base = Config::parse_profile(&source, self.config_file(), None)?;
         let profile = profile.filter(|name| !(*name == PRODUCTION && !base.profiles.contains_key(PRODUCTION)));
         let mut config = match profile {
-            Some(DEVELOPMENT) if !base.profiles.contains_key(DEVELOPMENT) => {
-                let Some((url, _)) = self.development_url(&base) else { return Err(no_development_url(self)) };
-                let mut config = base;
-                config.server.url = url;
-                config
-            }
-            Some(_) => Config::parse_profile(&source, self.config_file(), profile)?,
-            None => base,
+            Some(DEVELOPMENT) if !base.profiles.contains_key(DEVELOPMENT) => base.clone(),
+            Some(name) => Config::parse_profile(&source, self.config_file(), Some(name))?,
+            None => base.clone(),
         };
+        // The built-in development profile picks its server on the phone, unless its table names one.
+        let names_server = |table: &toml::Table| table.get("server").and_then(|server| server.get("url")).is_some();
+        if profile == Some(DEVELOPMENT) && !base.profiles.get(DEVELOPMENT).is_some_and(names_server) {
+            config.server.connect = Some(self.development_urls(&base));
+            // The connect page scans the code `lairport dev` prints.
+            config.plugins.barcode_scanner = true;
+            config.permissions.camera.get_or_insert_with(|| "Scans the code `lairport dev` shows.".to_owned());
+        }
         if config.icon.source == DEFAULT_ICON {
             config.icon.source = self.resource("icon.png");
         }
@@ -197,6 +188,18 @@ impl Project {
             Some(url) => Some((url.trim().trim_end_matches('/').to_owned(), DEV_URL_VAR)),
             None => config.dev.url.as_ref().map(|url| (url.trim_end_matches('/').to_owned(), "[dev] url")),
         }
+    }
+
+    /// The servers a development build offers first on the phone: yours, from `LAIRPORT_DEV_URL`,
+    /// then the team's, from `url` under `[dev]`.
+    pub fn development_urls(&self, config: &Config) -> Vec<String> {
+        let mut urls: Vec<String> = self.development_url(config).map(|(url, _)| url).into_iter().collect();
+        if let Some(team) = config.dev.url.as_ref().map(|url| url.trim_end_matches('/').to_owned())
+            && !urls.contains(&team)
+        {
+            urls.push(team);
+        }
+        urls
     }
 
     /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is.

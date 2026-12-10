@@ -452,6 +452,31 @@ fn native_files_carry_the_config() {
 }
 
 #[test]
+fn a_build_that_picks_its_server_opens_on_the_connect_page() {
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!plain.generated_files(&[]).iter().any(|file| file.path == "connect/index.html"));
+    assert!(!plain.info_plist().contains("NSAppTransportSecurity"));
+    assert!(!plain.patch_android_gradle("").contains("usesCleartextTraffic"));
+
+    let mut config = plain.clone();
+    config.server.start_path = "/dashboard".into();
+    config.server.connect = Some(vec!["https://mine.acme.dev".into(), "http://evil</script>".into()]);
+    let tauri = config.tauri_config();
+    assert_eq!(tauri["build"]["frontendDist"], "connect");
+    assert_eq!(tauri["app"]["windows"][0]["url"], "index.html");
+    let page = config.generated_files(&[]).into_iter().find(|file| file.path == "connect/index.html").unwrap().contents;
+    assert!(page.contains(r#""servers":["https://mine.acme.dev","http://evil<\/script>"]"#), "{page}");
+    assert!(page.contains(r#""startPath":"/dashboard""#), "{page}");
+    // `lairport dev` serves plain http on the local network, in release builds too.
+    assert!(config.info_plist().contains("<key>NSAllowsLocalNetworking</key>"));
+    let gradle = config.patch_android_gradle("");
+    assert!(
+        gradle.contains(r#"getByName("release") { manifestPlaceholders["usesCleartextTraffic"] = "true" }"#),
+        "{gradle}"
+    );
+}
+
+#[test]
 fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     let config = Config::parse(FULL, "lairport.toml").unwrap();
     let plugin = config.ios_plugin();
@@ -1517,6 +1542,12 @@ fn cloud_settings_name_profiles_and_environments_the_file_defines() {
             name = "Builds"
             branch = "main"
 
+            [[cloud.automations]]
+            name = "Team build"
+            branch = "main"
+            format = "aab"
+            profile = "development"
+
             [cloud.environments.qa]
             variables = ["API_URL", "CARGO_HOME"]
             secrets = ["API_URL"]
@@ -1530,6 +1561,10 @@ fn cloud_settings_name_profiles_and_environments_the_file_defines() {
         ("cloud.automations[0].profile", "add `[profiles.staging]` with the keys it changes"),
         ("cloud.automations[0].environment", "add `[cloud.environments.staging]` with the names of its variables"),
         ("cloud.automations[1].name", "give each automation its own name"),
+        (
+            "cloud.automations[2].format",
+            "use `format = \"apk\"`, or build the bundle with a profile that has its own server",
+        ),
         ("cloud.environments.qa.variables[1]", "choose another name"),
         ("cloud.environments.qa.secrets[0]", "list each name once, as a variable or as a secret"),
     ];

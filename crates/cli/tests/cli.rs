@@ -462,33 +462,38 @@ fn production_and_development_profiles_set_the_server_url_a_build_loads() {
         command
     };
 
-    // Without a terminal or a tunnel, a cloud build names every way out instead of building.
+    // A cloud build of a localhost app is a development build, which picks its server on the phone.
     lairport(&["build", "android", "--cloud"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("build::local_server_url"))
-        .stderr(predicate::str::contains("lairport profiles set production --url"))
-        .stderr(predicate::str::contains("--profile development"));
-    lairport(&["build", "android", "--dry-run", "--profile", "development"])
+        .stderr(predicate::str::contains("so this is a development build, which picks its server on the phone"))
+        .stderr(predicate::str::contains("build::local_server_url").not());
+    // A store build still needs the production server, and a development build never goes to a store.
+    lairport(&["build", "android", "--cloud", "--aab"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("project::no_development_url"));
+        .stderr(predicate::str::contains("build::local_server_url"))
+        .stderr(predicate::str::contains("lairport profiles set production --url"));
+    lairport(&["build", "android", "--dry-run", "--profile", "development"]).assert().success();
+    lairport(&["build", "android", "--dry-run", "--release", "--profile", "development"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::development_for_stores"));
+    // A local build of a localhost app names the development build first.
+    lairport(&["build", "android", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::local_server_url"))
+        .stderr(predicate::str::contains("lairport build android --profile development"));
 
-    // Your tunnel goes in .env, for you alone, and needs no sign-in; a cloud build then loads it.
+    // The address development builds offer you first goes in .env, for you alone, with no sign-in.
     lairport(&["profiles", "set", "development", "--url", "https://mine.acme.dev/"]).assert().success();
-    // --cloud only adds the dashboard's copy of your tunnel; other profiles already live somewhere.
+    // --cloud only adds the dashboard's copy of that address; other profiles already live somewhere.
     lairport(&["profiles", "set", "staging", "--url", "https://staging.acme.com", "--cloud"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("profiles::cloud_is_for_development"));
     assert!(std::fs::read_to_string(root.join(".env")).unwrap().contains("LAIRPORT_DEV_URL=https://mine.acme.dev\n"));
-    lairport(&["build", "android", "--cloud"])
-        .assert()
-        .stderr(predicate::str::contains(
-            "so this build loads your tunnel at https://mine.acme.dev, from LAIRPORT_DEV_URL",
-        ))
-        .stderr(predicate::str::contains("build::local_server_url").not());
-    lairport(&["build", "android", "--dry-run", "--profile", "development"]).assert().success();
     lairport(&["dev", "--dry-run"])
         .assert()
         .success()
