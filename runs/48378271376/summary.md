@@ -1,22 +1,22 @@
-## 🛫 Screenshots: 1 of 53 screens need a look
+## 🛫 Screenshots: 2 of 53 screens and 2 server checks need a look
 
-✅ 52 match · ❌ 1 differ · 🆕 0 new · ⚠️ 0 errors · 🗄️ 63 of 63 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/48378271376/)**
+✅ 51 match · ❌ 0 differ · 🆕 0 new · ⚠️ 2 errors · 🗄️ 61 of 63 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/48378271376/)**
 
 | Kit | iOS simulator | Android emulator | Android · cloud build | Android · deployed server | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hybrid starter kit | ✅ ✅ ✅ ✅ ❌ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
+| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ⚠️ ⚠️ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
 
-<details open><summary><b>Hybrid starter kit · iOS simulator</b> ✅ ✅ ✅ ✅ ❌ ✅ ✅ ✅</summary>
+<details open><summary><b>Hybrid starter kit · iOS simulator</b> ✅ ✅ ✅ ✅ ✅ ✅ ⚠️ ⚠️</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
 <tr><td><b>Log in</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/login.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/login.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/login.diff.png" width="150" alt="Difference"></td></tr>
 <tr><td><b>Dashboard, with the native header and tab bar</b><br>✅ Matches<br><sub>0.10% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard.diff.png" width="150" alt="Difference"></td></tr>
 <tr><td><b>Settings</b><br>✅ Matches<br><sub>0.14% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings.diff.png" width="150" alt="Difference"></td></tr>
 <tr><td><b>Dashboard in dark mode</b><br>✅ Matches<br><sub>0.11% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-dark.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-dark.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-dark.diff.png" width="150" alt="Difference"></td></tr>
-<tr><td><b>Appearance settings in dark mode</b><br>❌ Differs<br><sub>8.62% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Appearance settings in dark mode</b><br>✅ Matches<br><sub>0.12% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/appearance-dark.diff.png" width="150" alt="Difference"></td></tr>
 <tr><td><b>Safe areas</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/insets.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/insets.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/insets.diff.png" width="150" alt="Difference"></td></tr>
-<tr><td><b>Settings with a larger text size</b><br>✅ Matches<br><sub>0.12% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.diff.png" width="150" alt="Difference"></td></tr>
-<tr><td><b>Dashboard, right to left</b><br>✅ Matches<br><sub>0.11% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings with a larger text size</b><br>⚠️ Error<br><sub>89.66% of pixels differ</sub><br><sub>The page never reported it had loaded, so this screenshot may show it part drawn.</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/settings-large-text.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, right to left</b><br>⚠️ Error<br><sub>84.79% of pixels differ</sub><br><sub>Expected ^/dashboard$, but the app showed /settings/profile.</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/48378271376/hybrid/ios/dashboard-rtl.diff.png" width="150" alt="Difference"></td></tr>
 </table>
 
 - ✅ Registering creates the user on the server
@@ -25,8 +25,8 @@
 - ✅ The app's own pages can call native code
 - ✅ A page on another origin cannot call native code
 - ✅ 100vh is the window height, not 0
-- ✅ A deep link opens its page with its query, once
-- ✅ A deep link that starts the app opens its page with its query, once
+- ❌ A deep link opens its page with its query, once (expected `/dashboard?tab=links, loaded once`, got `/__lairport/insets, loaded 0 times`)
+- ❌ A deep link that starts the app opens its page with its query, once (expected `/settings/profile?from=link, loaded once`, got `/__lairport/insets, loaded 0 times`)
 - ✅ No session or CSRF cookie in the device log
 - ✅ Deleting the account removes the user on the server
 
@@ -179,4 +179,3 @@
 
 </details>
 
-To make this run's screenshots the new references, run `tests/visual/accept 48378271376` and commit the images.

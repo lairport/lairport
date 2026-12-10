@@ -2,10 +2,10 @@
   "run": "48378271376",
   "commit": "3f9f0bb8d48282e25366660bd2262b052d1f3141",
   "totals": {
-    "pass": 52,
-    "fail": 1,
+    "pass": 51,
+    "fail": 0,
     "new": 0,
-    "error": 0
+    "error": 2
   },
   "jobs": [
     {
@@ -70,8 +70,8 @@
           "label": "Appearance settings in dark mode",
           "path": "/settings/appearance",
           "expected": null,
-          "status": "fail",
-          "share": 0.08623563218390805,
+          "status": "pass",
+          "share": 0.0012471264367816092,
           "images": {
             "actual": "hybrid/ios/appearance-dark.png",
             "reference": "hybrid/ios/appearance-dark.reference.png",
@@ -94,10 +94,11 @@
         {
           "name": "settings-large-text",
           "label": "Settings with a larger text size",
-          "path": "/settings/profile",
+          "path": null,
           "expected": null,
-          "status": "pass",
-          "share": 0.0011982758620689654,
+          "status": "error",
+          "share": 0.8965890804597701,
+          "message": "The page never reported it had loaded, so this screenshot may show it part drawn.",
           "images": {
             "actual": "hybrid/ios/settings-large-text.png",
             "reference": "hybrid/ios/settings-large-text.reference.png",
@@ -107,10 +108,11 @@
         {
           "name": "dashboard-rtl",
           "label": "Dashboard, right to left",
-          "path": "/dashboard",
+          "path": "/settings/profile",
           "expected": null,
-          "status": "pass",
-          "share": 0.0010689655172413793,
+          "status": "error",
+          "share": 0.8478534482758621,
+          "message": "Expected ^/dashboard$, but the app showed /settings/profile.",
           "images": {
             "actual": "hybrid/ios/dashboard-rtl.png",
             "reference": "hybrid/ios/dashboard-rtl.reference.png",
@@ -157,20 +159,20 @@
         },
         {
           "label": "A deep link opens its page with its query, once",
-          "status": "pass",
+          "status": "fail",
           "expected": "/dashboard?tab=links, loaded once",
-          "got": "/dashboard?tab=links, loaded 1 times"
+          "got": "/__lairport/insets, loaded 0 times"
         },
         {
           "label": "A deep link that starts the app opens its page with its query, once",
-          "status": "pass",
+          "status": "fail",
           "expected": "/settings/profile?from=link, loaded once",
-          "got": "/settings/profile?from=link, loaded 1 times"
+          "got": "/__lairport/insets, loaded 0 times"
         },
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 124 cookie values in 1158446 bytes of log",
+          "expected": "none of 108 cookie values in 968909 bytes of log",
           "got": "none found"
         },
         {
