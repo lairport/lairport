@@ -309,9 +309,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
         ui::warn(format!(
-            "server.url is {}, which phones can't reach. `lairport dev` uses this machine either way. Before you build, \
-             set your production URL with `lairport profiles set production --url https://acme.com`, or build with your \
-             own tunnel's address through `--profile development`.",
+            "server.url is {}, which phones can't reach. `lairport dev` uses this machine either way. Before a store \
+             build, set your production URL with `lairport profiles set production --url https://acme.com`. A build \
+             with `--profile development` picks its server on the phone instead.",
             config.server.url
         ));
     }
