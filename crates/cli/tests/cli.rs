@@ -476,6 +476,11 @@ fn production_and_development_profiles_set_the_server_url_a_build_loads() {
 
     // Your tunnel goes in .env, for you alone, and needs no sign-in; a cloud build then loads it.
     lairport(&["profiles", "set", "development", "--url", "https://mine.acme.dev/"]).assert().success();
+    // --cloud only adds the dashboard's copy of your tunnel; other profiles already live somewhere.
+    lairport(&["profiles", "set", "staging", "--url", "https://staging.acme.com", "--cloud"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("profiles::cloud_is_for_development"));
     assert!(std::fs::read_to_string(root.join(".env")).unwrap().contains("LAIRPORT_DEV_URL=https://mine.acme.dev\n"));
     lairport(&["build", "android", "--cloud"])
         .assert()

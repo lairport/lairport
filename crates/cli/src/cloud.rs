@@ -92,6 +92,7 @@ impl Cloud {
         let response = match (method, body) {
             ("GET", _) => self.agent.get(&url).header("Authorization", &self.auth()).call(),
             ("PUT", Some(body)) => self.agent.put(&url).header("Authorization", &self.auth()).send_json(body),
+            ("PATCH", Some(body)) => self.agent.patch(&url).header("Authorization", &self.auth()).send_json(body),
             ("DELETE", _) => self.agent.delete(&url).header("Authorization", &self.auth()).call(),
             (_, Some(body)) => self.agent.post(&url).header("Authorization", &self.auth()).send_json(body),
             (_, None) => self.agent.post(&url).header("Authorization", &self.auth()).send_empty(),

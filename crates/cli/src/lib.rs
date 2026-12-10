@@ -319,6 +319,10 @@ pub enum ProfilesCommand {
         /// The server the profile's builds load, the same as server.url=URL.
         #[arg(long, value_name = "URL")]
         url: Option<String>,
+        /// With `set development --url`, also save the address as the app's dev URL in Lairport
+        /// Cloud, so builds started from the dashboard load it too.
+        #[arg(long, requires = "url")]
+        cloud: bool,
     },
 
     /// Stop a profile changing these keys.

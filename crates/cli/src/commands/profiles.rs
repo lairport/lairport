@@ -21,7 +21,17 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
     // production's address and yours are files on this machine, so they need no sign-in.
-    if let Some(ProfilesCommand::Set { name, values, url }) = &command
+    if let Some(ProfilesCommand::Set { name, cloud: true, .. }) = &command
+        && name != DEVELOPMENT
+    {
+        return Err(miette!(
+            code = "profiles::cloud_is_for_development",
+            help = "run `lairport profiles set development --url <url> --cloud`, or drop --cloud",
+            "--cloud saves the development profile's tunnel; the {name} profile is already in {}",
+            if name == PRODUCTION { project.config_file().to_string() } else { "Lairport Cloud".to_owned() }
+        ));
+    }
+    if let Some(ProfilesCommand::Set { name, values, url, cloud }) = &command
         && (name == PRODUCTION || (name == DEVELOPMENT && values.is_empty() && url.is_some()))
     {
         let Some(url) = url.as_deref().filter(|_| values.is_empty()) else {
@@ -32,6 +42,10 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
                 project.config_file()
             ));
         };
+        // The dashboard first, so a refusal leaves .env as it was and the next steps come last.
+        if *cloud {
+            save_dev_url(&Cloud::connect()?, &config, url)?;
+        }
         set_locally(&project, name, url)?;
         return Ok(0);
     }
@@ -45,7 +59,7 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
             let environments = cloud.call("GET", &format!("/v1/projects/{}/environments", config.app.id), None)?;
             list(&cloud, &project, &config, &profiles, &environments)
         }
-        Some(ProfilesCommand::Set { name, mut values, url }) => {
+        Some(ProfilesCommand::Set { name, mut values, url, cloud: to_cloud }) => {
             // Refused before anything is saved, including your tunnel in .env.
             if config.profiles.contains_key(&name) {
                 return Err(miette!(
@@ -57,6 +71,9 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
             }
             if let Some(url) = url {
                 if name == DEVELOPMENT {
+                    if to_cloud {
+                        save_dev_url(&cloud, &config, &url)?;
+                    }
                     set_locally(&project, &name, &url)?;
                 } else {
                     values.push(format!("server.url={}", origin(&url)?));
@@ -128,6 +145,14 @@ fn set_locally(project: &Project, name: &str, url: &str) -> Result<()> {
         ("lairport dev", "serve the app at your tunnel"),
         ("lairport build android --cloud --profile development", "build an APK that loads it"),
     ]);
+    Ok(())
+}
+
+/// The dashboard's dev URL for the app, which its development builds load.
+fn save_dev_url(cloud: &Cloud, config: &Config, url: &str) -> Result<()> {
+    let url = origin(url)?;
+    cloud.call("PATCH", &format!("/v1/projects/{}", config.app.id), Some(json!({ "dev_url": url })))?;
+    ui::success(format!("Set the dev URL for {} in Lairport Cloud to {url}.", config.app.id));
     Ok(())
 }
 

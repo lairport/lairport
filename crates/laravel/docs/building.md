@@ -171,6 +171,12 @@ lairport profiles set development --url https://dev.acme.com
 
 The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone; the team's shared address is `url` under `[dev]`.
 
+If you would also like development builds started from the dashboard to load your tunnel, you may provide the `--cloud` option, which saves the address as the app's dev URL in Lairport Cloud as well:
+
+```sh
+lairport profiles set development --url https://dev.acme.com --cloud
+```
+
 The `preview` profile loads a server for changes you haven't merged yet. Point a staging server, such as a Laravel Cloud environment, at the `lairport/preview` branch of your repository, then give the profile its address:
 
 ```sh
