@@ -89,10 +89,7 @@
         let text = String(input || '').trim();
         if (!text) return null;
         if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
-            const host = text.split(/[/:?#]/)[0].toLowerCase();
-            const local = host === 'localhost' || host.endsWith('.local') || /^(10|127)\./.test(host) ||
-                /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-            text = (local ? 'http://' : 'https://') + text;
+            text = (isLocal(text.split(/[/:?#]/)[0]) ? 'http://' : 'https://') + text;
         }
         let url;
         try { url = new URL(text); } catch { return null; }
@@ -104,6 +101,13 @@
         return url;
     }
 
+    // A server on this Wi-Fi, such as `lairport dev` on a computer, rather than on the internet.
+    function isLocal(host) {
+        host = host.toLowerCase();
+        return host === 'localhost' || host.endsWith('.local') || /^(10|127)\./.test(host) ||
+            /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host);
+    }
+
     function recent() {
         try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; }
     }
@@ -113,7 +117,18 @@
         localStorage.setItem(RECENT, JSON.stringify(list));
     }
 
-    function open(url) {
+    // Android 17 blocks the local network until the user allows it, so ask before opening one there.
+    // Other phones and older Android have no such command or always allow it.
+    async function open(url) {
+        if (tauri && isLocal(url.hostname)) {
+            try {
+                const answer = await tauri.invoke('plugin:lairport|local_network');
+                if (answer && answer.granted === false) {
+                    return fail('Allow Nearby devices for this app in Settings to open a server on your Wi-Fi.');
+                }
+            } catch {}
+        }
+        fail('');
         remember(url);
         location.href = url.href;
     }

@@ -461,6 +461,10 @@ fn native_files_carry_the_config() {
     assert!(android.contains("private val picksServer = true"));
     // Back on the connect page leaves the app, rather than returning to the server it came from.
     assert!(android.contains("onConnectPage(webView) -> leave()"), "{android}");
+    // Android 17 blocks the local network, where `lairport dev` runs, until the user allows it.
+    let local = r#"<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />"#;
+    assert!(preview.android_permissions().contains(&local));
+    assert!(!Config::parse(MINIMAL, "lairport.toml").unwrap().android_permissions().contains(&local));
     // Preview opens on the connect page, which offers its own server, the demo, first.
     let page = preview.connect_page().unwrap();
     assert!(page.contains(&format!("{{\"servers\":[\"{}\"]", preview.server.url)), "{page}");

@@ -115,6 +115,7 @@ const COMMANDS: &[&str] = &[
     "action_sheet",
     "lock_orientation",
     "register_listener",
+    "local_network",
 ];
 
 fn main() {
@@ -969,7 +970,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
+import app.tauri.PermissionState
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -1053,7 +1057,7 @@ fun parseRules(text: String): List<Rule>? {
     return if (first.pullToRefresh != null && first.header != null && first.modal != null) parsed else null
 }
 
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork")])
 class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private val tabs = listOf<Tab>(
         TABS
@@ -1723,6 +1727,22 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve()
         }
     }
+
+    // Android 17 blocks the local network, the WebView's traffic included, until the user allows
+    // it, so the connect page asks before it opens a server on this Wi-Fi, such as `lairport dev`.
+    @Command
+    fun localNetwork(invoke: Invoke) {
+        if (localNetworkAllowed()) return localNetworkAnswered(invoke)
+        requestPermissionForAlias("localNetwork", invoke, "localNetworkAnswered")
+    }
+
+    @PermissionCallback
+    private fun localNetworkAnswered(invoke: Invoke) {
+        invoke.resolve(JSObject().put("granted", localNetworkAllowed()))
+    }
+
+    private fun localNetworkAllowed() =
+        Build.VERSION.SDK_INT < 37 || getPermissionState("localNetwork") == PermissionState.GRANTED
 }
 "#;
 
@@ -2258,6 +2278,9 @@ impl Config {
         add(p.contacts.is_some(), &[r#"<uses-permission android:name="android.permission.READ_CONTACTS" />"#]);
         add(p.biometrics.is_some(), &[r#"<uses-permission android:name="android.permission.USE_BIOMETRIC" />"#]);
         add(p.notifications, &[r#"<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />"#]);
+        // An app that picks its server on the phone opens servers on the local network, which
+        // Android 17 blocks until the user allows it.
+        add(self.picks_server(), &[r#"<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />"#]);
         permissions
     }
 
