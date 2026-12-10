@@ -459,6 +459,8 @@ fn native_files_carry_the_config() {
     assert_eq!(urls(&Config::parse(MINIMAL, "lairport.toml").unwrap()), json!([preview.origin_pattern()]));
     let android = preview.android_plugin();
     assert!(android.contains("private val picksServer = true"));
+    assert!(preview.ios_plugin().contains("private let picksServer = true"));
+    assert!(Config::parse(MINIMAL, "lairport.toml").unwrap().ios_plugin().contains("private let picksServer = false"));
     // Back on the connect page leaves the app, rather than returning to the server it came from.
     assert!(android.contains("onConnectPage(webView) -> leave()"), "{android}");
     // Android 17 blocks the local network, where `lairport dev` runs, until the user allows it.
@@ -488,6 +490,9 @@ fn a_build_that_picks_its_server_opens_on_the_connect_page() {
     assert!(page.contains(r#""startPath":"/dashboard""#), "{page}");
     // `lairport dev` serves plain http on the local network, in release builds too.
     assert!(config.info_plist().contains("<key>NSAllowsLocalNetworking</key>"));
+    // iOS asks before the first request to the local network, and shows why.
+    assert!(config.info_plist().contains("<key>NSLocalNetworkUsageDescription</key>"));
+    assert!(!plain.info_plist().contains("NSLocalNetworkUsageDescription"));
     let gradle = config.patch_android_gradle("");
     assert!(
         gradle.contains(r#"getByName("release") { manifestPlaceholders["usesCleartextTraffic"] = "true" }"#),

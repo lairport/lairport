@@ -204,6 +204,24 @@ struct Rule {
     let modal: Bool?
 }
 
+/// The rules in a server's path-configuration.json, or nil when they can't stand in for the
+/// built-in ones: the first rule must set every key, as the built-in first rule does.
+func parseRules(_ data: Data) -> [Rule]? {
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        json["version"] as? Int == 1, let list = json["rules"] as? [[String: Any]] else { return nil }
+    var parsed: [Rule] = []
+    for rule in list {
+        guard let patterns = rule["patterns"] as? [String],
+            patterns.allSatisfy({ (try? NSRegularExpression(pattern: $0)) != nil }) else { return nil }
+        let properties = rule["properties"] as? [String: Any] ?? [:]
+        parsed.append(Rule(
+            patterns: patterns, pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
+            largeTitle: properties["large_title"] as? Bool, modal: (properties["presentation"] as? String).map { $0 == "modal" }))
+    }
+    guard let first = parsed.first, first.pullToRefresh != nil, first.header != nil, first.modal != nil else { return nil }
+    return parsed
+}
+
 class VisitArgs: Decodable {
     let url: String
 }
@@ -273,11 +291,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private let links: [Tab] = [
         MENU
     ]
-    private let rules: [Rule] = [
+    // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
+    private let builtInRules: [Rule] = [
         Rule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, modal: false),
         RULES
     ]
+    private lazy var rules: [Rule] = builtInRules
     private let hasHeader = HAS_HEADER
+    // The app opens on its connect page and picks its server there: Preview and development builds.
+    private let picksServer = PICKS_SERVER
     private weak var webview: WKWebView?
     private let header = UINavigationBar()
     private let headerItem = UINavigationItem()
@@ -393,12 +415,20 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             header.delegate = self
             header.items = [headerItem]
             headerItem.largeTitleDisplayMode = .always
-            if !links.isEmpty {
-                let actions = links.map { link in
-                    UIAction(title: link.title, image: UIImage(systemName: link.symbol)) { [weak self] _ in
-                        self?.open(link.path)
-                    }
+            var actions: [UIMenuElement] = links.map { link in
+                UIAction(title: link.title, image: UIImage(systemName: link.symbol)) { [weak self] _ in
+                    self?.open(link.path)
                 }
+            }
+            // Last, in a section of its own.
+            if picksServer {
+                actions.append(UIMenu(options: .displayInline, children: [
+                    UIAction(title: "Change server", image: UIImage(systemName: "server.rack")) { [weak self] _ in
+                        self?.changeServer()
+                    },
+                ]))
+            }
+            if !actions.isEmpty {
                 headerItem.rightBarButtonItem = UIBarButtonItem(
                     title: "Menu", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil,
                     menu: UIMenu(children: actions))
@@ -477,8 +507,65 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return Rule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, modal: last { $0.modal })
     }
 
+    // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
+    // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
+    // server has none, can't be reached, or sends rules this app can't read. An app that picks its
+    // server on the phone fetches again from each new server, starting over from the built-in rules.
+    private var rulesFrom: URL?
+    private func fetchRules(_ page: URL) {
+        // tauri://localhost is the bundled connect page, and lairport://localhost the offline page.
+        guard ["http", "https"].contains(page.scheme ?? ""),
+            let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL,
+            address != rulesFrom, rulesFrom == nil || picksServer else { return }
+        rulesFrom = address
+        rules = builtInRules
+        URLSession.shared.dataTask(with: URLRequest(url: address, timeoutInterval: 5)) { [weak self] data, response, _ in
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, let fetched = parseRules(data) else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.rulesFrom == address else { return }
+                self.rules = fetched
+                self.follow()
+            }
+        }.resume()
+    }
+
+    // The bundled connect page, which Tauri serves from tauri://localhost and the app opens on.
+    private func onConnectPage(_ url: URL?) -> Bool {
+        picksServer && url?.scheme == "tauri"
+    }
+
+    // Loads the connect page, the first page the app loaded, again, rather than going back to it
+    // through history, which skips the entries a tab's visit added.
+    private func changeServer() {
+        guard let webview = webview,
+            let first = webview.backForwardList.backList.first?.url ?? webview.backForwardList.currentItem?.url else { return }
+        webview.load(URLRequest(url: first))
+    }
+
     private func follow() {
-        guard let webview = webview, let path = webview.url?.path else { return }
+        guard let webview = webview, let url = webview.url else { return }
+        fetchRules(url)
+        // The connect page belongs to no server: it shows no header or tabs, and the next server
+        // starts its tabs' stacks afresh.
+        if onConnectPage(url) {
+            webview.scrollView.refreshControl = nil
+            if let sheet = sheet {
+                sheet.dismiss(animated: false)
+                restore(webview)
+            }
+            currentTab = nil
+            stacks.removeAll()
+            tabLanding = nil
+            if hasHeader {
+                header.isHidden = true
+                belowHeader?.isActive = false
+                toTop?.isActive = true
+            }
+            onTabPage = false
+            showTabBar()
+            return
+        }
+        let path = url.path
         let page = path.isEmpty ? "/" : path
         let rule = rule(for: page)
         // Tauri turns bouncing off, and without it a pull down never reaches the refresh control.
@@ -528,8 +615,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             (shown ? belowHeader : toTop)?.isActive = true
             header.prefersLargeTitles = rule?.largeTitle ?? false
             headerItem.title = webview.title
-            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
-            let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 } ?? webview.canGoBack
+            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out,
+            // except the first tab's in an app that picks its server, where Back returns to the connect page.
+            // Off a tab, WebKit's own canGoBack skips entries a page added without a tap, such as a tab's
+            // visit, so it reads the whole list instead.
+            let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 || (picksServer && $0 == 0) }
+                ?? !webview.backForwardList.backList.isEmpty
             headerItem.leftBarButtonItem = canGoBack
                 ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
                 : nil
@@ -778,8 +869,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func closed() {
         guard let webview = webview, sheet != nil else { return }
         restore(webview)
-        if webview.canGoBack {
-            webview.goBack()
+        if !webview.backForwardList.backList.isEmpty {
+            historyBack()
         } else {
             // The app opened on the sheet's page, from a link, so there is no page under it.
             open(tabs.first?.path ?? "/")
@@ -839,16 +930,22 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func goBack() {
         guard let webview = webview else { return }
         guard let tab = currentTab, var stack = stacks[tab], stack.count > 1 else {
-            webview.goBack()
-            return
+            // Back on a server's first tab page returns to the connect page.
+            return picksServer && currentTab == 0 ? changeServer() : historyBack()
         }
         stack.removeLast()
         stacks[tab] = stack
         if webview.backForwardList.backItem?.url == stack.last {
-            webview.goBack()
+            historyBack()
         } else if let page = stack.last {
             visit(page.absoluteString, fromTab: false)
         }
+    }
+
+    // The page's own history.back(), because WebKit's goBack skips entries a page added without a
+    // tap, which every visit a tab or Back starts is.
+    private func historyBack() {
+        webview?.evaluateJavaScript("history.back()")
     }
 
     private func segments(_ path: String) -> [Substring] {
@@ -2134,6 +2231,14 @@ impl Config {
                 "    </dict>\n",
             ));
         }
+        // iOS asks before the app first reaches this Wi-Fi, such as `lairport dev` on a computer,
+        // and shows this reason.
+        if self.picks_server() && !self.ios.info_plist.contains_key("NSLocalNetworkUsageDescription") {
+            plist.push_str(concat!(
+                "    <key>NSLocalNetworkUsageDescription</key>\n",
+                "    <string>Opens apps from servers on your Wi-Fi, such as lairport dev on your computer.</string>\n",
+            ));
+        }
         for (key, value) in &self.ios.info_plist {
             plist.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
             plist_value(&mut plist, value, 1);
@@ -2797,6 +2902,7 @@ dependencies {{
         };
         IOS_PLUGIN
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
+            .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
             .replace("LIGHT_BG", light)
             .replace("DARK_BG", &dark_background)
             .replace("LIGHT_FG", text_on(light))
