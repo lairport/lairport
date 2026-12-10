@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lairport screenshots · All 39 screens match</title>
+<title>Lairport screenshots · 1 of 53 screens need a look</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
 <style>
@@ -15,7 +15,7 @@ a { color: var(--runway); }
 .brand { display: flex; align-items: center; gap: 12px; font: 700 22px/1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
 .brand .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--cabin); border: 1px solid var(--line); color: var(--runway); font: 700 16px 'JetBrains Mono', monospace; }
 h1 { margin: 24px 0 6px; font: 700 40px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
-h1 em { font-style: normal; color: var(--runway); }
+h1 em { font-style: normal; color: var(--signal); }
 .meta { color: var(--haze); font-family: 'JetBrains Mono', monospace; font-size: 13px; }
 .totals { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .filters button { cursor: pointer; }
@@ -48,18 +48,50 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <body>
 <div class="top">
 <div class="brand"><span class="mark">&gt;_</span>Lairport</div>
-<h1>Screenshots: <em>All 39 screens match</em></h1>
-<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/48378271376">Run 48378271376</a> · commit 3f9f0bb · 2026-12-09 19:34 UTC</div>
+<h1>Screenshots: <em>1 of 53 screens need a look</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/48378271376">Run 48378271376</a> · commit 3f9f0bb · 2026-12-10 00:50 UTC</div>
 <div class="totals filters">
-<button data-filter="all" aria-pressed="true">All 39</button>
-<button data-filter="pass">✅ 39 match</button>
-<button data-filter="fail">❌ 0 differ</button>
+<button data-filter="all" aria-pressed="true">All 53</button>
+<button data-filter="pass">✅ 52 match</button>
+<button data-filter="fail">❌ 1 differ</button>
 <button data-filter="new">🆕 0 new</button>
 <button data-filter="error">⚠️ 0 errors</button>
 </div>
 </div>
 <main>
-<section><h2>Hybrid starter kit</h2><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<section><h2>Hybrid starter kit</h2><h3>iOS simulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/login.png"><img src="hybrid/ios/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.10% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard.png"><img src="hybrid/ios/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.14% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings.png"><img src="hybrid/ios/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-dark.png"><img src="hybrid/ios/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen fail" data-status="fail">
+<header><h4>Appearance settings in dark mode</h4><span class="chip fail">Differs</span><span class="share">8.62% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/appearance-dark.reference.png"><img src="hybrid/ios/appearance-dark.reference.png" alt="Reference" loading="lazy"></a><figcaption>Reference</figcaption></figure><figure><a href="hybrid/ios/appearance-dark.png"><img src="hybrid/ios/appearance-dark.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure><figure><a href="hybrid/ios/appearance-dark.diff.png"><img src="hybrid/ios/appearance-dark.diff.png" alt="Difference" loading="lazy"></a><figcaption>Difference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/insets.png"><img src="hybrid/ios/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.12% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/settings-large-text.png"><img src="hybrid/ios/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios/dashboard-rtl.png"><img src="hybrid/ios/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
 <header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.07% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/android/login.png"><img src="hybrid/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
@@ -167,7 +199,31 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.18% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/android-server/dashboard-rtl.png"><img src="hybrid/android-server/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
-</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Windows desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>macOS desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/login.png"><img src="hybrid/desktop-macos/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/dashboard.png"><img src="hybrid/desktop-macos/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/settings.png"><img src="hybrid/desktop-macos/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/insets.png"><img src="hybrid/desktop-macos/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/settings-large-text.png"><img src="hybrid/desktop-macos/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-macos/dashboard-rtl.png"><img src="hybrid/desktop-macos/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Windows desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
 <header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.38% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/desktop-windows/login.png"><img src="hybrid/desktop-windows/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
