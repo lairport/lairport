@@ -383,6 +383,13 @@ fn reverb(project: &Project, env: &HashMap<String, String>, no_server: bool) -> 
     Ok(Some(reverb))
 }
 
+/// Whether the app trusts a proxy's `X-Forwarded-Proto`. A tunnel forwards https from this
+/// machine, and Laravel Rust drops those headers from proxies it doesn't trust.
+fn trusts_proxies(project: &Project) -> bool {
+    std::fs::read_to_string(project.path(&project.server_path("src/app.rs")))
+        .map_or(true, |app| crate::source::without_comments(&app, b"\"").contains("trust_proxies"))
+}
+
 /// The `adb reverse` commands that map the phone's server, Vite, and Reverb ports to this machine.
 fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
     let Some(device) = &endpoints.usb else { return Vec::new() };
@@ -637,6 +644,14 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if endpoints.public_url.is_some() {
         // A hot file left by an earlier Vite dev server would send pages to it instead of the build.
         let _ = std::fs::remove_file(project.path("public/hot"));
+        if !trusts_proxies(&project) {
+            ui::warn(format!(
+                "{} trusts no proxies, so redirects through the tunnel go to http, which the app and browsers block, and forms fail. \
+                 Add `if config.app.env.is_local() {{ middleware.trust_proxies([\"127.0.0.1\", \"::1\"]); }}` to its \
+                 `.with_middleware(|middleware, config| ...)`.",
+                project.server_path("src/app.rs")
+            ));
+        }
         if args.no_server {
             ui::warn(format!(
                 "Your server's APP_URL must be {url} for redirects and links to work through the tunnel."

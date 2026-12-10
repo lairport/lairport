@@ -30,6 +30,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
+- `lairport dev` with a tunnel warns when your app trusts no proxies, because its redirects then go to `http://` and forms fail. The starter kit trusts this machine while it runs locally. See [Forms Fail Through a Tunnel](https://docs.lairport.app/troubleshooting/#forms-fail-through-a-tunnel).
 - A build with the built-in `development` profile picks its server on the phone. It opens on a connect screen that offers `LAIRPORT_DEV_URL` and `[dev] url` first, so one development build serves a whole team, and `--release` and `--aab` refuse it with `build::development_for_stores`. `lairport build android --cloud` makes one when `server.url` is localhost, with or without a terminal. A `server.url` in `[profiles.development]` still bakes that server in. See [Build Profiles](https://docs.lairport.app/building/#build-profiles).
 - When an Android check fails, `lairport doctor` says that `lairport build android --cloud` builds the APK on Lairport Cloud with no SDK, NDK, or JDK on your machine.
 - When `APP_URL` is `localhost`, `lairport init` first asks for the production URL the app should load, and suggests the bundle ID from your answer. <kbd>Enter</kbd> keeps the local address.
