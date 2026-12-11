@@ -1099,7 +1099,9 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         }
         eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
         if platform.is_none() {
-            eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
+            eprintln!(
+                "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
+            );
             ui::qr(open);
         }
         eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
@@ -1144,7 +1146,9 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         );
     }
     if platform.is_none() {
-        eprintln!("\n  Scan with your phone's camera to open the app in its browser:");
+        eprintln!(
+            "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
+        );
         ui::qr(open);
         eprintln!(
             "  {}",

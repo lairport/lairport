@@ -115,7 +115,7 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
             config
                 .android_backup_rules()
                 .into_iter()
-                .chain([config.android_debug_manifest()])
+                .chain([config.android_debug_manifest(), config.android_proguard_rules()])
                 .map(|file| (dir.join(file.path), file.contents.into_bytes())),
         );
     }
