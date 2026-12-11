@@ -2392,6 +2392,19 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
     } } });
     std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+    // A path dependency outside the app isn't uploaded, so the build stops before it's charged.
+    let manifest = root.join("apps/native/Cargo.toml");
+    let original = std::fs::read_to_string(&manifest).unwrap();
+    let outside = original.replacen("[dependencies]\n", "[dependencies]\nshared-ui = { path = \"../../../ui\" }\n", 1);
+    std::fs::write(&manifest, outside).unwrap();
+    lairport(&["build", "android", "--cloud"])
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cloud::path_outside_app"))
+        .stderr(predicate::str::contains("shared-ui (../../../ui, in apps/native/Cargo.toml)"));
+    std::fs::write(&manifest, original).unwrap();
+
     // A checkout on GitHub whose app isn't linked yet is told how to link it.
     for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/app.git"]] {
         assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success());

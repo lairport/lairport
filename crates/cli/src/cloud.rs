@@ -188,6 +188,7 @@ pub fn build(
     submit: Option<&str>,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
+    check_sources(&cloud, project, config)?;
     let format = kind.format();
     let format = format.as_str();
     if let Kind::Android(format) = kind {
@@ -314,6 +315,70 @@ pub fn build(
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(code),
     }
+}
+
+/// Before anything is uploaded or charged, checks what a cloud build can't fix: a `path`
+/// dependency outside the app, which the upload leaves behind, and paid plugins on a plan that
+/// doesn't include them. The cloud serves the paid plugins to the account that builds.
+fn check_sources(cloud: &Cloud, project: &Project, config: &Config) -> Result<()> {
+    let root = std::fs::canonicalize(&project.root).into_diagnostic()?;
+    let mut outside = Vec::new();
+    for manifest in ["Cargo.toml", "apps/native/Cargo.toml", "crates/shared/Cargo.toml"] {
+        let file = project.root.join(manifest);
+        let Ok(doc) = std::fs::read_to_string(&file).unwrap_or_default().parse::<toml::Table>() else { continue };
+        let dir = file.parent().unwrap_or(&project.root);
+        let mut tables: Vec<&toml::Table> = ["dependencies", "build-dependencies"]
+            .iter()
+            .filter_map(|key| doc.get(*key).and_then(|v| v.as_table()))
+            .collect();
+        if let Some(targets) = doc.get("target").and_then(|v| v.as_table()) {
+            for target in targets.values().filter_map(|v| v.as_table()) {
+                tables.extend(
+                    ["dependencies", "build-dependencies"]
+                        .iter()
+                        .filter_map(|k| target.get(*k).and_then(|v| v.as_table())),
+                );
+            }
+        }
+        for (name, dep) in tables.into_iter().flatten() {
+            let Some(path) = dep.get("path").and_then(|v| v.as_str()) else { continue };
+            let inside = std::fs::canonicalize(dir.join(path)).is_ok_and(|full| full.starts_with(&root));
+            if !inside {
+                outside.push(format!("{name} ({path}, in {manifest})"));
+            }
+        }
+    }
+    if !outside.is_empty() {
+        return Err(miette!(
+            code = "cloud::path_outside_app",
+            help = "a cloud build gets only this app's folder; depend on these from a registry, or move them inside the app",
+            "{} outside the app, so the cloud build can't find {}: {}",
+            if outside.len() == 1 { "a path dependency points" } else { "path dependencies point" },
+            if outside.len() == 1 { "it" } else { "them" },
+            outside.join(", ")
+        ));
+    }
+
+    let paid: Vec<&str> = config
+        .enabled_plugins()
+        .into_iter()
+        .filter(|plugin| plugin.registry.is_some())
+        .map(|plugin| plugin.key)
+        .collect();
+    if paid.is_empty() {
+        return Ok(());
+    }
+    let me = cloud.call("GET", "/v1/me", None)?;
+    if me["account"]["plan"].as_str().unwrap_or("free") == "free" {
+        return Err(miette!(
+            code = "cloud::paid_plugins_not_in_plan",
+            help = "upgrade to a Starter or Pro plan in your dashboard, or turn these off under [plugins]",
+            "this app uses paid plugins ({}), and your account's Free plan doesn't include them",
+            paid.join(", ")
+        ));
+    }
+    ui::info(format!("Your plan includes the paid plugins, so the cloud build downloads {}.", paid.join(", ")));
+    Ok(())
 }
 
 /// Before a build with --submit, makes sure the cloud has what Google Play needs, so a build
