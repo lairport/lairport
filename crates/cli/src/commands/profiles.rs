@@ -11,8 +11,10 @@ use crate::cloud::Cloud;
 use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project};
 use crate::{ProfilesCommand, ui};
 
-/// Built in: its server deploys `lairport/preview`, where agent runs push every step they applied.
-const PREVIEW: &str = "preview";
+/// Built in: its server deploys `lairport/staging`, where agent runs push every step they applied.
+const STAGING: &str = "staging";
+/// Staging's name until 0.10. Lairport Cloud still takes it, and it now means staging.
+const STAGING_OLD_NAME: &str = "preview";
 
 /// Keys that are always text, even when they look like a number, such as a version of 1.4.
 const TEXT_KEYS: &[&str] = &["app.id", "app.name", "app.version", "server.url"];
@@ -20,6 +22,17 @@ const TEXT_KEYS: &[&str] = &["app.id", "app.name", "app.version", "server.url"];
 pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    // The built-in profile's old name means staging, unless lairport.toml has a profile by that name.
+    let mut command = command;
+    if let Some(ProfilesCommand::Set { name, .. } | ProfilesCommand::Delete { name, .. }) = &mut command
+        && name == STAGING_OLD_NAME
+        && !config.profiles.contains_key(STAGING_OLD_NAME)
+    {
+        ui::info(format!(
+            "The built-in {STAGING_OLD_NAME} profile is called {STAGING} now, so this changes {STAGING}."
+        ));
+        *name = STAGING.to_owned();
+    }
     // production's address and yours are files on this machine, so they need no sign-in.
     if let Some(ProfilesCommand::Set { name, cloud: true, .. }) = &command
         && name != DEVELOPMENT
@@ -186,8 +199,8 @@ fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, env
         rows.push((DEVELOPMENT.to_owned(), if dashboard { "dashboard" } else { "built in" }, vec![tunnel]));
     }
     let in_dashboard = |name: &str| profiles.as_array().into_iter().flatten().any(|profile| profile["name"] == name);
-    if !config.profiles.contains_key(PREVIEW) && !in_dashboard(PREVIEW) {
-        rows.push((PREVIEW.to_owned(), "built in", vec!["server.url = your preview server, not set yet".to_owned()]));
+    if !config.profiles.contains_key(STAGING) && !in_dashboard(STAGING) && !in_dashboard(STAGING_OLD_NAME) {
+        rows.push((STAGING.to_owned(), "built in", vec!["server.url = your staging server, not set yet".to_owned()]));
     }
     rows.extend(profiles.as_array().into_iter().flatten().map(|profile| {
         let overrides = profile["overrides"].as_array().cloned().unwrap_or_default();
@@ -195,17 +208,18 @@ fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, env
             .iter()
             .map(|each| format!("{} = {}", each["key"].as_str().unwrap_or_default(), each["value"]))
             .collect();
-        // The cloud build gives the preview app its own ID and name, so it installs beside production.
-        if profile["name"] == PREVIEW {
+        // The cloud build gives the staging app its own ID and name, so it installs beside production.
+        if profile["name"] == STAGING || profile["name"] == STAGING_OLD_NAME {
             for (key, value) in
-                [("app.id", format!("{}.preview", config.app.id)), ("app.name", format!("{} Preview", config.app.name))]
+                [("app.id", format!("{}.staging", config.app.id)), ("app.name", format!("{} Staging", config.app.name))]
             {
                 if !overrides.iter().any(|each| each["key"] == key) {
                     keys.push(format!("{key} = {value:?}"));
                 }
             }
         }
-        (profile["name"].as_str().unwrap_or_default().to_owned(), "dashboard", keys)
+        let name = profile["name"].as_str().unwrap_or_default();
+        (if name == STAGING_OLD_NAME { STAGING } else { name }.to_owned(), "dashboard", keys)
     }));
     // The dashboard's development profile adds its keys to the built-in row above.
     if let Some(at) = rows.iter().rposition(|(name, from, _)| name == DEVELOPMENT && *from == "dashboard")

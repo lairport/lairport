@@ -2829,6 +2829,14 @@ fn profiles_and_environments_are_managed_from_the_cli() {
             { "key": "splash.background", "value": "#000000" }
         ] })))
         .create();
+    // The built-in profile's old name, from 0.10 and before, changes staging.
+    let renamed = server
+        .mock("PUT", "/v1/projects/com.acme.app/profiles/staging")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "overrides": [
+            { "key": "app.name", "value": "Acme Staging" },
+            { "key": "app.version", "value": "3.0.0" }
+        ] })))
+        .create();
     server.mock("GET", "/v1/projects/com.acme.app/environments").with_body("[]").create();
     let created = server
         .mock("POST", "/v1/projects/com.acme.app/environments")
@@ -2871,6 +2879,12 @@ fn profiles_and_environments_are_managed_from_the_cli() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("pass --force to delete it without asking"));
+    // The built-in profile's old name, from 0.10 and before, changes staging.
+    lairport(&["profiles", "set", "preview", "app.version=3.0.0"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("The built-in preview profile is called staging now"));
+    renamed.assert();
 
     lairport(&["environments", "set", "staging", "SENTRY_TOKEN", "--secret"])
         .write_stdin("s3cr3t\n")

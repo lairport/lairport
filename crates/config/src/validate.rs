@@ -511,8 +511,9 @@ fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
     }
 }
 
-/// Profiles Lairport Cloud builds without a `[profiles]` table: production is the file itself.
-const BUILT_IN_PROFILES: [&str; 3] = ["production", "development", "preview"];
+/// Profiles Lairport Cloud builds without a `[profiles]` table: production is the file itself, and
+/// `preview` is staging's name until 0.10.
+const BUILT_IN_PROFILES: [&str; 4] = ["production", "development", "staging", "preview"];
 
 fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
     let Some(cloud) = &config.cloud else { return };

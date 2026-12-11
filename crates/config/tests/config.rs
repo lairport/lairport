@@ -1589,7 +1589,7 @@ fn cloud_settings_name_profiles_and_environments_the_file_defines() {
             name = "Builds"
             branch = "main"
             format = "linux"
-            profile = "staging"
+            profile = "qa"
             environment = "staging"
 
             [[cloud.automations]]
@@ -1612,7 +1612,7 @@ fn cloud_settings_name_profiles_and_environments_the_file_defines() {
     let expected = [
         ("cloud.repo", "try `acme/notes`"),
         ("cloud.automations[0].format", "use `apk` or `aab`"),
-        ("cloud.automations[0].profile", "add `[profiles.staging]` with the keys it changes"),
+        ("cloud.automations[0].profile", "add `[profiles.qa]` with the keys it changes"),
         ("cloud.automations[0].environment", "add `[cloud.environments.staging]` with the names of its variables"),
         ("cloud.automations[1].name", "give each automation its own name"),
         (
