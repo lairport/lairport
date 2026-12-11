@@ -592,6 +592,8 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     // entries a tab's visit adds, so Back stuck on a tab's page (meir's phone, Dec 2026).
     assert!(!android.contains("webView.goBack") && !android.contains("canGoBack"), "{android}");
     assert!(android.contains("private val hasHeader = true"), "{android}");
+    // A swipe that closes a page's own sheet, a modal <dialog>, reloaded the page beneath (Moto, Dec 2026).
+    assert!(android.contains("dialogOnPage || webView.canScrollVertically(-1)"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
@@ -626,11 +628,12 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
     assert!(config.user_agent_marker("android").ends_with("(android; header)"));
 
-    // Without [header], there is no header and no titles are sent.
+    // Without [header], there is no header, but titles are still sent: a page that opens in a
+    // sheet shows its title in the sheet's bar, which kept the page before's (Moto, Dec 2026).
     let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(minimal.android_plugin().contains("private val hasHeader = false"));
     assert!(minimal.ios_plugin().contains("private let hasHeader = false"));
-    assert!(!minimal.plugins_rs().contains("plugin:lairport|title"));
+    assert!(minimal.plugins_rs().contains("plugin:lairport|title"));
     assert!(minimal.user_agent_marker("android").ends_with("(android; none)"));
 
     // The menu opens from the header, so it needs one.

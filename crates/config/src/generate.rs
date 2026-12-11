@@ -111,6 +111,7 @@ const COMMANDS: &[&str] = &[
     "share",
     "device_secure",
     "title",
+    "page_dialog",
     "set_theme",
     "visiting",
     "toast",
@@ -1126,6 +1127,11 @@ class TitleArgs {
 }
 
 @InvokeArg
+class PageDialogArgs {
+    var open: Boolean = false
+}
+
+@InvokeArg
 class ThemeArgs {
     var theme: String = "system"
 }
@@ -1200,6 +1206,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private var backIcon: android.graphics.drawable.Drawable? = null
     private var tabBar: BottomNavigationView? = null
     private var refresh: SwipeRefreshLayout? = null
+    // Whether the page shows a sheet of its own, a modal <dialog> or a popover, which the page's
+    // script reports, so pull to refresh leaves its gestures to it.
+    @Volatile private var dialogOnPage = false
     private var column: LinearLayout? = null
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
     // before it, taken as `@lairport/core` starts the visit.
@@ -1239,8 +1248,10 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             }
             val refresh = SwipeRefreshLayout(activity).apply {
                 addView(frame, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                // The frame never scrolls, so ask the page whether it's scrolled down.
-                setOnChildScrollUpCallback { _, _ -> webView.canScrollVertically(-1) }
+                // The frame never scrolls, so ask the page whether it's scrolled down. A pull while
+                // the page shows a sheet of its own, such as a modal <dialog>, is the sheet's, such
+                // as a swipe that closes it, and never reloads the page beneath.
+                setOnChildScrollUpCallback { _, _ -> dialogOnPage || webView.canScrollVertically(-1) }
                 setOnRefreshListener { webView.reload() }
             }
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -1801,7 +1812,14 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         })()"""
     }
 
-    // The page's title, which the header shows: each page sends it when it changes, since
+    // Whether the page shows a modal <dialog> or a popover, which each page sends as it changes.
+    @Command
+    fun pageDialog(invoke: Invoke) {
+        dialogOnPage = invoke.parseArgs(PageDialogArgs::class.java).open
+        invoke.resolve()
+    }
+
+    // The page's title, which the header or a sheet's bar shows: each page sends it when it changes, since
     // Inertia sets it after the visit, and only Tauri hears the WebView's own title changes.
     @Command
     fun title(invoke: Invoke) {
@@ -3270,7 +3288,7 @@ dependencies {{
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
                 .replace("PREVIEW_PLACEHOLDER", if self.picks_server() { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
-                .replace("    HEADER_TITLES\n", if self.header.is_some() { HEADER_TITLES } else { "" }),
+                .replace("    HEADER_TITLES\n", HEADER_TITLES),
         );
         source.push_str(OFFLINE_RS);
         if deep_links {
@@ -3691,9 +3709,10 @@ const OFFLINE_HTML: &str = r#"<!doctype html>
 </html>
 "#;
 
-/// For `[header]`: Android tells only Tauri when a page's title changes, and Inertia changes it
-/// after each visit, so each page sends its title to the native header.
-const HEADER_TITLES: &str = r"    // The native header shows the page's title, which each page sends, as Android tells only Tauri.
+/// Android tells only Tauri when a page's title changes, and Inertia changes it after each visit,
+/// so each page sends its title to the native header, or to a sheet's bar. Every app sends it: the
+/// server's `[[rules]]` can open any page in a sheet without a new build.
+const HEADER_TITLES: &str = r"    // The native header or sheet shows the page's title, which each page sends, as Android tells only Tauri.
     if ('PLATFORM' === 'android') {
         let sent = null;
         const send = () => {
@@ -3822,6 +3841,32 @@ const NEW_TAB_LINKS: &str = r"(() => {
             console.warn(`Opened ${url.hostname} in the browser. To keep it in the app, add it to server.allowed_hosts in lairport.toml.`);
         }
     }, true);
+    // A pull down while the page shows a modal <dialog> or a popover, such as a bottom sheet that
+    // a swipe closes, is the page's own gesture, so Android's pull to refresh lets it be. The same
+    // ones Back closes, so a manual popover, such as a stack of toasts, doesn't count.
+    if ('PLATFORM' === 'android') {
+        let sent = null;
+        const open = () => {
+            let popovers = [];
+            try { popovers = [...document.querySelectorAll(':popover-open')]; } catch {}
+            return popovers.some((el) => el.getAttribute('popover') !== 'manual') || !!document.querySelector('dialog:modal');
+        };
+        const send = () => {
+            const now = open();
+            if (now === sent || !window.__TAURI_INTERNALS__) return;
+            sent = now;
+            window.__TAURI_INTERNALS__.invoke('plugin:lairport|page_dialog', { open: now }).catch(() => {});
+        };
+        // A dialog's open attribute changes as it opens and closes, and a popover fires toggle,
+        // which doesn't bubble.
+        const watch = () => {
+            new MutationObserver(send).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+            addEventListener('toggle', send, true);
+            send();
+        };
+        if (document.documentElement) watch();
+        else document.addEventListener('DOMContentLoaded', watch, { once: true });
+    }
     HEADER_TITLES
 })();";
 

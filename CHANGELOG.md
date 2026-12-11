@@ -10,6 +10,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 - The built-in `preview` profile is now `staging`, so it isn't confused with the Lairport Preview app. Agent runs push their steps to `lairport/staging` and build their APK as `<app.id>.staging`, named `<app.name> Staging`. `preview` still works as its old name in `lairport profiles`, `--profile`, `[profiles.preview]`, and the dashboard. Point your staging server at the `lairport/staging` branch.
 
+### Fixed
+
+- On Android, swiping down a page's own sheet, such as a modal `<dialog>` or a popover from a package like Inertia Modal, no longer also pulls to refresh and reloads the page beneath. Run `lairport sync` to pick it up.
+
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.10.0, with the paid plugins `lairport-biometric-login`, `lairport-offline`, `lairport-privacy-screen`, `lairport-secure-storage`, and `lairport-sqlite` at 0.1.1.
