@@ -1,4 +1,4 @@
-//! `lairport build android --cloud` (beta) and `lairport build desktop --cloud` (alpha): packs the
+//! `lairport build android --cloud` (stable) and `lairport build desktop --cloud` (alpha): packs the
 //! app, uploads it to Lairport Cloud, starts the build, streams its log, and downloads the APK or
 //! AAB, or the unsigned Linux and Windows installers. Also sends or creates the Android
 //! upload key that cloud builds are signed with. Uses the account `lairport login` signed in to,

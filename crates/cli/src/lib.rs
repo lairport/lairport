@@ -837,8 +837,9 @@ pub fn desktop_name() -> &'static str {
     }
 }
 
-/// The parts of the release in alpha that `command` uses on `host`. Android on Linux is the
-/// beta; iOS, desktop, other hosts, the newer paid plugins, and store submission are alpha.
+/// The parts of the release in alpha that `command` uses on `host`. Android builds are stable and
+/// the CLI on Linux is beta; iOS, desktop, other hosts, the newer paid plugins, and store
+/// submission are alpha.
 fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     use commands::install::Feature;
 

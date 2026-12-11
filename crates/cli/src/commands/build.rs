@@ -126,7 +126,6 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         ui::info(format!("Lairport Cloud builds the {systems} unsigned."));
         crate::cloud::Kind::Desktop(targets)
     } else {
-        ui::warn("Cloud builds are in beta, so expect rough edges.");
         crate::cloud::Kind::Android(if args.aab || args.release || args.submit.is_some() { "aab" } else { "apk" })
     };
     // The prompt may have saved a new server.url, which the build reports to the cloud.

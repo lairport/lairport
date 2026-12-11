@@ -2378,7 +2378,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .success()
         .stdout(predicate::str::contains("Built the APK."))
         .stderr(predicate::str::contains("Run `lairport link` to link com.acme.app to acme/app"))
-        .stderr(predicate::str::contains("Cloud builds are in beta"))
+        .stderr(predicate::str::contains("in beta").not())
         .stderr(predicate::str::contains(
             "Lairport Cloud has no upload key for com.acme.app. A test key signs this APK, so it installs on phones",
         ))
