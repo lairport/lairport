@@ -11,6 +11,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 - `lairport dev` prints a second QR code, which opens the app in Lairport Preview, or offers to install Preview first.
 - Releases on Google Play after the upload: `lairport promote 42 --to production` releases a version code Lairport Cloud sent on another track without building again, `--rollout 10%` on `build --cloud --submit`, `submit android`, and `promote` starts a staged rollout, and `lairport rollout production 50%` widens it, with `--halt`, `--resume`, and `--complete`. `--notes` and `--notes-file` add release notes in your store listing's language. The dashboard's Submissions page shows each release's review state and notes with a Promote button, and Destinations shows what's live on each track with rollout controls.
 - Lairport Cloud reads Google Play's app signing key after the first send and shows it on the Signing page. `doctor --release` and each send check that every `[deep_links] hosts` link file lists it, and print the `assetlinks.json` to serve when it doesn't.
+- Release bundles carry the native libraries' symbol tables, so Google Play no longer warns that the bundle has no debug symbols, and its crash reports name Rust functions. Run `lairport sync` before your next release build.
 - Cloud bundles are numbered above the highest version code Google Play has for the app, and a `--build-number` Google Play already used is refused before the build is charged.
 
 ### Fixed

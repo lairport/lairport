@@ -1056,7 +1056,8 @@ fn android_release_signing_is_appended_to_the_gradle_build_once() {
     assert_eq!(patched.matches("import java.util.Properties").count(), 1);
     // Without ML Kit's keep rules, R8 breaks the barcode scanner in release builds (found on a
     // Moto: a crash in InputImage.fromMediaImage on the first frame).
-    assert!(block.contains(r#"getByName("release") { proguardFiles("proguard-lairport.pro") }"#), "{block}");
+    assert!(block.contains(r#"proguardFiles("proguard-lairport.pro")"#), "{block}");
+    assert!(block.contains(r#"ndk { debugSymbolLevel = "SYMBOL_TABLE" }"#), "{block}");
     let rules = config.android_proguard_rules();
     assert_eq!(rules.path, "gen/android/app/proguard-lairport.pro");
     assert!(rules.contents.contains("-keep class com.google.mlkit.** { *; }"));

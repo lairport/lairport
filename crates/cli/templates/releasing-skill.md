@@ -82,6 +82,7 @@ What Google Play answers:
 - **403, or no permission:** the service account isn't invited, or lacks release permissions for this app.
 - **404, package not found:** Play has no app with `app.id` as its package name (step 4.1), or `app.id` differs from it.
 - **Invalid JWT Signature:** a new key Google hasn't accepted yet. Wait two minutes and try again.
+- **"This App Bundle contains native code, and you've not uploaded debug symbols":** a warning, not a refusal; the release goes out. Bundles built with a Lairport release after 0.9.1 carry the symbol tables (`debugSymbolLevel = "SYMBOL_TABLE"` in the generated Gradle file), and the warning stops; until then, ignore it.
 - **Version code already used:** from this machine, raise `[app] build` or pass `--build-number` and build again; cloud builds number above Play's highest on their own. For an upload by hand, use Add from library instead.
 
 ## 7. TestFlight (iOS)

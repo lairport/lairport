@@ -2785,10 +2785,14 @@ if (lairportSigning.getProperty("storeFile") != null) {{
         }}
     }}
 }}
-{sdk}{push}{cleartext}// Release builds keep what the native plugins find by reflection.
+{sdk}{push}{cleartext}// Release builds keep what the native plugins find by reflection, and carry the native
+// libraries' symbol tables in the AAB, so Google Play can read crash reports and doesn't warn.
 android {{
     buildTypes {{
-        getByName("release") {{ proguardFiles("{ANDROID_PROGUARD_RULES}") }}
+        getByName("release") {{
+            proguardFiles("{ANDROID_PROGUARD_RULES}")
+            ndk {{ debugSymbolLevel = "SYMBOL_TABLE" }}
+        }}
     }}
 }}
 // Pull to refresh, from the rules in lairport.toml.
