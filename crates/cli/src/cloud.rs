@@ -309,7 +309,7 @@ pub fn build(
     }
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     ui::step("Following its log...");
-    let code = follow(&cloud, project, &id, &kind)?;
+    let code = follow(&cloud, project, &id, &kind, submit.is_some())?;
     match submit {
         Some(track) => follow_submission(&cloud, config, &id, track),
         None => Ok(code),
@@ -629,7 +629,7 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
 }
 
 /// Streams the build's log until it finishes, then downloads what it made.
-fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind) -> Result<u8> {
+fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: bool) -> Result<u8> {
     let mut offset = 0u64;
     // With --json, stdout is the JSON document alone, so the log goes to stderr.
     let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
@@ -738,6 +738,10 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind) -> Result<u8>
     if test_key {
         ui::info("Once the app has an upload key, uninstall test builds from phones before installing the next build.");
         ui::next_steps(&set_up_key);
+        return Ok(0);
+    }
+    // Lairport Cloud uploads it next, so uploading it by hand would only spend a version code.
+    if submitting {
         return Ok(0);
     }
     let next = if format == "apk" {
