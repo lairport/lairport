@@ -230,7 +230,7 @@ Every `on...` function, and `location.watch`, returns a function that stops list
 
 ## Calling the device from a page
 
-Import `native` from `@lairport/core` in any page. In the app it reaches the device; in a browser and during server-side rendering every call does nothing, so the page needs no branch:
+Import `native` from `@lairport/core` in any page. In the app it reaches the device; in a browser each call uses the web's own version, such as the file chooser for `native.gallery.pickOne()`, or does nothing, and during server-side rendering it does nothing. A call like this one needs no branch:
 
 ```tsx
 import { native } from '@lairport/core';
@@ -244,6 +244,18 @@ function remove(log: SymptomLog) {
 ```
 
 Enable the plugin first (`haptics = true` under `[plugins]` in `lairport.toml`).
+
+Features that exist only in the app resolve `null` or `false` in a browser, never throw: `native.oauth.signIn()`, `native.scanner.scan()`, `native.push.register()`, `native.biometrics.available()`, `native.biometricLogin.login()`, `native.device.model()`, and `native.secureStorage.put()`. Write the web version as that result's branch, so one page serves both, and never leave it as a dead end. The same `null` covers a user who cancels in the app:
+
+```tsx
+const tokens = await native.oauth.signIn(provider);
+
+if (!tokens) {
+    return router.visit('/login');
+}
+```
+
+`native.db` is the one exception: it throws in a browser, so call it only when `native.isNative()` is `true`.
 
 ## Sharing Rust
 
