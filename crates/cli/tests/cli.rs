@@ -1541,6 +1541,18 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
         .code(1)
         .stderr(predicate::str::contains("com.acme.app already has an upload key"));
     assert_eq!(std::fs::read_to_string(keys.join("com.acme.app.properties")).unwrap(), properties);
+
+    // An app that opens other servers, such as Lairport Preview, still goes to the stores with its own.
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, config.replace("start_path = \"/\"", "start_path = \"/\"\npreview = true")).unwrap();
+    run(&["build", "android", "--release", "--dry-run"]).assert().success();
+    let local = config.replace("https://acme.com", "http://localhost:8000");
+    std::fs::write(&path, local.replace("start_path = \"/\"", "start_path = \"/\"\npreview = true")).unwrap();
+    run(&["build", "android", "--release", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::local_server_url"));
 }
 
 #[test]
