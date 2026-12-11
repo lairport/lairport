@@ -18,6 +18,9 @@ pub fn run(cwd: &Path, command: CredentialsCommand) -> Result<u8> {
             crate::cloud::create_android_key(&Project::find(cwd)?.config()?)
         }
         CredentialsCommand::Android(AndroidCredentialsCommand::Create { dry_run, .. }) => create_android(cwd, dry_run),
+        CredentialsCommand::Android(AndroidCredentialsCommand::Setup { project, dry_run }) => {
+            crate::commands::play_setup::run(cwd, project, dry_run)
+        }
         CredentialsCommand::Android(AndroidCredentialsCommand::Push) => {
             crate::cloud::push_credentials(&Project::find(cwd)?.config()?)
         }

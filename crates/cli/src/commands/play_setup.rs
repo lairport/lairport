@@ -1,0 +1,222 @@
+//! `lairport credentials android setup`: the Google Play service account, as far as Google lets a
+//! tool go. gcloud makes the Cloud project, the API, the account, and its key; only the developer
+//! may invite the account in Play Console, so this waits for that and checks it worked.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use miette::{IntoDiagnostic, Result, miette};
+
+use crate::commands::submit::PLAY_KEY_FILE;
+use crate::play::{Play, ServiceAccount};
+use crate::project::Project;
+use crate::ui;
+
+/// The service account's name in its project, which makes its email.
+const ACCOUNT: &str = "lairport-submit";
+const API: &str = "androidpublisher.googleapis.com";
+const USERS_PAGE: &str = "https://play.google.com/console/users-and-permissions";
+
+pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> {
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
+    let key_path = key_path()?;
+
+    if !key_path.exists() {
+        let id = match &project_id {
+            Some(id) => id.clone(),
+            None => format!("lairport-play-{}", suffix()?),
+        };
+        let email = format!("{ACCOUNT}@{id}.iam.gserviceaccount.com");
+        let key = key_path.display().to_string();
+        let mut steps: Vec<Vec<String>> = Vec::new();
+        if project_id.is_none() {
+            steps.push(words(&["projects", "create", &id, "--name", "Lairport Play"]));
+        }
+        steps.push(words(&["services", "enable", API, "--project", &id]));
+        steps.push(words(&[
+            "iam",
+            "service-accounts",
+            "create",
+            ACCOUNT,
+            "--display-name",
+            "Lairport submit",
+            "--project",
+            &id,
+        ]));
+        let key_step =
+            words(&["iam", "service-accounts", "keys", "create", &key, "--iam-account", &email, "--project", &id]);
+        if dry_run {
+            ui::heading("lairport credentials android setup would:");
+            for step in steps.iter().chain([&key_step]) {
+                eprintln!("  {}", shown(step));
+            }
+            eprintln!("  wait for you to invite {email} in Play Console, then check it can reach {}", config.app.id);
+            return Ok(0);
+        }
+        signed_in_to_gcloud()?;
+        for step in &steps {
+            match gcloud(step) {
+                // A rerun with --project finds the account it made last time.
+                Err(error)
+                    if step.contains(&"service-accounts".to_owned())
+                        && error.to_string().contains("already exists") => {}
+                result => result?,
+            }
+        }
+        if let Some(dir) = key_path.parent() {
+            std::fs::create_dir_all(dir).into_diagnostic()?;
+        }
+        // A new service account can take a few seconds to show up for its key.
+        let mut tries = 0;
+        loop {
+            match gcloud(&key_step) {
+                Err(error) if tries < 4 && error.to_string().contains("NOT_FOUND") => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+                result => break result?,
+            }
+        }
+        restrict(&key_path);
+        ui::success(format!("Saved the key of {email} to {}, readable only by you.", ui::dim(&key)));
+    } else {
+        ui::info(format!("Using the service account key in {}.", key_path.display()));
+        if dry_run {
+            ui::heading("lairport credentials android setup would:");
+            eprintln!("  check the service account in {} can reach {}", key_path.display(), config.app.id);
+            return Ok(0);
+        }
+    }
+
+    let account = ServiceAccount::read(&key_path)?;
+    let check = || Play::sign_in(&account).and_then(|play| play.check(&config.app.id));
+    ui::step(format!("Checking that {} can release {}...", account.client_email, config.app.id));
+    let mut result = check();
+    if result.is_err() {
+        ui::warn(format!(
+            "Google Play doesn't let {} release {} yet. Google lets only you invite it:",
+            account.client_email, config.app.id
+        ));
+        eprintln!("  1. Open {USERS_PAGE} and choose Invite new users.");
+        eprintln!("  2. Paste {}.", ui::cyan(&account.client_email));
+        eprintln!(
+            "  3. Under App permissions, add {} and tick Release to testing tracks, then Invite user.",
+            config.app.name
+        );
+        eprintln!("  A new key or API can take a few minutes to work, too.");
+    }
+    while let Err(error) = &result {
+        if !ui::interactive() {
+            return Err(miette!(
+                code = "credentials::play_not_invited",
+                help = "invite it in Play Console as above, then run `lairport credentials android setup` again",
+                "{error}"
+            ));
+        }
+        eprintln!("  {}", ui::dim(error.to_string()));
+        let again = cliclack::confirm("Check again?").initial_value(true).interact().into_diagnostic()?;
+        if !again {
+            ui::info("Run `lairport credentials android setup` again once it's invited.");
+            return Ok(1);
+        }
+        result = check();
+    }
+    ui::success(format!("{} can release {} on Google Play.", account.client_email, config.app.id));
+
+    if crate::paid::token().is_some() {
+        crate::cloud::push_play_key(&crate::cloud::Cloud::connect()?, &config, &key_path)?;
+        ui::next_steps(&[(
+            "lairport build android --cloud --submit",
+            "build on Lairport Cloud and send it to Google Play",
+        )]);
+    } else {
+        ui::next_steps(&[
+            ("lairport submit android", "upload the newest release build from this machine"),
+            ("lairport login", "then `lairport credentials android push`, to submit from Lairport Cloud"),
+        ]);
+    }
+    Ok(0)
+}
+
+/// Where `submit android` reads the key: `GOOGLE_APPLICATION_CREDENTIALS`, else the home folder.
+fn key_path() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let home = std::env::home_dir().filter(|home| !home.as_os_str().is_empty()).ok_or_else(|| {
+        miette!(
+            code = "credentials::no_home",
+            help = "set HOME to your home folder, or GOOGLE_APPLICATION_CREDENTIALS to where the key should go",
+            "this computer has no home folder set, so there is nowhere to keep the key"
+        )
+    })?;
+    Ok(home.join(PLAY_KEY_FILE))
+}
+
+/// The gcloud command as a developer would type it, quoting words with spaces.
+fn shown(args: &[String]) -> String {
+    let words = args.iter().map(|arg| if arg.contains(' ') { format!("\"{arg}\"") } else { arg.clone() });
+    std::iter::once("gcloud".to_owned()).chain(words).collect::<Vec<_>>().join(" ")
+}
+
+fn words(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+/// Six lowercase letters and digits, so a new project ID is unique across Google Cloud.
+fn suffix() -> Result<String> {
+    const ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let mut bytes = [0_u8; 6];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| miette!(code = "credentials::no_randomness", "cannot pick a project ID: {error}"))?;
+    Ok(bytes.iter().map(|byte| ALPHABET[usize::from(*byte) % ALPHABET.len()] as char).collect())
+}
+
+fn signed_in_to_gcloud() -> Result<()> {
+    let output = Command::new("gcloud").args(["config", "get-value", "account"]).output().map_err(|_| {
+        miette!(
+            code = "credentials::no_gcloud",
+            help = "install the Google Cloud CLI from https://cloud.google.com/sdk/docs/install, then run `gcloud auth login`",
+            "setting up Google Play needs the gcloud CLI, which is not installed"
+        )
+    })?;
+    let account = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if account.is_empty() || account == "(unset)" {
+        return Err(miette!(
+            code = "credentials::gcloud_signed_out",
+            help = "run `gcloud auth login` with the Google account that owns your Play Console account",
+            "gcloud is not signed in"
+        ));
+    }
+    ui::info(format!("Using Google Cloud as {account}."));
+    Ok(())
+}
+
+/// Runs one gcloud command, showing it first; a failure carries gcloud's own message.
+fn gcloud(args: &[String]) -> Result<()> {
+    ui::step(format!("Running {}...", ui::cyan(shown(args))));
+    let output = Command::new("gcloud").args(args).arg("--quiet").output().into_diagnostic()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let help = if message.contains("disableServiceAccountKeyCreation") {
+        "your Google Cloud organization blocks service account keys; pass --project with a project outside it, or ask its admin to allow keys there"
+    } else if message.contains("Terms of Service") {
+        "accept the Google Cloud terms once at https://console.cloud.google.com, then run this again"
+    } else {
+        "gcloud's message above says what to change; run this again with --project to reuse a project it made"
+    };
+    Err(miette!(code = "credentials::gcloud_failed", help = help, "{message}"))
+}
+
+fn restrict(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).ok();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}

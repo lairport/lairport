@@ -423,7 +423,7 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str, track: &str) -> R
 }
 
 /// Sends the Play service account's JSON key at `path` to Lairport Cloud for this app.
-fn push_play_key(cloud: &Cloud, config: &Config, path: &Path) -> Result<()> {
+pub(crate) fn push_play_key(cloud: &Cloud, config: &Config, path: &Path) -> Result<()> {
     let key = std::fs::read_to_string(path).map_err(|error| {
         miette!(code = "cloud::no_service_account", "couldn't read the service account key {}: {error}", path.display())
     })?;

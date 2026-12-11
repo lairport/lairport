@@ -434,6 +434,24 @@ pub enum AndroidCredentialsCommand {
     /// JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one
     /// `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
     Push,
+
+    /// Set up the Google Play service account that `submit android` and `build --cloud --submit`
+    /// upload with.
+    ///
+    /// Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Cloud project,
+    /// enable the Google Play Android Developer API, and create a service account whose JSON key
+    /// it saves to ~/.lairport/google-play.json. Google lets only you invite the account in Play
+    /// Console, so it then waits for that, checks the account can reach app.id, and sends the key
+    /// to Lairport Cloud when you're signed in. Skips the steps already done.
+    Setup {
+        /// Use this Google Cloud project instead of creating one.
+        #[arg(long, value_name = "ID")]
+        project: Option<String>,
+
+        /// Print the gcloud commands it would run, then exit.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]

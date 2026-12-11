@@ -104,6 +104,24 @@ impl Play {
         Ok(Self { agent, token: token.to_owned(), base })
     }
 
+    /// Checks the account may release `package`: opens an edit and discards it, changing nothing.
+    pub fn check(&self, package: &str) -> Result<()> {
+        let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);
+        let auth = format!("Bearer {}", self.token);
+        let edit = read(
+            self.agent.post(&format!("{app}/edits")).header("Authorization", &auth).send_empty(),
+            "start an edit",
+        )?;
+        if let Some(id) = edit["id"].as_str() {
+            read(
+                self.agent.delete(&format!("{app}/edits/{id}")).header("Authorization", &auth).call(),
+                "discard the edit",
+            )
+            .ok();
+        }
+        Ok(())
+    }
+
     /// Uploads `bundle` and releases it on `track`, all in one edit that Play applies at once.
     pub fn upload(&self, package: &str, bundle: &Path, track: &str) -> Result<Upload> {
         let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);

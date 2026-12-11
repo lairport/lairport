@@ -43,12 +43,11 @@ Google's API only updates apps that already have a bundle, so the first one goes
 
 ## 5. The Play service account
 
-1. In Google Cloud Console (https://console.cloud.google.com/), create or pick a project and enable the **Google Play Android Developer API**.
-2. IAM and admin, then Service accounts: create one, then Keys, Add key, JSON. The JSON downloads once.
-3. Save it as `~/.lairport/google-play.json`, or point `GOOGLE_APPLICATION_CREDENTIALS` at it. It never goes in the project.
-4. In Play Console, Users and permissions: invite the service account's email, and give it release permissions for this app.
+Run `lairport credentials android setup`. With the gcloud CLI installed and signed in (`gcloud auth login`, as the Google account that owns the Play Console account), it creates a Google Cloud project, enables the Google Play Android Developer API, creates the `lairport-submit` service account, and saves its JSON key to `~/.lairport/google-play.json` (or where `GOOGLE_APPLICATION_CREDENTIALS` points), readable only by the developer. `--project <ID>` uses an existing project; `--dry-run` prints the gcloud commands. Rerunning it skips what's done.
 
-Then `lairport credentials android push` sends the upload key and the service account to Lairport Cloud, or the developer adds the JSON key on the app's Submissions page in the dashboard.
+Google lets only the developer invite the account, so the command prints the steps and waits: in Play Console, Users and permissions, Invite new users, paste the account's email, add this app under App permissions with Release to testing tracks, then Invite user. It checks the account can reach `app.id` and, when `lairport login` is signed in, sends the key to Lairport Cloud. Without a terminal it stops with `credentials::play_not_invited` until the invite is done; run it again then.
+
+If gcloud isn't an option, the developer does the same by hand: in Google Cloud Console (https://console.cloud.google.com/), enable the API, create a service account, add a JSON key, save it as above, and invite its email in Play Console. Then `lairport credentials android push` sends the upload key and the service account to Lairport Cloud, or the developer adds the JSON key on the app's Submissions page in the dashboard.
 
 ## 6. Submit
 

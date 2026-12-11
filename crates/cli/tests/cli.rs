@@ -1396,6 +1396,95 @@ fn doctor_catches_a_system_rustc_ahead_of_rustup() {
 
 #[cfg(unix)]
 #[test]
+fn credentials_android_setup_makes_the_service_account_and_waits_for_the_play_invite() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let key = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+        .output()
+        .expect("openssl generates the test key");
+    let account = serde_json::json!({
+        "client_email": "lairport-submit@acme-play.iam.gserviceaccount.com",
+        "private_key": String::from_utf8(key.stdout).unwrap(),
+        "token_uri": "https://oauth2.googleapis.com/token",
+    });
+    std::fs::write(root.join("downloaded-key.json"), account.to_string()).unwrap();
+    // A stand-in for gcloud: it logs each command, and `keys create` writes the key Google returns.
+    let log = root.join("gcloud.log");
+    std::fs::write(
+        bin.join("gcloud"),
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> {log}
+case "$*" in
+  "config get-value account") echo dev@acme.com ;;
+  *"keys create"*) cp {key} "$5" ;;
+esac
+"#,
+            log = log.display(),
+            key = root.join("downloaded-key.json").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("gcloud"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let mut server = mockito::Server::new();
+    let google = server.url();
+    let run = || {
+        let mut command = cli(root);
+        command
+            .args(["credentials", "android", "setup", "--project", "acme-play"])
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("LAIRPORT_GOOGLE_API", &google)
+            .env_remove("GOOGLE_APPLICATION_CREDENTIALS")
+            .env_remove("LAIRPORT_CLOUD_TOKEN");
+        command
+    };
+    let token = server.mock("POST", "/token").with_body(r#"{"access_token":"ya29.token"}"#).expect(2).create();
+    let edits = "/androidpublisher/v3/applications/com.acme.app/edits";
+
+    // Until the developer invites the account, Play answers 403 and setup says how to invite it.
+    let refused = server
+        .mock("POST", edits)
+        .with_status(403)
+        .with_body(r#"{"error":{"message":"The caller does not have permission"}}"#)
+        .create();
+    run()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Saved the key of lairport-submit@acme-play.iam.gserviceaccount.com"))
+        .stderr(predicate::str::contains("Invite new users"))
+        .stderr(predicate::str::contains("run `lairport credentials android setup` again"));
+    let commands = std::fs::read_to_string(&log).unwrap();
+    assert!(!commands.contains("projects create"), "--project reuses the project: {commands}");
+    assert!(commands.contains("services enable androidpublisher.googleapis.com --project acme-play"));
+    assert!(commands.contains("keys create"));
+    let saved = home.join(".lairport/google-play.json");
+    assert_eq!(std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777, 0o600);
+    refused.remove();
+
+    // Once invited, a second run keeps the key, makes nothing new in Google Cloud, and passes.
+    let allowed = server.mock("POST", edits).with_body(r#"{"id":"edit-1"}"#).create();
+    let discarded = server.mock("DELETE", format!("{edits}/edit-1").as_str()).with_body("").create();
+    run()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lairport-submit@acme-play.iam.gserviceaccount.com can release com.acme.app"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), commands);
+    for mock in [token, allowed, discarded] {
+        mock.assert();
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn credentials_android_create_makes_the_key_release_builds_use() {
     use std::os::unix::fs::PermissionsExt;
 

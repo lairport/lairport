@@ -31,6 +31,7 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport credentials android`↴](#lairport-credentials-android)
 * [`lairport credentials android create`↴](#lairport-credentials-android-create)
 * [`lairport credentials android push`↴](#lairport-credentials-android-push)
+* [`lairport credentials android setup`↴](#lairport-credentials-android-setup)
 * [`lairport credentials ios`↴](#lairport-credentials-ios)
 * [`lairport credentials ios check`↴](#lairport-credentials-ios-check)
 * [`lairport profiles`↴](#lairport-profiles)
@@ -657,6 +658,7 @@ Android upload keys
 
 * `create` — Create the upload key that signs release builds for Google Play
 * `push` — Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud builds are signed with the key and `build --cloud --submit` can upload to Google Play
+* `setup` — Set up the Google Play service account that `submit android` and `build --cloud --submit` upload with
 
 
 
@@ -682,6 +684,21 @@ Send this machine's upload key and Google Play service account to Lairport Cloud
 Reads the key `create` wrote to ~/.lairport/keystores/<app.id>, and the service account's JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
 
 **Usage:** `lairport credentials android push`
+
+
+
+## `lairport credentials android setup`
+
+Set up the Google Play service account that `submit android` and `build --cloud --submit` upload with.
+
+Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Cloud project, enable the Google Play Android Developer API, and create a service account whose JSON key it saves to ~/.lairport/google-play.json. Google lets only you invite the account in Play Console, so it then waits for that, checks the account can reach app.id, and sends the key to Lairport Cloud when you're signed in. Skips the steps already done.
+
+**Usage:** `lairport credentials android setup [OPTIONS]`
+
+###### **Options:**
+
+* `--project <ID>` — Use this Google Cloud project instead of creating one
+* `--dry-run` — Print the gcloud commands it would run, then exit
 
 
 
