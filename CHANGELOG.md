@@ -4,6 +4,18 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## [v0.9.1](https://github.com/lairport/lairport/compare/v0.9.0...v0.9.1) - 2026-12-11
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.9.1. The plugins keep their 0.9.0 versions.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.9.1` in your app.
+
+### Fixed
+
+- `lairport build --release` and `--aab`, locally and with `--cloud`, build an app with `[server] preview = true` for the stores again. 0.9.0 took it for a development build and stopped with `build::development_for_stores`. Only the `development` profile makes a development build, and a preview app gets the same production server checks as any store build.
+
 ## [v0.9.0](https://github.com/lairport/lairport/compare/v0.8.1...v0.9.0) - 2026-12-11
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.9.0, with the new free plugin `lairport-device` 0.1.0-alpha.1 and `lairport-keyboard` 0.1.0-alpha.3. The free plugins `lairport-browser`, `lairport-camera`, and `lairport-share` stay at 0.1.0-alpha.2.
