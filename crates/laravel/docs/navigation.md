@@ -103,7 +103,7 @@ The native header and menu are Stable on Android and Beta on iOS. Your server ne
 
 A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, written in Rust's syntax, matched against the URL path. A rule can then set four keys:
 
-The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed.
+The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed. While a page shows a modal `<dialog>` or a popover, such as a bottom sheet from a modal package, pulling down belongs to it instead, so a swipe that closes the sheet never reloads the page beneath.
 
 The `header` key decides whether a page shows the native header. It defaults to `true`, so set it to `false` on a page with its own branding, such as the login page.
 

@@ -135,6 +135,22 @@ if (native.isNative()) {
 }
 ```
 
+### Falling Back on the Web
+
+Most methods need no fallback at all, because the browser has its own version: `native.gallery.pickOne()` opens the file chooser, `native.share()` uses the browser's share sheet, and `native.storage` uses `localStorage`. A few features exist only in the app, such as Face ID, the barcode scanner, push notifications, and OAuth sign-in. Rather than fail, these resolve `null` or `false` in a browser, which tells your page to offer its web version instead:
+
+```ts
+const tokens = await native.oauth.signIn(provider);
+
+if (!tokens) {
+    return router.visit('/login');
+}
+```
+
+The page doesn't ask where it's running. The same `null` also covers a user who closes the sign-in sheet in the app, so one check handles both. In the same way, `native.biometrics.available()` resolving `false` means the page asks with `confirm()` instead, and `native.scanner.scan()` resolving `null` means it shows a text field for the code. The "In a browser" column below lists what each method resolves.
+
+`native.db` is the one exception. A browser has no database, so its methods throw there. Call them only after `native.isNative()` returns `true`.
+
 ## Listening for Changes
 
 A few methods call you back as things change, such as `native.location.watch`, which calls back each time the device moves. Each one returns a function that stops listening, so it fits neatly into a React effect. Here, a delivery page keeps the driver's position up to date while it's open:
