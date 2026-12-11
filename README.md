@@ -57,7 +57,7 @@ Every command, config key, message, and template here should feel like it shippe
 
 ## License
 
-The framework, the CLI, and the JavaScript adapter in `packages/mobile` are open source under the MIT license, see [LICENSE](LICENSE). The free plugins in `plugins/` (browser, camera, device, keyboard, and share) are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. Paid plugins and the cloud service are offered under their own terms. Releases before 0.9 remain under the Lairport Source License they were published with.
+The framework (`crates/laravel`), `crates/config`, the JavaScript adapter in `packages/mobile`, the skills in `skills/`, and the reference in `docs/reference/` are open source under the MIT license, see [LICENSE](LICENSE). The CLI (`crates/cli` and `crates/cli-compat`) is under the [Functional Source License, Version 1.1, MIT Future License](crates/cli/LICENSE) (FSL-1.1-MIT): you may use it and change it for any purpose except offering a competing product or service, and each release becomes MIT two years after it is published. Everything the CLI copies into your app, under `crates/cli/templates` (the starter kits, the `lairport.toml` stub, the agent skills, the workflow, and the native and shared stubs), is MIT, see [its LICENSE](crates/cli/templates/LICENSE). The free plugins in `plugins/` (browser, camera, device, keyboard, and share) are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. Paid plugins and the cloud service are offered under their own terms. Releases before 0.9 remain under the Lairport Source License they were published with.
 
 The MIT license covers the code, not the Lairport name or logo, which are not licensed for use by others.
 

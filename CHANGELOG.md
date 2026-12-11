@@ -35,7 +35,7 @@ Everything in this section is Alpha.
 ### Changed
 
 - Android builds, on Linux and on Lairport Cloud, are stable, so `lairport build android --cloud` no longer warns that cloud builds are in beta. The CLI on Linux stays beta, and iOS and desktop stay alpha. See [Status](https://docs.lairport.app/status/).
-- The framework (`lairport-laravel`), the CLI (`lairport` and `lairport-cli`), `lairport-config`, and `@lairport/core` are now MIT licensed, from this release on. Paid plugins and Lairport Cloud keep their own terms.
+- From this release on, the framework (`lairport-laravel`), `lairport-config`, and `@lairport/core` are MIT licensed. The CLI (`lairport` and `lairport-cli`) is under the Functional Source License with an MIT future (FSL-1.1-MIT), so each release becomes MIT two years after it is published, and the files it copies into your app, such as the starter kits and stubs, are MIT. Paid plugins and Lairport Cloud keep their own terms. Earlier releases keep the Lairport Source License.
 - The app skill and the Back docs explain how visits nobody tapped make Back skip pages, and how to avoid them. See [Visiting Pages Without a Tap](https://docs.lairport.app/app-lifecycle/#visiting-pages-without-a-tap).
 - On Android, the app no longer closes when Android stops its WebView's renderer, such as for memory while the app is in the background. It ends quietly, or starts again if it's on screen, and the next launch reopens the page you were on.
 - `lairport dev` with a tunnel warns when your app trusts no proxies, because its redirects then go to `http://` and forms fail. The starter kit trusts this machine while it runs locally. See [Forms Fail Through a Tunnel](https://docs.lairport.app/troubleshooting/#forms-fail-through-a-tunnel).
