@@ -10,6 +10,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 - `lairport dev` prints a second QR code, which opens the app in Lairport Preview, or offers to install Preview first.
 
+### Fixed
+
+- The paid plugins `lairport-privacy-screen` and `lairport-sqlite` 0.1.1 ship the code their docs describe. privacy-screen 0.1.0 lacked the idle lock, so `native.privacyScreen.lockAfterIdle()` did nothing, and sqlite 0.1.0 still let page SQL `ATTACH` other files and change the schema. Run `cargo update -p lairport-privacy-screen -p lairport-sqlite` in your app.
+
 ## [v0.9.1](https://github.com/lairport/lairport/compare/v0.9.0...v0.9.1) - 2026-12-11
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.9.1. The plugins keep their 0.9.0 versions.
