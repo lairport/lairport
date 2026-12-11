@@ -15,7 +15,7 @@ use crate::ui;
 /// The service account's name in its project, which makes its email.
 const ACCOUNT: &str = "lairport-submit";
 const API: &str = "androidpublisher.googleapis.com";
-const USERS_PAGE: &str = "https://play.google.com/console/users-and-permissions";
+const PLAY_CONSOLE: &str = "https://play.google.com/console";
 
 pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -111,7 +111,7 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
             "Google Play doesn't let {} release {} yet. Google lets only you invite it:",
             account.client_email, config.app.id
         ));
-        eprintln!("  1. Open {USERS_PAGE} and choose Invite new users.");
+        eprintln!("  1. Open {PLAY_CONSOLE}, choose Users and permissions, then Invite new users.");
         eprintln!("  2. Paste {}.", ui::cyan(&account.client_email));
         eprintln!(
             "  3. Under App permissions, add {} and tick Release to testing tracks, then Invite user.",
