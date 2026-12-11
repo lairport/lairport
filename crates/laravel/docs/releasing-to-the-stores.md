@@ -6,7 +6,7 @@ Releasing to a store takes four steps: create your signing key, build a release,
 
 > **Caution**
 >
-> Uploading with `submit ios` and `submit android` is alpha, so test an upload on an internal track before you release to production. Android release builds on Linux are beta.
+> Uploading with `submit ios` is alpha, so test an upload on an internal track before you release to production. Uploading with `submit android` is stable. Android release builds on Linux are stable.
 
 ## Configuring the Release Section
 

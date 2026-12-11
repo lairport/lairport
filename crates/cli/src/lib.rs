@@ -883,9 +883,10 @@ pub fn desktop_name() -> &'static str {
     }
 }
 
-/// The parts of the release in alpha that `command` uses on `host`. Android builds are stable, and
-/// the CLI on Linux and iOS are beta; push notifications on iOS, desktop, other hosts, the newer
-/// paid plugins, and store submission are alpha. `push` is whether the app has push notifications.
+/// The parts of the release in alpha that `command` uses on `host`. Android builds and `submit
+/// android` are stable, and the CLI on Linux and iOS are beta; push notifications on iOS, desktop,
+/// other hosts, the newer paid plugins, and App Store submission are alpha. `push` is whether the app
+/// has push notifications.
 fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     use commands::install::Feature;
 
@@ -908,8 +909,10 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
         _ => {}
     }
     match command {
-        Command::Submit(_) => parts.push("store submission".to_owned()),
-        Command::Doctor(args) if args.release => parts.push("the store release check".to_owned()),
+        Command::Submit(args) if args.platform == Platform::Ios => parts.push("store submission on iOS".to_owned()),
+        Command::Doctor(args) if args.release && args.platform != Some(Platform::Android) => {
+            parts.push("the store release check".to_owned())
+        }
         Command::Install(args) => {
             for feature in &args.features {
                 match feature {
@@ -1199,13 +1202,16 @@ mod tests {
             Some("Push notifications on iOS are in alpha, so expect rough edges.")
         );
         assert_eq!(warning_with_push("Linux", &["build", "android"], true), None);
+        // Google Play submission is stable.
+        assert_eq!(warning("Linux", &["submit", "android"]), None);
+        assert_eq!(warning("Linux", &["doctor", "--platform", "android", "--release"]), None);
         assert_eq!(
             warning("Linux", &["install", "secure-storage"]).as_deref(),
             Some("Secure storage is in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("macOS", &["submit", "ios"]).as_deref(),
-            Some("Store submission and the CLI on macOS are in alpha, so expect rough edges.")
+            Some("Store submission on iOS and the CLI on macOS are in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("Windows", &["doctor", "--release"]).as_deref(),

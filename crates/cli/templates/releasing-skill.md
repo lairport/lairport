@@ -75,4 +75,4 @@ iOS builds and uploads need a Mac with Xcode for now; cloud iOS builds are comin
 4. Set `team_id` under `[ios]` in `lairport.toml`, then run `lairport credentials ios check`.
 5. On the Mac: `lairport build ios --release`, then `lairport submit ios`. The build reaches TestFlight once Apple processes it, usually within 30 minutes. `release.testflight_groups` adds it to those groups.
 
-Cloud submission, Play App Signing, and everything after the build are alpha. Say so when you suggest them.
+Uploading to Google Play with `submit android` is stable. Sending from the cloud (Destinations, `build android --cloud --submit`), Play App Signing, and uploading to TestFlight with `submit ios` are alpha. Say so when you suggest them.
