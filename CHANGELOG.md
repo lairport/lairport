@@ -4,7 +4,13 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.10.0, with the paid plugins `lairport-biometric-login`, `lairport-offline`, `lairport-privacy-screen`, `lairport-secure-storage`, and `lairport-sqlite` at 0.1.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.10.0` in your app. With paid plugins, also run `cargo update` for each one you use.
 
 ### Added
 
@@ -16,6 +22,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Fixed
 
+- `lairport build --cloud` stops before it uploads anything when a `path` dependency in one of the app's `Cargo.toml` files lies outside the app, which the cloud never receives, or when your plan doesn't include a paid plugin the app uses, so neither costs a credit.
+- A new Google Play app's first bundle goes up from `build android --cloud --submit` like any other, with no hand upload in Play Console first.
+- `doctor --release` fails only on what a release needs: the toolchain for building on this machine shows as warnings, it reads `target_sdk` from `lairport.toml` before the Android project is generated instead of skipping the check, and it lists the fixes `--fix` would run. `credentials android setup --separate` keeps the key of an app on another Play developer account in `~/.lairport/google-play/<app.id>.json`, which that app's uploads use first. A cloud command for an app Lairport Cloud doesn't have yet says which commands add it.
+- `credentials android setup` waits while Google accepts a new key instead of asking you to invite the account again, says when Play has no app with your package name yet, and points to Users and permissions on the developer account page. The `releasing-to-the-stores` skill now covers Android developer verification, the whole Create app form, app content, the app signing key for deep links, version codes above earlier test builds, and reusing one service account for a second app.
 - The paid plugins `lairport-privacy-screen` and `lairport-sqlite` 0.1.1 ship the code their docs describe. `lairport-biometric-login`, `lairport-secure-storage`, and `lairport-offline` also move to 0.1.1, with only their comments updated to the new names. privacy-screen 0.1.0 lacked the idle lock, so `native.privacyScreen.lockAfterIdle()` did nothing, and sqlite 0.1.0 still let page SQL `ATTACH` other files and change the schema. Run `cargo update -p lairport-privacy-screen -p lairport-sqlite` in your app.
 
 ## [v0.9.1](https://github.com/lairport/lairport/compare/v0.9.0...v0.9.1) - 2026-12-11
@@ -44,8 +54,6 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 Everything in this section is Alpha.
 
-- `doctor --release` fails only on what a release needs: the toolchain for building on this machine shows as warnings, it reads `target_sdk` from `lairport.toml` before the Android project is generated instead of skipping the check, and it lists the fixes `--fix` would run. `credentials android setup --separate` keeps the key of an app on another Play developer account in `~/.lairport/google-play/<app.id>.json`, which that app's uploads use first. A cloud command for an app Lairport Cloud doesn't have yet says which commands add it.
-- `credentials android setup` waits while Google accepts a new key instead of asking you to invite the account again, says when Play has no app with your package name yet, and points to Users and permissions on the developer account page. The `releasing-to-the-stores` skill now covers Android developer verification, the whole Create app form, app content, the app signing key for deep links, version codes above earlier test builds, and reusing one service account for a second app.
 - Destinations on Lairport Cloud: saved store targets, such as Google Play internal testing, each with the builds sent there. `lairport build android --cloud --submit="QA testers"` sends to one by name (a track name still works), `lairport submit android --build 9 --to "QA testers"` sends a cloud build you already made without downloading it, and `lairport destinations` lists, creates, and deletes them. Every destination uses your app's one Google Play service account. In the dashboard, the Destinations page sets them up, with a small mark for each one's store, and the Submissions page lists every build sent, filtered by destination. Earlier submissions appear under a destination for their track.
 - `lairport credentials android setup` makes the Google Play service account that `submit android` and `build android --cloud --submit` upload with. Using the gcloud CLI, it creates a Google Cloud project, enables the Play Developer API, creates the account, and saves its key to `~/.lairport/google-play.json`. It then shows how to invite the account in Play Console, which only you can do, waits until the account can reach your app, and sends the key to Lairport Cloud when you're signed in.
 - `resources/native/android/assets/` for files in the Android app's `assets` folder, such as the `adi-registration.properties` Google Play asks for when you register your package name. `sync` copies them into the Android project, reports a stale copy with `--check`, and removes a copy once you delete its file.

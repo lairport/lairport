@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "lairport"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -1315,14 +1315,14 @@ dependencies = [
 
 [[package]]
 name = "lairport-cli"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "lairport",
 ]
 
 [[package]]
 name = "lairport-config"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "miette",
  "regex",

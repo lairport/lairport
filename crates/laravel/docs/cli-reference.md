@@ -56,6 +56,8 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
 * `destinations` — List and change your app's destinations in Lairport Cloud
+* `promote` — Release a version code already on Google Play to another destination, such as production
+* `rollout` — Widen, halt, resume, or complete a staged rollout on Google Play
 * `link` — Link your app to the GitHub repo Lairport Cloud builds it from
 * `unlink` — Unlink your app's GitHub repo from Lairport Cloud
 * `agent` — Work with the Lairport Cloud agent's runs for your app
@@ -305,6 +307,9 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--submit <DESTINATION>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this destination, such as --submit="QA testers", or a track, or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android setup` or `push` sends them
+* `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
+* `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
+* `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
 * `--dry-run` — Print the commands build would run, then exit
 
 ## `lairport submit`
@@ -334,6 +339,9 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 * `--build <NUMBER>` — Android only: have Lairport Cloud send this cloud build, by its number, without downloading it. Needs `lairport login`
 * `--to <DESTINATION>` — With --build: the destination to send it to, such as "QA testers", or a track
+* `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
+* `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
+* `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
 * `--dry-run` — Print what would be uploaded, then exit
 
 ## `lairport sync`
@@ -597,6 +605,7 @@ Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Clou
 ### Options
 
 * `--project <ID>` — Use this Google Cloud project instead of creating one
+* `--separate` — Keep this app's key in ~/.lairport/google-play/&lt;app.id>.json instead of the key every app on this machine shares, for an app on another Play developer account
 * `--dry-run` — Print the gcloud commands it would run, then exit
 
 ## `lairport credentials ios`
@@ -776,6 +785,44 @@ Delete a destination. What was sent there stays in its history
 ### Options
 
 * `--force` — Delete it without asking, as in CI
+
+## `lairport promote`
+
+Release a version code already on Google Play to another destination, such as production.
+
+Lairport Cloud moves the release without building or uploading again, so the version testers tried on internal testing is the one that ships: `promote 42 --to production`. The version code must be one Lairport Cloud sent. Needs `lairport login`.
+
+**Usage:** `lairport promote [OPTIONS] --to <DESTINATION> <VERSION_CODE>`
+
+### Arguments
+
+* `<VERSION_CODE>` — The version code to release, such as 42. `lairport destinations` and the dashboard's Submissions page show each one sent
+
+### Options
+
+* `--to <DESTINATION>` — The destination to release it to, such as "Google Play production", or a track
+* `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
+* `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
+* `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
+
+## `lairport rollout`
+
+Widen, halt, resume, or complete a staged rollout on Google Play.
+
+Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, then `rollout production 50%` widens it, --halt stops it for new users, --resume carries on, and --complete releases it to everyone. Needs `lairport login`.
+
+**Usage:** `lairport rollout <PERCENT|--halt|--resume|--complete> <DESTINATION>`
+
+### Arguments
+
+* `<DESTINATION>` — The destination whose staged rollout changes, such as "Google Play production", or a track
+* `<PERCENT>` — The percent of users it reaches now, such as 50%
+
+### Options
+
+* `--halt` — Stop releasing it to more users. Those who have it keep it
+* `--resume` — Carry on a halted rollout at its percent
+* `--complete` — Release it to everyone
 
 ## `lairport link`
 

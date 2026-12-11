@@ -140,7 +140,7 @@ lairport credentials android setup
 
 Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address and give it Release to testing tracks for your app. It waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. The `--dry-run` option prints the `gcloud` commands without running them.
 
-Google Play keeps the releases of an app that has never been released as drafts. The first upload stays a draft until you roll it out in the Play Console, and later uploads go out on their own. If Google Play doesn't send a change for review on its own, the command tells you to send it from the Play Console, under Publishing overview.
+Create your app in the Play Console with `app.id` as its package name before the first upload; after that, its first bundle can go up from `submit android` or `build android --cloud --submit`, with no upload by hand. Some apps created before Play asked for the package name keep their releases as drafts until you roll one out in the Play Console; later uploads go out on their own. If Google Play doesn't send a change for review on its own, the command tells you to send it from the Play Console, under Publishing overview.
 
 New personal Google Play accounts must also run a closed test with 12 testers for 14 days before their first production release.
 
@@ -197,6 +197,53 @@ lairport destinations create "QA testers" --track alpha
 ```
 
 The dashboard's Destinations page does the same, its Submissions page lists every build sent and what Google Play said, and each signed bundle's build page has a Send to Google Play button.
+
+Lairport Cloud numbers each bundle above the highest version code Google Play already has for your app, including bundles you uploaded by hand, so Google Play never refuses one as used. If you pass `--build-number` with a number Google Play already has, the build stops before it uploads or charges anything, and names the next free number.
+
+### Release Notes and Staged Rollouts
+
+If you would like to say what's new, you may provide the `--notes` option, or `--notes-file` to read the notes from a file. Google Play shows them in your store listing's default language, and takes up to 500 characters:
+
+```sh
+lairport build android --cloud --submit=production --notes "Faster sync and a new chart."
+```
+
+To release to some of your users first, pass `--rollout` with a percent. Both options work the same with `submit android`, from your machine or with `--build`:
+
+```sh
+lairport build android --cloud --submit=production --rollout 10%
+```
+
+The `rollout` command then widens the rollout, halts it for new users, resumes it, or releases it to everyone:
+
+```sh
+lairport rollout production 50%
+lairport rollout production --halt
+lairport rollout production --resume
+lairport rollout production --complete
+```
+
+### Promoting a Release
+
+Once your testers are happy with a build on internal testing, the `promote` command releases that same version code to another destination, without building or uploading again. It takes `--rollout` and `--notes` too:
+
+```sh
+lairport promote 42 --to production --rollout 10%
+```
+
+The dashboard's Submissions page has a Promote button on every sent version code, and shows where each release stands in Google Play's review: in review, approved, rejected, or live. The Destinations page shows what's live on each track, with buttons to widen, halt, or complete a staged rollout.
+
+### Linking to Your App
+
+Google Play signs your app with its own key before phones install it, so Android checks that key, not your upload key, before `[deep_links] hosts` links open the app. After the first send, Lairport Cloud reads that key from Google Play and shows it on the Signing page. Add it to `android_fingerprints` under `[deep_links]`, and `lairport-laravel` serves it in `/.well-known/assetlinks.json`:
+
+```toml title="lairport.toml"
+[deep_links]
+hosts = ["acme.com"]
+android_fingerprints = ["63:FA:16:..."]
+```
+
+`lairport doctor --release` checks each host's `assetlinks.json` for that key and prints the JSON to serve when one is missing, and each send to Google Play warns about the same. Leave Change key and Request upload key reset alone on Play Console's App signing page unless you mean to: a new app signing key breaks every link file and every update over installed copies.
 
 ### iOS Builds and Submission
 
