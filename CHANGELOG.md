@@ -34,7 +34,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
-- Android builds, on Linux and on Lairport Cloud, are stable, so `lairport build android --cloud` no longer warns that cloud builds are in beta. The CLI on Linux stays beta, and iOS and desktop stay alpha. See [Status](https://docs.lairport.app/status/).
+- Android builds, on Linux and on Lairport Cloud, are stable, so `lairport build android --cloud` no longer warns that cloud builds are in beta. iOS moves to beta, so iOS commands no longer warn that it is in alpha, except for push notifications on iOS, which stay alpha. The CLI on Linux stays beta, and desktop stays alpha. See [Status](https://docs.lairport.app/status/).
 - From this release on, the framework (`lairport-laravel`), `lairport-config`, and `@lairport/core` are MIT licensed. The CLI (`lairport` and `lairport-cli`) is under the Functional Source License with an MIT future (FSL-1.1-MIT), so each release becomes MIT two years after it is published, and the files it copies into your app, such as the starter kits and stubs, are MIT. Paid plugins and Lairport Cloud keep their own terms. Earlier releases keep the Lairport Source License.
 - The app skill and the Back docs explain how visits nobody tapped make Back skip pages, and how to avoid them. See [Visiting Pages Without a Tap](https://docs.lairport.app/app-lifecycle/#visiting-pages-without-a-tap).
 - On Android, the app no longer closes when Android stops its WebView's renderer, such as for memory while the app is in the background. It ends quietly, or starts again if it's on screen, and the next launch reopens the page you were on.

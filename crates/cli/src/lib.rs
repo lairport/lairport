@@ -883,10 +883,10 @@ pub fn desktop_name() -> &'static str {
     }
 }
 
-/// The parts of the release in alpha that `command` uses on `host`. Android builds are stable and
-/// the CLI on Linux is beta; iOS, desktop, other hosts, the newer paid plugins, and store
-/// submission are alpha.
-fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
+/// The parts of the release in alpha that `command` uses on `host`. Android builds are stable, and
+/// the CLI on Linux and iOS are beta; push notifications on iOS, desktop, other hosts, the newer
+/// paid plugins, and store submission are alpha. `push` is whether the app has push notifications.
+fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     use commands::install::Feature;
 
     let mut parts = Vec::new();
@@ -903,7 +903,7 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
         _ => None,
     };
     match platform {
-        Some(Platform::Ios) => parts.push("iOS".to_owned()),
+        Some(Platform::Ios) if push => parts.push("push notifications on iOS".to_owned()),
         Some(Platform::Desktop) => parts.push("the desktop app".to_owned()),
         _ => {}
     }
@@ -933,12 +933,25 @@ fn alpha_parts(command: &Command, host: &str) -> Vec<String> {
     parts
 }
 
+/// Whether an iOS command's app has push notifications, which are still alpha on iOS.
+fn ios_push(command: &Command, cwd: &std::path::Path) -> bool {
+    let ios = match command {
+        Command::Dev(args) => args.platform == Some(Platform::Ios),
+        Command::Build(args) => args.platform == Platform::Ios,
+        Command::Submit(args) => args.platform == Platform::Ios,
+        _ => false,
+    };
+    ios && project::Project::find(cwd)
+        .and_then(|project| project.config())
+        .is_ok_and(|config| config.push_notifications())
+}
+
 /// One line naming everything alpha a command uses, such as "iOS and store submission are in
 /// alpha, so expect rough edges."
 fn alpha_warning(parts: &[String]) -> Option<String> {
     let (last, rest) = parts.split_last()?;
     let list = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
-    let verb = if rest.is_empty() { "is" } else { "are" };
+    let verb = if rest.is_empty() && !last.starts_with("push notifications") { "is" } else { "are" };
     let mut sentence = format!("{list} {verb} in alpha, so expect rough edges.");
     if !sentence.starts_with("iOS") && !sentence.starts_with('`') {
         sentence[..1].make_ascii_uppercase();
@@ -961,7 +974,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
     }
     // A program reading --json gets the result, not a warning about it.
     if !cli.json
-        && let Some(warning) = alpha_warning(&alpha_parts(&cli.command, desktop_name()))
+        && let Some(warning) = alpha_warning(&alpha_parts(&cli.command, desktop_name(), ios_push(&cli.command, &cwd)))
     {
         ui::warn(warning);
     }
@@ -1165,8 +1178,12 @@ mod tests {
     use super::*;
 
     fn warning(host: &str, args: &[&str]) -> Option<String> {
+        warning_with_push(host, args, false)
+    }
+
+    fn warning_with_push(host: &str, args: &[&str], push: bool) -> Option<String> {
         let cli = Cli::try_parse_from([&["lairport"], args].concat()).unwrap();
-        alpha_warning(&alpha_parts(&cli.command, host))
+        alpha_warning(&alpha_parts(&cli.command, host, push))
     }
 
     #[test]
@@ -1175,14 +1192,20 @@ mod tests {
         assert_eq!(warning("Linux", &["build", "android", "--release"]), None);
         assert_eq!(warning("Linux", &["credentials", "android", "create"]), None);
         assert_eq!(warning("Linux", &["install", "offline"]), None);
-        assert_eq!(warning("Linux", &["build", "ios"]).as_deref(), Some("iOS is in alpha, so expect rough edges."));
+        // iOS is beta, except push notifications.
+        assert_eq!(warning("Linux", &["build", "ios"]), None);
+        assert_eq!(
+            warning_with_push("Linux", &["build", "ios"], true).as_deref(),
+            Some("Push notifications on iOS are in alpha, so expect rough edges.")
+        );
+        assert_eq!(warning_with_push("Linux", &["build", "android"], true), None);
         assert_eq!(
             warning("Linux", &["install", "secure-storage"]).as_deref(),
             Some("Secure storage is in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("macOS", &["submit", "ios"]).as_deref(),
-            Some("iOS, store submission and the CLI on macOS are in alpha, so expect rough edges.")
+            Some("Store submission and the CLI on macOS are in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("Windows", &["doctor", "--release"]).as_deref(),
