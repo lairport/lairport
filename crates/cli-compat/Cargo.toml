@@ -1,7 +1,7 @@
 [package]
 name = "lairport-cli"
 description = "The Lairport CLI's former crate name. It installs the same `lairport` command as `cargo install lairport`."
-version = "0.9.0"
+version = "0.9.1"
 edition = "2024"
 rust-version = "1.88"
 license = "FSL-1.1-MIT"
