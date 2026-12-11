@@ -85,7 +85,9 @@
 
     // An address as typed or scanned, made into a URL: the link `lairport dev` prints for
     // Preview, a full URL, or a bare host, which gets http on the local network and https elsewhere.
-    function parse(input) {
+    // Only this app's own offered servers open on its start_path. Any other server opens on `/`,
+    // so it redirects to its own first page.
+    function parse(input, offered = false) {
         let text = String(input || '').trim();
         if (!text) return null;
         if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
@@ -94,10 +96,10 @@
         let url;
         try { url = new URL(text); } catch { return null; }
         if (url.hostname === 'preview.lairport.app' && url.pathname === '/open' && url.searchParams.get('url')) {
-            return parse(url.searchParams.get('url'));
+            return parse(url.searchParams.get('url'), offered);
         }
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-        if (url.pathname === '/' && !url.search) url = new URL(settings.startPath || '/', url.origin);
+        if (offered && url.pathname === '/' && !url.search) url = new URL(settings.startPath || '/', url.origin);
         return url;
     }
 
@@ -149,8 +151,8 @@
         error.hidden = !message;
     }
 
-    function list(section, hrefs) {
-        const items = hrefs.map(parse).filter(Boolean);
+    function list(section, hrefs, offered) {
+        const items = hrefs.map((href) => parse(href, offered)).filter(Boolean);
         section.hidden = items.length === 0;
         section.querySelector('ul').replaceChildren(...items.map((url) => {
             const item = document.createElement('li');
@@ -174,13 +176,24 @@
                 const asked = await tauri.invoke('plugin:barcode-scanner|request_permissions');
                 if (asked?.camera !== 'granted') return fail('Allow the camera in Settings to scan.');
             }
+            scanning = true;
             const scanned = await tauri.invoke('plugin:barcode-scanner|scan', { windowed: false, formats: ['QR_CODE'] });
             const url = parse(scanned?.content);
             url ? confirmOpen(url) : fail('That code has no server address in it.');
         } catch (error) {
             if (!/cancel/i.test(String(error))) fail('The scanner didn\u2019t open: ' + error);
+        } finally {
+            scanning = false;
         }
     }
+
+    // Back while the camera is open closes it, rather than leaving the app.
+    let scanning = false;
+    window.__lairportBack = () => {
+        if (!scanning) return false;
+        tauri.invoke('plugin:barcode-scanner|cancel').catch(() => {});
+        return true;
+    };
 
     if (tauri) {
         $('#scan').hidden = false;
@@ -191,8 +204,10 @@
         const url = parse(event.target.address.value);
         url ? (fail(''), confirmOpen(url)) : fail('Type an address such as 192.168.1.20:8000.');
     };
-    list($('#offered'), settings.servers);
-    list($('#recent'), recent());
+    // An offered server is listed once, under this app's servers, even after it was opened.
+    const offered = settings.servers.map((href) => parse(href, true)).filter(Boolean).map((url) => url.origin);
+    list($('#offered'), settings.servers, true);
+    list($('#recent'), recent().filter((href) => { try { return !offered.includes(new URL(href).origin); } catch { return false; } }));
 })();
 </script>
 </body>
