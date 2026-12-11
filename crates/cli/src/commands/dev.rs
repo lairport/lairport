@@ -1099,10 +1099,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         }
         eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
         if platform.is_none() {
-            eprintln!(
-                "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
-            );
-            ui::qr(open);
+            print_qr_codes(open);
         }
         eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
         return;
@@ -1146,10 +1143,7 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         );
     }
     if platform.is_none() {
-        eprintln!(
-            "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
-        );
-        ui::qr(open);
+        print_qr_codes(open);
         eprintln!(
             "  {}",
             ui::dim(
@@ -1158,6 +1152,32 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         );
     }
     eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
+}
+
+/// Two QR codes for `open`: one for the phone's browser or a development build's connect screen,
+/// and one that opens it in Lairport Preview, or offers to install Preview first.
+fn print_qr_codes(open: &str) {
+    eprintln!(
+        "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
+    );
+    ui::qr(open);
+    eprintln!("\n  Scan with your phone's camera to open in Lairport Preview:");
+    ui::qr(&preview_link(open));
+}
+
+/// The preview.lairport.app link that opens `server` in Lairport Preview, with `server` encoded as
+/// JavaScript's `encodeURIComponent` does, which is how the page reads it.
+fn preview_link(server: &str) -> String {
+    let encoded: String = server
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    format!("https://preview.lairport.app/open?url={encoded}")
 }
 
 enum Event {
@@ -1353,6 +1373,19 @@ fn stop(children: &mut [(&'static str, Child)]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_preview_link_encodes_the_server_as_the_page_reads_it() {
+        assert_eq!(
+            super::preview_link("http://192.168.1.20:8000"),
+            "https://preview.lairport.app/open?url=http%3A%2F%2F192.168.1.20%3A8000"
+        );
+        // A path, query, and non-ASCII host survive the trip.
+        assert_eq!(
+            super::preview_link("https://café.trycloudflare.com/receipts?tab=1&x=a b"),
+            "https://preview.lairport.app/open?url=https%3A%2F%2Fcaf%C3%A9.trycloudflare.com%2Freceipts%3Ftab%3D1%26x%3Da%20b"
+        );
+    }
+
     use std::net::IpAddr;
 
     use super::{Quiet, connected_ios_devices, no_device_found, pick_lan_address, tauri_device};

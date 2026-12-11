@@ -4,6 +4,12 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## Unreleased
+
+### Added
+
+- `lairport dev` prints a second QR code, which opens the app in Lairport Preview, or offers to install Preview first.
+
 ## [v0.9.0](https://github.com/lairport/lairport/compare/v0.8.1...v0.9.0) - 2026-12-11
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.9.0, with the new free plugin `lairport-device` 0.1.0-alpha.1 and `lairport-keyboard` 0.1.0-alpha.3. The free plugins `lairport-browser`, `lairport-camera`, and `lairport-share` stay at 0.1.0-alpha.2.
