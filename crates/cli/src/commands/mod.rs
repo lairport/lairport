@@ -4,6 +4,7 @@ pub mod build;
 pub mod completions;
 pub mod config;
 pub mod credentials;
+pub mod destinations;
 pub mod dev;
 pub mod devices;
 pub mod docs;

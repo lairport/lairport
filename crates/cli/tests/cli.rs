@@ -2557,6 +2557,45 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
 }
 
 #[test]
+fn submit_android_build_sends_that_cloud_build_to_a_destination_without_downloading_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::AllOf(vec![
+            mockito::Matcher::UrlEncoded("project".into(), "com.acme.app".into()),
+            mockito::Matcher::UrlEncoded("platform".into(), "android".into()),
+        ]))
+        .with_body(r#"[{"id":"b9","number":9},{"id":"b8","number":8}]"#)
+        .create();
+    let submit = server
+        .mock("POST", "/v1/builds/b8/submit")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "destination": "QA testers" })))
+        .with_status(202)
+        .with_body("{}")
+        .create();
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(
+            r#"{"id":"b8","submissions":[{"state":"succeeded","track":"alpha","destination":"QA testers","version_code":8}]}"#,
+        )
+        .create();
+
+    cli(root)
+        .args(["submit", "android", "--build", "8", "--to", "QA testers"])
+        .env("HOME", home.path())
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Sent Acme version code 8 to QA testers, the alpha track on Google Play."));
+    submit.assert();
+}
+
+#[test]
 fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();

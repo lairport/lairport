@@ -13,6 +13,14 @@ use crate::process::Process;
 use crate::project::Project;
 use crate::{Platform, SubmitArgs, ui};
 
+/// release.play_track from lairport.toml, such as internal.
+pub(crate) fn play_track(config: &Config) -> String {
+    serde_json::to_value(config.release.play_track)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "internal".into())
+}
+
 /// Where `submit android` finds the Play service account's JSON key, unless
 /// `GOOGLE_APPLICATION_CREDENTIALS` names another file.
 pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
@@ -20,6 +28,17 @@ pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
 pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    if let Some(number) = args.build {
+        if args.platform != Platform::Android {
+            return Err(miette!(
+                code = "submit::build_android_only",
+                help = "build on a Mac with `lairport build ios --release`, then run `lairport submit ios`",
+                "--build sends Android cloud builds to Google Play; iOS cloud builds are coming soon"
+            ));
+        }
+        let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
+        return crate::cloud::submit_build(&config, number, &to);
+    }
     let (extension, outputs) = match args.platform {
         Platform::Android => ("aab", "gen/android/app/build/outputs/bundle"),
         Platform::Ios => ("ipa", "gen/apple/build"),
@@ -52,12 +71,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
 
     match args.platform {
         Platform::Android => {
-            let track = args.track.clone().unwrap_or_else(|| {
-                serde_json::to_value(config.release.play_track)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "internal".into())
-            });
+            let track = args.track.clone().unwrap_or_else(|| play_track(&config));
             let key = play_key()?;
             let account = ServiceAccount::read(&key)?;
             if args.dry_run {

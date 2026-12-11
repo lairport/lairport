@@ -130,14 +130,8 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     };
     // The prompt may have saved a new server.url, which the build reports to the cloud.
     let config = &project.config()?;
-    let track = args.submit.as_ref().map(|track| {
-        track.clone().unwrap_or_else(|| {
-            serde_json::to_value(config.release.play_track)
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "internal".into())
-        })
-    });
+    let track =
+        args.submit.as_ref().map(|to| to.clone().unwrap_or_else(|| crate::commands::submit::play_track(config)));
     crate::cloud::build(
         project,
         config,

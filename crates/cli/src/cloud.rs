@@ -311,7 +311,7 @@ pub fn build(
     ui::step("Following its log...");
     let code = follow(&cloud, project, &id, &kind, submit.is_some())?;
     match submit {
-        Some(track) => follow_submission(&cloud, config, &id, track),
+        Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(code),
     }
 }
@@ -366,9 +366,27 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
     ))
 }
 
+/// `submit android --build <number>`: has Lairport Cloud send a build it already made, without
+/// downloading it, then waits for Google Play's answer.
+pub(crate) fn submit_build(config: &Config, number: u32, to: &str) -> Result<u8> {
+    let cloud = Cloud::connect()?;
+    let builds = cloud.call("GET", &format!("/v1/builds?project={}&platform=android&limit=50", config.app.id), None)?;
+    let build = builds.as_array().into_iter().flatten().find(|build| build["number"] == number).ok_or_else(|| {
+        miette!(
+            code = "cloud::no_such_build",
+            help = format!("see the app's builds at {}", cloud.app_url(&config.app.id, "/builds")),
+            "{} has no Android cloud build #{number} among its latest 50",
+            config.app.id
+        )
+    })?;
+    let id = build["id"].as_str().unwrap_or_default().to_owned();
+    cloud.call("POST", &format!("/v1/builds/{id}/submit"), Some(json!({ "destination": to })))?;
+    follow_submission(&cloud, config, &id)
+}
+
 /// After a build with --submit: waits for Google Play's answer to the upload the cloud started.
-fn follow_submission(cloud: &Cloud, config: &Config, id: &str, track: &str) -> Result<u8> {
-    ui::step(format!("Sending it to the {track} track on Google Play..."));
+fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
+    ui::step("Sending it to Google Play...");
     let started = std::time::Instant::now();
     let submission = loop {
         let build = cloud.call("GET", &format!("/v1/builds/{id}"), None)?;
@@ -402,11 +420,17 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str, track: &str) -> R
             submission["error"].as_str().unwrap_or("Google Play didn't take the build.")
         ));
     }
+    let track = submission["track"].as_str().unwrap_or("internal");
+    let to = match submission["destination"].as_str() {
+        Some(name) => format!("{name}, the {track} track on Google Play"),
+        None => format!("the {track} track on Google Play"),
+    };
     ui::success(format!(
-        "Sent {} version code {} to the {track} track on Google Play.",
+        "Sent {} version code {} to {to}.",
         config.app.name,
         submission["version_code"].as_u64().unwrap_or_default()
     ));
+    ui::data("submission", &submission);
     if submission["release_status"] == "draft" {
         ui::warn(
             "Google Play keeps releases of an app that has never been released as drafts. Roll this one out in \

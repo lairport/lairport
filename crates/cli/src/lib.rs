@@ -200,6 +200,15 @@ pub enum Command {
     /// environment named like the build's profile. Needs `lairport login`.
     Environments(EnvironmentsArgs),
 
+    /// List and change your app's destinations in Lairport Cloud.
+    ///
+    /// A destination is a saved store target, such as Google Play internal testing, that
+    /// `build --cloud --submit <name>` and `submit android --build <number> --to <name>` send to.
+    /// Every destination uses the app's Google Play service account, which `credentials android
+    /// setup` or `credentials android push` sends. With no subcommand, lists them with what was
+    /// last sent to each. Needs `lairport login`.
+    Destinations(DestinationsArgs),
+
     /// Link your app to the GitHub repo Lairport Cloud builds it from.
     ///
     /// Takes the repo as owner/name, else `repo` under [cloud] in lairport.toml, else the checkout's
@@ -349,6 +358,34 @@ pub enum ProfilesCommand {
 pub struct EnvironmentsArgs {
     #[command(subcommand)]
     pub command: Option<EnvironmentsCommand>,
+}
+
+#[derive(Debug, Args)]
+pub struct DestinationsArgs {
+    #[command(subcommand)]
+    pub command: Option<DestinationsCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DestinationsCommand {
+    /// Save a destination, such as `create "QA testers" --track alpha`.
+    Create {
+        /// What you'll call it, such as "QA testers". Defaults to the track's name, such as
+        /// "Google Play internal testing".
+        name: Option<String>,
+        /// The Google Play track it sends to.
+        #[arg(long, default_value = "internal", value_parser = ["internal", "alpha", "beta", "production"])]
+        track: String,
+    },
+
+    /// Delete a destination. What was sent there stays in its history.
+    Delete {
+        /// The destination, such as "QA testers".
+        name: String,
+        /// Delete it without asking, as in CI.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -698,15 +735,15 @@ pub struct BuildArgs {
     pub no_wait: bool,
 
     /// Android with --cloud: build an AAB and send it to Google Play once it's signed, to this
-    /// track or release.play_track (internal by default). Needs the app's upload key and a Play
-    /// service account in Lairport Cloud; `lairport credentials android push` sends both.
+    /// destination, such as --submit="QA testers", or a track, or release.play_track (internal by
+    /// default). Needs the app's upload key and a Play service account in Lairport Cloud;
+    /// `lairport credentials android setup` or `push` sends them.
     #[arg(
         long,
         requires = "cloud",
-        value_name = "TRACK",
+        value_name = "DESTINATION",
         num_args = 0..=1,
         require_equals = true,
-        value_parser = ["internal", "alpha", "beta", "production"],
         conflicts_with = "apk"
     )]
     pub submit: Option<Option<String>>,
@@ -727,12 +764,21 @@ pub struct SubmitArgs {
     pub platform: Platform,
 
     /// The .ipa or .aab to upload, instead of the newest release build.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "build")]
     pub path: Option<PathBuf>,
 
     /// Android only: the Google Play track, instead of release.play_track.
-    #[arg(long, value_parser = ["internal", "alpha", "beta", "production"])]
+    #[arg(long, value_parser = ["internal", "alpha", "beta", "production"], conflicts_with = "to")]
     pub track: Option<String>,
+
+    /// Android only: have Lairport Cloud send this cloud build, by its number, without
+    /// downloading it. Needs `lairport login`.
+    #[arg(long, value_name = "NUMBER")]
+    pub build: Option<u32>,
+
+    /// With --build: the destination to send it to, such as "QA testers", or a track.
+    #[arg(long, value_name = "DESTINATION", requires = "build")]
+    pub to: Option<String>,
 
     /// Print what would be uploaded, then exit.
     #[arg(long)]
@@ -950,6 +996,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Agent(AgentCommand::Pull { run, force, dry_run }) => commands::agent::pull(&cwd, &run, force, dry_run),
         Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
         Command::Environments(args) => commands::environments::run(&cwd, args.command),
+        Command::Destinations(args) => commands::destinations::run(&cwd, args.command),
         Command::Link { repo, branch } => commands::link::link(&cwd, repo, branch),
         Command::Unlink => commands::link::unlink(&cwd),
         Command::Login => commands::login::login(),
