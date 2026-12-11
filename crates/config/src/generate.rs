@@ -2069,7 +2069,8 @@ impl Config {
             return None;
         }
         let servers = self.server.connect.clone().unwrap_or_else(|| vec![self.server.url.clone()]);
-        let settings = json!({ "servers": servers, "startPath": self.server.start_path });
+        let settings =
+            json!({ "servers": servers, "startPath": self.server.start_path, "preview": self.server.preview });
         // `</` can't end the script early inside a JSON string.
         let script =
             format!("<script>window.__LAIRPORT_CONNECT__ = {};</script>", settings.to_string().replace("</", "<\\/"));

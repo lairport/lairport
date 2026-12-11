@@ -483,6 +483,8 @@ fn native_files_carry_the_config() {
     // Preview opens on the connect page, which offers its own server, the demo, first.
     let page = preview.connect_page().unwrap();
     assert!(page.contains(&format!("{{\"servers\":[\"{}\"]", preview.server.url)), "{page}");
+    // and opens, the first time, on Lairport's introduction with the demo, which a development build never shows.
+    assert!(page.contains(r#""preview":true"#), "{page}");
 }
 
 #[test]

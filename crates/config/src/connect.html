@@ -1,70 +1,133 @@
 <!doctype html>
 <!-- The connect screen of Lairport Preview and of every `development` build: scan the code
-     `lairport dev` prints, type an address, or pick an offered or recent server. The CLI writes
-     the offered servers in as `window.__LAIRPORT_CONNECT__` at the marker below. -->
+     `lairport dev` prints, type an address, or pick an offered or recent server. Lairport Preview
+     also opens, the first time, on an introduction with its live demo. The CLI writes the offered
+     servers in as `window.__LAIRPORT_CONNECT__` at the marker below. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Connect</title>
+<title>Lairport</title>
 <style>
-    :root { --bg: #fafafa; --card: #fff; --text: #18181b; --muted: #71717a; --line: #e4e4e7; --accent: #f53003; --error: #dc2626; }
+    /* Lairport's colors, from its logo and banner: navy and amber. */
+    :root {
+        --bg: #f7f8fb; --fg: #0b1020; --muted: #5b6480; --card: #fff; --line: #dde1ea;
+        --amber: #ffb547; --on-amber: #0b1020; --soft: #fff1dc; --error: #c2410c;
+    }
     @media (prefers-color-scheme: dark) {
-        :root { --bg: #0a0a0a; --card: #18181b; --text: #fafafa; --muted: #a1a1aa; --line: #27272a; --accent: #ff4433; --error: #f87171; }
+        :root { --bg: #0b1020; --fg: #eef1f8; --muted: #8f9ab3; --card: #121a30; --line: #232d4a; --soft: #2a2414; --error: #fb923c; }
     }
+    /* The introduction is navy in light mode too. */
+    body.intro { --bg: #0b1020; --fg: #eef1f8; --muted: #8f9ab3; --card: #121a30; --line: #232d4a; --soft: #2a2414; --error: #fb923c; }
     * { box-sizing: border-box; }
+    html { background: var(--bg); }
     body {
-        margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
-        font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        padding: calc(env(safe-area-inset-top) + 32px) 20px calc(env(safe-area-inset-bottom) + 24px);
+        margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+        font: 15px/1.45 system-ui, -apple-system, Roboto, "Segoe UI", sans-serif;
+        padding: calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px);
     }
-    main { max-width: 440px; margin: 0 auto; }
-    h1 { font-size: 24px; margin: 0 0 4px; }
-    h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 28px 0 8px; }
-    p { margin: 0; color: var(--muted); }
-    button, input { font: inherit; }
-    .primary {
-        width: 100%; margin-top: 24px; padding: 14px; border: 0; border-radius: 12px;
-        background: var(--accent); color: #fff; font-weight: 600;
-    }
-    form { display: flex; gap: 8px; margin-top: 12px; }
-    input {
-        flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
-        background: var(--card); color: var(--text);
-    }
-    form button { padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font-weight: 600; }
-    ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
-    li + li { border-top: 1px solid var(--line); }
-    li button { display: block; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--text); text-align: left; }
-    li small { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-    .error { color: var(--error); margin-top: 8px; }
-    dialog { border: 0; border-radius: 16px; padding: 24px; background: var(--card); color: var(--text); width: min(92vw, 400px); }
-    dialog::backdrop { background: rgb(0 0 0 / .5); }
+    main { max-width: 440px; margin: 0 auto; min-height: calc(100vh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; }
+    section { display: flex; flex-direction: column; gap: 16px; flex: 1; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    p { margin: 0; }
+    code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; color: var(--fg); }
+    .muted { color: var(--muted); }
+    .amber { color: var(--amber); }
+    .spacer { flex: 1; }
+    .logo { width: 28px; height: 28px; display: block; border-radius: 7px; }
+    .logo.big { width: 56px; height: 56px; border-radius: 13px; }
+    h1 { font-size: 32px; line-height: 1.1; font-weight: 700; letter-spacing: -0.025em; margin: 4px 0 10px; text-wrap: balance; }
+    .runway { display: flex; gap: 8px; align-items: flex-end; height: 12px; }
+    .runway i { width: 14px; height: 2px; border-radius: 2px; background: var(--line); position: relative; }
+    .runway i.lit::before { content: ''; position: absolute; left: 5px; top: -8px; width: 4px; height: 4px; border-radius: 50%; background: var(--amber); }
+    .features { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .features div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; font-size: 13px; line-height: 1.3; color: var(--muted); }
+    .features b { display: block; color: var(--fg); font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+    .primary { width: 100%; border: 0; border-radius: 14px; padding: 14px; background: var(--amber); color: var(--on-amber); font-weight: 600; font-size: 17px; }
+    .primary small { display: block; font-size: 13px; font-weight: 400; opacity: .85; }
+    .link { border: 0; background: none; color: var(--muted); padding: 6px; font-size: 14px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; }
+    .pill { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 10px; }
+    #connect { display: flex; flex-direction: column; gap: 12px; }
+    #intro #scan { background: var(--card); color: var(--fg); border: 1px solid var(--line); font-size: 15px; padding: 12px; }
+    #intro #scan small { display: none; }
+    ol { margin: 0; padding-left: 20px; color: var(--muted); }
+    form { display: flex; gap: 8px; }
+    input { flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    form button { padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 600; }
+    .error { color: var(--error); font-size: 14px; }
+    h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 0 -8px; }
+    ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .server { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); text-align: left; }
+    .server .text { flex: 1; min-width: 0; }
+    .server .text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .server small { color: var(--muted); font-size: 13px; }
+    .server .chevron { color: var(--muted); font-size: 20px; }
+    .avatar { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--soft); color: var(--amber); font-weight: 700; }
+    .empty { padding: 12px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: 14px; }
+    dialog { border: 0; border-radius: 16px; padding: 24px; background: var(--card); color: var(--fg); width: min(92vw, 400px); }
+    dialog::backdrop { background: rgb(0 0 0 / .55); }
     dialog strong { display: block; font-size: 20px; margin: 4px 0 8px; overflow-wrap: anywhere; }
     dialog .actions { display: flex; gap: 8px; margin-top: 20px; }
-    dialog .actions button { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: none; color: var(--text); font-weight: 600; }
-    dialog .actions .go { background: var(--accent); border-color: var(--accent); color: #fff; }
+    dialog .actions button { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: none; font-weight: 600; }
+    dialog .actions .go { background: var(--amber); border-color: var(--amber); color: var(--on-amber); }
     [hidden] { display: none !important; }
 </style>
 <!-- LAIRPORT_CONNECT -->
 </head>
 <body>
 <main>
-    <h1>Connect to your app</h1>
-    <p>Run <code>lairport dev</code> on your computer, then scan the code it prints.</p>
+    <!-- Lairport Preview's first screen: what Lairport is, and its live demo in one tap. -->
+    <section id="intro" hidden>
+        <img class="logo big" src="data:image/png;base64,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" alt="Lairport">
+        <div>
+            <h1>Your Laravel Rust app, <span class="amber">cleared for takeoff.</span></h1>
+            <p class="muted">One Laravel codebase, shipped as a native app. Android in beta. iOS and desktop in alpha.</p>
+        </div>
+        <div class="runway" aria-hidden="true"><i></i><i></i><i></i><i class="lit"></i><i></i><i></i><i></i><i></i><i class="lit"></i><i></i><i></i></div>
+        <div class="features">
+            <div><b>Native tabs</b>and a header with menu</div>
+            <div><b>Camera, location</b>haptics, sharing</div>
+            <div><b>Face ID and push</b>biometric login, notifications</div>
+            <div><b>Works offline</b>SQLite, offline forms</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="primary" type="button" data-demo>Try the live demo<small>28 features, no sign-up</small></button>
+        <button class="link" type="button" id="own">Connect your own app &rarr;</button>
+        <div id="steps" hidden>
+            <ol><li>Run <code>lairport dev</code> in your Laravel app.</li><li>Scan the QR code it prints.</li></ol>
+        </div>
+    </section>
 
-    <button class="primary" id="scan" type="button" hidden>Scan QR code</button>
-
-    <form id="address">
-        <input name="address" type="text" inputmode="url" autocapitalize="off" autocomplete="off"
-               spellcheck="false" placeholder="192.168.1.20:8000" aria-label="Server address">
-        <button type="submit">Open</button>
-    </form>
-    <p class="error" id="error" hidden></p>
-
-    <section id="offered" hidden><h2>This app's servers</h2><ul></ul></section>
-    <section id="recent" hidden><h2>Recent</h2><ul></ul></section>
+    <!-- Every later launch, and every development build: scan, type, or pick a server. -->
+    <section id="tool" hidden>
+        <div class="brand"><img class="logo" src="data:image/png;base64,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" alt="">Lairport<span class="pill" id="kind">Preview</span></div>
+        <p class="muted" id="hint" hidden>Run <code>lairport dev</code> on your computer, then scan the code it prints.</p>
+        <div id="connect">
+            <button class="primary" id="scan" type="button" hidden>Scan QR code<small>from <code>lairport dev</code></small></button>
+            <form id="address">
+                <input name="address" type="text" inputmode="url" autocapitalize="off" autocomplete="off"
+                       spellcheck="false" placeholder="192.168.1.20:8000" aria-label="Server address">
+                <button type="submit">Open</button>
+            </form>
+            <p class="error" id="error" hidden></p>
+        </div>
+        <h2 id="offered-title" hidden>This app's servers</h2>
+        <ul id="offered" hidden></ul>
+        <h2 id="recent-title">Recent</h2>
+        <ul id="recent"></ul>
+        <p class="empty" id="recent-empty" hidden>Your own apps show here after you scan or open them.</p>
+        <h2 data-preview hidden>Live demo</h2>
+        <button class="server" type="button" data-demo data-preview hidden>
+            <img class="logo" src="data:image/png;base64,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" alt="" style="width:32px;height:32px;border-radius:9px">
+            <span class="text"><span>Lairport demo</span><small>All 28 native features</small></span>
+            <span class="chevron" aria-hidden="true">&rsaquo;</span>
+        </button>
+        <div class="spacer"></div>
+        <button class="link" type="button" id="about" data-preview hidden>What is Lairport? <code class="muted">lairport.app</code></button>
+    </section>
 </main>
 
 <dialog id="confirm">
@@ -78,10 +141,12 @@
 
 <script>
 (() => {
-    const settings = Object.assign({ servers: [], startPath: '/' }, window.__LAIRPORT_CONNECT__);
+    const settings = Object.assign({ servers: [], startPath: '/', preview: false }, window.__LAIRPORT_CONNECT__);
     const RECENT = 'lairport.connect.recent';
+    const SEEN = 'lairport.preview.seen';
     const tauri = window.__TAURI_INTERNALS__;
     const $ = (selector) => document.querySelector(selector);
+    const $$ = (selector) => document.querySelectorAll(selector);
 
     // An address as typed or scanned, made into a URL: the link `lairport dev` prints for
     // Preview, a full URL, or a bare host, which gets http on the local network and https elsewhere.
@@ -110,13 +175,32 @@
             /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host);
     }
 
+    const offered = settings.servers.map((href) => parse(href, true)).filter(Boolean);
+    const demo = settings.preview ? offered[0] : null;
+
+    // Recent servers, newest first, as `{ href, at }`. An offered server is listed once, under this
+    // app's servers or as the demo, never under Recent too.
     function recent() {
-        try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; }
+        let list;
+        try { list = JSON.parse(localStorage.getItem(RECENT)) || []; } catch { list = []; }
+        return list
+            .map((item) => typeof item === 'string' ? { href: item, at: 0 } : item)
+            .filter((item) => { try { return !offered.some((url) => url.origin === new URL(item.href).origin); } catch { return false; } });
     }
 
     function remember(url) {
-        const list = [url.href, ...recent().filter((href) => new URL(href).origin !== url.origin)].slice(0, 5);
+        if (offered.some((known) => known.origin === url.origin)) return;
+        const list = [{ href: url.href, at: Date.now() }, ...recent().filter((item) => new URL(item.href).origin !== url.origin)].slice(0, 5);
         localStorage.setItem(RECENT, JSON.stringify(list));
+    }
+
+    function ago(at) {
+        if (!at) return '';
+        const minutes = Math.round((Date.now() - at) / 60000);
+        if (minutes < 1) return 'Opened just now';
+        if (minutes < 60) return `Opened ${minutes} min ago`;
+        if (minutes < 60 * 24) return `Opened ${Math.round(minutes / 60)} h ago`;
+        return `Opened ${Math.round(minutes / 1440)} d ago`;
     }
 
     // Android 17 blocks the local network until the user allows it, so ask before opening one there.
@@ -131,6 +215,7 @@
             } catch {}
         }
         fail('');
+        localStorage.setItem(SEEN, '1');
         remember(url);
         location.href = url.href;
     }
@@ -146,28 +231,46 @@
     }
 
     function fail(message) {
-        const error = $('#error');
-        error.textContent = message;
-        error.hidden = !message;
+        $('#error').textContent = message;
+        $('#error').hidden = !message;
     }
 
-    function list(section, hrefs, offered) {
-        const items = hrefs.map((href) => parse(href, offered)).filter(Boolean);
-        section.hidden = items.length === 0;
-        section.querySelector('ul').replaceChildren(...items.map((url) => {
-            const item = document.createElement('li');
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.append(url.host);
-            const detail = document.createElement('small');
-            detail.textContent = url.href;
-            button.append(detail);
-            button.onclick = () => open(url);
-            item.append(button);
-            return item;
+    function server(url, detail) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'server';
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar';
+        avatar.textContent = url.hostname.replace(/^www\./, '')[0]?.toUpperCase() || '?';
+        const text = document.createElement('span');
+        text.className = 'text';
+        const name = document.createElement('span');
+        name.textContent = url.host;
+        const small = document.createElement('small');
+        small.textContent = detail;
+        text.append(name, small);
+        button.append(avatar, text);
+        button.onclick = () => open(url);
+        item.append(button);
+        return item;
+    }
+
+    function lists() {
+        const mine = settings.preview ? [] : offered;
+        $('#offered').replaceChildren(...mine.map((url) => server(url, url.href)));
+        $('#offered').hidden = $('#offered-title').hidden = mine.length === 0;
+        const recents = recent();
+        $('#recent').replaceChildren(...recents.map((item) => {
+            const url = new URL(item.href);
+            return server(url, ago(item.at) || url.href);
         }));
+        $('#recent').hidden = recents.length === 0;
+        $('#recent-empty').hidden = recents.length > 0 || !settings.preview;
+        $('#recent-title').hidden = recents.length === 0 && !settings.preview;
     }
 
+    let scanning = false;
     async function scan() {
         fail('');
         try {
@@ -187,12 +290,30 @@
         }
     }
 
-    // Back while the camera is open closes it, rather than leaving the app.
-    let scanning = false;
+    // The introduction, or the tool. The scan button and address field move to whichever shows.
+    function show(intro) {
+        document.body.classList.toggle('intro', intro);
+        $('#intro').hidden = !intro;
+        $('#tool').hidden = intro;
+        $('#steps').hidden = true;
+        $('#own').hidden = false;
+        if (intro) $('#steps').append($('#connect'));
+        else $('#hint').after($('#connect'));
+        window.scrollTo(0, 0);
+    }
+
+    // Back while the camera is open closes it, and on the introduction reopened from the tool it
+    // returns to the tool, rather than leaving the app.
     window.__lairportBack = () => {
-        if (!scanning) return false;
-        tauri.invoke('plugin:barcode-scanner|cancel').catch(() => {});
-        return true;
+        if (scanning) {
+            tauri.invoke('plugin:barcode-scanner|cancel').catch(() => {});
+            return true;
+        }
+        if (!$('#intro').hidden && localStorage.getItem(SEEN)) {
+            show(false);
+            return true;
+        }
+        return false;
     };
 
     if (tauri) {
@@ -204,10 +325,14 @@
         const url = parse(event.target.address.value);
         url ? (fail(''), confirmOpen(url)) : fail('Type an address such as 192.168.1.20:8000.');
     };
-    // An offered server is listed once, under this app's servers, even after it was opened.
-    const offered = settings.servers.map((href) => parse(href, true)).filter(Boolean).map((url) => url.origin);
-    list($('#offered'), settings.servers, true);
-    list($('#recent'), recent().filter((href) => { try { return !offered.includes(new URL(href).origin); } catch { return false; } }));
+    $$('[data-demo]').forEach((button) => { button.onclick = () => demo && open(demo); });
+    $('#own').onclick = () => { $('#steps').hidden = false; $('#own').hidden = true; $('#steps').scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    $('#about').onclick = () => show(true);
+    $('#kind').textContent = settings.preview ? 'Preview' : 'Development';
+    $('#hint').hidden = settings.preview;
+    $$('[data-preview]').forEach((element) => { element.hidden = !demo; });
+    lists();
+    show(Boolean(demo) && !localStorage.getItem(SEEN));
 })();
 </script>
 </body>
