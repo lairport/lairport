@@ -52,4 +52,4 @@ The [JavaScript Adapter](https://docs.lairport.app/js-adapter/) guide gives each
 
 ## License
 
-This package is licensed under the Lairport Source License. You may use it and change it for your own apps, but you may not modify it to commercialize it or to avoid Lairport's paid offerings. Each version becomes MIT two years after it is published. See [LICENSE](./LICENSE). Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
+This package is open source under the MIT license. See [LICENSE](./LICENSE). Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
