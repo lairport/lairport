@@ -284,7 +284,9 @@
             const url = parse(scanned?.content);
             url ? confirmOpen(url) : fail('That code has no server address in it.');
         } catch (error) {
-            if (!/cancel/i.test(String(error))) fail('The scanner didn\u2019t open: ' + error);
+            // Android rejects with `{ message }`, other platforms with a string.
+            const message = error?.message ?? String(error);
+            if (!/cancel/i.test(message)) fail('The scanner didn\u2019t open: ' + message);
         } finally {
             scanning = false;
         }
