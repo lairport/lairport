@@ -20,10 +20,10 @@ const PLAY_CONSOLE: &str = "https://play.google.com/console";
 const INVITE_STEP: &str =
     "Open https://play.google.com/console, then Users and permissions in the developer account's menu (not an app's)";
 
-pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> {
+pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let key_path = key_path()?;
+    let key_path = key_path(&config.app.id, separate)?;
 
     if !key_path.exists() {
         let id = match &project_id {
@@ -190,8 +190,9 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
     Ok(0)
 }
 
-/// Where `submit android` reads the key: `GOOGLE_APPLICATION_CREDENTIALS`, else the home folder.
-fn key_path() -> Result<PathBuf> {
+/// Where `submit android` reads the key: `GOOGLE_APPLICATION_CREDENTIALS`, else this app's own key
+/// when it has one or --separate asks for it, else the key every app on this machine shares.
+fn key_path(app_id: &str, separate: bool) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -202,7 +203,8 @@ fn key_path() -> Result<PathBuf> {
             "this computer has no home folder set, so there is nowhere to keep the key"
         )
     })?;
-    Ok(home.join(PLAY_KEY_FILE))
+    let own = home.join(crate::commands::submit::app_play_key_file(app_id));
+    Ok(if separate || own.exists() { own } else { home.join(PLAY_KEY_FILE) })
 }
 
 /// The project number in Google's "API has not been used in project N" answer.

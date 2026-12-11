@@ -72,7 +72,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     match args.platform {
         Platform::Android => {
             let track = args.track.clone().unwrap_or_else(|| play_track(&config));
-            let key = play_key()?;
+            let key = play_key(&config.app.id)?;
             let account = ServiceAccount::read(&key)?;
             if args.dry_run {
                 ui::heading("lairport submit android would:");
@@ -237,16 +237,22 @@ fn altool_failure(output: &str) -> Option<String> {
         .map(|line| line.trim().to_owned())
 }
 
-/// The service account key: `GOOGLE_APPLICATION_CREDENTIALS`, Google's own variable for it, or
-/// the file in the home directory.
-pub(crate) fn play_key() -> Result<PathBuf> {
+/// Where an app on its own Play developer account keeps its key: `~/.lairport/google-play/<app.id>.json`.
+pub(crate) fn app_play_key_file(app_id: &str) -> String {
+    format!(".lairport/google-play/{app_id}.json")
+}
+
+/// The service account key: `GOOGLE_APPLICATION_CREDENTIALS`, Google's own variable for it, then
+/// this app's own key, then the one every app on this machine shares.
+pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }
     let home = std::env::home_dir().unwrap_or_default();
-    let path = home.join(PLAY_KEY_FILE);
-    if path.exists() {
-        return Ok(path);
+    for path in [home.join(app_play_key_file(app_id)), home.join(PLAY_KEY_FILE)] {
+        if path.exists() {
+            return Ok(path);
+        }
     }
     Err(miette!(
         code = "submit::no_service_account",

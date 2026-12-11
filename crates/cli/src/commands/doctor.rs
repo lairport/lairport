@@ -656,6 +656,16 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
         && let Ok(project) = Project::find(cwd)
         && let Ok(config) = project.config()
     {
+        // A cloud build needs none of this machine's toolchain, so with --release only the
+        // release checks fail; the rest stay as warnings for building here.
+        const RELEASE_NEEDS: [&str; 4] = ["Laravel Rust project", "laravel-rust", "Cargo workspace", "Native files"];
+        for check in checks
+            .iter_mut()
+            .filter(|check| check.status == Status::Fail && !RELEASE_NEEDS.contains(&check.name.as_str()))
+        {
+            check.status = Status::Warn;
+            check.detail = format!("{} (needed only to build on this machine)", check.detail);
+        }
         checks.extend(release_checks(&project, &config, platform));
     }
     checks
@@ -715,9 +725,13 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 checks.push(if missing { check.fix("lairport credentials android create") } else { check });
             }
         }
-        match crate::commands::submit::play_key().and_then(|path| crate::play::ServiceAccount::read(&path)) {
+        match crate::commands::submit::play_key(&config.app.id)
+            .and_then(|path| crate::play::ServiceAccount::read(&path))
+        {
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
-            Err(error) => checks.push(from_error("Google Play service account", error)),
+            Err(error) => {
+                checks.push(from_error("Google Play service account", error).fix("lairport credentials android setup"))
+            }
         }
         let gradle = project.native_dir().join(lairport_config::ANDROID_GRADLE);
         // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
@@ -737,7 +751,20 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 ),
             ),
             Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", sdk.to_string())),
-            None => {}
+            // Before the Gradle project exists, lairport.toml's own setting is the answer.
+            None => match config.android.target_sdk {
+                Some(sdk) if sdk < PLAY_TARGET_SDK => checks.push(
+                    Check::fail(G, "Android targetSdk", format!("{sdk}, but Google Play requires {PLAY_TARGET_SDK}"))
+                        .hint(format!("set `target_sdk = {PLAY_TARGET_SDK}` under [android] in {}", project.config_file())),
+                ),
+                Some(sdk) => checks.push(Check::ok(G, "Android targetSdk", format!("{sdk}, from {}", project.config_file()))),
+                None => checks.push(
+                    Check::warn(G, "Android targetSdk", "unknown: the Android project isn't generated yet").hint(format!(
+                        "run `lairport sync` to check Tauri's default, or set `target_sdk = {PLAY_TARGET_SDK}` under [android] in {}",
+                        project.config_file()
+                    )),
+                ),
+            },
         }
     }
 
@@ -877,9 +904,21 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
             ));
         }
         // --fix runs the fix of every failure and warning that has one.
-        let fixable = results.iter().filter(|c| c.status != Status::Ok && c.fix.is_some()).count();
-        if fixable > 0 && !args.fix {
-            eprintln!("  Run {} to fix {}.", ui::cyan("lairport doctor --fix"), count(fixable, "problem"));
+        let mut fixes: Vec<&str> = Vec::new();
+        for fix in results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.as_deref()) {
+            if !fixes.contains(&fix) {
+                fixes.push(fix);
+            }
+        }
+        if !fixes.is_empty() && !args.fix {
+            eprintln!(
+                "  Run {} to run {}, asking before each:",
+                ui::cyan("lairport doctor --fix"),
+                if fixes.len() == 1 { "its fix".to_owned() } else { format!("these {} fixes", fixes.len()) }
+            );
+            for fix in fixes {
+                eprintln!("    {}", ui::cyan(fix));
+            }
         }
     }
     Ok(u8::from(failed > 0))

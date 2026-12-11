@@ -485,6 +485,11 @@ pub enum AndroidCredentialsCommand {
         #[arg(long, value_name = "ID")]
         project: Option<String>,
 
+        /// Keep this app's key in ~/.lairport/google-play/<app.id>.json instead of the key every app
+        /// on this machine shares, for an app on another Play developer account.
+        #[arg(long)]
+        separate: bool,
+
         /// Print the gcloud commands it would run, then exit.
         #[arg(long)]
         dry_run: bool,

@@ -139,6 +139,12 @@ impl Cloud {
                 "{message}"
             ),
             409 if value["error"] == "key_exists" => miette!(code = "cloud::key_exists", "{message}"),
+            404 if value["error"] == "project_not_found" => miette!(
+                code = "cloud::no_app",
+                help = "Lairport Cloud adds an app the first time you run `lairport build android --cloud`, \
+                        `lairport credentials android push`, or `lairport credentials android setup`",
+                "Lairport Cloud doesn't have this app yet: {message}"
+            ),
             // The cloud's messages already say what is wrong and how to fix it.
             _ => miette!(code = "cloud::refused", "{message}"),
         }
@@ -405,7 +411,7 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
     if kinds.iter().any(|kind| kind == "play-service-account") {
         return Ok(());
     }
-    let local = crate::commands::submit::play_key().ok();
+    let local = crate::commands::submit::play_key(&config.app.id).ok();
     if let Some(path) = local.filter(|_| ui::interactive()) {
         let send = cliclack::confirm(format!(
             "Lairport Cloud has no Google Play service account for {}. Send the one in {}?",
@@ -970,7 +976,7 @@ pub fn push_android_key(config: &Config) -> Result<u8> {
 /// it has, to Lairport Cloud.
 pub fn push_credentials(config: &Config) -> Result<u8> {
     let upload_key = local_key(config).iter().any(|(key, _)| key == "storeFile");
-    let play = crate::commands::submit::play_key().ok();
+    let play = crate::commands::submit::play_key(&config.app.id).ok();
     if !upload_key && play.is_none() {
         return Err(miette!(
             code = "cloud::nothing_to_push",

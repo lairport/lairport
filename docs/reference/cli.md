@@ -701,6 +701,7 @@ Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Clou
 ###### **Options:**
 
 * `--project <ID>` — Use this Google Cloud project instead of creating one
+* `--separate` — Keep this app's key in ~/.lairport/google-play/<app.id>.json instead of the key every app on this machine shares, for an app on another Play developer account
 * `--dry-run` — Print the gcloud commands it would run, then exit
 
 
