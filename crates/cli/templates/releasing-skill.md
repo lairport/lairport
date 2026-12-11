@@ -1,6 +1,6 @@
 ---
 name: releasing-to-the-stores
-description: Takes this app from nothing to builds on Google Play and TestFlight with lairport: store accounts, the Android upload key, the first upload Google requires by hand, package ownership, the Play service account, App Store Connect keys, and `lairport build android --cloud --submit`. Use when someone asks to publish, release, ship, or submit the app, set up Google Play or the App Store, or fix a failed upload.
+description: Takes this app from nothing to builds on Google Play and TestFlight with lairport: store accounts, the Android upload key, the app record and package ownership, the Play service account, App Store Connect keys, and `lairport build android --cloud --submit`. Use when someone asks to publish, release, ship, or submit the app, set up Google Play or the App Store, or fix a failed upload.
 ---
 
 # Releasing to the stores
@@ -38,18 +38,14 @@ Every Play update must be signed with the same upload key, so it's created once 
 
 Tell the developer to download or copy a backup to a safe place now.
 
-## 4. The app in Play Console, and its first bundle by hand
+## 4. The app in Play Console
 
-Google's API only updates apps that already have a bundle, so the first one goes up by hand.
+The app record has to exist before anything can upload to it, but its first bundle doesn't go up by hand: once the record has the package name and the service account is invited (step 5), `lairport build android --cloud --submit` sends the first bundle too (step 6).
 
 1. In Play Console (https://play.google.com/console), Home, then Create app. The form asks for the app name (30 characters at most), the package name (`app.id` from `lairport.toml`, exactly; Check availability confirms it's free), the default language, App or game, and Free or paid (a free app can't become paid after it's published), then declarations to accept. Its "automatic protection" box adds Google's installer check to the app's code; leave it off unless the developer wants it.
 2. **Package ownership**, under Android developer verification on the developer account page. Play may already list `app.id` as Registered with fingerprints it verified itself, such as its own signing keys; those aren't the upload key. Add the upload key's fingerprint there. On a verified account it can go straight to In review without an APK, and then this step is done. If Play Console asks for the upload key's SHA-256 fingerprint and an APK, give it the one from `credentials android create` or the dashboard's Signing page. It then asks for an APK that contains `assets/adi-registration.properties` with a snippet it shows. Have the developer save that snippet in `resources/native/android/assets/adi-registration.properties` (only the snippet, one line), then build an APK signed with the same key: `lairport build android --cloud --apk` with the key in the cloud, or `lairport build android --apk --release` with it on this machine. `lairport sync` copies everything in `resources/native/android/assets/` into the APK and AAB; the file is harmless to keep. Lairport Cloud's build image carries the folder only from Lairport 0.9 on, so until the cloud runs 0.9, build this APK on this machine, or have the developer sign one with the key backup.
-3. Build the AAB: `lairport build android --cloud --release`, or `lairport build android --release` here. Its version code must be higher than any build of the app on anyone's phone, test builds included, or those phones can't update to it; check `[app] build` in `lairport.toml` before the first upload.
-4. In Play Console: the app, then Test and release, Testing, Internal testing, Create new release. Accept Play App Signing, upload the AAB, then under Testers make an email list with the developer's address, and roll it out. The Testers tab has the opt-in link to open on the phone. If the upload says the version code is already used, a failed earlier try kept the bundle: choose **Add from library** instead of uploading again.
-5. **App content** (the app's Policy and programs, App content): a privacy policy URL, the Advertising ID question (No, unless a plugin the app uses shows ads), data safety, content rating, and target audience. Play blocks a rollout until these are done, so ask the developer for a privacy policy URL early.
-6. If `[deep_links] hosts` is set, Play App Signing re-signs the app with Google's key, so the app's `assetlinks.json` needs that key's SHA-256 too: Test and release, Setup, App signing, "App signing key certificate".
-
-Play may now accept API uploads for a new app once its package name is set at Create app, before any bundle. If `credentials android setup` (step 5) passes before the first bundle, `lairport build android --cloud --submit` can make that first upload; if it fails with "Package not found", upload by hand as above.
+3. **App content** (the app's Policy and programs, App content): a privacy policy URL, the Advertising ID question (No, unless a plugin the app uses shows ads), data safety, content rating, and target audience. Play blocks a rollout until these are done, so ask the developer for a privacy policy URL early.
+4. If `[deep_links] hosts` is set, Play App Signing re-signs the app with Google's key, so the app's `assetlinks.json` needs that key's SHA-256 too: Test and release, Setup, App signing, "App signing key certificate".
 
 ## 5. The Play service account
 
@@ -66,15 +62,19 @@ If gcloud isn't an option, the developer does the same by hand: enable the API a
 - From the cloud: `lairport build android --cloud --submit` builds an AAB, uploads it to a destination, and waits for Google Play's answer. A destination is a saved target, such as Google Play internal testing, that every send uses the app's one service account for. Plain `--submit` uses the track in `release.play_track` (`internal` by default); `--submit="QA testers"` names a destination, and `--submit=beta` a track. `lairport destinations` lists them, `lairport destinations create "QA testers" --track alpha` saves one, and the dashboard's Submissions page shows what was sent to each. `lairport submit android --build 9 --to "QA testers"` sends a cloud build already made, and the build's page has Send to Google Play.
 - From this machine: `lairport build android --release`, then `lairport submit android`.
 
+The first upload, from either, is the app's first bundle. Its version code must be higher than any build of the app on anyone's phone, test builds included, or those phones can't update to it; check `[app] build` in `lairport.toml`, or pass `--build-number`. Then, in Play Console, the app's Test and release, Testing, Internal testing, Testers: make an email list with the developer's address. The Testers tab has the opt-in link to open on the phone.
+
+To upload by hand instead, such as without a service account: Internal testing, Create new release, accept Play App Signing, upload the AAB, and roll it out. If it says the version code is already used, a failed earlier try kept the bundle: choose **Add from library**.
+
 What Google Play answers:
 
-- **A draft:** the app has never been released, so Play keeps releases as drafts. The developer rolls it out in Play Console once; later uploads go out on their own.
+- **A draft:** some apps created before Play asked for the package name on Create app keep releases as drafts until one is rolled out. The developer rolls it out in Play Console once; later uploads go out on their own. A new app's first upload goes out on its own.
 - **Not sent for review:** managed publishing is on, or a review was rejected. Send it from Play Console's Publishing overview.
 - **Android Developer API has not been used in project N:** the API is off in the service account's Cloud project. `gcloud services enable androidpublisher.googleapis.com --project N`, or open https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com?project=N and Enable, then wait a few minutes.
 - **403, or no permission:** the service account isn't invited, or lacks release permissions for this app.
-- **404, package not found:** Play has no app with `app.id` as its package name (step 4.1), or it needs its first bundle by hand (step 4).
+- **404, package not found:** Play has no app with `app.id` as its package name (step 4.1), or `app.id` differs from it.
 - **Invalid JWT Signature:** a new key Google hasn't accepted yet. Wait two minutes and try again.
-- **Version code already used:** build again; each upload needs a higher build number. For the first upload by hand, use Add from library instead.
+- **Version code already used:** build again; each upload needs a higher build number. For an upload by hand, use Add from library instead.
 
 ## 7. TestFlight (iOS)
 

@@ -498,7 +498,7 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
     ui::data("submission", &submission);
     if submission["release_status"] == "draft" {
         ui::warn(
-            "Google Play keeps releases of an app that has never been released as drafts. Roll this one out in \
+            "Google Play kept this release as a draft, as it does for some apps never released. Roll this one out in \
              Play Console (Test and release, then the track), and later uploads go out on their own.",
         );
     }
