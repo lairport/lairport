@@ -75,7 +75,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         Some(name) => config.profiles.contains_key(name),
     };
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { config.clone() };
-    if !built.picks_server() && is_local(&built) {
+    if built.server.connect.is_none() && is_local(&built) {
         if store {
             set_production_url(project, &built, args.platform)?;
         } else {
@@ -88,7 +88,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     }
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { built };
     refuse_development_for_stores(&built, store)?;
-    if !built.picks_server() {
+    if built.server.connect.is_none() {
         check_quick_tunnel(project, &built, store)?;
     }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
@@ -205,7 +205,7 @@ fn set_production_url(project: &Project, config: &Config, platform: Platform) ->
 
 /// A development build opens on a connect screen that can load any server, so it never goes to a store.
 fn refuse_development_for_stores(config: &Config, store: bool) -> Result<()> {
-    if store && config.picks_server() {
+    if store && config.server.connect.is_some() {
         return Err(miette!(
             code = "build::development_for_stores",
             help = "drop --release and --aab to install it yourself, or build for the stores with your production \
@@ -271,7 +271,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
 
     refuse_development_for_stores(config, args.release || args.aab)?;
     let host = config.server_host();
-    if !args.debug && !config.picks_server() && (host == "localhost" || host == "127.0.0.1") {
+    if !args.debug && config.server.connect.is_none() && (host == "localhost" || host == "127.0.0.1") {
         let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
         return Err(miette!(
             code = "build::local_server_url",
@@ -280,7 +280,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
             config.server.url
         ));
     }
-    if !args.debug && !config.picks_server() {
+    if !args.debug && config.server.connect.is_none() {
         check_quick_tunnel(project, config, args.release || args.aab)?;
     }
 
