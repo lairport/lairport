@@ -78,7 +78,7 @@ If each developer on your team runs their own tunnel, keep `dev.url` out of `lai
 lairport profiles set development --url https://dev.acme.com
 ```
 
-That saves `LAIRPORT_DEV_URL=https://dev.acme.com` in your `.env` file, which wins over `dev.url`. Passing `--tunnel` still opens a quick tunnel, even when one of them is set, and passing `--host` serves on that address instead, so a flag always wins for the run you pass it to. Because your address stays the same, a build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](/building/#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
+That saves `LAIRPORT_DEV_URL=https://dev.acme.com` in your `.env` file, which wins over `dev.url`. Passing `--tunnel` still opens a quick tunnel, even when one of them is set, and passing `--host` serves on that address instead, so a flag always wins for the run you pass it to. Because your address stays the same, development builds offer it first on their connect screen, and a profile's build may load it too, such as for a few days of testing with a staging profile, as [Build Profiles](/building/#build-profiles) describes. Your Lairport Cloud dashboard shows the address on its Build profiles page, where you may use it in a profile.
 
 Any tunnel that gives this machine a lasting HTTPS address works. Here is how to set up three common ones.
 
@@ -122,9 +122,9 @@ Anyone with your tunnel's address can open your development server while it runs
 
 ## Running in a Simulator or Emulator
 
-> **Caution**
+> **Note**
 >
-> Running in the iOS simulator is alpha, at your own risk. The Android emulator is beta on Linux and alpha on macOS and Windows.
+> Running in the iOS simulator is beta. The Android emulator is alpha.
 
 To run your real native app, pass the platform to the `dev` command:
 

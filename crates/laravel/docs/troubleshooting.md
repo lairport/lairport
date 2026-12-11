@@ -35,6 +35,23 @@ lairport dev --host 192.168.229.170
 
 You'll still need to allow the ports that the `dev` banner lists through your firewall.
 
+## Forms Fail Through a Tunnel
+
+If pages load through `lairport dev --tunnel` but submitting a form or signing in fails, your server is redirecting to `http://` instead of `https://`. The tunnel sends the request from this machine with an `X-Forwarded-Proto: https` header, and Laravel Rust ignores that header from proxies your app doesn't trust. The app and browsers then block the `http://` redirect. When this happens, `dev` warns that your app trusts no proxies.
+
+To fix it, trust proxies on this machine while your app runs locally, in the `with_middleware` call in your `src/app.rs` file:
+
+```rust title="src/app.rs"
+.with_middleware(|middleware, config| {
+    if config.app.env.is_local() {
+        middleware.trust_proxies(["127.0.0.1", "::1"]);
+    }
+    // ...
+})
+```
+
+The check on `is_local()` matters: on Laravel Cloud, an app that sets no proxies trusts Laravel Cloud's load balancers, and setting them everywhere would replace that. The starter kit already has these lines.
+
 ## Server Changes Don't Appear
 
 When you change your Laravel Rust server's code, `dev` restarts the server, and the page open on your phone reloads by itself a few seconds later. If it still shows old content, pull down to refresh, or relaunch the app. Changes to your Inertia pages update through Vite, so they don't need this. A change to `lairport.toml` needs `dev` started again.

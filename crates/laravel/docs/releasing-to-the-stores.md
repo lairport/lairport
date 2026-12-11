@@ -130,7 +130,15 @@ To upload a file you built yourself, pass its path with the `--path` option. To 
 lairport submit android --track alpha --dry-run
 ```
 
-The command signs in with a Google Play service account. Its key is read from the file named by `GOOGLE_APPLICATION_CREDENTIALS`, or, when that isn't set, from `~/.lairport/google-play.json`. To make one, create a service account in the Google Cloud Console, download its JSON key, and invite its email address in the Play Console under Users and permissions, with Release access.
+The command signs in with a Google Play service account. Its key is read from the file named by `GOOGLE_APPLICATION_CREDENTIALS`, or, when that isn't set, from `~/.lairport/google-play.json`.
+
+Thankfully, you don't need to click through the Google Cloud Console to make one. With the [gcloud CLI](https://cloud.google.com/sdk/docs/install) installed and signed in, the `credentials android setup` command creates a Google Cloud project, enables the Google Play Android Developer API, and creates a service account whose key it saves there:
+
+```sh
+lairport credentials android setup
+```
+
+Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address and give it Release to testing tracks for your app. It waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. The `--dry-run` option prints the `gcloud` commands without running them.
 
 Google Play keeps the releases of an app that has never been released as drafts. The first upload stays a draft until you roll it out in the Play Console, and later uploads go out on their own. If Google Play doesn't send a change for review on its own, the command tells you to send it from the Play Console, under Publishing overview.
 
@@ -152,7 +160,7 @@ Lairport Cloud can build your Android app and sign it, so you don't need the And
 
 ### Android Builds
 
-Android cloud builds are Beta. Add `--release` to a cloud build to produce an AAB for Google Play:
+Android cloud builds are Stable. Add `--release` to a cloud build to produce an AAB for Google Play:
 
 ```sh
 lairport build android --cloud --release
@@ -162,21 +170,37 @@ The command downloads the AAB to `target/mobile-cloud` and prints the `lairport 
 
 ### Sending Builds to Google Play
 
-Sending builds to Google Play from Lairport Cloud is alpha. Add `--submit` to a cloud build, and Lairport Cloud uploads the signed AAB to Google Play once it's built, without downloading it first:
+Sending builds to Google Play from Lairport Cloud is Alpha. Builds go to a destination: a saved store target, such as Google Play internal testing, that keeps a history of every build sent there. Every destination of your app uses its one Google Play service account, so run `lairport credentials android setup` once first. That command also saves your app's first destination, Google Play internal testing.
 
-```shell
+The `--submit` option builds an AAB and sends it once it's signed, without downloading it. On its own, it sends to the track in `release.play_track`, which is `internal` by default:
+
+```sh
 lairport build android --cloud --submit
 ```
 
-The build goes to the track in `release.play_track`, which is `internal` by default. Name another with `--submit=alpha`, `--submit=beta`, or `--submit=production`. The command follows the build, then waits for Google Play's answer and prints the version code it took.
+If you would like to send to another destination, name it, or name a track:
 
-Lairport Cloud needs two keys for this: the app's upload key, and the Google Play service account that [Uploading to Google Play](#uploading-to-google-play) describes. `lairport credentials android push` sends both from this machine, and `--submit` offers to send the service account when the cloud has none. You may also add the service account's JSON key on the app's Submissions page in the dashboard, which lists every build sent to Google Play. A signed bundle's build page sends it to a track with a click.
+```sh
+lairport build android --cloud --submit="QA testers"
+```
 
-Google Play's API only updates apps that already have a bundle, so upload your app's first bundle in Play Console by hand. Until an app is released, Google Play keeps its releases as drafts, and the command says to roll each one out in Play Console.
+To send a cloud build you already made, pass its number with the `--build` option of `submit android`, and the destination with `--to`:
 
-### iOS Builds and TestFlight
+```sh
+lairport submit android --build 9 --to "QA testers"
+```
 
-Cloud builds for iOS and sending them to TestFlight are coming soon. `lairport build ios --cloud` stops and says that cloud builds are for Android only for now. Until then, build on a Mac with `lairport build ios --release`, and upload with `lairport submit ios`. The [Lairport Cloud](/cloud-services/) page describes what is available today.
+The `destinations` command lists your app's destinations with what was last sent to each. Its `create` subcommand saves another, and `delete` removes one while keeping its history:
+
+```sh
+lairport destinations create "QA testers" --track alpha
+```
+
+The dashboard's Destinations page does the same, its Submissions page lists every build sent and what Google Play said, and each signed bundle's build page has a Send to Google Play button.
+
+### iOS Builds and Submission
+
+Cloud builds for iOS and TestFlight from Lairport Cloud are coming soon. When they open, they'll be alpha. The CLI can't build iOS in the cloud yet: `lairport build ios --cloud` stops and says that cloud builds are for Android only for now. Until they arrive, build on a Mac with `lairport build ios --release`, and upload with `lairport submit ios`. The [Lairport Cloud](/cloud-services/) page describes what is available today.
 
 ## Next Steps
 

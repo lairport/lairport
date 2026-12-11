@@ -51,7 +51,7 @@ icon = "inbox"
 
 A route parameter matches any value, so the Lists tab is selected on `/sunny-house/lists` and `/beach-house/lists/7` alike. When you tap a tab, the app fills each parameter with the value from the last page it showed that had one, so moving from `/sunny-house/lists` to the Notes tab opens `/sunny-house/notes`. Until a page has given a value, the tab opens your start page. A parameter wraps a whole segment, so `/house-{id}` isn't one, and `lairport config check` says so.
 
-If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Beta on Android and Alpha on iOS.
+If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Stable on Android and Beta on iOS.
 
 ## Adding a Native Header
 
@@ -97,7 +97,7 @@ icon = "settings"
 
 On Android, the first links show as icons when they fit, and the rest open from the overflow menu. On iOS, they open from a menu button.
 
-The native header and menu are Beta on Android and Alpha on iOS. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
+The native header and menu are Stable on Android and Beta on iOS. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
 
 ## Setting Rules for Pages
 

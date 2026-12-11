@@ -18,7 +18,7 @@ Native iOS builds require a Mac with Xcode. If you're on another machine, you ca
 
 > **Caution**
 >
-> Building for iOS is alpha. Building on your own Mac is at your own risk. Cloud builds for iOS, which run without a Mac, are coming soon.
+> Building for iOS is beta. Building on your own Mac is at your own risk. Cloud builds for iOS, which run without a Mac, are coming soon.
 
 ### Building for the Simulator
 
@@ -77,7 +77,7 @@ To ship files in the Android app's `assets` folder, such as fonts or the `adi-re
 
 > **Note**
 >
-> Building on Lairport Cloud is beta for Android. Cloud builds for iOS are coming soon, so build iOS on a Mac for now.
+> Building on Lairport Cloud is stable for Android. Cloud builds for iOS are coming soon, so build iOS on a Mac for now.
 
 If you don't have the Android SDK, or you would rather not build on your own machine, you may build on Lairport Cloud by providing the `--cloud` option:
 
@@ -164,16 +164,24 @@ The profile's keys replace the file's own for that build, and every other key st
 
 You may also keep profiles in your Lairport Cloud dashboard, under Build profiles, so changing a staging URL needs no commit. A cloud build names one the same way, with `lairport build android --cloud --profile staging`, or from New build and automations. A cloud build with a profile also uses the dashboard environment of the same name, when there is one, unless `--environment` names another. A profile may live in `lairport.toml` or in the dashboard, not both.
 
-Three profiles are built in. The `production` profile is your `lairport.toml` file as it is, so release and store builds load its `server.url`. The `development` profile loads your own tunnel's address, as [Using Your Own Tunnel](/running/#using-your-own-tunnel) describes. You may set either one's address from the CLI, without signing in:
+Three profiles are built in. The `production` profile is your `lairport.toml` file as it is, so release and store builds load its `server.url`. A build with the `development` profile loads no server of its own. It opens on a connect screen, where you scan the QR code `lairport dev` prints, type an address, or pick a server you opened before:
+
+```sh
+lairport build android --cloud --profile development
+```
+
+Since nobody's address is built in, one development build serves your whole team: each person installs the same APK and scans their own `lairport dev`. It's still your app, with its own ID, its Rust commands, and its plugins. Because it can open any server, a development build never goes to a store, so `--release` and `--aab` refuse it with the error code `build::development_for_stores`. When you give the `development` profile its own `server.url`, in `[profiles.development]` or the dashboard, its builds load that server instead, like any other profile.
+
+The connect screen offers your own address first. You may set it, and production's address, from the CLI without signing in:
 
 ```sh
 lairport profiles set production --url https://acme.com
 lairport profiles set development --url https://dev.acme.com
 ```
 
-The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone; the team's shared address is `url` under `[dev]`.
+The first command rewrites `server.url` in your `lairport.toml` file. The second saves the address as `LAIRPORT_DEV_URL` in your `.env` file, so it's yours alone, such as your own tunnel's from [Using Your Own Tunnel](/running/#using-your-own-tunnel). The connect screen offers it first, then the team's shared address, `url` under `[dev]`.
 
-If you would also like development builds started from the dashboard to load your tunnel, you may provide the `--cloud` option, which saves the address as the app's dev URL in Lairport Cloud as well:
+If you would also like development builds started from the dashboard to offer your address, you may provide the `--cloud` option, which saves it as the app's dev URL in Lairport Cloud as well:
 
 ```sh
 lairport profiles set development --url https://dev.acme.com --cloud
@@ -187,7 +195,7 @@ lairport profiles set preview --url https://preview.acme.com
 
 From then on, each dashboard agent run pushes every suggestion it applied to `lairport/preview`, replacing the last run's, and builds its APK with the `preview` profile. Once your server deploys the branch, the APK has the run's pages and server code as well as its native changes, so you can try everything on a phone before you merge a single pull request. The preview app is `<app.id>.preview`, named `<app.name> Preview`, so it installs beside your production app; set `app.id` or `app.name` in the profile to change them. Without a preview server, the run's APK loads production, which has none of the unmerged page or server changes.
 
-If `server.url` is still `localhost` when you build on Lairport Cloud, the command asks what the build should load instead: your tunnel, one of your profiles, or a production URL it saves for you. Without a terminal, such as in CI, the build loads the tunnel in your own `.env` file when you have one, and otherwise names each way to fix it. It never loads a `dev.url` committed to `lairport.toml`, which would point every CI build at one developer's machine. The production URL you enter must be your server's public address, and only profiles with a public `server.url` of their own are offered.
+If `server.url` is still `localhost` when you build an APK on Lairport Cloud, the command makes a development build and says so, whether or not you're at a terminal. A store build needs your production server, so in a terminal the command asks for its address and saves it as `server.url`, and without one it stops with `build::local_server_url`. The address you enter must be your server's public address.
 
 Everything the dashboard does with profiles and environments, the CLI does too, so a script or a coding agent needs no browser. The `profiles set` command creates a profile or changes its keys, and checks them against `lairport.toml` before it saves them:
 

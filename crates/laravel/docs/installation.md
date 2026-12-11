@@ -17,7 +17,7 @@ cargo install lairport
 
 > **Caution**
 >
-> The CLI is beta on Linux, with the Android SDK installed. On macOS and Windows it is alpha, and iOS builds are alpha on any machine. The [status](/status/) page lists the stage of each feature.
+> The CLI is beta on Linux, with the Android SDK installed. On macOS and Windows it is alpha, and iOS builds are beta on a Mac. The [status](/status/) page lists the stage of each feature.
 
 Once it finishes, the `lairport` command is available everywhere on your machine. To upgrade later, run the same command again.
 
@@ -163,7 +163,7 @@ Acme is running on your network at 192.168.1.20 (en0). Pass --host if your phone
   App     http://192.168.1.20:8000
   Vite    http://192.168.1.20:5173
 
-  Scan with your phone's camera to open the app in its browser:
+  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:
 ```
 
 The address line names the network interface that `dev` chose. If your phone can't reach that address, for example because a VPN or a container network is in the way, pass the address your phone should use with `--host`.
@@ -202,7 +202,7 @@ lairport dev android
 
 With one phone connected, `dev` opens the app on it and says that the app is running on that phone over USB. When two or more Android devices are connected, `dev` stops and lists them instead. Pass the one you want by its name or serial number, such as `lairport dev android --device ZY22J64W7V`.
 
-The Android emulator is beta on Linux and alpha on macOS and Windows. The [running your app](/running/) documentation explains what each kind of device can test.
+The Android emulator is alpha. The [running your app](/running/) documentation explains what each kind of device can test.
 
 ## Setting Up Shell Completions
 

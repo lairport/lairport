@@ -36,7 +36,7 @@ The groups are these:
 | Sign-in | `biometric` |
 | Sharing and links | `share`, `browser`, `clipboard-manager`, `transfer` |
 | Device | `haptics`, `geolocation`, `keyboard`, `device`, `store` |
-| Paid, with a Starter or Pro plan | `biometric-login`, `privacy-screen`, `oauth`, `secure-storage`, `sqlite`, `offline` |
+| Paid, with a Starter plan | `biometric-login`, `privacy-screen`, `oauth`, `secure-storage`, `sqlite`, `offline` |
 
 To add more than one feature at a time, name them all, such as `lairport install camera share`.
 
@@ -144,11 +144,11 @@ icon = "chat"
 
 The app tells your server that it draws the header, so a layout can leave out its own. [Using the Native Chrome](/js-adapter/#using-the-native-chrome) shows how to read that in your pages.
 
-The header is beta on Android. On iOS it is alpha: it typechecks against the iOS SDK, but it hasn't run on an iOS simulator or device yet. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
+The header is stable on Android. On iOS it is beta. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
 
 ## Premium Plugins
 
-Six paid plugins add features that the free plugins don't cover. They come with a [Lairport Cloud](/cloud-services/) plan: Starter and Pro include all of them, and the free plan includes none of them. Biometric login, secure storage, the privacy screen, and OAuth are in alpha, and offline and SQLite are in beta. Try them in a test app first, and expect their settings to change before they are stable.
+Six paid plugins add features that the free plugins don't cover. They come with a [Lairport Cloud](/cloud-services/) plan: Starter includes all of them, and the free plan includes none of them. Biometric login, secure storage, the privacy screen, and OAuth are in alpha, and offline and SQLite are in beta. Try them in a test app first, and expect their settings to change before they are stable.
 
 | Plugin | Provides | Stage |
 | --- | --- | --- |
@@ -161,7 +161,7 @@ Six paid plugins add features that the free plugins don't cover. They come with 
 
 > **Caution**
 >
-> The premium plugins come with the Starter and Pro plans, which aren't open to buy yet. New accounts get Starter free during the launch offer, with the code `TAKEOFF` applied at sign-up, so you can try the steps below now.
+> The premium plugins come with the Starter plan, which you can buy in the dashboard once Lairport Cloud billing is open. Until then, the steps below show how each plugin works.
 
 To use one, sign in with your cloud account, then enable the plugin. `lairport login` prints a code to approve at app.lairport.app/activate, and saves the token in `~/.lairport/cloud.json`, readable only by you. `lairport logout` revokes the token in Lairport Cloud and deletes that file. If the cloud can't be reached, it still deletes the file and warns you that the token stays valid until you revoke it in the dashboard.
 

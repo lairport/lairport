@@ -55,6 +55,7 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `credentials` — Create and check the keys the app stores need, on this machine
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
+* `destinations` — List and change your app's destinations in Lairport Cloud
 * `link` — Link your app to the GitHub repo Lairport Cloud builds it from
 * `unlink` — Unlink your app's GitHub repo from Lairport Cloud
 * `agent` — Work with the Lairport Cloud agent's runs for your app
@@ -300,9 +301,10 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
   - `macos`:
     The .dmg, which needs a Mac builder (coming soon)
 
-* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
+* `--profile <NAME>` — Build with a profile, such as staging: its keys, such as server.url, app.id, and app.name, replace lairport.toml's own. `development` builds pick their server on the phone, offering LAIRPORT_DEV_URL and [dev] url first. Profiles are `[profiles.<name>]` in lairport.toml, or, with --cloud, also in your dashboard. A cloud build uses the dashboard environment of the same name, when there is one, unless --environment names another
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
+* `--submit <DESTINATION>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this destination, such as --submit="QA testers", or a track, or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android setup` or `push` sends them
 * `--dry-run` — Print the commands build would run, then exit
 
 ## `lairport submit`
@@ -330,6 +332,8 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
   Possible values: `internal`, `alpha`, `beta`, `production`
 
+* `--build <NUMBER>` — Android only: have Lairport Cloud send this cloud build, by its number, without downloading it. Needs `lairport login`
+* `--to <DESTINATION>` — With --build: the destination to send it to, such as "QA testers", or a track
 * `--dry-run` — Print what would be uploaded, then exit
 
 ## `lairport sync`
@@ -558,7 +562,8 @@ Android upload keys
 ### Subcommands
 
 * `create` — Create the upload key that signs release builds for Google Play
-* `push` — Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it
+* `push` — Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud builds are signed with the key and `build --cloud --submit` can upload to Google Play
+* `setup` — Set up the Google Play service account that `submit android` and `build --cloud --submit` upload with
 
 ## `lairport credentials android create`
 
@@ -575,11 +580,24 @@ Writes a keystore and its password to ~/.lairport/keystores/&lt;app.id>, outside
 
 ## `lairport credentials android push`
 
-Send this machine's upload key to Lairport Cloud, so cloud builds are signed with it.
+Send this machine's upload key and Google Play service account to Lairport Cloud, so cloud builds are signed with the key and `build --cloud --submit` can upload to Google Play.
 
-Reads the key `create` wrote to ~/.lairport/keystores/&lt;app.id>. Needs `lairport login`.
+Reads the key `create` wrote to ~/.lairport/keystores/&lt;app.id>, and the service account's JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
 
 **Usage:** `lairport credentials android push`
+
+## `lairport credentials android setup`
+
+Set up the Google Play service account that `submit android` and `build --cloud --submit` upload with.
+
+Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Cloud project, enable the Google Play Android Developer API, and create a service account whose JSON key it saves to ~/.lairport/google-play.json. Google lets only you invite the account in Play Console, so it then waits for that, checks the account can reach app.id, and sends the key to Lairport Cloud when you're signed in. Skips the steps already done.
+
+**Usage:** `lairport credentials android setup [OPTIONS]`
+
+### Options
+
+* `--project <ID>` — Use this Google Cloud project instead of creating one
+* `--dry-run` — Print the gcloud commands it would run, then exit
 
 ## `lairport credentials ios`
 
@@ -619,7 +637,7 @@ Set keys a profile changes, creating it, such as `set staging server.url=https:/
 
 Keys are written as in lairport.toml, and checked against it before they are saved. true, false, and numbers are saved as such, except for app.id, app.name, app.version, and server.url, which are always text.
 
-Three profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` loads your own tunnel: `set development --url` saves the address as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard. `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url` gives it one, each dashboard agent run pushes every step it applied to that branch and builds its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
+Three profiles are built in. `production` is lairport.toml itself: `set production --url` changes its server.url. `development` builds pick their server on the phone, so one build serves the whole team: `set development --url` saves the address they offer first as LAIRPORT_DEV_URL in .env, for you alone, and its other keys go to the dashboard. `preview` loads a server that deploys the `lairport/preview` branch: once `set preview --url` gives it one, each dashboard agent run pushes every step it applied to that branch and builds its APK with this profile, as `<app.id>.preview` and `<app.name> Preview` unless you set them.
 
 **Usage:** `lairport profiles set [OPTIONS] <NAME> [KEY=VALUE]...`
 
@@ -631,7 +649,7 @@ Three profiles are built in. `production` is lairport.toml itself: `set producti
 ### Options
 
 * `--url <URL>` — The server the profile's builds load, the same as server.url=URL
-* `--cloud` — With `set development --url`, also save the address as the app's dev URL in Lairport Cloud, so builds started from the dashboard load it too
+* `--cloud` — With `set development --url`, also save the address as the app's dev URL in Lairport Cloud, so builds started from the dashboard offer it too
 
 ## `lairport profiles unset`
 
@@ -709,6 +727,51 @@ Delete an environment and all its values from Lairport Cloud
 ### Arguments
 
 * `<NAME>` — The environment, such as staging
+
+### Options
+
+* `--force` — Delete it without asking, as in CI
+
+## `lairport destinations`
+
+List and change your app's destinations in Lairport Cloud.
+
+A destination is a saved store target, such as Google Play internal testing, that `build --cloud --submit <name>` and `submit android --build <number> --to <name>` send to. Every destination uses the app's Google Play service account, which `credentials android setup` or `credentials android push` sends. With no subcommand, lists them with what was last sent to each. Needs `lairport login`.
+
+**Usage:** `lairport destinations [COMMAND]`
+
+### Subcommands
+
+* `create` — Save a destination, such as `create "QA testers" --track alpha`
+* `delete` — Delete a destination. What was sent there stays in its history
+
+## `lairport destinations create`
+
+Save a destination, such as `create "QA testers" --track alpha`
+
+**Usage:** `lairport destinations create [OPTIONS] [NAME]`
+
+### Arguments
+
+* `<NAME>` — What you'll call it, such as "QA testers". Defaults to the track's name, such as "Google Play internal testing"
+
+### Options
+
+* `--track <TRACK>` — The Google Play track it sends to
+
+  Default value: `internal`
+
+  Possible values: `internal`, `alpha`, `beta`, `production`
+
+## `lairport destinations delete`
+
+Delete a destination. What was sent there stays in its history
+
+**Usage:** `lairport destinations delete [OPTIONS] <NAME>`
+
+### Arguments
+
+* `<NAME>` — The destination, such as "QA testers"
 
 ### Options
 

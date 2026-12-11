@@ -103,6 +103,7 @@ The Laravel Rust server the app loads. Required.
 | `url` | string | required | The production URL the app loads. Must use `https`, except `localhost`. |
 | `start_path` | string | `"/"` | The first page the app opens, such as `/dashboard`. |
 | `allowed_hosts` | array of strings | `[]` | Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or `*.acme.com` for every subdomain. Links to every other host open in the system browser, and `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. |
+| `preview` | boolean | `false` | Keeps the pages of any server the app opens inside it, with that server's own tabs and `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as Lairport Preview that opens other developers' apps. Defaults to `false`. |
 
 ## `[dev]`
 

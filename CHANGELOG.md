@@ -4,10 +4,13 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.9.0](https://github.com/lairport/lairport/compare/v0.8.1...v0.9.0) - 2026-12-11
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.9.0, with the new free plugin `lairport-device` 0.1.0-alpha.1 and `lairport-keyboard` 0.1.0-alpha.3. The free plugins `lairport-browser`, `lairport-camera`, and `lairport-share` stay at 0.1.0-alpha.2.
 
 ### Upgrading
 
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.9.0` in your app.
 - The names from before Lairport 0.5 are gone. An app with `mobile.toml`, `apps/mobile`, or `resources/mobile` stops at every command but `lairport upgrade`, which renames them, and its server refuses to boot with only `mobile.toml`. The `mobile:*` Artisan commands, `MobileServiceProvider`, `lairport::mobile`, `Mobile`, `MobileRequest`, `MobileConfig`, the `mobile` Inertia prop, and `mobile`, `useMobile()`, `Mobile`, and `MobileProp` in `@lairport/core` are removed; [Upgrading](https://docs.lairport.app/upgrading/) lists each new name.
 - Run `lairport sync` and rebuild your app so it has the native side of `native.app`, `native.toast`, `native.dialog.actionSheet`, and `native.screen`. An app synced with an older CLI throws an error that says so.
 

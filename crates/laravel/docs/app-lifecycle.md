@@ -65,6 +65,21 @@ Your handler hears Android's Back button and gesture, and the Back button in the
 
 Keep handlers quick and synchronous: the app waits for the answer before it goes back. Always remove the handler when the page or component goes away, as the effect above does, so a page you left doesn't keep taking Back.
 
+## Visiting Pages Without a Tap
+
+Android and iOS skip any history entry a page adds without a tap from your user, so a site can't trap people with pages they never asked for. In your app, that means a visit nobody tapped can make Back jump past several pages at once. Thankfully, the fix is small. Redirect from your server instead of calling `router.visit` in an effect or a timer, and when your code visits a page on its own, such as when your user taps a notification, replace the current page instead of adding one:
+
+```tsx title="resources/js/app.tsx"
+import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
+
+native.push.onTap(({ data }) => {
+    router.visit(data.url ?? '/inbox', { replace: true });
+});
+```
+
+Ordinary `<Link>`s and forms need no change: your user tapped them.
+
 ## Next Steps
 
 - Show a quick message with [toasts and action sheets](/toasts-and-action-sheets/).

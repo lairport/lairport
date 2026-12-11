@@ -37,7 +37,7 @@ If you'd rather install dependencies yourself, you may provide the `--no-install
 
 > **Caution**
 >
-> iOS support is alpha. Build and run it on your own Mac at your own risk.
+> iOS support is beta. Build and run it on your own Mac.
 
 To build and run your iOS app, you'll need:
 
