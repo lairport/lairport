@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
 use crate::commands::profiles::confirm_delete;
+use crate::commands::release::encode;
 use crate::project::Project;
 use crate::{DestinationsCommand, ui};
 
@@ -68,14 +69,4 @@ fn list(cloud: &Cloud, app: &str, destinations: &Value) -> Result<u8> {
     }
     ui::info(format!("See what was sent to each at {}.", cloud.app_url(app, "/submissions")));
     Ok(0)
-}
-
-/// A destination's name as one path segment, such as `QA%20testers`.
-fn encode(name: &str) -> String {
-    name.bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
 }

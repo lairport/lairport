@@ -1677,6 +1677,38 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
     refused.assert();
     retried.assert();
 
+    // A staged rollout with notes, which go out in the store listing's own language.
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server.mock("POST", format!("{api}/edits").as_str()).with_body(r#"{"id":"e"}"#).create();
+    server
+        .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/e/bundles?uploadType=media")
+        .with_body(r#"{"versionCode":9}"#)
+        .create();
+    server.mock("GET", format!("{api}/edits/e/details").as_str()).with_body(r#"{"defaultLanguage":"fr-FR"}"#).create();
+    let staged = server
+        .mock("PUT", format!("{api}/edits/e/tracks/production").as_str())
+        .match_body(mockito::Matcher::Json(serde_json::json!({
+            "track": "production",
+            "releases": [{
+                "versionCodes": ["9"],
+                "status": "inProgress",
+                "userFraction": 0.2,
+                "releaseNotes": [{ "language": "fr-FR", "text": "Plus rapide." }],
+            }],
+        })))
+        .with_body("{}")
+        .create();
+    server.mock("POST", format!("{api}/edits/e:commit").as_str()).with_body("{}").create();
+    run(&server.url())
+        .args(["--track", "production", "--rollout", "20%", "--notes", "Plus rapide."])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "version code 9 to the production track on Google Play, rolling out to 20% of users.",
+        ));
+    staged.assert();
+
     // The API cannot create apps, so a missing one says where to create it.
     let mut server = mockito::Server::new();
     server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
@@ -2611,26 +2643,112 @@ fn submit_android_build_sends_that_cloud_build_to_a_destination_without_download
         .create();
     let submit = server
         .mock("POST", "/v1/builds/b8/submit")
-        .match_body(mockito::Matcher::Json(serde_json::json!({ "destination": "QA testers" })))
+        .match_body(mockito::Matcher::Json(serde_json::json!({
+            "destination": "QA testers",
+            "rollout": 12.5,
+            "notes": "Faster sync.",
+        })))
         .with_status(202)
         .with_body("{}")
         .create();
     server
         .mock("GET", "/v1/builds/b8")
         .with_body(
-            r#"{"id":"b8","submissions":[{"state":"succeeded","track":"alpha","destination":"QA testers","version_code":8}]}"#,
+            r#"{"id":"b8","submissions":[{"state":"succeeded","track":"alpha","destination":"QA testers","version_code":8,"release_status":"inProgress","rollout":0.125}]}"#,
         )
         .create();
+    std::fs::write(root.join("notes.txt"), "  Faster sync.\n").unwrap();
 
     cli(root)
-        .args(["submit", "android", "--build", "8", "--to", "QA testers"])
+        .args([
+            "submit",
+            "android",
+            "--build",
+            "8",
+            "--to",
+            "QA testers",
+            "--rollout",
+            "12.5%",
+            "--notes-file",
+            "notes.txt",
+        ])
         .env("HOME", home.path())
         .env("LAIRPORT_CLOUD_URL", server.url())
         .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
         .assert()
         .success()
-        .stderr(predicate::str::contains("Sent Acme version code 8 to QA testers, the alpha track on Google Play."));
+        .stderr(predicate::str::contains(
+            "Sent Acme version code 8 to QA testers, the alpha track on Google Play, rolling out to 12.5% of users.",
+        ));
     submit.assert();
+}
+
+#[test]
+fn promote_and_rollout_move_a_release_on_google_play_without_building() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    let promote = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/Google%20Play%20production/promote")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "version_code": 42, "rollout": 10.0, "notes": null })))
+        .with_status(201)
+        .with_body(r#"{"kind":"promote","state":"succeeded","track":"production","version_code":42,"release_status":"inProgress"}"#)
+        .create();
+    let halt = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/production/rollout")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "action": "halt" })))
+        .with_body(r#"{"version_code":42,"status":"halted","rollout":10}"#)
+        .create();
+    let widen = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/production/rollout")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "rollout": 50.0 })))
+        .with_body(r#"{"version_code":42,"status":"inProgress","rollout":50}"#)
+        .create();
+    let lairport = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    lairport(&["promote", "42", "--to", "Google Play production", "--rollout", "10"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "Promoted version code 42 to the production track on Google Play, rolling out to 10% of users.",
+        ))
+        .stderr(predicate::str::contains("lairport rollout production 50%"));
+    lairport(&["rollout", "production", "--halt"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Halted the rollout of version code 42 on production."));
+    lairport(&["rollout", "production", "50%"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Version code 42 now rolls out to 50% of users on production."));
+    for mock in [promote, halt, widen] {
+        mock.assert();
+    }
+
+    // Refused before anything reaches Lairport Cloud.
+    lairport(&["rollout", "production", "150%"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("isn't a percent of users"));
+    lairport(&["rollout", "production"]).assert().code(2);
+    lairport(&["build", "android", "--rollout", "10%"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::release_without_submit"));
+    lairport(&["submit", "ios", "--notes", "New"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::release_android_only"));
 }
 
 #[test]

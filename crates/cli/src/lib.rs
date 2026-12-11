@@ -209,6 +209,20 @@ pub enum Command {
     /// last sent to each. Needs `lairport login`.
     Destinations(DestinationsArgs),
 
+    /// Release a version code already on Google Play to another destination, such as production.
+    ///
+    /// Lairport Cloud moves the release without building or uploading again, so the version
+    /// testers tried on internal testing is the one that ships: `promote 42 --to production`.
+    /// The version code must be one Lairport Cloud sent. Needs `lairport login`.
+    Promote(PromoteArgs),
+
+    /// Widen, halt, resume, or complete a staged rollout on Google Play.
+    ///
+    /// Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, then
+    /// `rollout production 50%` widens it, --halt stops it for new users, --resume carries on,
+    /// and --complete releases it to everyone. Needs `lairport login`.
+    Rollout(RolloutArgs),
+
     /// Link your app to the GitHub repo Lairport Cloud builds it from.
     ///
     /// Takes the repo as owner/name, else `repo` under [cloud] in lairport.toml, else the checkout's
@@ -358,6 +372,101 @@ pub enum ProfilesCommand {
 pub struct EnvironmentsArgs {
     #[command(subcommand)]
     pub command: Option<EnvironmentsCommand>,
+}
+
+/// What goes out with a Google Play release besides the build: who gets it first, and what's new.
+#[derive(Debug, Args, Default)]
+pub struct ReleaseArgs {
+    /// Release to this percent of users first, such as --rollout=10%, as a staged rollout.
+    /// Widen it later with `lairport rollout`. Everyone gets it without this.
+    #[arg(long, value_name = "PERCENT", value_parser = parse_percent)]
+    pub rollout: Option<f64>,
+
+    /// What's new in this release, shown in Google Play in your store listing's language.
+    #[arg(long, value_name = "TEXT", conflicts_with = "notes_file")]
+    pub notes: Option<String>,
+
+    /// Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md.
+    #[arg(long, value_name = "FILE")]
+    pub notes_file: Option<PathBuf>,
+}
+
+impl ReleaseArgs {
+    /// The rollout and notes, with the notes read from --notes-file. 100% is everyone, as without --rollout.
+    pub(crate) fn release(&self) -> miette::Result<play::Release> {
+        let notes = match &self.notes_file {
+            Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
+                miette::miette!(
+                    code = "submit::no_notes_file",
+                    "cannot read the release notes in {}: {error}",
+                    path.display()
+                )
+            })?),
+            None => self.notes.clone(),
+        };
+        let notes = notes.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+        if let Some(text) = &notes {
+            let length = text.chars().count();
+            if length > 500 {
+                return Err(miette::miette!(
+                    code = "submit::notes_too_long",
+                    help = "shorten them, and link to a longer changelog from your store listing",
+                    "Google Play takes release notes of up to 500 characters; these have {length}"
+                ));
+            }
+        }
+        Ok(play::Release { rollout: self.rollout.filter(|percent| *percent < 100.0), notes })
+    }
+
+    /// Whether any of these was given.
+    pub(crate) fn is_set(&self) -> bool {
+        self.rollout.is_some() || self.notes.is_some() || self.notes_file.is_some()
+    }
+}
+
+/// A percent of users from 0.1 to 100, written as `10` or `10%`.
+fn parse_percent(text: &str) -> Result<f64, String> {
+    match text.trim().trim_end_matches('%').parse::<f64>() {
+        Ok(percent) if percent > 0.0 && percent <= 100.0 => Ok(percent),
+        _ => Err(format!("{text} isn't a percent of users; give one above 0 and up to 100, such as 10%")),
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct PromoteArgs {
+    /// The version code to release, such as 42. `lairport destinations` and the dashboard's
+    /// Submissions page show each one sent.
+    pub version_code: u64,
+
+    /// The destination to release it to, such as "Google Play production", or a track.
+    #[arg(long, value_name = "DESTINATION")]
+    pub to: String,
+
+    #[command(flatten)]
+    pub release: ReleaseArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("change").required(true).args(["percent", "halt", "resume", "complete"]))]
+pub struct RolloutArgs {
+    /// The destination whose staged rollout changes, such as "Google Play production", or a track.
+    pub destination: String,
+
+    /// The percent of users it reaches now, such as 50%.
+    #[arg(value_parser = parse_percent)]
+    pub percent: Option<f64>,
+
+    /// Stop releasing it to more users. Those who have it keep it.
+    #[arg(long)]
+    pub halt: bool,
+
+    /// Carry on a halted rollout at its percent.
+    #[arg(long)]
+    pub resume: bool,
+
+    /// Release it to everyone.
+    #[arg(long)]
+    pub complete: bool,
 }
 
 #[derive(Debug, Args)]
@@ -753,6 +862,10 @@ pub struct BuildArgs {
     )]
     pub submit: Option<Option<String>>,
 
+    /// With --submit: the staged rollout and release notes.
+    #[command(flatten)]
+    pub store_release: ReleaseArgs,
+
     /// Print the commands build would run, then exit.
     #[arg(long)]
     pub dry_run: bool,
@@ -784,6 +897,10 @@ pub struct SubmitArgs {
     /// With --build: the destination to send it to, such as "QA testers", or a track.
     #[arg(long, value_name = "DESTINATION", requires = "build")]
     pub to: Option<String>,
+
+    /// Android only: the staged rollout and release notes.
+    #[command(flatten)]
+    pub release: ReleaseArgs,
 
     /// Print what would be uploaded, then exit.
     #[arg(long)]
@@ -1018,6 +1135,8 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
         Command::Environments(args) => commands::environments::run(&cwd, args.command),
         Command::Destinations(args) => commands::destinations::run(&cwd, args.command),
+        Command::Promote(args) => commands::release::promote(&cwd, args),
+        Command::Rollout(args) => commands::release::rollout(&cwd, args),
         Command::Link { repo, branch } => commands::link::link(&cwd, repo, branch),
         Command::Unlink => commands::link::unlink(&cwd),
         Command::Login => commands::login::login(),

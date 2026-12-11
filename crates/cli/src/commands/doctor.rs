@@ -671,6 +671,95 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
     checks
 }
 
+/// Whether Android opens `[deep_links] hosts` links in the app. Each host's assetlinks.json must
+/// list the key Google Play signs the app with, which Lairport Cloud reads after its first send,
+/// as well as `android_fingerprints`. Nothing without hosts.
+pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
+    const G: &str = "Release";
+    let file = lairport_config::FILE_NAME;
+    if config.deep_links.hosts.is_empty() {
+        return Vec::new();
+    }
+    let mut checks = Vec::new();
+    let mut wanted: Vec<String> = config.deep_links.android_fingerprints.iter().map(|key| key.to_uppercase()).collect();
+    let signing = crate::cloud::Cloud::connect()
+        .ok()
+        .and_then(|cloud| cloud.call("GET", "/v1/projects", None).ok())
+        .and_then(|apps| {
+            let app = apps.as_array()?.iter().find(|app| app["app_id"] == config.app.id.as_str())?;
+            app["play_signing_sha256"].as_str().map(str::to_owned)
+        });
+    if let Some(key) = signing {
+        if wanted.contains(&key) {
+            checks.push(Check::ok(G, "App signing key in [deep_links]", key));
+        } else {
+            checks.push(
+                Check::fail(G, "App signing key in [deep_links]", format!("android_fingerprints doesn't list Google Play's app signing key {key}"))
+                    .hint(format!(
+                        "add \"{key}\" to android_fingerprints under [deep_links] in {file}. Android checks the key Google Play signs with, not your upload key"
+                    )),
+            );
+            wanted.push(key);
+        }
+    }
+    if wanted.is_empty() {
+        checks.push(
+            Check::warn(G, "Android app links", "[deep_links] has hosts but no android_fingerprints, so their links open in the browser")
+                .hint(format!(
+                    "add Google Play's app signing key to android_fingerprints under [deep_links] in {file}. It's on Lairport Cloud's Signing page after the first send, or in Play Console under Test and release, App integrity"
+                )),
+        );
+        return checks;
+    }
+    let paste = serde_json::json!([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": { "namespace": "android_app", "package_name": config.app.id, "sha256_cert_fingerprints": wanted },
+    }]);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    for host in &config.deep_links.hosts {
+        let url = format!("https://{host}/.well-known/assetlinks.json");
+        let listed: Option<Vec<String>> = agent
+            .get(&url)
+            .call()
+            .ok()
+            .filter(|response| response.status().is_success())
+            .and_then(|mut response| response.body_mut().read_json::<serde_json::Value>().ok())
+            .map(|links| {
+                links
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|statement| statement["target"]["package_name"] == config.app.id.as_str())
+                    .flat_map(|statement| {
+                        statement["target"]["sha256_cert_fingerprints"].as_array().cloned().unwrap_or_default()
+                    })
+                    .filter_map(|key| key.as_str().map(str::to_uppercase))
+                    .collect()
+            });
+        let missing: Vec<&str> = wanted
+            .iter()
+            .filter(|key| !listed.as_ref().is_some_and(|keys| keys.contains(key)))
+            .map(String::as_str)
+            .collect();
+        let name = format!("{host} assetlinks.json");
+        let fix = format!(
+            "deploy with android_fingerprints set and lairport-laravel serves it, or serve this at {url}: {paste}"
+        );
+        match listed {
+            None => checks.push(Check::fail(G, name, format!("{url} can't be read")).hint(fix)),
+            Some(_) if missing.is_empty() => {
+                checks.push(Check::ok(G, name, format!("lists {} key(s) for {}", wanted.len(), config.app.id)))
+            }
+            Some(_) => checks.push(Check::fail(G, name, format!("doesn't list {}", missing.join(", "))).hint(fix)),
+        }
+    }
+    checks
+}
+
 /// What the desktop app needs on this computer. Phones are what most apps ship, so a missing
 /// desktop toolchain fails doctor only when asked about it with `--platform desktop`.
 fn desktop_checks(required: bool) -> Vec<Check> {
@@ -766,6 +855,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 ),
             },
         }
+        checks.extend(app_link_checks(config));
     }
 
     if platform.is_none_or(|p| p == Platform::Ios) {

@@ -18,6 +18,7 @@ use miette::{IntoDiagnostic, Result, miette};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use crate::play::Release;
 use crate::project::Project;
 use crate::{DesktopTarget, ui};
 
@@ -192,6 +193,7 @@ pub fn build(
     environment: Option<&str>,
     wait: bool,
     submit: Option<&str>,
+    release: &Release,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
     check_sources(&cloud, project, config)?;
@@ -232,7 +234,9 @@ pub fn build(
         && pending["build_number"] == json!(build_number)
         && pending["profile"] == json!(profile)
         && pending["environment"] == json!(environment)
-        && pending["submit"] == json!(submit);
+        && pending["submit"] == json!(submit)
+        && pending["rollout"] == json!(release.rollout)
+        && pending["notes"] == json!(release.notes);
     let resumed = match pending["id"].as_str() {
         Some(id) if same => cloud
             .call("GET", &format!("/v1/builds/{id}/source"), None)
@@ -259,6 +263,8 @@ pub fn build(
                     "profile": profile,
                     "environment": environment,
                     "submit": submit,
+                    "rollout": release.rollout,
+                    "notes": release.notes,
                     "size": size,
                     "git": commit(root),
                     "dev_url": config.dev.url,
@@ -281,6 +287,8 @@ pub fn build(
                 "profile": profile,
                 "environment": environment,
                 "submit": submit,
+                "rollout": release.rollout,
+                "notes": release.notes,
             });
             std::fs::write(&pending_file, pending.to_string()).into_diagnostic()?;
             let mut source = build["upload"].clone();
@@ -439,7 +447,7 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
 
 /// `submit android --build <number>`: has Lairport Cloud send a build it already made, without
 /// downloading it, then waits for Google Play's answer.
-pub(crate) fn submit_build(config: &Config, number: u32, to: &str) -> Result<u8> {
+pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Release) -> Result<u8> {
     let cloud = Cloud::connect()?;
     let builds = cloud.call("GET", &format!("/v1/builds?project={}&platform=android&limit=50", config.app.id), None)?;
     let build = builds.as_array().into_iter().flatten().find(|build| build["number"] == number).ok_or_else(|| {
@@ -451,7 +459,11 @@ pub(crate) fn submit_build(config: &Config, number: u32, to: &str) -> Result<u8>
         )
     })?;
     let id = build["id"].as_str().unwrap_or_default().to_owned();
-    cloud.call("POST", &format!("/v1/builds/{id}/submit"), Some(json!({ "destination": to })))?;
+    cloud.call(
+        "POST",
+        &format!("/v1/builds/{id}/submit"),
+        Some(json!({ "destination": to, "rollout": release.rollout, "notes": release.notes })),
+    )?;
     follow_submission(&cloud, config, &id)
 }
 
@@ -492,10 +504,13 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
         ));
     }
     let track = submission["track"].as_str().unwrap_or("internal");
-    let to = match submission["destination"].as_str() {
+    let mut to = match submission["destination"].as_str() {
         Some(name) => format!("{name}, the {track} track on Google Play"),
         None => format!("the {track} track on Google Play"),
     };
+    if let Some(share) = submission["rollout"].as_f64().filter(|_| submission["release_status"] == "inProgress") {
+        to.push_str(&format!(", rolling out to {}% of users", share * 100.0));
+    }
     ui::success(format!(
         "Sent {} version code {} to {to}.",
         config.app.name,
@@ -514,7 +529,21 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
              (Publishing overview, then Send changes for review).",
         );
     }
+    warn_about_app_links(config);
     Ok(0)
+}
+
+/// After a release: says when a `[deep_links]` host's link file misses the key Play signs with.
+pub(crate) fn warn_about_app_links(config: &Config) {
+    use crate::commands::doctor::{Status, app_link_checks};
+    for check in app_link_checks(config).into_iter().filter(|check| check.status != Status::Ok) {
+        ui::warn(format!(
+            "{}: {}. {}.",
+            check.name,
+            check.detail,
+            check.hint.unwrap_or_default().trim_end_matches('.')
+        ));
+    }
 }
 
 /// Sends the Play service account's JSON key at `path` to Lairport Cloud for this app.

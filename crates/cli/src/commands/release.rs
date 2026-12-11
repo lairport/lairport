@@ -1,0 +1,94 @@
+//! `lairport promote` and `lairport rollout`: what happens to a release once Google Play has it,
+//! done by Lairport Cloud with the app's service account, without building or uploading again.
+
+use std::path::Path;
+
+use miette::Result;
+use serde_json::json;
+
+use crate::cloud::Cloud;
+use crate::project::Project;
+use crate::{PromoteArgs, RolloutArgs, ui};
+
+pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
+    let config = Project::find(cwd)?.config()?;
+    let app = config.app.id.clone();
+    let release = args.release.release()?;
+    let cloud = Cloud::connect()?;
+    ui::step(format!("Promoting version code {} to {}...", args.version_code, args.to));
+    let promoted = cloud.call(
+        "POST",
+        &format!("/v1/projects/{app}/destinations/{}/promote", encode(&args.to)),
+        Some(json!({ "version_code": args.version_code, "rollout": release.rollout, "notes": release.notes })),
+    )?;
+    ui::data("submission", &promoted);
+    let track = promoted["track"].as_str().unwrap_or_default();
+    match release.rollout.filter(|_| promoted["release_status"] == "inProgress") {
+        Some(percent) => {
+            ui::success(format!(
+                "Promoted version code {} to the {track} track on Google Play, rolling out to {percent}% of users.",
+                args.version_code
+            ));
+            let widen = format!("lairport rollout {track} 50%");
+            let complete = format!("lairport rollout {track} --complete");
+            ui::next_steps(&[(widen.as_str(), "reach more users"), (complete.as_str(), "release it to everyone")]);
+        }
+        None => {
+            ui::success(format!("Promoted version code {} to the {track} track on Google Play.", args.version_code))
+        }
+    }
+    if promoted["release_status"] == "draft" {
+        ui::warn(
+            "Google Play kept this release as a draft, as it does for apps never released. Roll it out in Play Console \
+             (Test and release, then the track).",
+        );
+    }
+    if promoted["sent_for_review"] == false {
+        ui::warn(
+            "Google Play would not send this change for review on its own. Send it from Play Console \
+             (Publishing overview, then Send changes for review).",
+        );
+    }
+    ui::info(format!("Google Play's review state shows at {}.", cloud.app_url(&app, "/submissions")));
+    crate::cloud::warn_about_app_links(&config);
+    Ok(0)
+}
+
+pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
+    let app = Project::find(cwd)?.config()?.app.id;
+    let cloud = Cloud::connect()?;
+    let body = match (args.percent, args.halt, args.resume) {
+        (Some(percent), ..) => json!({ "rollout": percent }),
+        (_, true, _) => json!({ "action": "halt" }),
+        (_, _, true) => json!({ "action": "resume" }),
+        _ => json!({ "action": "complete" }),
+    };
+    let changed = cloud.call(
+        "POST",
+        &format!("/v1/projects/{app}/destinations/{}/rollout", encode(&args.destination)),
+        Some(body),
+    )?;
+    ui::data("rollout", &changed);
+    let version = changed["version_code"].as_u64().unwrap_or_default();
+    let on = &args.destination;
+    match (changed["status"].as_str(), changed["rollout"].as_f64()) {
+        (Some("halted"), _) => ui::success(format!(
+            "Halted the rollout of version code {version} on {on}. Users who have it keep it; `lairport rollout {on} --resume` carries on."
+        )),
+        (Some("inProgress"), Some(percent)) => {
+            ui::success(format!("Version code {version} now rolls out to {percent}% of users on {on}."))
+        }
+        _ => ui::success(format!("Released version code {version} to everyone on {on}.")),
+    }
+    Ok(0)
+}
+
+/// A destination's name as one path segment, such as `QA%20testers`.
+pub(crate) fn encode(name: &str) -> String {
+    name.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}

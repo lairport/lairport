@@ -45,7 +45,7 @@ The app record has to exist before anything can upload to it, but its first bund
 1. In Play Console (https://play.google.com/console), Home, then Create app. The form asks for the app name (30 characters at most), the package name (`app.id` from `lairport.toml`, exactly; Check availability confirms it's free), the default language, App or game, and Free or paid (a free app can't become paid after it's published), then declarations to accept. Its "automatic protection" box adds Google's installer check to the app's code; leave it off unless the developer wants it.
 2. **Package ownership**, under Android developer verification on the developer account page. Play may already list `app.id` as Registered with fingerprints it verified itself, such as its own signing keys; those aren't the upload key. Add the upload key's fingerprint there. On a verified account it can go straight to In review without an APK, and then this step is done. If Play Console asks for the upload key's SHA-256 fingerprint and an APK, give it the one from `credentials android create` or the dashboard's Signing page. It then asks for an APK that contains `assets/adi-registration.properties` with a snippet it shows. Have the developer save that snippet in `resources/native/android/assets/adi-registration.properties` (only the snippet, one line), then build an APK signed with the same key: `lairport build android --cloud --apk` with the key in the cloud, or `lairport build android --apk --release` with it on this machine. `lairport sync` copies everything in `resources/native/android/assets/` into the APK and AAB; the file is harmless to keep. Lairport Cloud's build image carries the folder only from Lairport 0.9 on, so until the cloud runs 0.9, build this APK on this machine, or have the developer sign one with the key backup.
 3. **App content** (the app's Policy and programs, App content): a privacy policy URL, the Advertising ID question (No, unless a plugin the app uses shows ads), data safety, content rating, and target audience. Play blocks a rollout until these are done, so ask the developer for a privacy policy URL early.
-4. If `[deep_links] hosts` is set, Play App Signing re-signs the app with Google's key, so the app's `assetlinks.json` needs that key's SHA-256 too: Test and release, Setup, App signing, "App signing key certificate".
+4. If `[deep_links] hosts` is set, Play App Signing re-signs the app with Google's key, so the app's `assetlinks.json` needs that key's SHA-256 too. After the first send from Lairport Cloud, the dashboard's Signing page shows it (otherwise: Test and release, Setup, App signing, "App signing key certificate"). Add it to `android_fingerprints` under `[deep_links]`; `lairport doctor --release` checks each host's file and prints the JSON to serve. Warn the developer that **Change key** and **Request upload key reset** on Play's App signing page are the dangerous buttons: a new app signing key breaks every link file and every update over installed copies.
 
 ## 5. The Play service account
 
@@ -62,6 +62,14 @@ If gcloud isn't an option, the developer does the same by hand: enable the API a
 - From the cloud: `lairport build android --cloud --submit` builds an AAB, uploads it to a destination, and waits for Google Play's answer. A destination is a saved target, such as Google Play internal testing, that every send uses the app's one service account for. Plain `--submit` uses the track in `release.play_track` (`internal` by default); `--submit="QA testers"` names a destination, and `--submit=beta` a track. `lairport destinations` lists them, `lairport destinations create "QA testers" --track alpha` saves one, and the dashboard's Submissions page shows what was sent to each. `lairport submit android --build 9 --to "QA testers"` sends a cloud build already made, and the build's page has Send to Google Play.
 - From this machine: `lairport build android --release`, then `lairport submit android`.
 
+Both take `--notes "What's new"` (or `--notes-file`), in the store listing's language and up to 500 characters, and `--rollout 10%` for a staged rollout. After that:
+
+- `lairport promote 42 --to production` releases a version code Lairport Cloud sent, such as one testers tried on internal testing, to another destination without building again. It takes `--rollout` and `--notes` too.
+- `lairport rollout production 50%` widens a staged rollout; `--halt`, `--resume`, and `--complete` stop it, carry on, or release it to everyone.
+- The dashboard's Submissions page shows each release's review state (in review, approved, rejected, live) with a Promote button, and Destinations shows what's live per track with rollout controls.
+
+Lairport Cloud numbers each bundle above the highest version code Play has, so cloud builds never hit "version code already used"; a `--build-number` Play already has is refused before the build is charged.
+
 The first upload, from either, is the app's first bundle. Its version code must be higher than any build of the app on anyone's phone, test builds included, or those phones can't update to it; check `[app] build` in `lairport.toml`, or pass `--build-number`. Then, in Play Console, the app's Test and release, Testing, Internal testing, Testers: make an email list with the developer's address. The Testers tab has the opt-in link to open on the phone.
 
 To upload by hand instead, such as without a service account: Internal testing, Create new release, accept Play App Signing, upload the AAB, and roll it out. If it says the version code is already used, a failed earlier try kept the bundle: choose **Add from library**.
@@ -74,7 +82,7 @@ What Google Play answers:
 - **403, or no permission:** the service account isn't invited, or lacks release permissions for this app.
 - **404, package not found:** Play has no app with `app.id` as its package name (step 4.1), or `app.id` differs from it.
 - **Invalid JWT Signature:** a new key Google hasn't accepted yet. Wait two minutes and try again.
-- **Version code already used:** build again; each upload needs a higher build number. For an upload by hand, use Add from library instead.
+- **Version code already used:** from this machine, raise `[app] build` or pass `--build-number` and build again; cloud builds number above Play's highest on their own. For an upload by hand, use Add from library instead.
 
 ## 7. TestFlight (iOS)
 
@@ -86,4 +94,4 @@ iOS builds and uploads need a Mac with Xcode for now; cloud iOS builds are comin
 4. Set `team_id` under `[ios]` in `lairport.toml`, then run `lairport credentials ios check`.
 5. On the Mac: `lairport build ios --release`, then `lairport submit ios`. The build reaches TestFlight once Apple processes it, usually within 30 minutes. `release.testflight_groups` adds it to those groups.
 
-Uploading to Google Play with `submit android` is stable. Sending from the cloud (Destinations, `build android --cloud --submit`), Play App Signing, and uploading to TestFlight with `submit ios` are alpha. Say so when you suggest them.
+Uploading to Google Play with `submit android` is stable. Sending from the cloud (Destinations, `build android --cloud --submit`, `promote`, `rollout`), Play App Signing, and uploading to TestFlight with `submit ios` are alpha. Say so when you suggest them.

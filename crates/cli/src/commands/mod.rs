@@ -17,6 +17,7 @@ pub mod link;
 pub mod login;
 pub mod play_setup;
 pub mod profiles;
+pub mod release;
 pub mod screenshot;
 pub mod starter_kit;
 pub mod submit;

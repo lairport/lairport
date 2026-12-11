@@ -42,11 +42,20 @@ impl ServiceAccount {
     }
 }
 
+/// What goes out with a release besides the build.
+#[derive(Debug, Default, Clone)]
+pub struct Release {
+    /// The percent of users a staged rollout reaches first, below 100; everyone when `None`.
+    pub rollout: Option<f64>,
+    /// What's new, in the store listing's language.
+    pub notes: Option<String>,
+}
+
 /// What the upload did.
 pub struct Upload {
     pub version_code: u64,
-    /// `completed`, or `draft` for an app that has never been released, whose releases Play keeps
-    /// as drafts until one is rolled out in Play Console.
+    /// `completed`, `inProgress` for a staged rollout, or `draft` for an app that has never been
+    /// released, whose releases Play keeps as drafts until one is rolled out in Play Console.
     pub status: &'static str,
     /// False when Play would not send the change for review automatically, so someone must send it
     /// from Play Console.
@@ -123,7 +132,7 @@ impl Play {
     }
 
     /// Uploads `bundle` and releases it on `track`, all in one edit that Play applies at once.
-    pub fn upload(&self, package: &str, bundle: &Path, track: &str) -> Result<Upload> {
+    pub fn upload(&self, package: &str, bundle: &Path, track: &str, options: &Release) -> Result<Upload> {
         let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);
         let auth = format!("Bearer {}", self.token);
 
@@ -159,14 +168,36 @@ impl Play {
             .as_u64()
             .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no versionCode"))?;
 
-        let release = |status: &str| json!({ "track": track, "releases": [{ "versionCodes": [version_code.to_string()], "status": status }] });
+        // Release notes are written in the store listing's own language.
+        let notes = match &options.notes {
+            Some(text) => {
+                let details = read(
+                    self.agent.get(&format!("{app}/edits/{edit}/details")).header("Authorization", &auth).call(),
+                    "read the app's default language",
+                )?;
+                let language = details["defaultLanguage"].as_str().unwrap_or("en-US").to_owned();
+                Some(json!([{ "language": language, "text": text }]))
+            }
+            None => None,
+        };
+        let release = |status: &str| {
+            let mut release = json!({ "versionCodes": [version_code.to_string()], "status": status });
+            if status == "inProgress" {
+                release["userFraction"] = json!(options.rollout.unwrap_or(100.0) / 100.0);
+            }
+            if let Some(notes) = &notes {
+                release["releaseNotes"] = notes.clone();
+            }
+            json!({ "track": track, "releases": [release] })
+        };
+        let status = if options.rollout.is_some() { "inProgress" } else { "completed" };
         let tracks = format!("{app}/edits/{edit}/tracks/{track}");
         let commit = format!("{app}/edits/{edit}:commit");
-        read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("completed")), "release it")?;
+        read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release(status)), "release it")?;
         let commit_edit =
             || read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release");
         match commit_edit() {
-            Ok(_) => Ok(Upload { version_code, status: "completed", sent_for_review: true }),
+            Ok(_) => Ok(Upload { version_code, status, sent_for_review: true }),
             // An app that has never been released only takes draft releases.
             Err(error) if error.to_string().contains("draft") => {
                 read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("draft")), "release it")?;
@@ -183,7 +214,7 @@ impl Play {
                         .send_empty(),
                     "commit the release",
                 )?;
-                Ok(Upload { version_code, status: "completed", sent_for_review: false })
+                Ok(Upload { version_code, status, sent_for_review: false })
             }
             Err(error) => Err(error),
         }
@@ -205,7 +236,12 @@ fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, action:
         .or_else(|| body["error_description"].as_str())
         .unwrap_or("no details")
         .to_owned();
+    // Play answers a used version code with 403, so it is told apart from a missing permission.
+    let used = message.to_lowercase().contains("version code") && message.contains("already been used");
     let help = match status.as_u16() {
+        _ if used => {
+            "raise app.build in lairport.toml above the highest version code Google Play has, or pass --build-number, then build again"
+        }
         401 | 403 => {
             "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it Release to testing tracks for this app"
         }

@@ -28,6 +28,14 @@ pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
 pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
+    if args.release.is_set() && args.platform != Platform::Android {
+        return Err(miette!(
+            code = "submit::release_android_only",
+            help = "set what's new and phased release for the version in App Store Connect",
+            "--rollout, --notes, and --notes-file go with Google Play releases"
+        ));
+    }
+    let release = args.release.release()?;
     if let Some(number) = args.build {
         if args.platform != Platform::Android {
             return Err(miette!(
@@ -37,7 +45,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
         }
         let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
-        return crate::cloud::submit_build(&config, number, &to);
+        return crate::cloud::submit_build(&config, number, &to, &release);
     }
     let (extension, outputs) = match args.platform {
         Platform::Android => ("aab", "gen/android/app/build/outputs/bundle"),
@@ -77,15 +85,25 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             if args.dry_run {
                 ui::heading("lairport submit android would:");
                 eprintln!("  upload {shown} to the {track} track of {} on Google Play", config.app.id);
+                if let Some(percent) = release.rollout {
+                    eprintln!("  roll it out to {percent}% of users first");
+                }
+                if let Some(notes) = &release.notes {
+                    eprintln!("  with the release notes \"{notes}\"");
+                }
                 eprintln!("  signed in as {} from {}", account.client_email, key.display());
                 return Ok(0);
             }
             ui::step(format!("Signing in to Google Play as {}...", account.client_email));
             let play = Play::sign_in(&account)?;
             ui::step(format!("Uploading {shown} to the {track} track..."));
-            let upload = play.upload(&config.app.id, &build, &track)?;
+            let upload = play.upload(&config.app.id, &build, &track, &release)?;
+            let reach = match release.rollout.filter(|_| upload.status == "inProgress") {
+                Some(percent) => format!(", rolling out to {percent}% of users"),
+                None => String::new(),
+            };
             ui::success(format!(
-                "Uploaded {} version code {} to the {track} track on Google Play.",
+                "Uploaded {} version code {} to the {track} track on Google Play{reach}.",
                 config.app.name, upload.version_code
             ));
             if !upload.sent_for_review {

@@ -141,6 +141,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         args.environment.as_deref(),
         !args.no_wait,
         track.as_deref(),
+        &args.store_release.release()?,
     )
 }
 
@@ -372,6 +373,13 @@ fn signs_ad_hoc(args: &BuildArgs) -> bool {
 }
 
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
+    if args.store_release.is_set() && args.submit.is_none() {
+        return Err(miette!(
+            code = "build::release_without_submit",
+            help = "add --cloud --submit to send the build, or pass them to `lairport submit android` after building",
+            "--rollout, --notes, and --notes-file go with the release --submit makes"
+        ));
+    }
     let project = Project::find(cwd)?;
     // A cloud build's profile may be one from the dashboard, which the cloud lays over the file.
     let config = project.config_with(args.profile.as_deref().filter(|_| !args.cloud))?;
