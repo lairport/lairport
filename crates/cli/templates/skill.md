@@ -171,6 +171,7 @@ The app shows your Inertia pages, so a page feels native when it follows these r
 - **Lists and forms.** Keep one column, full-width fields, and the primary action at the end of the form. Use `type="email"`, `inputmode="numeric"`, and `autocomplete` so the right keyboard opens.
 - **Links.** Links to `server.url` and `server.allowed_hosts` stay in the app; other hosts open in the browser, and only `http`, `https`, `mailto`, and `tel` links leave the app. Use ordinary `<Link>`s: Inertia visits keep the native header and tabs in step.
 - **Traps in a WebView.** Keep Log out reachable from a page a tab opens, since the sidebar that held it is hidden. An email verification link opens in the phone's browser unless `deep_links.hosts` lists the server's host, so the verify-email page needs a button that reloads it to see the change. When the app returns from the background, reload stale data with `document.addEventListener('visibilitychange', ...)` and `router.reload({ only: [...] })`, since the page was never closed. `window.open` and `target="_blank"` open the browser.
+- **Visits nobody tapped.** Android and iOS skip a history entry the page added without a tap, so Back can jump past several pages at once. Redirect from the server, never with `router.visit()` in a mount effect or a timer. A visit the user didn't start by tapping the page, such as in `native.push.onTap` or `native.deepLink.onOpen`, uses `router.visit(url, { replace: true })`.
 
 ## Checking your work
 
