@@ -57,6 +57,8 @@ Every command, config key, message, and template here should feel like it shippe
 
 ## License
 
-The framework, the CLI, and the JavaScript adapter in `packages/mobile` are open source under the MIT license, see [LICENSE](LICENSE). The free plugins in `plugins/` (browser, camera, device, keyboard, and share) are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. Paid plugins and the cloud service are offered under their own terms.
+The framework, the CLI, and the JavaScript adapter in `packages/mobile` are open source under the MIT license, see [LICENSE](LICENSE). The free plugins in `plugins/` (browser, camera, device, keyboard, and share) are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. Paid plugins and the cloud service are offered under their own terms. Releases before 0.9 remain under the Lairport Source License they were published with.
+
+The MIT license covers the code, not the Lairport name or logo, which are not licensed for use by others.
 
 Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
