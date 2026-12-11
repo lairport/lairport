@@ -58,6 +58,7 @@ What Google Play answers:
 
 - **A draft:** the app has never been released, so Play keeps releases as drafts. The developer rolls it out in Play Console once; later uploads go out on their own.
 - **Not sent for review:** managed publishing is on, or a review was rejected. Send it from Play Console's Publishing overview.
+- **Android Developer API has not been used in project N:** the API is off in the service account's Cloud project. `gcloud services enable androidpublisher.googleapis.com --project N`, or enable it in Cloud Console, then wait a few minutes.
 - **403, or no permission:** the service account isn't invited, or lacks release permissions for this app.
 - **404, package not found:** the app has no bundle yet (step 4), or `app.id` differs from Play Console's package name.
 - **Version code already used:** build again; each upload needs a higher build number.

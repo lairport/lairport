@@ -93,6 +93,19 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
     let check = || Play::sign_in(&account).and_then(|play| play.check(&config.app.id));
     ui::step(format!("Checking that {} can release {}...", account.client_email, config.app.id));
     let mut result = check();
+    // Google names the project of a key whose API is off; enabling it is the fix, not an invite.
+    if let Err(error) = &result
+        && let Some(project) = disabled_api_project(&error.to_string())
+    {
+        return Err(miette!(
+            code = "credentials::play_api_disabled",
+            help = format!(
+                "run `gcloud services enable {API} --project {project}`, or enable it at https://console.cloud.google.com/apis/library/{API}?project={project}, then run this again in a few minutes"
+            ),
+            "the Google Play Android Developer API is off in the Google Cloud project of {}",
+            account.client_email
+        ));
+    }
     if result.is_err() {
         ui::warn(format!(
             "Google Play doesn't let {} release {} yet. Google lets only you invite it:",
@@ -152,6 +165,12 @@ fn key_path() -> Result<PathBuf> {
         )
     })?;
     Ok(home.join(PLAY_KEY_FILE))
+}
+
+/// The project number in Google's "API has not been used in project N" answer.
+fn disabled_api_project(message: &str) -> Option<&str> {
+    let rest = message.split("has not been used in project ").nth(1)?;
+    rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().filter(|id| !id.is_empty())
 }
 
 /// The gcloud command as a developer would type it, quoting words with spaces.
