@@ -16,6 +16,9 @@ use crate::ui;
 const ACCOUNT: &str = "lairport-submit";
 const API: &str = "androidpublisher.googleapis.com";
 const PLAY_CONSOLE: &str = "https://play.google.com/console";
+/// Where Play Console keeps Users and permissions: the developer account, not an app's menu.
+const INVITE_STEP: &str =
+    "Open https://play.google.com/console, then Users and permissions in the developer account's menu (not an app's)";
 
 pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -47,6 +50,11 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
         let key_step =
             words(&["iam", "service-accounts", "keys", "create", &key, "--iam-account", &email, "--project", &id]);
         if dry_run {
+            if Command::new("gcloud").arg("--version").output().is_err() {
+                ui::warn(
+                    "gcloud is not on your PATH, so these commands won't run yet. Install it from https://cloud.google.com/sdk/docs/install, or add its bin folder to PATH.",
+                );
+            }
             ui::heading("lairport credentials android setup would:");
             for step in steps.iter().chain([&key_step]) {
                 eprintln!("  {}", shown(step));
@@ -67,10 +75,11 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
         if let Some(dir) = key_path.parent() {
             std::fs::create_dir_all(dir).into_diagnostic()?;
         }
-        // A new service account can take a few seconds to show up for its key.
+        // A new service account can take a few seconds to show up for its key; one key is made.
+        ui::step(format!("Running {}...", ui::cyan(shown(&key_step))));
         let mut tries = 0;
         loop {
-            match gcloud(&key_step) {
+            match run_gcloud(&key_step) {
                 Err(error) if tries < 4 && error.to_string().contains("NOT_FOUND") => {
                     tries += 1;
                     std::thread::sleep(std::time::Duration::from_secs(5));
@@ -90,7 +99,21 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
     }
 
     let account = ServiceAccount::read(&key_path)?;
-    let check = || Play::sign_in(&account).and_then(|play| play.check(&config.app.id));
+    // Google takes up to a minute or two to accept a new key, and says "Invalid JWT Signature"
+    // until then, which no invite fixes; so that answer is waited out.
+    let check = || {
+        let mut result = Play::sign_in(&account).and_then(|play| play.check(&config.app.id));
+        let mut waited = 0;
+        while waited < 120 && result.as_ref().is_err_and(|error| error.to_string().contains("Invalid JWT Signature")) {
+            if waited == 0 {
+                ui::info("Google hasn't accepted the new key yet, which can take a minute or two. Waiting...");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            waited += 10;
+            result = Play::sign_in(&account).and_then(|play| play.check(&config.app.id));
+        }
+        result
+    };
     ui::step(format!("Checking that {} can release {}...", account.client_email, config.app.id));
     let mut result = check();
     // Google names the project of a key whose API is off; enabling it is the fix, not an invite.
@@ -106,12 +129,19 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
             account.client_email
         ));
     }
-    if result.is_err() {
+    // Play answers 404 for an app it doesn't have, whoever asks; an invite can't fix that.
+    let missing = result.as_ref().is_err_and(|error| error.to_string().contains("Package not found"));
+    if missing {
+        ui::warn(format!("Google Play has no app with the package name {} yet.", config.app.id));
+        eprintln!("  1. Open {PLAY_CONSOLE} and choose Create app.");
+        eprintln!("  2. Enter {} as its package name, exactly as app.id in lairport.toml.", ui::cyan(&config.app.id));
+        eprintln!("  3. Then invite {} as below, if you haven't.", account.client_email);
+    } else if result.is_err() {
         ui::warn(format!(
             "Google Play doesn't let {} release {} yet. Google lets only you invite it:",
             account.client_email, config.app.id
         ));
-        eprintln!("  1. Open {PLAY_CONSOLE}, choose Users and permissions, then Invite new users.");
+        eprintln!("  1. {INVITE_STEP}, then Invite new users.");
         eprintln!("  2. Paste {}.", ui::cyan(&account.client_email));
         eprintln!(
             "  3. Under App permissions, add {} and tick Release to testing tracks, then Invite user.",
@@ -121,6 +151,14 @@ pub fn run(cwd: &Path, project_id: Option<String>, dry_run: bool) -> Result<u8> 
     }
     while let Err(error) = &result {
         if !ui::interactive() {
+            if missing {
+                return Err(miette!(
+                    code = "credentials::play_app_missing",
+                    help =
+                        "create the app in Play Console as above, then run `lairport credentials android setup` again",
+                    "{error}"
+                ));
+            }
             return Err(miette!(
                 code = "credentials::play_not_invited",
                 help = "invite it in Play Console as above, then run `lairport credentials android setup` again",
@@ -215,6 +253,10 @@ fn signed_in_to_gcloud() -> Result<()> {
 /// Runs one gcloud command, showing it first; a failure carries gcloud's own message.
 fn gcloud(args: &[String]) -> Result<()> {
     ui::step(format!("Running {}...", ui::cyan(shown(args))));
+    run_gcloud(args)
+}
+
+fn run_gcloud(args: &[String]) -> Result<()> {
     let output = Command::new("gcloud").args(args).arg("--quiet").output().into_diagnostic()?;
     if output.status.success() {
         return Ok(());

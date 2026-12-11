@@ -207,9 +207,9 @@ fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, action:
         .to_owned();
     let help = match status.as_u16() {
         401 | 403 => {
-            "in Play Console, open Users and permissions, invite the service account's email, and give it Release access to this app"
+            "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it Release to testing tracks for this app"
         }
-        404 => "create the app in Play Console with this application ID first; the API cannot create apps",
+        404 => "create the app in Play Console with app.id as its package name first; the API cannot create apps",
         _ => "the message from Google Play says what to change",
     };
     Err(miette!(code = "submit::google_play", help = help, "Google Play could not {action} ({status}): {message}"))

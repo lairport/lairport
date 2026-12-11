@@ -219,7 +219,10 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         "Back up both files somewhere safe. Google Play needs this key for every update of {}, and replacing a lost one takes a request to Play support.",
         config.app.name
     ));
-    ui::next_steps(&[("lairport build android --release", "build a signed AAB for Google Play")]);
+    ui::next_steps(&[
+        ("lairport build android --release", "build a signed AAB for Google Play on this machine"),
+        ("lairport credentials android push", "or send the key to Lairport Cloud, for cloud builds"),
+    ]);
     Ok(0)
 }
 

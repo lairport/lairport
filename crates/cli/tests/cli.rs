@@ -1447,7 +1447,7 @@ esac
             .env_remove("LAIRPORT_CLOUD_TOKEN");
         command
     };
-    let token = server.mock("POST", "/token").with_body(r#"{"access_token":"ya29.token"}"#).expect(2).create();
+    let token = server.mock("POST", "/token").with_body(r#"{"access_token":"ya29.token"}"#).expect(3).create();
     let edits = "/androidpublisher/v3/applications/com.acme.app/edits";
 
     // Until the developer invites the account, Play answers 403 and setup says how to invite it.
@@ -1469,6 +1469,19 @@ esac
     let saved = home.join(".lairport/google-play.json");
     assert_eq!(std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777, 0o600);
     refused.remove();
+
+    // Play answers 404 for an app it doesn't have; the fix is creating it, not an invite.
+    let missing = server
+        .mock("POST", edits)
+        .with_status(404)
+        .with_body(r#"{"error":{"message":"Package not found: com.acme.app."}}"#)
+        .create();
+    run()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Google Play has no app with the package name com.acme.app yet"))
+        .stderr(predicate::str::contains("credentials::play_app_missing"));
+    missing.remove();
 
     // Once invited, a second run keeps the key, makes nothing new in Google Cloud, and passes.
     let allowed = server.mock("POST", edits).with_body(r#"{"id":"edit-1"}"#).create();

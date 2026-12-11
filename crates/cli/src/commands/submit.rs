@@ -251,8 +251,8 @@ pub(crate) fn play_key() -> Result<PathBuf> {
     Err(miette!(
         code = "submit::no_service_account",
         help = format!(
-            "create a service account in Google Cloud Console, download its JSON key to ~/{PLAY_KEY_FILE}, then \
-             invite its email in Play Console under Users and permissions with Release access. In CI, set \
+            "run `lairport credentials android setup`, which creates one with the gcloud CLI, saves its key to \
+             ~/{PLAY_KEY_FILE}, and shows how to invite it in Play Console. In CI, set \
              GOOGLE_APPLICATION_CREDENTIALS to the key's path instead"
         ),
         "Google Play needs a service account to accept uploads"
