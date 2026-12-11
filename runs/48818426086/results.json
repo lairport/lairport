@@ -2,8 +2,8 @@
   "run": "48818426086",
   "commit": "7bebf0a348bd4f8e0b2a88cbc551738f2a781183",
   "totals": {
-    "pass": 46,
-    "fail": 1,
+    "pass": 53,
+    "fail": 0,
     "new": 0,
     "error": 0
   },
@@ -18,8 +18,8 @@
           "label": "Log in",
           "path": "/login",
           "expected": null,
-          "status": "fail",
-          "share": 0.11666666666666667,
+          "status": "pass",
+          "share": 0,
           "images": {
             "actual": "hybrid/ios/login.png",
             "reference": "hybrid/ios/login.reference.png",
@@ -58,7 +58,7 @@
           "path": "/dashboard",
           "expected": null,
           "status": "pass",
-          "share": 0.0010804597701149425,
+          "share": 0.0027241379310344828,
           "images": {
             "actual": "hybrid/ios/dashboard-dark.png",
             "reference": "hybrid/ios/dashboard-dark.reference.png",
@@ -170,7 +170,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 136 cookie values in 1287628 bytes of log",
+          "expected": "none of 120 cookie values in 1162645 bytes of log",
           "got": "none found"
         },
         {
@@ -748,6 +748,135 @@
           "status": "pass",
           "expected": "/login",
           "got": "/login"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-macos",
+      "commit": "7bebf0a348bd4f8e0b2a88cbc551738f2a781183",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/login.png",
+            "reference": "hybrid/desktop-macos/login.reference.png",
+            "diff": "hybrid/desktop-macos/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard.png",
+            "reference": "hybrid/desktop-macos/dashboard.reference.png",
+            "diff": "hybrid/desktop-macos/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/settings.png",
+            "reference": "hybrid/desktop-macos/settings.reference.png",
+            "diff": "hybrid/desktop-macos/settings.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/insets.png",
+            "reference": "hybrid/desktop-macos/insets.reference.png",
+            "diff": "hybrid/desktop-macos/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/settings-large-text.png",
+            "reference": "hybrid/desktop-macos/settings-large-text.reference.png",
+            "diff": "hybrid/desktop-macos/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-macos/dashboard-rtl.png",
+            "reference": "hybrid/desktop-macos/dashboard-rtl.reference.png",
+            "diff": "hybrid/desktop-macos/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"1.0.0\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: app.version not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: desktop, permission: allow-version || capability: desktop, permission: allow-version"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":642,\"innerHeight\":642,\"visualHeight\":642,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":642}"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 56 cookie values in 0 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
         }
       ]
     },
