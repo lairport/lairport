@@ -53,7 +53,7 @@ If gcloud isn't an option, the developer does the same by hand: enable the API a
 
 ## 6. Submit
 
-- From the cloud: `lairport build android --cloud --submit` builds an AAB, uploads it to a destination, and waits for Google Play's answer. A destination is a saved target, such as Google Play internal testing, that every send uses the app's one service account for. Plain `--submit` uses the track in `release.play_track` (`internal` by default); `--submit="QA testers"` names a destination, and `--submit=beta` a track. `lairport destinations` lists them, `lairport destinations create "QA testers" --track alpha` saves one, and the dashboard's Destinations page shows what was sent to each. `lairport submit android --build 9 --to "QA testers"` sends a cloud build already made, and the build's page has Send to Google Play.
+- From the cloud: `lairport build android --cloud --submit` builds an AAB, uploads it to a destination, and waits for Google Play's answer. A destination is a saved target, such as Google Play internal testing, that every send uses the app's one service account for. Plain `--submit` uses the track in `release.play_track` (`internal` by default); `--submit="QA testers"` names a destination, and `--submit=beta` a track. `lairport destinations` lists them, `lairport destinations create "QA testers" --track alpha` saves one, and the dashboard's Submissions page shows what was sent to each. `lairport submit android --build 9 --to "QA testers"` sends a cloud build already made, and the build's page has Send to Google Play.
 - From this machine: `lairport build android --release`, then `lairport submit android`.
 
 What Google Play answers:

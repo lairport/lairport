@@ -66,7 +66,7 @@ fn list(cloud: &Cloud, app: &str, destinations: &Value) -> Result<u8> {
             ui::dim(sent)
         );
     }
-    ui::info(format!("See what was sent to each at {}.", cloud.app_url(app, "/destinations")));
+    ui::info(format!("See what was sent to each at {}.", cloud.app_url(app, "/submissions")));
     Ok(0)
 }
 
