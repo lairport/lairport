@@ -5,9 +5,9 @@
 [![Starter kits](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml/badge.svg)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
 [![Screenshots](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Flairport%2Flairport%2Fvisual-checks%2Fbadge.json)](https://github.com/lairport/lairport/actions/workflows/starter-kits.yml)
 
-Native apps for Android, iOS and desktop, from the code you already have. One Cargo workspace, one `lairport.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
+Ship native Android apps from your Laravel Rust + Inertia app: one Cargo workspace, one `lairport.toml`, one CLI. The app is a Tauri v2 shell that loads your Inertia pages, so you keep your frontend and need no separate mobile API.
 
-> Status: Android is stable, iOS is in beta, and desktop is in alpha. The [status page](https://docs.lairport.app/status/) lists the stage of each feature, and the [documentation](https://docs.lairport.app) covers the rest.
+> Native apps for Android, iOS and desktop, from the code you already have. The [status page](https://docs.lairport.app/status/) lists the stage of each feature, and the [documentation](https://docs.lairport.app) covers the rest.
 
 ## Quick start
 
