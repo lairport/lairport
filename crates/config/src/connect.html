@@ -336,7 +336,15 @@
     $('#hint').hidden = settings.preview;
     $$('[data-preview]').forEach((element) => { element.hidden = !demo; });
     lists();
+    // A link that names a server, such as the QR code `lairport dev` prints, opens the tool and asks
+    // before loading that server.
+    const linked = parse(new URLSearchParams(location.search).get('open'));
+    if (linked) localStorage.setItem(SEEN, '1');
     show(Boolean(demo) && !localStorage.getItem(SEEN));
+    if (linked) {
+        history.replaceState(null, '', location.pathname);
+        confirmOpen(linked);
+    }
 })();
 </script>
 </body>

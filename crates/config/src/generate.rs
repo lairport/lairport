@@ -3419,8 +3419,30 @@ fn unquote_link_handler<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 /// The app's page for a deep link: the link's path, query, and fragment on the app's server,
-/// which is this machine's address under `lairport dev`.
+/// which is this machine's address under `lairport dev`. An app that picks its server on the
+/// phone opens a link that names a server, such as `https://preview.lairport.app/open?url=…`, on
+/// its connect page, which asks before loading it.
 fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
+    // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
+    // Anything else, such as a shared `file://` URL, is not a page of the app.
+    let ours = |scheme: &str| SCHEMES.contains(&scheme);
+    let plugins = |host: &str| host.eq_ignore_ascii_case("lairport");
+    let app_link = |host: &str| LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host));
+    if PREVIEW {
+        let named = link.query_pairs().find(|(key, _)| key == "url");
+        let https = link.scheme() == "https" && link.host_str().is_some_and(app_link);
+        if let (true, Some((_, server))) = (ours(link.scheme()) || https, named) {
+            // Tauri serves the bundled connect page from here.
+            let origin = if cfg!(any(target_os = "ios", target_os = "macos")) {
+                "tauri://localhost"
+            } else {
+                "http://tauri.localhost"
+            };
+            let mut page = tauri::Url::parse(&format!("{origin}/index.html")).ok()?;
+            page.query_pairs_mut().append_pair("open", &server);
+            return Some(page);
+        }
+    }
     let window = config.app.windows.iter().find_map(|window| match &window.url {
         tauri::WebviewUrl::External(url) => Some(url.clone()),
         _ => None,
@@ -3429,11 +3451,6 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
         Some(tauri::utils::config::FrontendDist::Url(url)) => Some(url.clone()),
         _ => None,
     })?;
-    // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
-    // Anything else, such as a shared `file://` URL, is not a page of the app.
-    let ours = |scheme: &str| SCHEMES.contains(&scheme);
-    let plugins = |host: &str| host.eq_ignore_ascii_case("lairport");
-    let app_link = |host: &str| LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host));
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
         (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
