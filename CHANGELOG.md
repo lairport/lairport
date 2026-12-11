@@ -33,6 +33,7 @@ Everything in this section is Alpha.
 
 ### Changed
 
+- The app skill and the Back docs explain how visits nobody tapped make Back skip pages, and how to avoid them. See [Visiting Pages Without a Tap](https://docs.lairport.app/app-lifecycle/#visiting-pages-without-a-tap).
 - On Android, the app no longer closes when Android stops its WebView's renderer, such as for memory while the app is in the background. It ends quietly, or starts again if it's on screen, and the next launch reopens the page you were on.
 - `lairport dev` with a tunnel warns when your app trusts no proxies, because its redirects then go to `http://` and forms fail. The starter kit trusts this machine while it runs locally. See [Forms Fail Through a Tunnel](https://docs.lairport.app/troubleshooting/#forms-fail-through-a-tunnel).
 - A build with the built-in `development` profile picks its server on the phone. It opens on a connect screen that offers `LAIRPORT_DEV_URL` and `[dev] url` first, so one development build serves a whole team, and `--release` and `--aab` refuse it with `build::development_for_stores`. `lairport build android --cloud` makes one when `server.url` is localhost, with or without a terminal. A `server.url` in `[profiles.development]` still bakes that server in. See [Build Profiles](https://docs.lairport.app/building/#build-profiles).
