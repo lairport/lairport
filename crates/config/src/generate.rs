@@ -377,6 +377,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 DispatchQueue.main.async {
                     self?.refresh.endRefreshing()
                     self?.tabTapped = false
+                    // The page that loaded is now the one on screen, such as a server's first page
+                    // after the connect page, whose address arrived before it did.
+                    self?.follow()
                 }
             }
         })
@@ -546,8 +549,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         guard let webview = webview, let url = webview.url else { return }
         fetchRules(url)
         // The connect page belongs to no server: it shows no header or tabs, and the next server
-        // starts its tabs' stacks afresh.
-        if onConnectPage(url) {
+        // starts its tabs' stacks afresh. While a server's first page loads, the WebView already
+        // gives its address but still shows the connect page, which keeps its look until then.
+        if onConnectPage(webview.backForwardList.currentItem?.url ?? url) {
             webview.scrollView.refreshControl = nil
             if let sheet = sheet {
                 sheet.dismiss(animated: false)
