@@ -508,6 +508,9 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 * `--dark` — Also screenshot every page in dark mode, on a phone or in Chrome
 * `--bare` — In Chrome, screenshot each page alone, without the stand-in header and tab bar around it
 * `--login <EMAIL>` — Log in first with this email, on the login page's form
+* `--login-path <PATH>` — The path of the login page for --login
+
+  Default value: `/login`
 * `--password <PASSWORD>` — The password for --login
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one
 

@@ -25,10 +25,17 @@ impl Provider {
         }
     }
 
-    fn args(self, port: u16) -> Vec<String> {
+    fn args(self, port: u16, http2: bool) -> Vec<String> {
         let local = format!("http://127.0.0.1:{port}");
         match self {
-            Self::Cloudflared => vec!["tunnel".into(), "--no-autoupdate".into(), "--url".into(), local],
+            Self::Cloudflared => {
+                let mut args = vec!["tunnel".into(), "--no-autoupdate".into()];
+                if http2 {
+                    args.extend(["--protocol".into(), "http2".into()]);
+                }
+                args.extend(["--url".into(), local]);
+                args
+            }
             Self::Expose => vec!["share".into(), local],
         }
     }
@@ -99,8 +106,17 @@ impl Drop for Tunnel {
 
 /// Opens a tunnel to `port` on this machine and waits for its public address.
 pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
+    match open_with(provider, port, false) {
+        Err(err) if provider == Provider::Cloudflared && err.to_string().contains("quic") => {
+            open_with(provider, port, true)
+        }
+        other => other,
+    }
+}
+
+fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
     let mut child = Command::new(provider.program())
-        .args(provider.args(port))
+        .args(provider.args(port, http2))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -127,12 +143,32 @@ pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
 
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut output = Vec::new();
+    let mut found_url: Option<String> = None;
+    let mut registered = provider != Provider::Cloudflared;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        match rx.recv_timeout(left) {
+        let wait = if found_url.is_some() { left.min(Duration::from_secs(12)) } else { left };
+        match rx.recv_timeout(wait) {
             Ok(line) => {
-                if let Some(url) = provider.public_url(&line) {
-                    std::thread::spawn(move || for _ in rx {});
-                    return Ok(Tunnel { url, child });
+                if found_url.is_none()
+                    && let Some(url) = provider.public_url(&line)
+                {
+                    found_url = Some(url);
+                    if registered {
+                        std::thread::spawn(move || for _ in rx {});
+                        return Ok(Tunnel { url: found_url.expect("just set"), child });
+                    }
+                    continue;
+                }
+                if provider == Provider::Cloudflared && line.contains("Registered tunnel connection") {
+                    registered = true;
+                    if let Some(url) = found_url {
+                        std::thread::spawn(move || for _ in rx {});
+                        return Ok(Tunnel { url, child });
+                    }
+                }
+                if provider == Provider::Cloudflared && line.contains("Failed to dial a quic connection") {
+                    output.push(line);
+                    break;
                 }
                 output.push(line);
             }
@@ -151,7 +187,7 @@ pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
                 "Expose needs a token: run `expose token <token>` from https://expose.dev, or install cloudflared",
             Provider::Cloudflared => "check this machine can reach the internet, then run dev --tunnel again",
         },
-        "{} gave no public address{}",
+        "{} gave no reachable public address{}",
         provider.program(),
         if tail.is_empty() { String::new() } else { format!(":\n{}", tail.join("\n")) }
     ))

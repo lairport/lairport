@@ -357,6 +357,10 @@ impl Project {
         };
         let mut all = features(self.manifest(&self.server_dir()), false);
         all.extend(features(self.manifest(""), true));
+        if let Some((ws_manifest, _)) = self.enclosing_workspace() {
+            let ws_doc = std::fs::read_to_string(ws_manifest).ok().and_then(|t| t.parse::<DocumentMut>().ok());
+            all.extend(features(ws_doc, true));
+        }
         all
     }
 
@@ -427,14 +431,57 @@ impl Project {
 
     /// The members of `[workspace]` in the root `Cargo.toml`.
     pub fn workspace_members(&self) -> Vec<String> {
-        std::fs::read_to_string(self.path("Cargo.toml"))
+        let local: Vec<String> = std::fs::read_to_string(self.path("Cargo.toml"))
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|doc| {
                 let members = doc.get("workspace")?.get("members")?.as_array()?;
                 Some(members.iter().filter_map(|member| member.as_str().map(str::to_owned)).collect())
             })
+            .unwrap_or_default();
+        if !local.is_empty() {
+            return local;
+        }
+        let Some((ws_manifest, prefix)) = self.enclosing_workspace() else {
+            return local;
+        };
+        let prefix = format!("{prefix}/");
+        std::fs::read_to_string(ws_manifest)
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok())
+            .and_then(|doc| {
+                let members = doc.get("workspace")?.get("members")?.as_array()?;
+                Some(
+                    members
+                        .iter()
+                        .filter_map(|member| member.as_str())
+                        .filter_map(|member| member.strip_prefix(&prefix).map(str::to_owned))
+                        .collect(),
+                )
+            })
             .unwrap_or_default()
+    }
+
+    /// If `self.root` sits inside a parent Cargo workspace (e.g. `examples/shop` inside `rust/`),
+    /// returns `(workspace_Cargo_toml, relative_prefix_with_slashes)`.
+    pub fn enclosing_workspace(&self) -> Option<(PathBuf, String)> {
+        for dir in self.root.ancestors().skip(1) {
+            let manifest = dir.join("Cargo.toml");
+            let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+            let Ok(doc) = text.parse::<DocumentMut>() else { continue };
+            if doc.get("workspace").is_some() {
+                let rel = self.root.strip_prefix(dir).ok()?;
+                let prefix = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !prefix.is_empty() {
+                    return Some((manifest, prefix));
+                }
+            }
+        }
+        None
     }
 }
 

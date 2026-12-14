@@ -1101,7 +1101,8 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
         patched.contains("class MainActivity : TauriActivity() {\n  // lairport: mark requests from the app."),
         "{patched}"
     );
-    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n  }\n"), "{patched}");
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n"), "{patched}");
+    assert!(patched.contains("WEB_AUTHENTICATION_SUPPORT_FOR_APP"), "{patched}");
     assert!(
         patched.contains("  override fun onPause() {\n    super.onPause()\n    android.webkit.CookieManager.getInstance().flush()\n  }\n"),
         "{patched}"

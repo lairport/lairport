@@ -461,6 +461,16 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
     }
+    if args.platform == Platform::Android
+        && args.apk
+        && outputs.iter().any(|output| {
+            output.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.ends_with("-unsigned.apk"))
+        })
+    {
+        ui::warn(
+            "This APK is unsigned, so Android won't install it as built. Sign it with `apksigner` / a debug key, run `lairport credentials android create` for release signing, or use `lairport build android --cloud`.",
+        );
+    }
     if args.platform == Platform::Ios && args.simulator {
         eprintln!(
             "  {}",

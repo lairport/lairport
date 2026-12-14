@@ -1096,6 +1096,11 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
         eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
         if !no_server {
             eprintln!("  {}", ui::dim("Assets rebuild when you save; pull to refresh to see them."));
+        } else {
+            eprintln!(
+                "  {}",
+                ui::dim(format!("Restart your server with `APP_URL={open}` so links and redirects match."))
+            );
         }
         eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
         if platform.is_none() {
