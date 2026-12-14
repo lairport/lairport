@@ -91,4 +91,33 @@ export const plans = {
         { upstream: true, fill: { email: user.email, password: user.password } },
         { upstream: true, visit: '/dashboard', expectPath: '/login', label: 'Deleting the account removes the user on the server' },
     ],
+
+    // Laravel's shadcn kit as `laravel new --rust` and `lairport init` leave it, with no native chrome.
+    shadcn: [
+        { visit: '/login', screen: 'login', label: 'Log in', expect: '^/login$' },
+        { visit: '/register' },
+        { fill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password } },
+        { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
+        { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
+        { visit: '/dashboard', screen: 'dashboard', label: 'Dashboard', expect: '^/dashboard$' },
+        { visit: '/settings/profile', screen: 'settings', label: 'Settings', expect: '^/settings/profile$' },
+        { fill: { name: 'Ada King' }, stay: true },
+        { query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server' },
+        { secrets: true, label: 'No session or CSRF cookie in the device log' },
+    ],
+
+    // An open source app we did not write, as `lairport init` leaves it: tests/starter-kits/seed gives it
+    // the seeder's user and a household, and the plan signs in and adds a shopping list item.
+    huis: [
+        { visit: '/login', screen: 'login', label: 'Log in', expect: '^/login$' },
+        { fill: { email: 'test@example.com', password: 'password' } },
+        { visit: '/sunny-house/lists', screen: 'shopping-list', label: 'Shopping list', expect: '^/sunny-house/lists$' },
+        // Create: adding an item saves it to the server.
+        { fill: { name: 'Apples', amount: '3' }, submit: 'Add', stay: true },
+        { query: "select count(*) from items where name = 'Apples'", equals: '1', label: 'Adding an item saves it on the server' },
+        { visit: '/sunny-house/lists', screen: 'shopping-list-item', label: 'Shopping list with an item', expect: '^/sunny-house/lists$' },
+        { visit: '/sunny-house/notes', screen: 'notes', label: 'Notes', expect: '^/sunny-house/notes$' },
+        { visit: '/sunny-house/expenses', screen: 'expenses', label: 'Expenses', expect: '^/sunny-house/expenses$' },
+        { secrets: true, label: 'No session or CSRF cookie in the device log' },
+    ],
 };

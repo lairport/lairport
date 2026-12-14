@@ -11,12 +11,14 @@
 #   shadcn    laravel new --rust, then shadcn's UI SDK kit (use case 2)
 #   hybrid    laravel new --rust, then lairport init --starter-kit=hybrid (use case 4)
 #   native    laravel new --rust, then lairport init --starter-kit=native (use case 3)
+#   huis      an open source app (p-kiser/huis-app, MIT) at a pinned commit, then lairport init,
+#             and nothing else: the showcase on lairport.app links this run
 #
 # With LARAVEL_RUST_BRANCH set, such as `0.x`, the app builds laravel-rust from that branch of
 # laravel/rust-framework instead of crates.io, as tests/starter-kits/next-laravel-rust does.
 set -euo pipefail
 
-kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native> <dir>}"
+kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native|huis> <dir>}"
 dir="${2:?usage: make-app <kit> <dir>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
@@ -52,6 +54,17 @@ case "$kit" in
     shadcn)
         new_rust_app
         (cd "$dir" && npx -y shadcn@latest add -y --overwrite shadcn/laravel-starter-kits/rust-react)
+        ;;
+    huis)
+        # The commit the showcase was checked at. Move it by hand, and accept new screenshots.
+        huis=283770d4ac3086119aaebf3784cfabffd0df5be3
+        git init -q "$dir"
+        git -C "$dir" fetch -q --depth 1 https://github.com/p-kiser/huis-app "$huis"
+        git -C "$dir" checkout -q FETCH_HEAD
+        rm -rf "$dir/.git"
+        cp "$dir/.env.example" "$dir/.env"
+        perl -pi -e "s|^DATABASE_URL=.*|DATABASE_URL=\$ENV{DATABASE_URL}|" "$dir/.env"
+        (cd "$dir" && cargo run -q -- key:generate)
         ;;
     hybrid | native)
         new_rust_app

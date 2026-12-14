@@ -21,13 +21,14 @@ const { values: args } = parseArgs({
     },
 });
 
-const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn'];
+const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn', 'huis'];
 const KIT_NAMES = {
     hybrid: 'Hybrid starter kit',
     native: 'Native starter kit (preview)',
     existing: 'Existing app (`laravel new --rust`)',
     flux: 'Laravel Flux kit',
     shadcn: 'shadcn kit',
+    huis: 'huis, an open source household app',
 };
 const PLATFORMS = ['ios', 'android', 'android-cloud', 'android-server', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
