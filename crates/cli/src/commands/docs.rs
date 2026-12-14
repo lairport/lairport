@@ -14,7 +14,30 @@ use crate::ui;
 const ONLINE: &str = "https://docs.lairport.app";
 
 pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
-    let project = Project::find(cwd)?;
+    let project = match Project::find(cwd) {
+        Ok(project) => project,
+        Err(error) if error.code().is_some_and(|code| code.to_string() == "project::not_found") => {
+            let url = match &args.topic {
+                Some(topic) => format!("{ONLINE}/{}/", topic.trim_end_matches(".md").trim_matches('/')),
+                None => ONLINE.to_owned(),
+            };
+            ui::data("url", &url);
+            if args.path {
+                if !ui::json() {
+                    println!("{url}");
+                }
+                return Ok(0);
+            }
+            ui::info(
+                "Not inside a Laravel Rust project, so reading the online docs URL instead of bundled crate docs.",
+            );
+            if !ui::json() {
+                println!("{url}");
+            }
+            return Ok(0);
+        }
+        Err(error) => return Err(error),
+    };
     let dir = docs_dir(&project.root)?;
     ui::data("path", dir.display().to_string());
     if args.path {

@@ -15,6 +15,7 @@
 
 mod commands;
 mod idempotency;
+#[cfg(feature = "push")]
 pub mod push;
 mod request;
 
@@ -42,7 +43,11 @@ pub use request::{Chrome, Native, NativeRequest, Platform};
 pub struct NativeServiceProvider;
 
 /// The application's `lairport.toml`, or the error that kept it from loading.
-struct Manifest(Result<Arc<lairport_config::Config>, String>);
+#[derive(Clone)]
+pub struct Manifest(Result<Arc<lairport_config::Config>, String>);
+
+#[derive(Clone)]
+struct ConfigState(Option<Manifest>);
 
 /// The application's `lairport.toml`. `None` before `lairport init`.
 fn manifest_source(base_path: &Path) -> Option<String> {
@@ -51,31 +56,38 @@ fn manifest_source(base_path: &Path) -> Option<String> {
 
 impl ServiceProvider for NativeServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        let manifest = manifest_source(&config.app.base_path)
-            .and_then(|source| lairport_config::Config::parse(&source, lairport_config::FILE_NAME).ok());
-        push::configure(config, env, manifest.as_ref());
+        let base_path = &config.app.base_path;
+        let name = lairport_config::FILE_NAME;
+        let parsed = match manifest_source(base_path) {
+            Some(source) => Some(
+                lairport_config::Config::parse(&source, name)
+                    .map(Arc::new)
+                    .map_err(|error| format!("{name} is invalid; run `lairport config check` to see why: {error}")),
+            ),
+            // An app from before Lairport 0.5 has only mobile.toml, which the server no longer reads.
+            None if base_path.join("mobile.toml").exists() => {
+                Some(Err("mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it.".to_owned()))
+            }
+            None => None,
+        };
+        #[cfg(feature = "push")]
+        {
+            let ok = parsed.as_ref().and_then(|res| res.as_ref().ok()).map(Arc::as_ref);
+            push::configure(config, env, ok);
+        }
+        #[cfg(not(feature = "push"))]
+        let _ = env;
+        config.set(ConfigState(parsed.map(Manifest)));
     }
 
     fn register(&self, app: &mut Registrar) {
         commands::register(app.commands());
 
-        let base_path = app.config().app.base_path.clone();
-        // Without a config file there is no app yet; `lairport init` makes one. An app from
-        // before Lairport 0.5 has only mobile.toml, which the server no longer reads.
-        let Some(source) = manifest_source(&base_path) else {
-            if base_path.join("mobile.toml").exists() {
-                app.instance(Manifest(Err(
-                    "mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it.".to_owned()
-                )));
-            }
+        let Some(manifest) = app.config().section::<ConfigState>().0.clone() else {
             return;
         };
-        let name = lairport_config::FILE_NAME;
-        let config = lairport_config::Config::parse(&source, name)
-            .map(Arc::new)
-            .map_err(|error| format!("{name} is invalid; run `lairport config check` to see why: {error}"));
-        let routes = config.clone().ok();
-        app.instance(Manifest(config));
+        let routes = manifest.0.clone().ok();
+        app.instance(manifest);
 
         let Some(config) = routes else { return };
         app.routing().routes(move |route| {
@@ -97,15 +109,18 @@ impl ServiceProvider for NativeServiceProvider {
     }
 }
 
-async fn path_configuration(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+/// `GET /.well-known/lairport/path-configuration.json`: tabs, header, and navigation rules.
+pub async fn path_configuration(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.path_configuration()))
 }
 
-async fn asset_links(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+/// `GET /.well-known/assetlinks.json`: Android App Links verification.
+pub async fn asset_links(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.asset_links().unwrap_or_default()))
 }
 
-async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+/// `GET /.well-known/apple-app-site-association`: iOS Universal Links verification.
+pub async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.apple_app_site_association().unwrap_or_default()))
 }
 

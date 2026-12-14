@@ -700,6 +700,10 @@ pub struct VerifyArgs {
     #[arg(long, value_name = "EMAIL", requires = "password")]
     pub login: Option<String>,
 
+    /// The path of the login page for --login.
+    #[arg(long, value_name = "PATH", default_value = "/login")]
+    pub login_path: String,
+
     /// The password for --login.
     #[arg(long, env = "LAIRPORT_VERIFY_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,

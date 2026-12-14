@@ -1799,11 +1799,26 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         // Closes the top open popover (a sheet or menu), else the top modal <dialog>, the way Escape
         // does, else asks the page's `native.app.onBack` handlers, and says whether any of them
         // took the Back. WebViews older than popover support have neither popovers nor dialogs.
+        // Manual popovers (such as @ui-sdk / Radix menus and sheets) count only when they are
+        // dialogs or menus, so toast stacks stay out of Back's way.
         const val CLOSE_DIALOG = """(() => {
+            const isOverlay = (el) => {
+                if (el.getAttribute('popover') !== 'manual') return true;
+                const role = el.getAttribute('role');
+                return role === 'dialog' || role === 'menu' || el.getAttribute('aria-modal') === 'true';
+            };
             let popovers = [];
             try { popovers = [...document.querySelectorAll(':popover-open')]; } catch {}
-            const popover = popovers.filter(el => el.getAttribute('popover') !== 'manual').pop();
-            if (popover) { popover.hidePopover(); return true; }
+            const popover = popovers.filter(isOverlay).pop();
+            if (popover) {
+                if (popover.getAttribute('popover') === 'manual') {
+                    popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+                    if (popover.matches(':popover-open')) popover.hidePopover();
+                } else {
+                    popover.hidePopover();
+                }
+                return true;
+            }
             const dialog = [...document.querySelectorAll('dialog:modal')].pop();
             if (!dialog) return window.__lairportBack ? window.__lairportBack() === true : false;
             if (dialog.requestClose) dialog.requestClose();
@@ -2813,9 +2828,10 @@ android {{
         }}
     }}
 }}
-// Pull to refresh, from the rules in lairport.toml.
+// Pull to refresh and WebView WebAuthn (passkeys), from lairport.toml.
 dependencies {{
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("androidx.webkit:webkit:1.14.0")
 }}
 {GRADLE_BLOCK_END}
 "#,
@@ -3240,6 +3256,12 @@ dependencies {{
                 "override fun onWebViewCreate(webView: android.webkit.WebView) {".to_owned(),
                 "  super.onWebViewCreate(webView)".to_owned(),
                 format!("  webView.settings.userAgentString += \" {}\"", self.user_agent_marker("android")),
+                "  if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_AUTHENTICATION)) {".to_owned(),
+                "    androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(".to_owned(),
+                "      webView.settings,".to_owned(),
+                "      androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,".to_owned(),
+                "    )".to_owned(),
+                "  }".to_owned(),
                 "}".to_owned(),
                 "// Chromium saves cookies to disk only every 30 seconds or so. Save them when the app leaves"
                     .to_owned(),
@@ -3849,7 +3871,12 @@ const NEW_TAB_LINKS: &str = r"(() => {
         const open = () => {
             let popovers = [];
             try { popovers = [...document.querySelectorAll(':popover-open')]; } catch {}
-            return popovers.some((el) => el.getAttribute('popover') !== 'manual') || !!document.querySelector('dialog:modal');
+            const isOverlay = (el) => {
+                if (el.getAttribute('popover') !== 'manual') return true;
+                const role = el.getAttribute('role');
+                return role === 'dialog' || role === 'menu' || el.getAttribute('aria-modal') === 'true';
+            };
+            return popovers.some(isOverlay) || !!document.querySelector('dialog:modal');
         };
         const send = () => {
             const now = open();

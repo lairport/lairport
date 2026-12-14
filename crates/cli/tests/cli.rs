@@ -3308,6 +3308,56 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
     cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("already uses the Lairport 0.6 names"));
 }
 
+#[test]
+fn init_in_a_nested_workspace_member_and_without_package_json() {
+    let parent = tempfile::tempdir().unwrap();
+    let ws_root = parent.path();
+    std::fs::write(ws_root.join("Cargo.toml"), "[workspace]\nmembers = [\"examples/shop\"]\nresolver = \"2\"\n")
+        .unwrap();
+    let shop = ws_root.join("examples/shop");
+    std::fs::create_dir_all(shop.join("src")).unwrap();
+    std::fs::write(
+        shop.join("Cargo.toml"),
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel-rust = \"0.3\"\n",
+    )
+    .unwrap();
+    std::fs::write(shop.join("src/lib.rs"), "").unwrap();
+
+    cli(&shop)
+        .args(["init", "--yes", "--no-install", "--id", "com.example.shop", "--url", "https://shop.example.com"])
+        .assert()
+        .success();
+
+    let shop_cargo = std::fs::read_to_string(shop.join("Cargo.toml")).unwrap();
+    assert!(!shop_cargo.contains("[workspace]"), "must not write nested [workspace]: {shop_cargo}");
+    assert!(shop_cargo.contains(&new_dependency()), "{shop_cargo}");
+
+    let parent_cargo = std::fs::read_to_string(ws_root.join("Cargo.toml")).unwrap();
+    assert!(parent_cargo.contains("\"examples/shop/apps/native\""), "{parent_cargo}");
+    assert!(parent_cargo.contains("\"examples/shop/crates/shared\""), "{parent_cargo}");
+
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shop.join("package.json")).unwrap()).unwrap();
+    assert_eq!(package["devDependencies"]["@tauri-apps/cli"], "^2");
+    assert_eq!(package["dependencies"]["@lairport/core"], concat!("^", env!("CARGO_PKG_VERSION")));
+
+    let doctor = cli(&shop).args(["doctor", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let workspace_check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Cargo workspace")
+        .expect("Cargo workspace check");
+    assert_eq!(workspace_check["status"], "ok", "{workspace_check}");
+}
+
+#[test]
+fn docs_outside_a_project_prints_the_online_url() {
+    let empty = tempfile::tempdir().unwrap();
+    cli(empty.path()).arg("docs").assert().success().stdout(predicate::str::contains("https://docs.lairport.app"));
+}
+
 /// The `lairport-laravel` version `init` asks for: "0.6", or the pre-release itself.
 fn package_version() -> String {
     let version = env!("CARGO_PKG_VERSION");

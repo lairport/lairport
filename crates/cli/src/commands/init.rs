@@ -118,7 +118,16 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let (answers, mut features, starter_kit) = ask(&project, &args)?;
     let cargo_path = project.path("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
-    let new_cargo = add_to_workspace(&cargo)?;
+    let enclosing = project.enclosing_workspace();
+    let (new_cargo, parent_ws) = match &enclosing {
+        Some((ws_path, prefix)) if !cargo.parse::<DocumentMut>().is_ok_and(|doc| doc.contains_key("workspace")) => {
+            let ws_text = std::fs::read_to_string(ws_path).into_diagnostic()?;
+            let new_ws = add_members_to_workspace(&ws_text, prefix)?;
+            let new_app_cargo = add_package_dependency(&cargo)?;
+            (new_app_cargo, (new_ws != ws_text).then(|| (ws_path.clone(), new_ws)))
+        }
+        _ => (add_to_workspace(&cargo)?, None),
+    };
     // In a virtual workspace, the server's own crate takes the package from the workspace.
     let server_dir = project.server_dir();
     let server_cargo_path = project.path(&format!("{server_dir}/Cargo.toml"));
@@ -157,11 +166,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         writes.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
     }
     // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
-    // like the rest of its tooling.
+    // like the rest of its tooling. If there is no package.json (e.g. a prebuilt renderer),
+    // create a minimal one so Tauri and @lairport/core can still be installed.
     let package = std::fs::read_to_string(project.path("package.json")).ok();
     let new_package = match &package {
         Some(text) => tauri::add_to_package_json(text)?,
-        None => None,
+        None => tauri::add_to_package_json("{\n  \"private\": true\n}\n")?,
     };
     let manager = PackageManager::detect(&project.root);
     // The Laravel package: its provider in src/app.rs and the `native` prop on every page.
@@ -184,7 +194,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            eprintln!("  update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
+            if enclosing.is_some() {
+                eprintln!("  update Cargo.toml: add {PACKAGE}");
+            } else {
+                eprintln!("  update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
+            }
+        }
+        if let Some((ws_path, _)) = &parent_ws {
+            eprintln!("  update {}: add {NATIVE_DIR} and {SHARED_DIR} to [workspace]", ws_path.display());
         }
         if server_cargo.is_some() {
             eprintln!("  update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace");
@@ -230,6 +247,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if new_cargo != cargo {
         std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
     }
+    if let Some((ws_path, new_ws)) = &parent_ws {
+        std::fs::write(ws_path, new_ws).into_diagnostic()?;
+    }
     if let Some(server_cargo) = &server_cargo {
         std::fs::write(&server_cargo_path, server_cargo).into_diagnostic()?;
     }
@@ -256,9 +276,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     ui::success(format!("Created {FILE_NAME}, {NATIVE_DIR}, and {SHARED_DIR}."));
     if new_cargo != cargo {
-        ui::success(format!(
-            "Added {NATIVE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies."
-        ));
+        let msg = if let Some((ws_path, _)) = &parent_ws {
+            format!("Added {NATIVE_DIR} and {SHARED_DIR} to {}, and {PACKAGE} to Cargo.toml.", ws_path.display())
+        } else {
+            format!("Added {NATIVE_DIR} and {SHARED_DIR} to the Cargo workspace, and {PACKAGE} to its dependencies.")
+        };
+        ui::success(msg);
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
     match new_app_rs {
@@ -607,6 +630,12 @@ fn add_to_workspace(text: &str) -> Result<String> {
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or_else(|| invalid("the dependencies"))?;
+    insert_package_dependency(dependencies);
+    Ok(doc.to_string())
+}
+
+/// Inserts `{PACKAGE}` into a `[dependencies]` table in alphabetical order when already sorted.
+fn insert_package_dependency(dependencies: &mut dyn toml_edit::TableLike) {
     if !dependencies.contains_key(PACKAGE) {
         // In alphabetical order when the list already is, as `cargo add` does.
         let keys: Vec<String> = dependencies.iter().map(|(key, _)| key.to_owned()).collect();
@@ -616,6 +645,37 @@ fn add_to_workspace(text: &str) -> Result<String> {
             dependencies.sort_values();
         }
     }
+}
+
+/// Adds `{NATIVE_DIR}` and `{SHARED_DIR}` under `prefix/` to an enclosing parent `[workspace]`.
+fn add_members_to_workspace(text: &str, prefix: &str) -> Result<String> {
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|error| miette!(code = "init::invalid_cargo_toml", "parent Cargo.toml is not valid TOML: {error}"))?;
+    let workspace = doc.entry("workspace").or_insert(Item::Table(Table::new())).as_table_mut().ok_or_else(|| {
+        miette!(code = "init::invalid_cargo_toml", "`workspace` in parent Cargo.toml must be a table")
+    })?;
+    let members = workspace.entry("members").or_insert(value(Array::new())).as_array_mut().ok_or_else(|| {
+        miette!(code = "init::invalid_cargo_toml", "`workspace.members` in parent Cargo.toml must be an array")
+    })?;
+    for member in [format!("{prefix}/{NATIVE_DIR}"), format!("{prefix}/{SHARED_DIR}")] {
+        if !members.iter().any(|existing| existing.as_str() == Some(member.as_str())) {
+            members.push(member);
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Adds `{PACKAGE}` to `[dependencies]` of a crate that already lives inside a parent workspace.
+fn add_package_dependency(text: &str) -> Result<String> {
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|error| miette!(code = "init::invalid_cargo_toml", "Cargo.toml is not valid TOML: {error}"))?;
+    let dependencies =
+        doc.entry("dependencies").or_insert(Item::Table(Table::new())).as_table_like_mut().ok_or_else(|| {
+            miette!(code = "init::invalid_cargo_toml", "`dependencies` in Cargo.toml must be a table")
+        })?;
+    insert_package_dependency(dependencies);
     Ok(doc.to_string())
 }
 

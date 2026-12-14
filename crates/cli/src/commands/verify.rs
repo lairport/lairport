@@ -101,6 +101,8 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     std::fs::write(runner.join("verify.mjs"), RUNNER).into_diagnostic()?;
     std::fs::write(runner.join("driver.js"), DRIVER).into_diagnostic()?;
     let platform = if target == Target::Ios { "ios" } else { "android" };
+    let scripts = project.npm_scripts();
+    let manager = PackageManager::detect(&project.root);
     let settings = json!({
         "root": project.root,
         "out": out,
@@ -116,10 +118,12 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "nativeChrome": config.chrome_preview(),
         "rules": config.path_configuration()["rules"],
         "login": args.login.as_ref().map(|email| json!({ "email": email, "password": args.password })),
-        "loginPath": "/login",
+        "loginPath": args.login_path,
         "startPath": config.server.start_path,
         "appName": config.app.name,
-        "packageManager": PackageManager::detect(&project.root).name(),
+        "packageManager": manager.name(),
+        "hasBuildScript": scripts.iter().any(|s| s == "build"),
+        "hasDevServer": scripts.iter().any(|s| s == "dev:server"),
         "userAgent": format!(
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 {}",
             config.user_agent_marker(platform)

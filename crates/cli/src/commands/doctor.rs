@@ -180,7 +180,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     } else {
         checks.push(
             Check::warn(G, "package.json scripts", format!("missing {}", missing.join(", ")))
-                .hint("`lairport dev` runs these scripts; copy them from a fresh `laravel new --rust` app"),
+                .hint("`lairport dev` runs these scripts (or pass `--no-server` if your app is already running)"),
         );
     }
     if !project.path(".env").exists() {
@@ -517,7 +517,7 @@ fn android_checks() -> Vec<Check> {
         Some(v) => checks.push(Check::ok(G, "JDK", v)),
         None => checks.push(
             Check::fail(G, "JDK", "not found")
-                .hint("install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME"),
+                .hint("install JDK 17 or newer, such as the one bundled with Android Studio, and set JAVA_HOME"),
         ),
     }
     let sdk = crate::android::sdk();

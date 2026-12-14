@@ -613,7 +613,7 @@ try {
     // Assets: a running Vite dev server serves them; otherwise they're built into public/build.
     const hot = join(root, 'public', 'hot');
     const viteRunning = existsSync(hot) && (await fetch(readFileSync(hot, 'utf8').trim()).then(() => true, () => false));
-    if (!viteRunning) {
+    if (!viteRunning && settings.hasBuildScript !== false) {
         emit('step', `Building the app's assets with \`${settings.packageManager} run build\`...`);
         const build = run(settings.packageManager, ['run', 'build'], { shell: windows });
         writeFileSync(join(out, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
@@ -621,7 +621,14 @@ try {
     }
 
     emit('step', `Starting the Laravel Rust server on port ${serverPort}...`);
-    const server = start('server', 'cargo', ['run', '--quiet'], { SERVER_HOST: '127.0.0.1', SERVER_PORT: String(serverPort), APP_URL: appUrl });
+    const serverProgram = settings.hasDevServer ? settings.packageManager : 'cargo';
+    const serverArgs = settings.hasDevServer ? ['run', 'dev:server'] : ['run', '--quiet'];
+    const server = start('server', serverProgram, serverArgs, {
+        SERVER_HOST: '127.0.0.1',
+        SERVER_PORT: String(serverPort),
+        APP_URL: appUrl,
+        ...(settings.hasDevServer && windows ? { shell: true } : {}),
+    });
     await new Promise((done, fail) => proxy.once('error', fail).listen(port, '127.0.0.1', done));
     const deadline = Date.now() + 15 * 60 * 1000;
     let up = false;
