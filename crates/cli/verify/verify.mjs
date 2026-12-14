@@ -621,14 +621,7 @@ try {
     }
 
     emit('step', `Starting the Laravel Rust server on port ${serverPort}...`);
-    const serverProgram = settings.hasDevServer ? settings.packageManager : 'cargo';
-    const serverArgs = settings.hasDevServer ? ['run', 'dev:server'] : ['run', '--quiet'];
-    const server = start('server', serverProgram, serverArgs, {
-        SERVER_HOST: '127.0.0.1',
-        SERVER_PORT: String(serverPort),
-        APP_URL: appUrl,
-        ...(settings.hasDevServer && windows ? { shell: true } : {}),
-    });
+    const server = start('server', 'cargo', ['run', '--quiet'], { SERVER_HOST: '127.0.0.1', SERVER_PORT: String(serverPort), APP_URL: appUrl });
     await new Promise((done, fail) => proxy.once('error', fail).listen(port, '127.0.0.1', done));
     const deadline = Date.now() + 15 * 60 * 1000;
     let up = false;

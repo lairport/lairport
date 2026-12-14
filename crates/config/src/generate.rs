@@ -1811,12 +1811,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             try { popovers = [...document.querySelectorAll(':popover-open')]; } catch {}
             const popover = popovers.filter(isOverlay).pop();
             if (popover) {
-                if (popover.getAttribute('popover') === 'manual') {
-                    popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
-                    if (popover.matches(':popover-open')) popover.hidePopover();
-                } else {
-                    popover.hidePopover();
-                }
+                // A manual popover's library closes it on Escape, often after an animation, and
+                // cancels the key when it handles it. Hide it only when nothing did.
+                const escape = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
+                const manual = popover.getAttribute('popover') === 'manual';
+                if (!manual || popover.dispatchEvent(escape)) popover.hidePopover();
                 return true;
             }
             const dialog = [...document.querySelectorAll('dialog:modal')].pop();
@@ -2438,12 +2437,13 @@ impl Config {
     }
 
     /// `/.well-known/assetlinks.json`, which Android fetches from each `deep_links.hosts` domain
-    /// before letting its links open the app. `None` without hosts or signing key fingerprints.
+    /// before letting its links open the app, and before the app's WebView uses the site's passkeys
+    /// and saved passwords. `None` without hosts or signing key fingerprints.
     pub fn asset_links(&self) -> Option<Value> {
         let fingerprints = &self.deep_links.android_fingerprints;
         (!self.deep_links.hosts.is_empty() && !fingerprints.is_empty()).then(|| {
             json!([{
-                "relation": ["delegate_permission/common.handle_all_urls"],
+                "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
                 "target": {
                     "namespace": "android_app",
                     "package_name": self.app.id,

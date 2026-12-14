@@ -163,7 +163,7 @@ Custom URL schemes and universal or app links that open the app.
 | --- | --- | --- | --- |
 | `schemes` | array of strings | `[]` | Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42` on `/receipts/42` of `server.url`. |
 | `hosts` | array of strings | `[]` | Hosts whose `https` links open the app (iOS universal links, Android app links), on the link's path of `server.url`. |
-| `android_fingerprints` | array of strings | `[]` | SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from Play Console under Test and release, App integrity. The Laravel package serves them in `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app. |
+| `android_fingerprints` | array of strings | `[]` | SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from Play Console under Test and release, App integrity. The Laravel package serves them in `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app and before the app's pages sign in with the site's passkeys. |
 
 ## `[permissions]`
 

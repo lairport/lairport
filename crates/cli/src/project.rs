@@ -380,10 +380,14 @@ impl Project {
     }
 
     /// Every `laravel-rust` version in `Cargo.lock`. Two mean the server builds two `laravel`
-    /// crates and stops compiling.
+    /// crates and stops compiling. An app inside a parent workspace shares the parent's lock.
     pub fn locked_laravel_rust(&self) -> Vec<String> {
         std::fs::read_to_string(self.path("Cargo.lock"))
             .ok()
+            .or_else(|| {
+                let (manifest, _) = self.enclosing_workspace()?;
+                std::fs::read_to_string(manifest.with_file_name("Cargo.lock")).ok()
+            })
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|lock| {
                 let packages = lock.get("package")?.as_array_of_tables()?;

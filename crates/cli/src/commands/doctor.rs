@@ -712,7 +712,7 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
         return checks;
     }
     let paste = serde_json::json!([{
-        "relation": ["delegate_permission/common.handle_all_urls"],
+        "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
         "target": { "namespace": "android_app", "package_name": config.app.id, "sha256_cert_fingerprints": wanted },
     }]);
     let agent: ureq::Agent = ureq::Agent::config_builder()
