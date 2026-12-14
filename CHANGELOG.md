@@ -4,15 +4,33 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.11.0](https://github.com/lairport/lairport/compare/v0.10.0...v0.11.0) - 2026-12-14
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.11.0.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI. In your app, set the `lairport` dependency's `version` to `"0.11"` in `Cargo.toml`, or in `[workspace.dependencies]` for a virtual workspace, since `cargo update` stays on 0.10. Then run `npm install @lairport/core@^0.11.0` and `lairport sync`.
+- Push notifications in `lairport-laravel` are now its default `push` feature. If your app turns off the crate's default features and sends push, add `features = ["push"]` to its `lairport` dependency.
+
+### Added
+
+- Passkeys work in the Android app: your pages can create and sign in with your site's passkeys, on phones whose WebView supports them. The `assetlinks.json` that `lairport-laravel` serves now lets the app use your site's passkeys and saved passwords, so serve it from your sign-in domain with `[deep_links]`.
+- `lairport init` adds Lairport to an app that is a member of a larger Cargo workspace. It adds `lairport-laravel` to the app's own `Cargo.toml` and `apps/native` and `crates/shared` to the parent workspace's members, and `doctor` reads the parent workspace. An app without a `package.json` gets one with `@lairport/core` and the Tauri CLI.
+- `lairport verify --login-path /auth/sign-in` logs in on a page other than `/login`. `verify` skips `npm run build` when your app has no `build` script, such as one whose pages come prebuilt in a crate.
 
 ### Changed
 
 - The built-in `preview` profile is now `staging`, so it isn't confused with the Lairport Preview app. Agent runs push their steps to `lairport/staging` and build their APK as `<app.id>.staging`, named `<app.name> Staging`. `preview` still works as its old name in `lairport profiles`, `--profile`, `[profiles.preview]`, and the dashboard. Point your staging server at the `lairport/staging` branch.
+- The `building-native-apps` skill shows how a page offers its web version of a feature that exists only in the app, since those calls resolve `null` or `false` in a browser. `lairport sync` updates it.
+- `lairport docs` outside an app prints the address of the online docs instead of failing.
 
 ### Fixed
 
-- On Android, swiping down a page's own sheet, such as a modal `<dialog>` or a popover from a package like Inertia Modal, no longer also pulls to refresh and reloads the page beneath. Run `lairport sync` to pick it up.
+- On Android, swiping down a page's own sheet, such as a modal `<dialog>` or a popover from a package like Inertia Modal, no longer also pulls to refresh and reloads the page beneath. A page that opens in a native sheet shows its own title in the sheet's bar.
+- On Android, Back closes the menus and sheets that packages such as Radix open as manual popovers, letting the package animate them closed, and pull to refresh leaves them alone. Toast stacks stay out of the way of both.
+- `lairport dev --tunnel` shows its address only once cloudflared has connected, so the QR code no longer opens a tunnel that isn't ready, and it tries again over HTTP/2 when QUIC is blocked. With `--no-server`, it reminds you to restart your server with the tunnel's `APP_URL`.
+- `lairport build android --apk` warns when the APK is unsigned, which Android won't install, and names the ways to sign it.
 
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 
