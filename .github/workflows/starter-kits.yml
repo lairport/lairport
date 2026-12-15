@@ -127,9 +127,15 @@ jobs:
           sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
 
       # AXe taps the system's "Open in" alert that a deep link from outside the app shows.
+      # AXe is pinned: 2.3.0 refuses to tap the "Open in" alert, so the deep link checks failed on iOS
+      # while 2.2.0 passed them. Move the version by hand, once a run passes.
       - name: Install XcodeGen and AXe
         if: matrix.platform == 'ios'
-        run: brew install -q xcodegen cameroncooke/axe/axe
+        run: |
+          brew install -q xcodegen
+          mkdir -p "$HOME/axe"
+          curl -fsSL https://github.com/cameroncooke/AXe/releases/download/v2.2.0/AXe-macOS-v2.2.0-universal.tar.gz | tar -xz -C "$HOME/axe"
+          echo "$HOME/axe" >> "$GITHUB_PATH"
 
       - run: tests/starter-kits/start-postgres
       - run: cargo build -p lairport
