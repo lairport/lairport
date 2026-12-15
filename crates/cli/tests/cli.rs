@@ -2593,7 +2593,7 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
     server
         .mock("GET", "/v1/builds/d1")
         .with_body(
-            r#"{"id":"d1","number":3,"platform":"desktop","artifacts":[
+            r#"{"id":"d1","number":3,"app_id":"com.acme.app","platform":"desktop","artifacts":[
                 {"name":"Acme_1.0.0_x64-setup.exe"},{"name":"Acme_1.0.0_x64_en-US.msi"},{"name":"../escape.exe"}]}"#,
         )
         .create();
@@ -2613,7 +2613,9 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
         .assert()
         .success()
         .stderr(predicate::str::contains("using 1 credit"))
-        .stderr(predicate::str::contains("Built 2 unsigned installers"));
+        .stderr(predicate::str::contains("Built the installers"))
+        .stderr(predicate::str::contains("The Windows installers are unsigned"))
+        .stderr(predicate::str::contains("/apps/com.acme.app/signing"));
     create.assert();
     let dir = root.join("target/mobile-cloud/build-3");
     assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64-setup.exe")).unwrap(), "EXE");

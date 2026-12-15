@@ -1,6 +1,6 @@
 //! `lairport build android --cloud` (stable) and `lairport build desktop --cloud` (alpha): packs the
 //! app, uploads it to Lairport Cloud, starts the build, streams its log, and downloads the APK or
-//! AAB, or the unsigned Linux and Windows installers. Also sends or creates the Android
+//! AAB, or the Linux and Windows installers. Also sends or creates the Android
 //! upload key that cloud builds are signed with. Uses the account `lairport login` signed in to,
 //! or LAIRPORT_CLOUD_TOKEN in CI.
 
@@ -156,7 +156,7 @@ impl Cloud {
 pub enum Kind {
     /// `apk` for a phone, `aab` for Google Play.
     Android(&'static str),
-    /// Unsigned installers for these systems.
+    /// Installers for these systems, signed for each one the app has a key for in the cloud.
     Desktop(Vec<DesktopTarget>),
 }
 
@@ -902,11 +902,13 @@ fn download(cloud: &Cloud, id: &str, path: &str, to: &Path, what: &str) -> Resul
 fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value, dir: &Path) -> Result<u8> {
     std::fs::create_dir_all(dir).into_diagnostic()?;
     let mut shown = Vec::new();
+    let mut unsigned_windows = false;
     for artifact in build["artifacts"].as_array().into_iter().flatten() {
         let Some(name) = artifact["name"].as_str().filter(|name| safe_file_name(name)) else { continue };
         let path = dir.join(name);
         download(cloud, id, &format!("/v1/builds/{id}/artifacts/{name}"), &path, name)?;
         shown.push(ui::relative(&path, &project.root));
+        unsigned_windows |= (name.ends_with(".exe") || name.ends_with(".msi")) && artifact["signed"].is_null();
     }
     if shown.is_empty() {
         return Err(miette!(
@@ -916,13 +918,17 @@ fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value
         ));
     }
     ui::data("artifacts", &shown);
-    ui::success(format!("Built {} unsigned installers:", shown.len()));
+    ui::success("Built the installers:");
     for path in &shown {
         eprintln!("  {}", ui::cyan(path));
     }
-    ui::info(
-        "They are unsigned, so Windows SmartScreen asks people to choose More info, then Run anyway, the first time.",
-    );
+    // The cloud signs each system the app has a key for; a .asc beside a package is its signature.
+    if unsigned_windows {
+        ui::info(format!(
+            "The Windows installers are unsigned, so SmartScreen asks people to choose More info, then Run anyway, the first time. Add a Windows certificate at {} to sign them.",
+            cloud.app_url(build["app_id"].as_str().unwrap_or_default(), "/signing")
+        ));
+    }
     Ok(0)
 }
 
