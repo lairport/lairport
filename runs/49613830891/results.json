@@ -97,7 +97,7 @@
           "path": null,
           "expected": null,
           "status": "error",
-          "share": 0.8966637931034482,
+          "share": 0.8967701149425288,
           "message": "The page never reported it had loaded, so this screenshot may show it part drawn.",
           "images": {
             "actual": "hybrid/ios/settings-large-text.png",
@@ -172,7 +172,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 108 cookie values in 998284 bytes of log",
+          "expected": "none of 108 cookie values in 986564 bytes of log",
           "got": "none found"
         },
         {
