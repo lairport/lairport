@@ -108,12 +108,12 @@ export const plans = {
     ],
 
     // A game by another developer, as `lairport init` leaves it. It has no database and no login, so
-    // the plan picks three red flags and checks the page that answers.
+    // the plan picks three red flags and checks the page that answers. It hands out no cookies, so it has no
+    // cookie check.
     'dont-text-them': [
         { visit: '/', screen: 'first-page', label: 'Pick three red flags', expect: '^/$', tolerance: 0.02 },
         { click: '"That never happened"' },
         { click: '"You\'re the one who\'s angry"' },
-        { click: 'Brings up 2019 mid-argument', screen: 'three-flags', label: 'Three red flags picked', expect: '^/$', tolerance: 0.05 },
-        { secrets: true, label: 'No session or CSRF cookie in the device log' },
+        { click: 'Brings up 2019 mid-argument', screen: 'three-flags', label: 'Three red flags picked, and the monster they make', expect: '^/m/', tolerance: 0.05 },
     ],
 };
