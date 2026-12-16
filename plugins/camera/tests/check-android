@@ -27,14 +27,17 @@ clean_library() {
         adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
             --where "\"relative_path LIKE '${kind#*:}/Camera Check%'\"" > /dev/null 2>&1 || true
     done
+    adb shell rmdir "'/sdcard/Pictures/Camera Check'" "'/sdcard/Movies/Camera Check'" > /dev/null 2>&1 || true
 }
 
-# Leaves the phone as it was found: its real clock back, the photo library as it was, the port
-# forward removed, and the server stopped.
+# Leaves the phone as it was found: its real clock and demo setting back, the photo library as it
+# was, the check app uninstalled, the port forward removed, and the server stopped.
 finish() {
     demo exit || true
+    adb shell settings put global sysui_demo_allowed "${demo_allowed:-0}" > /dev/null 2>&1 || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     clean_library
+    adb uninstall "$app" > /dev/null 2>&1 || true
     adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
 }
@@ -61,6 +64,8 @@ sleep 3
 
 # Demo mode, as tests/visual/run.mjs sets it: a fixed clock, full battery and signal, and no
 # notification icons, so done.png matches its reference.
+demo_allowed="$(adb shell settings get global sysui_demo_allowed | tr -d '\r')"
+[[ "$demo_allowed" == null ]] && demo_allowed=0
 adb shell settings put global sysui_demo_allowed 1
 demo enter
 demo clock -e hhmm 0941
