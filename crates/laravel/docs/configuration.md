@@ -176,6 +176,7 @@ Each text permission is the reason iOS shows in its permission prompt. Setting o
 | `camera` | string | unset | Why the app uses the camera. |
 | `microphone` | string | unset | Why the app uses the microphone. |
 | `photos` | string | unset | Why the app reads the photo library. |
+| `save_photos` | string | unset | Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS asks only to add, so the app never sees the user's other photos. Android needs no reason. |
 | `location` | string | unset | Why the app uses the device's location while it is open. |
 | `contacts` | string | unset | Why the app reads contacts. |
 | `biometrics` | string | unset | Why the app uses Face ID or fingerprint unlock. |
@@ -193,7 +194,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `biometric` | boolean | `false` | Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`. |
 | `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `browser` | boolean | `false` | An in-app browser for `native.browser`: web pages such as your terms open over the app, in a Custom Tab on Android and a Safari view on iOS. Alpha. |
-| `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. The photo library needs no permission. Alpha. |
+| `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. Picking from the photo library needs no permission, and saving to it needs `permissions.save_photos` on iOS. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
 | `device` | boolean | `false` | The device for `native.device`: an ID for this install, the model, the battery's level and charging, the flashlight, and opening the app's page in Settings. Needs no permission. Alpha. |
