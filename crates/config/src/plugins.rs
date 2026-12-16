@@ -118,9 +118,10 @@ pub const PLUGINS: &[Plugin] = &[
         )
     },
     // Free, MIT or Apache-2.0, from crates.io. Pages use `native.camera` and `native.gallery`.
-    // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
+    // Picking needs no permission, so `[permissions] camera` is checked when a photo is taken, and
+    // `save_photos` when one is saved on iOS.
     Plugin {
-        version: "0.1.0-alpha.2",
+        version: "0.1.0-alpha.3",
         ..plugin(
             "camera",
             "lairport-camera",
@@ -387,6 +388,7 @@ impl Config {
             "camera" => p.camera.is_some(),
             "microphone" => p.microphone.is_some(),
             "photos" => p.photos.is_some(),
+            "save_photos" => p.save_photos.is_some(),
             "location" => p.location.is_some(),
             "contacts" => p.contacts.is_some(),
             "biometrics" => p.biometrics.is_some(),

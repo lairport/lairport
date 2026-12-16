@@ -943,13 +943,27 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.3"));
+    assert!(!config.info_plist().contains("NSPhotoLibraryAddUsageDescription"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("camera:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
     assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
+
+    // Saving to the library asks iOS for add-only access, and Android 10 and later for nothing.
+    let saving = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\ncamera = true\n\n[permissions]\nsave_photos = \"Keep receipts in Photos.\"\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plist = saving.info_plist();
+    assert!(
+        plist.contains("<key>NSPhotoLibraryAddUsageDescription</key>\n    <string>Keep receipts in Photos.</string>")
+    );
+    assert!(!plist.contains("NSPhotoLibraryUsageDescription"), "reading the library is a separate reason");
+    assert!(saving.android_permissions().is_empty());
 }
 
 #[test]
@@ -1447,7 +1461,7 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
         .collect();
     let source = format!(
         "{MINIMAL}\n[plugins]\n{plugins}\n[permissions]\n{}\n[deep_links]\nhosts = [\"acme.com\"]\nschemes = [\"acme\"]\n",
-        ["camera", "microphone", "photos", "location", "contacts", "biometrics"]
+        ["camera", "microphone", "photos", "save_photos", "location", "contacts", "biometrics"]
             .map(|key| format!("{key} = \"Acme uses it.\"\n"))
             .concat()
             + "notifications = true\n"

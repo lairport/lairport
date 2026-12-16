@@ -215,6 +215,7 @@ Every API is on `native` from `@lairport/core`. In a browser each uses the match
 | `native.os.version()`, `arch()`, `locale()` | The operating system's version, processor, and language | `os` |
 | `native.deepLink.onOpen(callback)` | Each link that opens the app, before the app opens its page | `[deep_links]` (Alpha) |
 | `native.camera.takePhoto()`, `recordVideo()`, `native.gallery.pickOne()`, `pick()` | A `File` from the camera or photo library, to upload with an Inertia form | `camera` (Alpha) |
+| `native.gallery.save(file)` | Saves a photo or video (`File`, `Blob`, or a downloaded `path`) to the phone's photo library; `null` when refused, a download in a browser | `camera` (Alpha), and `[permissions] save_photos` on iOS |
 | `native.browser.open(url)` | A web page over the app, in a Custom Tab or Safari view | `browser` (Alpha) |
 | `native.keyboard.onChange(callback)`, `hide()`, `accessoryBar(visible)` | The on-screen keyboard | `keyboard` (Alpha) |
 | `native.device.installId()`, `model()`, `battery()`, `flashlight(on)`, `openSettings()` | An ID for this install, the model, the battery, the flashlight, and the app's page in Settings | `device` (Alpha) |

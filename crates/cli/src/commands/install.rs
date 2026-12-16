@@ -113,18 +113,21 @@ impl Feature {
         }
     }
 
-    /// The `[permissions]` entry the feature's plugin needs, when `lairport.toml` has none.
-    fn permission(self) -> Option<(&'static str, Item)> {
+    /// The `[permissions]` entries the feature's plugin needs, for those `lairport.toml` lacks.
+    fn permissions(self) -> Vec<(&'static str, Item)> {
         match self {
-            Feature::BiometricLogin => Some(("biometrics", value("Sign you back in with Face ID."))),
-            Feature::PrivacyScreen => Some(("biometrics", value("Unlock the app with Face ID."))),
-            Feature::Biometric => Some(("biometrics", value("Confirm it's you with Face ID."))),
-            Feature::BarcodeScanner => Some(("camera", value("Scan barcodes and QR codes."))),
-            Feature::Camera => Some(("camera", value("Take photos and videos."))),
-            Feature::Microphone => Some(("microphone", value("Record audio."))),
-            Feature::Geolocation => Some(("location", value("Show where you are."))),
-            Feature::PushNotifications | Feature::Notification => Some(("notifications", value(true))),
-            _ => None,
+            Feature::BiometricLogin => vec![("biometrics", value("Sign you back in with Face ID."))],
+            Feature::PrivacyScreen => vec![("biometrics", value("Unlock the app with Face ID."))],
+            Feature::Biometric => vec![("biometrics", value("Confirm it's you with Face ID."))],
+            Feature::BarcodeScanner => vec![("camera", value("Scan barcodes and QR codes."))],
+            Feature::Camera => vec![
+                ("camera", value("Take photos and videos.")),
+                ("save_photos", value("Save photos and videos to your library.")),
+            ],
+            Feature::Microphone => vec![("microphone", value("Record audio."))],
+            Feature::Geolocation => vec![("location", value("Show where you are."))],
+            Feature::PushNotifications | Feature::Notification => vec![("notifications", value(true))],
+            _ => Vec::new(),
         }
     }
 }
@@ -224,7 +227,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                     created.push(own_offline_page.clone());
                 }
             }
-            _ => changes.extend(add_plugin(&mut document, &name, feature.permission())),
+            _ => changes.extend(add_plugin(&mut document, &name, feature.permissions())),
         }
         if feature == Feature::Oauth {
             changes.extend(add_scheme(&mut document, &config.app.id));
@@ -463,20 +466,20 @@ fn icon_for(section: &str) -> &'static str {
     ICONS.iter().find(|(names, _)| names.contains(&section)).map_or("folder", |(_, icon)| icon)
 }
 
-/// `[plugins] key = true`, and the `[permissions]` entry the plugin needs when there is none.
+/// `[plugins] key = true`, and the `[permissions]` entries the plugin needs that are missing.
 /// Returns the changes made.
-fn add_plugin(document: &mut DocumentMut, key: &str, permission: Option<(&str, Item)>) -> Vec<String> {
+fn add_plugin(document: &mut DocumentMut, key: &str, permissions: Vec<(&str, Item)>) -> Vec<String> {
     let plugins = document.entry("plugins").or_insert(Item::Table(Table::new()));
     if plugins.get(key).and_then(Item::as_bool) == Some(true) {
         return Vec::new();
     }
     plugins[key] = value(true);
     let mut changes = vec![format!("[plugins] {key} = true")];
-    if let Some((name, item)) = permission {
-        let permissions = document.entry("permissions").or_insert(Item::Table(Table::new()));
-        if permissions.get(name).is_none() {
+    for (name, item) in permissions {
+        let table = document.entry("permissions").or_insert(Item::Table(Table::new()));
+        if table.get(name).is_none() {
             changes.push(format!("[permissions] {name} = {}", item.to_string().trim()));
-            permissions[name] = item;
+            table[name] = item;
         }
     }
     changes

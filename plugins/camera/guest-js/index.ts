@@ -1,8 +1,9 @@
 /**
  * Photos and videos for Tauri apps: the phone's camera, and its photo library through the system
  * picker, which needs no permission. Each function resolves `File`s you may upload or show, and
- * none when the user cancels. Register `lairport_camera::init()`, grant `camera:default`, and
- * give iOS and Android a reason for the camera (and the microphone, to record video on iOS).
+ * none when the user cancels, and `save` puts a photo or video in the photo library. Register
+ * `lairport_camera::init()`, grant `camera:default`, and give iOS and Android a reason for the
+ * camera (and the microphone, to record video on iOS, and the photo library, to save on iOS).
  *
  * ```ts
  * import { takePhoto } from '@lairport/plugin-camera';
@@ -80,4 +81,36 @@ export async function pickOne(options: Omit<PickOptions, 'limit'> = {}): Promise
 /** Lets the user pick several photos or videos, in the order they picked them. Resolves `[]` when they cancel. */
 export async function pick(options: PickOptions = {}): Promise<File[]> {
     return media('pick', { ...options, multiple: true });
+}
+
+/** A photo or video `save` put in the photo library. */
+export interface SavedToGallery {
+    /** Where it went: a `content://` URI on Android and the asset's identifier on iOS. */
+    id: string;
+    name: string;
+}
+
+/** A file's bytes in base64, read in chunks so a large file doesn't overflow the call stack. */
+async function base64(file: Blob): Promise<string> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    }
+
+    return btoa(binary);
+}
+
+/**
+ * Saves a photo or video, a `File`, a `Blob`, or the path of a file the app has, to the photo
+ * library. Resolves where it went, or `null` when the user doesn't allow the photo library.
+ */
+export async function save(file: Blob | string): Promise<SavedToGallery | null> {
+    const args =
+        typeof file === 'string'
+            ? { path: file }
+            : { name: file instanceof File ? file.name : '', type: file.type, data: await base64(file) };
+
+    return invoke<SavedToGallery | null>('plugin:camera|save', { file: args });
 }

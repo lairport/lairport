@@ -2326,6 +2326,7 @@ impl Config {
             ("NSCameraUsageDescription", &p.camera),
             ("NSMicrophoneUsageDescription", &p.microphone),
             ("NSPhotoLibraryUsageDescription", &p.photos),
+            ("NSPhotoLibraryAddUsageDescription", &p.save_photos),
             ("NSLocationWhenInUseUsageDescription", &p.location),
             ("NSContactsUsageDescription", &p.contacts),
             ("NSFaceIDUsageDescription", &p.biometrics),

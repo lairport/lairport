@@ -2216,6 +2216,12 @@ route.get("/settings/password", passwords::edit);
     assert!(mobile().contains("biometrics = \"Sign you back in with Face ID.\""));
     cli(root).args(["sync", "--check"]).assert().success();
 
+    // The camera takes two reasons: one for the camera, and one to save to the photo library.
+    cli(root).args(["install", "camera"]).assert().success();
+    assert!(mobile().contains("camera = \"Take photos and videos.\""), "{}", mobile());
+    assert!(mobile().contains("save_photos = \"Save photos and videos to your library.\""), "{}", mobile());
+    cli(root).args(["sync", "--check"]).assert().success();
+
     // The offline page to edit, which sync then bundles instead of its own.
     cli(root).args(["install", "offline-page"]).assert().success();
     let page = std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap();

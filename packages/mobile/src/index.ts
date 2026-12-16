@@ -2223,14 +2223,37 @@ const camera = {
     },
 };
 
+/** A photo or video `native.gallery.save` put in the photo library. */
+export interface SavedToGallery {
+    /** Where it went: a `content://` URI on Android and the asset's identifier on iOS. `null` in a browser and the desktop app. */
+    id: string | null;
+    /** Its name, such as `receipt.jpg`. */
+    name: string;
+}
+
+/** The last part of a path, such as `tour.mp4`. */
+function baseName(path: string): string {
+    return path.split(/[/\\]/).pop() ?? path;
+}
+
+/** Hands a file to the browser's own downloads. */
+function downloadFile(file: Blob, name: string): void {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
 /** The `accept` attribute for a picker type. */
 const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as const;
 
 /**
- * The phone's photo library, through the system picker, which needs no permission because the
- * app only sees what the user picks. In a browser and the desktop app, it opens the file chooser.
+ * The phone's photo library. Picking goes through the system picker, which needs no permission
+ * because the app only sees what the user picks. In a browser and the desktop app, it opens the
+ * file chooser, and `save` downloads the file instead.
  *
- * Enable it with `camera = true` under [plugins].
+ * Enable it with `camera = true` under [plugins]. Saving needs `[permissions] save_photos` on iOS.
  */
 const gallery = {
     /** Lets the user pick one photo or video. Resolves `null` when they cancel. */
@@ -2251,6 +2274,38 @@ const gallery = {
             { ...options, multiple: true },
             { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit },
         );
+    },
+
+    /**
+     * Saves a photo or video to the photo library, in an album named after the app on Android.
+     * Takes a `File` or `Blob`, such as one from `native.camera` or a canvas, or the `path` of
+     * a file `native.files.download` saved. Resolves where it went, or `null` when the user
+     * doesn't allow the photo library. Anything but a photo or video is refused.
+     */
+    async save(file: Blob | string): Promise<SavedToGallery | null> {
+        const name = typeof file === 'string' ? baseName(file) : file instanceof File ? file.name : '';
+
+        if (!phone()) {
+            // A path is a file the desktop app already saved to Downloads.
+            if (typeof file === 'string' || typeof document === 'undefined') {
+                return { id: null, name };
+            }
+
+            const [kind, format = 'jpeg'] = file.type.split('/');
+            const named = name || `${kind === 'video' ? 'video' : 'photo'}.${format.replace('quicktime', 'mov').replace('jpeg', 'jpg')}`;
+            downloadFile(file, named);
+
+            return { id: null, name: named };
+        }
+
+        const saved =
+            typeof file === 'string'
+                ? await call<SavedToGallery | null>('plugin:camera|save', { file: { path: file } })
+                : await call<SavedToGallery | null>('plugin:camera|save', {
+                      file: { name, type: file.type, data: await base64(file) },
+                  });
+
+        return saved ?? null;
     },
 };
 
@@ -2406,11 +2461,7 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
     }
 
     const blob = reader ? new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' }) : await response.blob();
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    downloadFile(blob, name);
 
     return { path: null, name, size: blob.size };
 }

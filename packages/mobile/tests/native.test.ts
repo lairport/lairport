@@ -1844,6 +1844,35 @@ describe('the camera and the photo library', () => {
         expect(invoke).not.toHaveBeenCalled();
     });
 
+    it('saves a File, a Blob, or a downloaded path to the photo library', async () => {
+        const answers = [
+            { id: 'content://media/external/images/media/7', name: 'receipt.jpg' },
+            null,
+            { id: 'ABC/L0/001', name: 'tour.mp4' },
+        ];
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', () => answers.shift());
+
+        const photo = new File([new Uint8Array([255, 216, 255])], 'receipt.jpg', { type: 'image/jpeg' });
+        expect(await native.gallery.save(photo)).toEqual({ id: 'content://media/external/images/media/7', name: 'receipt.jpg' });
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'receipt.jpg', type: 'image/jpeg', data: '/9j/' } });
+
+        // The user didn't allow the photo library. A Blob has no name, so the plugin names it.
+        expect(await native.gallery.save(new Blob(['x'], { type: 'image/png' }))).toBeNull();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { name: '', type: 'image/png', data: 'eA==' } });
+
+        expect(await native.gallery.save('/data/user/0/app/files/tour.mp4')).toEqual({ id: 'ABC/L0/001', name: 'tour.mp4' });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/user/0/app/files/tour.mp4' } });
+    });
+
+    it('downloads the file instead in a browser', async () => {
+        const links: Array<Record<string, unknown>> = [];
+        globals.document = { createElement: () => (links.push({ click: vi.fn() }), links.at(-1)) };
+
+        expect(await native.gallery.save(new Blob(['x'], { type: 'video/quicktime' }))).toEqual({ id: null, name: 'video.mov' });
+        expect(links[0]).toMatchObject({ download: 'video.mov' });
+        expect(links[0].click).toHaveBeenCalled();
+    });
+
     it('does nothing during server-side rendering', async () => {
         expect(await native.camera.takePhoto()).toBeNull();
         expect(await native.gallery.pick()).toEqual([]);

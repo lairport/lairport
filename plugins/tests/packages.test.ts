@@ -39,6 +39,16 @@ describe('the plugin packages send the commands the native code takes', () => {
         ]);
     });
 
+    it('saves a photo to the library as base64, or a file by its path', async () => {
+        core.invoke.mockResolvedValue({ id: 'content://media/external/images/media/7', name: 'a.png' });
+
+        await camera.save(new File(['hi'], 'a.png', { type: 'image/png' }));
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'a.png', type: 'image/png', data: 'aGk=' } });
+
+        await camera.save('/data/files/tour.mp4');
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/files/tour.mp4' } });
+    });
+
     it('resolves null when the user cancels the camera', async () => {
         core.invoke.mockResolvedValue([]);
 
