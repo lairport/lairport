@@ -32,6 +32,8 @@ pub enum Feature {
     Camera,
     /// QR and barcode scanning with the camera, with `native.scanner`.
     BarcodeScanner,
+    /// Recording from the microphone, with pause, resume, and a level meter, with `native.microphone`.
+    Microphone,
     /// Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`.
     Biometric,
     /// The system share sheet for text, links, and files, with `native.share`.
@@ -95,7 +97,7 @@ impl Feature {
         match self {
             Feature::Tabs | Feature::Header | Feature::OfflinePage => "Navigation",
             Feature::PushNotifications | Feature::Notification => "Notifications",
-            Feature::Camera | Feature::BarcodeScanner => "Camera",
+            Feature::Camera | Feature::BarcodeScanner | Feature::Microphone => "Camera and microphone",
             Feature::Biometric => "Sign-in",
             Feature::Share | Feature::Browser | Feature::ClipboardManager | Feature::Transfer | Feature::Review => {
                 "Sharing and links"
@@ -119,6 +121,7 @@ impl Feature {
             Feature::Biometric => Some(("biometrics", value("Confirm it's you with Face ID."))),
             Feature::BarcodeScanner => Some(("camera", value("Scan barcodes and QR codes."))),
             Feature::Camera => Some(("camera", value("Take photos and videos."))),
+            Feature::Microphone => Some(("microphone", value("Record audio."))),
             Feature::Geolocation => Some(("location", value("Show where you are."))),
             Feature::PushNotifications | Feature::Notification => Some(("notifications", value(true))),
             _ => None,

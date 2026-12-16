@@ -77,6 +77,7 @@
         "geolocation": false,
         "haptics": false,
         "keyboard": false,
+        "microphone": false,
         "notification": false,
         "push-notifications": false,
         "offline": false,
@@ -571,6 +572,11 @@
         "keyboard": {
           "type": "boolean",
           "description": "The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
+          "default": false
+        },
+        "microphone": {
+          "type": "boolean",
+          "description": "Microphone recording for `native.microphone`: start, pause, resume, and stop, with the\nsound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.\nAlpha.",
           "default": false
         },
         "notification": {

@@ -396,6 +396,11 @@ pub struct Plugins {
     /// it, and the bar above it on iOS. Alpha.
     #[serde(default)]
     pub keyboard: bool,
+    /// Microphone recording for `native.microphone`: start, pause, resume, and stop, with the
+    /// sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.
+    /// Alpha.
+    #[serde(default)]
+    pub microphone: bool,
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,

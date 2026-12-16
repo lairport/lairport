@@ -1538,6 +1538,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lairport-microphone"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "lairport-review"
 version = "0.1.0-alpha.1"
 dependencies = [

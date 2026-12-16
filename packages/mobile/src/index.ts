@@ -2488,6 +2488,318 @@ const files = {
     },
 };
 
+/** A recording `native.microphone.stop()` saved. */
+export interface Recording {
+    /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which keeps it in memory. */
+    path: string | null;
+    /** Its name, such as `recording-20261216-142501.m4a`. */
+    name: string;
+    /** Its MIME type: `audio/mp4` in the app, and what the browser records in a browser, such as `audio/webm`. */
+    type: string;
+    /** Seconds of sound, leaving out the time it was paused. */
+    duration: number;
+    /** Its size in bytes. */
+    size: number;
+    /** The recording as a `File`, to post with an Inertia form. */
+    file(): Promise<File>;
+}
+
+/** Why the microphone refused, as `MicrophoneError`'s `code` says it. */
+export type MicrophoneErrorCode =
+    | 'permissionDenied'
+    | 'noReason'
+    | 'busy'
+    | 'notRecording'
+    | 'unavailable'
+    | 'tooShort'
+    | 'unsupported';
+
+/**
+ * The microphone refused. `code` says why: `permissionDenied` when the user doesn't allow it,
+ * `unavailable` while a phone call or another app has it, `busy` when a recording is already
+ * running, and `noReason` when `[permissions] microphone` is missing.
+ */
+export class MicrophoneError extends Error {
+    constructor(
+        message: string,
+        public readonly code: MicrophoneErrorCode,
+    ) {
+        super(message);
+        this.name = 'MicrophoneError';
+    }
+}
+
+/** Calls the microphone plugin, turning its refusals into a `MicrophoneError`. */
+async function callMicrophone<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(`plugin:microphone|${command}`, args);
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+            const refusal = error as { message: string; code: MicrophoneErrorCode };
+
+            throw new MicrophoneError(refusal.message, refusal.code);
+        }
+
+        throw error;
+    }
+}
+
+/** What the browser is recording, when the page isn't in the phone app. */
+interface BrowserRecording {
+    recorder: MediaRecorder;
+    stream: MediaStream;
+    chunks: Blob[];
+    context?: AudioContext;
+    meter: ReturnType<typeof setInterval>;
+    since: number;
+    recorded: number;
+}
+
+let browserRecording: BrowserRecording | undefined;
+const levelListeners = new Set<(level: number) => void>();
+const interruptListeners = new Set<() => void>();
+
+/** The browser's best format a Laravel upload knows: MP4 audio where it can, as Safari records, else WebM. */
+function browserAudioType(): string {
+    const types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+
+    return types.find((type) => MediaRecorder.isTypeSupported?.(type)) ?? '';
+}
+
+/** Records in a browser and the desktop app with `getUserMedia` and the web's `MediaRecorder`. */
+async function startInBrowser(): Promise<void> {
+    if (browserRecording) {
+        throw new MicrophoneError('A recording is already running. Stop it before you start another.', 'busy');
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new MicrophoneError(
+            "This browser can't record here. Browsers only record on https:// pages and on localhost.",
+            'unsupported',
+        );
+    }
+
+    let stream: MediaStream;
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+        const denied = error instanceof Error && /NotAllowed|Security/.test(error.name);
+
+        throw new MicrophoneError(
+            denied
+                ? "The microphone isn't allowed. Your user can allow it in the browser's site settings."
+                : `The microphone could not start: ${error instanceof Error ? error.message : String(error)}`,
+            denied ? 'permissionDenied' : 'unavailable',
+        );
+    }
+
+    const type = browserAudioType();
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => event.data.size > 0 && chunks.push(event.data);
+
+    // The level meter, from the sound's loudness on the same 60 dB scale as the phones.
+    let context: AudioContext | undefined;
+    let read = () => 0;
+
+    if (typeof AudioContext !== 'undefined') {
+        context = new AudioContext();
+        const analyser = context.createAnalyser();
+        const samples = new Float32Array(analyser.fftSize);
+        context.createMediaStreamSource(stream).connect(analyser);
+        read = () => {
+            analyser.getFloatTimeDomainData(samples);
+            const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
+
+            return power > 0 ? Math.min(1, Math.max(0, (10 * Math.log10(power) + 60) / 60)) : 0;
+        };
+    }
+
+    const meter = setInterval(() => {
+        if (recorder.state === 'recording') {
+            const level = read();
+            levelListeners.forEach((listener) => listener(level));
+        }
+    }, 100);
+
+    // The system took the microphone, such as for a phone call, or it was unplugged.
+    for (const track of stream.getAudioTracks()) {
+        track.addEventListener('mute', () => interruptInBrowser());
+        track.addEventListener('ended', () => interruptInBrowser());
+    }
+
+    recorder.start(1000);
+    browserRecording = { recorder, stream, chunks, context, meter, since: Date.now(), recorded: 0 };
+}
+
+function pauseInBrowser(recording: BrowserRecording): void {
+    if (recording.recorder.state === 'recording') {
+        recording.recorder.pause();
+        recording.recorded += Date.now() - recording.since;
+    }
+}
+
+function interruptInBrowser(): void {
+    if (browserRecording?.recorder.state === 'recording') {
+        pauseInBrowser(browserRecording);
+        interruptListeners.forEach((listener) => listener());
+    }
+}
+
+async function stopInBrowser(recording: BrowserRecording): Promise<Recording> {
+    pauseInBrowser(recording);
+    browserRecording = undefined;
+    clearInterval(recording.meter);
+    const stopped = new Promise((resolve) => recording.recorder.addEventListener('stop', resolve, { once: true }));
+    recording.recorder.stop();
+    await stopped;
+    recording.stream.getTracks().forEach((track) => track.stop());
+    void recording.context?.close();
+
+    const type = recording.recorder.mimeType || recording.chunks[0]?.type || 'audio/webm';
+    const extension = type.startsWith('audio/mp4') ? 'm4a' : type.startsWith('audio/ogg') ? 'ogg' : 'webm';
+    const name = `${recordingName()}.${extension}`;
+    const file = new File(recording.chunks, name, { type: type.split(';')[0] });
+
+    return { path: null, name, type: file.type, duration: recording.recorded / 1000, size: file.size, file: async () => file };
+}
+
+/** A name like `recording-20261216-142501`, as the phones name theirs. */
+function recordingName(): string {
+    const now = new Date();
+    const two = (value: number) => String(value).padStart(2, '0');
+
+    return `recording-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+function noBrowserRecording(): never {
+    throw new MicrophoneError('There is no recording. Start one with native.microphone.start() first.', 'notRecording');
+}
+
+/**
+ * Records from the microphone, with pause, resume, and the sound's level for a meter. Needs
+ * `microphone = true` under [plugins] and a reason in `[permissions] microphone`. Alpha.
+ *
+ * ```ts
+ * const stop = native.microphone.onLevel((level) => setLevel(level));
+ * await native.microphone.start();
+ * // ...
+ * const recording = await native.microphone.stop();
+ * stop();
+ * form.post('/notes', { audio: await recording.file() });
+ * ```
+ *
+ * In the app it records AAC in an `.m4a` file. In a browser and the desktop app it records with
+ * the web's `MediaRecorder`, which needs an https:// page or localhost. A refusal throws a
+ * `MicrophoneError` whose `code` says why.
+ */
+const microphone = {
+    /** Asks for the microphone the first time, then starts recording. */
+    async start(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('start');
+
+            return;
+        }
+
+        await startInBrowser();
+    },
+
+    /** Pauses the recording, which `resume` carries on in the same file. */
+    async pause(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('pause');
+
+            return;
+        }
+
+        pauseInBrowser(browserRecording ?? noBrowserRecording());
+    },
+
+    /**
+     * Carries on a paused recording, such as after a phone call. Throws a `MicrophoneError` with
+     * code `unavailable` while the call still holds the microphone.
+     */
+    async resume(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('resume');
+
+            return;
+        }
+
+        const recording = browserRecording ?? noBrowserRecording();
+
+        if (recording.recorder.state === 'paused') {
+            recording.recorder.resume();
+            recording.since = Date.now();
+        }
+    },
+
+    /** Stops recording, resolving the saved recording, to upload with `native.files.upload` or a form. */
+    async stop(): Promise<Recording> {
+        if (!phone()) {
+            return stopInBrowser(browserRecording ?? noBrowserRecording());
+        }
+
+        const saved = (await callMicrophone<Omit<Recording, 'file'> & { path: string }>('stop'))!;
+
+        return {
+            ...saved,
+            async file() {
+                // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+                const bytes = await callMicrophone<ArrayBuffer | number[]>('read', { path: saved.path });
+
+                return new File([new Uint8Array(bytes ?? [])], saved.name, { type: saved.type });
+            },
+        };
+    },
+
+    /**
+     * Calls `callback` about ten times a second while recording, with the sound's level from
+     * 0 (silence) to 1 (as loud as the microphone hears), for a meter. Returns a function that
+     * stops calling it.
+     */
+    onLevel(callback: (level: number) => void): () => void {
+        if (phone()) {
+            return listenToMicrophone<{ level: number }>('level', ({ level }) => callback(level));
+        }
+
+        levelListeners.add(callback);
+
+        return () => void levelListeners.delete(callback);
+    },
+
+    /**
+     * Calls `callback` when a phone call, another app, or the app leaving the screen pauses the
+     * recording. Show a way to `resume()` it. Returns a function that stops calling it.
+     */
+    onInterrupt(callback: () => void): () => void {
+        if (phone()) {
+            return listenToMicrophone('interrupted', () => callback());
+        }
+
+        interruptListeners.add(callback);
+
+        return () => void interruptListeners.delete(callback);
+    },
+};
+
+/** Listens to the microphone plugin's `event` until the returned function is called. */
+function listenToMicrophone<T>(event: string, callback: (payload: T) => void): () => void {
+    let listening = true;
+
+    listen<T>('microphone', event, (payload) => listening && callback(payload)).catch((error) =>
+        console.error(
+            `${error instanceof Error ? error.message : String(error)}. The microphone needs \`microphone = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+        ),
+    );
+
+    return () => {
+        listening = false;
+    };
+}
+
 /** Tauri's `BaseDirectory` values: the user's documents, which on a phone are the app's own, and downloads. */
 const DOCUMENT_DIRECTORY = 6;
 const DOWNLOAD_DIRECTORY = 7;
@@ -2650,6 +2962,7 @@ export const native = {
     device,
     files,
     keyboard,
+    microphone,
     notifications,
     push,
     review,

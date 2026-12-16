@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { native, nativeChrome } from '../src/index';
+import { MicrophoneError, native, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 
@@ -46,6 +46,15 @@ describe('outside the app, including server-side rendering', () => {
         expect(native.network.onChange(() => {})).toBeTypeOf('function');
         expect(native.deepLink.onOpen(() => {})).toBeTypeOf('function');
         expect(native.location.watch(() => {})).toBeTypeOf('function');
+    });
+
+    it('says the browser cannot record where getUserMedia is missing, such as over plain http', async () => {
+        globals.navigator = { userAgent: 'Mozilla/5.0 (iPhone)', mediaDevices: undefined };
+
+        const error = await native.microphone.start().catch((error) => error);
+        expect(error).toBeInstanceOf(MicrophoneError);
+        expect(error.code).toBe('unsupported');
+        await expect(native.microphone.stop()).rejects.toThrow('Start one with native.microphone.start() first.');
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
@@ -426,6 +435,71 @@ describe('inside the app', () => {
         expect(invoke).toHaveBeenCalledWith('plugin:device|flashlight', { on: true });
         await native.device.openSettings();
         expect(invoke).toHaveBeenCalledWith('plugin:device|open_settings', undefined);
+    });
+
+    it('records with the microphone plugin and reads the recording as a File', async () => {
+        const saved = { path: '/data/cache/lairport-microphone/a1.m4a', name: 'recording-20261216-142501.m4a', type: 'audio/mp4', duration: 12.5, size: 4 };
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) => {
+            switch (command) {
+                case 'plugin:microphone|stop':
+                    return saved;
+                case 'plugin:microphone|read':
+                    return [1, 2, 3, 4];
+            }
+        });
+
+        await native.microphone.start();
+        await native.microphone.pause();
+        await native.microphone.resume();
+        const recording = await native.microphone.stop();
+
+        expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+            'plugin:microphone|start',
+            'plugin:microphone|pause',
+            'plugin:microphone|resume',
+            'plugin:microphone|stop',
+        ]);
+        expect({ ...recording, file: undefined }).toEqual({ ...saved, file: undefined });
+
+        const file = await recording.file();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:microphone|read', { path: saved.path });
+        expect([file.name, file.type, file.size]).toEqual([saved.name, 'audio/mp4', 4]);
+    });
+
+    it('throws the microphone plugin refusal as a MicrophoneError with its code', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce({ message: "The microphone isn't allowed.", code: 'permissionDenied' });
+
+        const error = await native.microphone.start().catch((error) => error);
+        expect(error).toBeInstanceOf(MicrophoneError);
+        expect([error.code, error.message]).toEqual(['permissionDenied', "The microphone isn't allowed."]);
+
+        invoke.mockRejectedValueOnce('plugin microphone not found');
+        await expect(native.microphone.start()).rejects.toThrow('`microphone = true` under [plugins] in lairport.toml');
+    });
+
+    it('hears the microphone level and interruptions until the page stops listening', async () => {
+        const invoke = inApp();
+        const handlers: ((raw: unknown) => void)[] = [];
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => handlers.push(callback) - 1,
+        };
+        const levels: number[] = [];
+        const interrupted = vi.fn();
+
+        const stop = native.microphone.onLevel((level) => levels.push(level));
+        native.microphone.onInterrupt(interrupted);
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'level', handler: '__CHANNEL__:0' });
+        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'interrupted', handler: '__CHANNEL__:1' });
+
+        handlers[0]({ index: 0, message: { level: 0.25 } });
+        handlers[1]({ index: 0, message: {} });
+        stop();
+        handlers[0]({ index: 1, message: { level: 0.75 } });
+        expect(levels).toEqual([0.25]);
+        expect(interrupted).toHaveBeenCalledOnce();
     });
 
     it('says how to enable the device plugin when the app lacks it', async () => {

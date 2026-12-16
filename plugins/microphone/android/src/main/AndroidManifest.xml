@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RECORD_AUDIO comes from the app's manifest, which `lairport sync` writes from [permissions] microphone. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

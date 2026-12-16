@@ -1015,6 +1015,29 @@ fn the_review_plugin_comes_from_crates_io_for_phones_only() {
 }
 
 #[test]
+fn the_microphone_comes_from_crates_io_and_needs_its_reason() {
+    let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nmicrophone = true\n"), "lairport.toml");
+    assert!(format!("{:?}", without.unwrap_err()).contains("the `microphone` plugin needs `permissions.microphone`"));
+
+    let config = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmicrophone = true\n\n[permissions]\nmicrophone = \"Record voice notes.\"\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "microphone").unwrap();
+    assert_eq!(
+        (plugin.crate_name, plugin.registry, plugin.requires),
+        ("lairport-microphone", None, Some("microphone"))
+    );
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("microphone:default")));
+    assert!(
+        config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_microphone::init());")
+    );
+}
+
+#[test]
 fn biometric_login_needs_the_biometrics_reason() {
     let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "lairport.toml");
     let error = format!("{:?}", without.unwrap_err());

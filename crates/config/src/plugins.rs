@@ -213,6 +213,20 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.microphone`. Every command
+    // records, so `[permissions] microphone` is required up front.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "microphone",
+            "lairport-microphone",
+            "lairport_microphone::init()",
+            &["microphone:default"],
+            "@lairport/core",
+            Some("microphone"),
+            false,
+        )
+    },
     plugin(
         "notification",
         "tauri-plugin-notification",
@@ -322,6 +336,7 @@ impl Plugins {
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
             "keyboard" => self.keyboard,
+            "microphone" => self.microphone,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
             "oauth" => self.oauth,

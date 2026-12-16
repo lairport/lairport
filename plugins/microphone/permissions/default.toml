@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Record from the microphone, pause and resume the recording, and read the recorded file."
+permissions = ["allow-start", "allow-pause", "allow-resume", "allow-stop", "allow-read"]
