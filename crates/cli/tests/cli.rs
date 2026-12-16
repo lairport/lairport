@@ -13,7 +13,7 @@ fn laravel_app() -> TempDir {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"database-postgres\"] }\n",
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.4\", features = [\"database-postgres\"] }\n",
     )
     .unwrap();
     std::fs::write(root.join("src/lib.rs"), "").unwrap();
@@ -110,7 +110,7 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
     let root = dir.path();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"reverb\"] }\n",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.4\", features = [\"reverb\"] }\n",
     )
     .unwrap();
     std::fs::create_dir_all(root.join("crates/billing/src")).unwrap();
@@ -637,14 +637,14 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let app = laravel_app();
     let root = app.path();
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.1\"")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.4\"", "version = \"0.1\"")).unwrap();
 
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport works with 0.2 and 0.3"))
-        .stderr(predicate::str::contains("laravel-rust = \"0.3\""))
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport works with 0.2, 0.3 and 0.4"))
+        .stderr(predicate::str::contains("laravel-rust = \"0.4\""))
         .stderr(predicate::str::contains("cargo update -p laravel-rust"));
     assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.1 app");
 
@@ -656,7 +656,7 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "fail");
-    assert_eq!(check["detail"], "0.1.4; lairport works with 0.2 and 0.3");
+    assert_eq!(check["detail"], "0.1.4; lairport works with 0.2, 0.3 and 0.4");
     assert_eq!(output.status.code(), Some(1));
 
     std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.2.0"))).unwrap();
@@ -678,23 +678,23 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
 
     // A laravel-rust that came out after this lairport: the app's lairport-laravel accepts it, or
     // the lock would hold two versions, so only the CLI needs updating.
-    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.4.0"))).unwrap();
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.5.0"))).unwrap();
     let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "warn");
-    assert_eq!(check["detail"], "0.4.0, newer than this lairport was tested with (0.2 and 0.3)");
+    assert_eq!(check["detail"], "0.5.0, newer than this lairport was tested with (0.2, 0.3 and 0.4)");
 
     // init would add a lairport-laravel that can't take it, so it stops first.
     std::fs::remove_file(root.join("Cargo.lock")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.4\"")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.4\"", "version = \"0.5\"")).unwrap();
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.4, which came out after this lairport"))
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.5, which came out after this lairport"))
         .stderr(predicate::str::contains("cargo install lairport"));
-    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.4 app");
+    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.5 app");
 }
 
 #[test]
@@ -3320,7 +3320,7 @@ fn init_in_a_nested_workspace_member_and_without_package_json() {
     std::fs::create_dir_all(shop.join("src")).unwrap();
     std::fs::write(
         shop.join("Cargo.toml"),
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel-rust = \"0.3\"\n",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel-rust = \"0.4\"\n",
     )
     .unwrap();
     std::fs::write(shop.join("src/lib.rs"), "").unwrap();

@@ -76,16 +76,16 @@ cargo run -- key:generate
 
 If your server stops compiling after `lairport init` with errors such as "the trait bound is not satisfied" or "there are multiple different versions of crate `laravel`", Cargo is building two versions of `laravel-rust`: your app's own, and the one `lairport-laravel` asked for. The `doctor` command lists both under `laravel-rust`.
 
-If you created your app with `laravel new --rust` on or after 8 December 2026, it uses `laravel-rust` 0.3, which Lairport 0.8.0 and earlier didn't accept. Lairport 0.8.1 works with both 0.2 and 0.3, so update the CLI and the library, and Cargo goes back to one copy, your app's own:
+This happens when your app moves to a `laravel-rust` that your `lairport-laravel` doesn't accept yet, such as 0.4, which Lairport 0.11.0 and earlier don't accept. Lairport 0.11.1 works with 0.2, 0.3 and 0.4, so update the CLI and the library, and Cargo goes back to one copy, your app's own:
 
 ```sh
 cargo install lairport
 cargo update -p lairport-laravel
 ```
 
-Make sure the `lairport` dependency in your `Cargo.toml` file asks for `"0.8"`, so the update can reach 0.8.1. The same `cargo update -p lairport-laravel` fixes an app on `laravel-rust` 0.2 whose lock file picked up 0.3 alongside it.
+Make sure the `lairport` dependency in your `Cargo.toml` file asks for `"0.11"`, so the update can reach 0.11.1. The same `cargo update -p lairport-laravel` fixes an app whose lock file picked up a second `laravel-rust` alongside its own.
 
-If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or 0.3. Change the `laravel-rust` line in your `Cargo.toml` file to `0.3`, then update the lock file:
+If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or later. Change the `laravel-rust` line in your `Cargo.toml` file to `0.4`, then update the lock file:
 
 ```sh
 cargo update -p laravel-rust
@@ -101,7 +101,7 @@ Update Lairport, then run `init` again:
 cargo install lairport
 ```
 
-If no release supports that version yet, set the `laravel-rust` line in your `Cargo.toml` file back to the newest version Lairport names, such as `0.3`, and run `cargo update -p laravel-rust`.
+If no release supports that version yet, set the `laravel-rust` line in your `Cargo.toml` file back to the newest version Lairport names, such as `0.4`, and run `cargo update -p laravel-rust`.
 
 ## The App Shows the Web Header and Navigation
 

@@ -21,7 +21,7 @@ default = ["push"]
 push = ["dep:jsonwebtoken", "dep:reqwest"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = ">=0.2, <0.4", default-features = false }
+laravel = { package = "laravel-rust", version = ">=0.2, <0.5", default-features = false }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"], optional = true }
 lairport-config = { path = "../config", version = "0.11.0" }
 # APNs only speaks HTTP/2; Laravel's HTTP client negotiates it once reqwest has it.
@@ -35,5 +35,5 @@ name = "push"
 required-features = ["push"]
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = ">=0.2, <0.4", default-features = false }
+laravel = { package = "laravel-rust", version = ">=0.2, <0.5", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
