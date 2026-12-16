@@ -14,6 +14,7 @@ These guides match the version of `lairport` this application depends on.
 - [Toasts and Action Sheets](toasts-and-action-sheets.md): Show a short message that goes by itself, and offer a list of actions from the bottom of the screen.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
 - [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
+- [Store Reviews](reviews.md): Ask for a rating with the store's own review prompt, Google Play's in-app review on Android and StoreKit's on iOS, without leaving your app.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
 - [Uploads and Downloads](transfers.md): Download files onto the phone and upload them with a progress bar, through Tauri's upload plugin.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.

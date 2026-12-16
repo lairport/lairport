@@ -34,7 +34,7 @@ The groups are these:
 | Notifications | `push-notifications`, `notification` |
 | Camera | `camera`, `barcode-scanner` |
 | Sign-in | `biometric` |
-| Sharing and links | `share`, `browser`, `clipboard-manager`, `transfer` |
+| Sharing and links | `share`, `browser`, `clipboard-manager`, `transfer`, `review` |
 | Device | `haptics`, `geolocation`, `keyboard`, `device`, `store` |
 | Paid, with a Starter plan | `biometric-login`, `privacy-screen`, `oauth`, `secure-storage`, `sqlite`, `offline` |
 
@@ -64,6 +64,7 @@ The following official plugins are available today:
 | `notification` | Local notifications. For remote push through APNs or Firebase, see [Push Notifications](/push-notifications/). |
 | `opener` | Opening links in other apps, for `native.opener`. Every app has it. |
 | `os` | The operating system's version, architecture, and locale, for `native.os`. Every app has it. |
+| `review` | The store's own review prompt: Google Play's in-app review on Android and StoreKit's on iOS. See [Store Reviews](/reviews/). Alpha |
 | `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
 | `transfer` | Downloads and uploads with progress, through Tauri's upload plugin. See [Uploads and Downloads](/transfers/). Alpha |
@@ -72,7 +73,7 @@ The [configuration](/configuration/#plugins) documentation describes each of the
 
 Three of these plugins come with every app, so you never add a `[plugins]` line for them: `dialog`, `opener`, and `os`. Use them with `native.dialog.alert()` and `native.dialog.confirm()`, `native.opener.open()`, and `native.os.version()`, `native.os.arch()`, and `native.os.locale()`.
 
-The `browser`, `camera`, `device`, `keyboard`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
+The `browser`, `camera`, `device`, `keyboard`, `review`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
 
 Any Tauri 2 app may use the `browser`, `camera`, `keyboard`, and `share` plugins without Lairport. Each has its own JavaScript package for that, such as `@lairport/plugin-camera`, and its README on crates.io shows how to add it. In a Lairport app, you need none of them: `@lairport/core` already calls every plugin.
 
