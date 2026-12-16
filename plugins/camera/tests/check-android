@@ -2,8 +2,9 @@
 # Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
 # photo in the camera app, cancels it, picks two photos and then one in the system photo picker,
 # cancels the picker, then saves a photo and a video to the photo library and finds them there.
-# Takes a screenshot at each screen into out/, and exits non-zero unless every check passes. With tests/visual in the tree, `results.mjs` then compares done.png with its
-# reference for the public screenshot runs.
+# Takes a screenshot at each screen into out/, and exits non-zero unless every check passes. It
+# removes the photos it pushed and saved when it ends, pass or fail. With tests/visual in the
+# tree, `results.mjs` then compares done.png with its reference for the public screenshot runs.
 #
 #   plugins/camera/tests/check-android out/camera.apk
 set -euo pipefail
@@ -16,10 +17,24 @@ app=app.lairport.cameracheck
 mkdir -p "$out"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
-# Leaves the phone as it was found: its real clock back, the port forward removed, and the server stopped.
+# What the run added to the photo library: the fixtures it pushed, and what the page saved to the
+# app's albums. Kept until the end, as the picker steps need the fixtures and the checks the albums.
+clean_library() {
+    adb shell content delete --uri content://media/external/images/media \
+        --where "\"relative_path = 'Pictures/' AND _display_name LIKE 'check-%'\"" > /dev/null 2>&1 || true
+    adb shell rm -f /sdcard/Pictures/check-sideways.jpg /sdcard/Pictures/check-square.jpg > /dev/null 2>&1 || true
+    for kind in images:Pictures video:Movies; do
+        adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
+            --where "\"relative_path LIKE '${kind#*:}/Camera Check%'\"" > /dev/null 2>&1 || true
+    done
+}
+
+# Leaves the phone as it was found: its real clock back, the photo library as it was, the port
+# forward removed, and the server stopped.
 finish() {
     demo exit || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    clean_library
     adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
 }
@@ -37,7 +52,7 @@ for photo in sideways square; do
     done
 done
 adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
-# What an earlier run saved to the app's albums, so this run's files keep their names.
+# What an interrupted earlier run left in the app's albums, so this run's files keep their names.
 for kind in images:Pictures video:Movies; do
     adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
         --where "\"relative_path LIKE '${kind#*:}/Camera Check%'\"" > /dev/null 2>&1 || true
