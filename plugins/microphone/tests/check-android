@@ -40,10 +40,10 @@ for _ in $(seq 1 100); do
     python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
     sleep 0.2
 done
-adb reverse tcp:8000 tcp:8000
+adb reverse tcp:8000 tcp:8000 > /dev/null
 
 screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
-launch() { adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null; }
+launch() { adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; }
 
 wait_for() {
     for _ in $(seq 1 120); do
