@@ -201,6 +201,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `keyboard` | boolean | `false` | The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding it, and the bar above it on iOS. Alpha. |
+| `microphone` | boolean | `false` | Microphone recording for `native.microphone`: start, pause, resume, and stop, with the sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`. Alpha. |
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/native/google-services.json`. |
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `native.offline`. A paid plugin, from the `lairport` Cargo registry. |

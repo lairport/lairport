@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# The microphone check on the iOS simulator, as check-android runs it: builds the check app, runs
+# the page with the microphone refused, then allowed, and opens Settings mid-recording to check
+# the interruption. The simulator records from the Mac's audio input, or silence without one, so
+# it needs levels and a file, not sound. Writes server.log, screenshots, and the uploaded
+# recordings to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+out="$here/out"
+log="$out/server.log"
+app_id=app.lairport.microphonecheck
+rm -rf "$out" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+"$here/make-app" /tmp/microphone-app
+(cd /tmp/microphone-app && "$repo/target/debug/lairport" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find /tmp/microphone-app/apps/native/gen/apple/build -name '*.app' -type d | head -1)"
+echo "App: $app"
+xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+xcrun simctl install "$device" "$app"
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true; rm -f "$here/page/expect.json"' EXIT
+sleep 1
+
+wait_for() {
+    for _ in $(seq 1 120); do
+        [[ "$(grep -c "$1" "$log" || true)" -ge "$2" ]] && return 0
+        sleep 1
+    done
+    screenshot stuck
+    echo "The page never reached \"$1\" ($2)."
+    cat "$log"
+    return 1
+}
+screenshot() { xcrun simctl io "$device" screenshot "$out/$1.png" > /dev/null 2>&1; }
+
+echo '{ "refuse": true }' > "$here/page/expect.json"
+xcrun simctl privacy "$device" revoke microphone "$app_id"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for '^PASS done' 1 || exit 1
+screenshot refused
+xcrun simctl terminate "$device" "$app_id"
+
+echo '{ "sound": false }' > "$here/page/expect.json"
+xcrun simctl privacy "$device" grant microphone "$app_id"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for '^PASS step levels' 1 || exit 1
+screenshot recorded
+wait_for '^PASS leave now' 1 || exit 1
+sleep 1
+xcrun simctl launch "$device" com.apple.Preferences > /dev/null
+sleep 3
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for '^PASS done' 2 || exit 1
+sleep 1
+screenshot done
+xcrun simctl terminate "$device" "$app_id" || true
+
+cat "$log"
+for file in form raw; do
+    [[ -s "$out/$file.m4a" ]] && echo "$file.m4a: $(afinfo "$out/$file.m4a" | grep -E 'File type|duration' | tr '\n' ' ')"
+done
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 2 ]]

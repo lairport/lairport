@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Runs the microphone check page on a running Android emulator or phone. The first launch has the
+# microphone refused and expects `permissionDenied`; the second grants it and records, pauses,
+# resumes, reads the levels, uploads the recording both ways, and sends the app to the
+# background mid-recording to check the interruption. Screenshots, the uploaded recordings
+# (form.m4a, raw.m4a), and logs go into out/; it exits non-zero unless every check passes.
+#
+# An emulator's microphone is the computer's audio input, which a headless emulator doesn't
+# have, so it records silence: the check then needs levels and a file, not sound. On a phone, it
+# needs real sound too, so talk while it records.
+#
+#   plugins/microphone/tests/check-android out/microphone.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.microphonecheck
+permission=android.permission.RECORD_AUDIO
+mkdir -p "$out"
+: > "$log"
+rm -f "$out/form.m4a" "$out/raw.m4a"
+
+sound=true
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.hardware | tr -d '\r')" == ranchu ]] && sound=false
+
+finish() {
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+    rm -f "$here/page/expect.json"
+}
+trap finish EXIT
+adb logcat -c || true
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000
+
+screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
+launch() { adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null; }
+
+wait_for() {
+    for _ in $(seq 1 120); do
+        [[ "$(grep -c "$1" "$log" || true)" -ge "$2" ]] && return 0
+        sleep 1
+    done
+    screenshot stuck
+    echo "The page never reached \"$1\" ($2)."
+    cat "$log"
+    return 1
+}
+
+adb uninstall "$app" > /dev/null 2>&1 || true
+adb install "$apk" > /dev/null
+
+# Run 1: refused, as when the user taps "Don't allow" twice, so Android stops asking.
+echo '{ "refuse": true }' > "$here/page/expect.json"
+adb shell pm revoke "$app" "$permission" 2>/dev/null || true
+adb shell pm set-permission-flags "$app" "$permission" user-fixed
+launch
+wait_for '^PASS done' 1
+screenshot refused
+adb shell am force-stop "$app"
+
+# Run 2: allowed.
+echo "{ \"sound\": $sound }" > "$here/page/expect.json"
+adb shell pm clear-permission-flags "$app" "$permission" user-fixed
+adb shell pm grant "$app" "$permission"
+launch
+wait_for '^PASS step levels' 1
+screenshot recorded
+wait_for '^PASS leave now' 1
+sleep 1
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+launch
+wait_for '^PASS done' 2
+sleep 1
+screenshot done
+adb shell am force-stop "$app"
+
+cat "$log"
+for file in form raw; do
+    [[ -s "$out/$file.m4a" ]] && command -v ffprobe > /dev/null \
+        && echo "$file.m4a: $(ffprobe -v error -show_entries format=format_name,duration -of csv=p=0 "$out/$file.m4a")"
+done
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 2 ]]

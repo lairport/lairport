@@ -22,7 +22,7 @@ await native.microphone.start();
 
 const recording = await native.microphone.stop();
 stop();
-form.post('/notes', { audio: await recording.file() });
+router.post('/notes', { audio: await recording.file() });
 ```
 
 Read [The Microphone](https://docs.lairport.app/microphone/) guide.

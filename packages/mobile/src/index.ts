@@ -2687,7 +2687,7 @@ function noBrowserRecording(): never {
  * // ...
  * const recording = await native.microphone.stop();
  * stop();
- * form.post('/notes', { audio: await recording.file() });
+ * router.post('/notes', { audio: await recording.file() });
  * ```
  *
  * In the app it records AAC in an `.m4a` file. In a browser and the desktop app it records with

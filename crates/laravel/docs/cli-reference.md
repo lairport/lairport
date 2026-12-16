@@ -103,6 +103,8 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
     QR and barcode scanning with the camera, with `native.scanner`
+  - `microphone`:
+    Recording from the microphone, with pause, resume, and a level meter, with `native.microphone`
   - `biometric`:
     Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:
@@ -171,6 +173,8 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
     QR and barcode scanning with the camera, with `native.scanner`
+  - `microphone`:
+    Recording from the microphone, with pause, resume, and a level meter, with `native.microphone`
   - `biometric`:
     Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:

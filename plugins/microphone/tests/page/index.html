@@ -1,0 +1,148 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Microphone check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+#meter { height: 12px; background: #e5e7eb; border-radius: 6px; overflow: hidden; }
+#level { height: 100%; width: 0; background: #16a34a; }
+li { overflow-wrap: anywhere; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Microphone</h1>
+<p id="step">Starting...</p>
+<div id="meter"><div id="level"></div></div>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order and reports it to server.py. `expect.json`, which the check script
+// writes, says whether this run checks a refused permission, and whether the microphone hears
+// real sound (a phone) or may give silence (an emulator or simulator without an input).
+import { MicrophoneError, native } from './core.js';
+
+const list = document.getElementById('results');
+const expected = await fetch('/expect.json').then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`).catch(() => {});
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, `${error?.name}: ${error?.code ?? ''} ${error?.message ?? error}`);
+    }
+}
+
+async function refusal(run) {
+    try {
+        await run();
+        return 'none';
+    } catch (error) {
+        return error instanceof MicrophoneError ? error.code : `${error?.name}: ${error?.message ?? error}`;
+    }
+}
+
+await step('runs in the app', async () => [native.isMobile(), native.platform()]);
+
+if (expected.refuse) {
+    await step('a refused microphone throws permissionDenied', async () => {
+        const code = await refusal(() => native.microphone.start());
+        return [code === 'permissionDenied', code];
+    });
+} else {
+    await step('stop without a recording throws notRecording', async () => {
+        const code = await refusal(() => native.microphone.stop());
+        return [code === 'notRecording', code];
+    });
+
+    const levels = [];
+    const stopLevels = native.microphone.onLevel((level) => {
+        levels.push(level);
+        document.getElementById('level').style.width = `${level * 100}%`;
+    });
+    let recording;
+
+    await step('records 2s, pauses 1s, resumes 1s, and stops', async () => {
+        await native.microphone.start();
+        const busy = await refusal(() => native.microphone.start());
+        await wait(2000);
+        await native.microphone.pause();
+        const paused = levels.length;
+        await wait(1000);
+        const duringPause = levels.length - paused;
+        await native.microphone.resume();
+        await wait(1000);
+        recording = await native.microphone.stop();
+        const ok =
+            busy === 'busy' &&
+            duringPause <= 1 &&
+            recording.type === 'audio/mp4' &&
+            /^recording-\d{8}-\d{6}\.m4a$/.test(recording.name) &&
+            recording.size > 0 &&
+            recording.duration >= 2.5 &&
+            recording.duration <= 3.8;
+        return [ok, JSON.stringify({ ...recording, busy, duringPause })];
+    });
+
+    await step('levels', async () => {
+        stopLevels();
+        const inRange = levels.every((level) => level >= 0 && level <= 1);
+        const loud = Math.max(0, ...levels);
+        // Ten a second for the 3 seconds of sound; real sound only on a phone.
+        const ok = levels.length >= 20 && inRange && (!expected.sound || loud > 0.2);
+        return [ok, `count=${levels.length} max=${loud.toFixed(3)}`];
+    });
+
+    await step('the file is an MP4 the page can read', async () => {
+        const file = await recording.file();
+        const head = new Uint8Array(await file.slice(4, 8).arrayBuffer());
+        const ftyp = String.fromCharCode(...head) === 'ftyp';
+        return [ftyp && file.size === recording.size && file.name === recording.name, `${file.name} ${file.type} ${file.size}`];
+    });
+
+    await step('uploads as a Laravel form', async () => {
+        const answer = JSON.parse(await native.files.upload('/upload', await recording.file()));
+        return [answer.mp4 && answer.size === recording.size && answer.name === recording.name && answer.type === 'audio/mp4', JSON.stringify(answer)];
+    });
+
+    await step('uploads by path', async () => {
+        const answer = JSON.parse(await native.files.upload('http://127.0.0.1:8000/raw', recording.path, { method: 'PUT' }));
+        return [answer.mp4 && answer.size === recording.size, JSON.stringify(answer)];
+    });
+
+    // The check script sends the app to the background and back, which pauses the recording.
+    await step('leaving the screen interrupts the recording', async () => {
+        let interrupted = false;
+        const stop = native.microphone.onInterrupt(() => (interrupted = true));
+        await native.microphone.start();
+        await fetch(`/result?${new URLSearchParams({ name: 'leave now', pass: true })}`);
+        for (let i = 0; i < 60 && !interrupted; i++) await wait(500);
+        await wait(1000);
+        await native.microphone.resume();
+        await wait(500);
+        const after = await native.microphone.stop();
+        stop();
+        return [interrupted && after.size > 0, `interrupted=${interrupted} duration=${after.duration}`];
+    });
+}
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>
