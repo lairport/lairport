@@ -435,6 +435,16 @@ describe('inside the app', () => {
         await expect(native.device.installId()).rejects.toThrow('`device = true` under [plugins] in lairport.toml');
     });
 
+    it('asks the review plugin for the store prompt, and says how to enable it when the app lacks it', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv');
+
+        await native.review.request();
+        expect(invoke).toHaveBeenCalledWith('plugin:review|request', undefined);
+
+        invoke.mockRejectedValueOnce('plugin review not found');
+        await expect(native.review.request()).rejects.toThrow('`review = true` under [plugins] in lairport.toml');
+    });
+
     it('downloads into the documents folder, reporting progress as the plugin sends it', async () => {
         let channel: (raw: unknown) => void = () => {};
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command, args) => {
@@ -1123,6 +1133,14 @@ describe('web APIs the app and browsers share', () => {
         expect(await native.device.battery()).toBeNull();
         expect(await native.device.flashlight(true)).toBe(false);
         delete globals.localStorage;
+    });
+
+    it('resolves a review request without asking anything in a browser or the desktop app', async () => {
+        await expect(native.review.request()).resolves.toBeUndefined();
+
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15');
+        await expect(native.review.request()).resolves.toBeUndefined();
+        expect(invoke).not.toHaveBeenCalled();
     });
 
     it('uploads a File as a Laravel form, with the CSRF token and progress', async () => {

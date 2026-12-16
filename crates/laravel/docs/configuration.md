@@ -208,6 +208,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `opener` | boolean | `false` | Open links in other apps, for `native.opener`. Every app has it, so you needn't set it. |
 | `os` | boolean | `false` | The operating system's version and architecture, and the user's locale, for `native.os`. Every app has it, so you needn't set it. |
 | `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
+| `review` | boolean | `false` | The store's own review prompt, for `native.review`: Google Play's in-app review on Android and StoreKit's on iOS. Needs no permission. Alpha. |
 | `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
 | `share` | boolean | `false` | The system share sheet for text, links, and files, for `native.share`. Without it, `native.share` still shares text and links. Alpha. |
 | `sqlite` | boolean | `false` | A local SQLite database with migrations, for `native.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |

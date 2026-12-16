@@ -426,6 +426,10 @@ pub struct Plugins {
     /// Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub privacy_screen: bool,
+    /// The store's own review prompt, for `native.review`: Google Play's in-app review on
+    /// Android and StoreKit's on iOS. Needs no permission. Alpha.
+    #[serde(default)]
+    pub review: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
     /// `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]

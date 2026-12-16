@@ -260,6 +260,19 @@ pub const PLUGINS: &[Plugin] = &[
             &[],
         )
     },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.review`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "review",
+            "lairport-review",
+            "lairport_review::init()",
+            &["review:default"],
+            "@lairport/core",
+            None,
+            false,
+        )
+    },
     paid(
         "secure-storage",
         "lairport-secure-storage",
@@ -316,6 +329,7 @@ impl Plugins {
             "opener" => self.opener,
             "os" => self.os,
             "privacy-screen" => self.privacy_screen,
+            "review" => self.review,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
             "share" => self.share,

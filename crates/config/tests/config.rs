@@ -1004,6 +1004,17 @@ fn the_device_plugin_comes_from_crates_io_for_phones_only() {
 }
 
 #[test]
+fn the_review_plugin_comes_from_crates_io_for_phones_only() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nreview = true\n"), "lairport.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "review").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-review", None, None));
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("review:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_review::init());"));
+}
+
+#[test]
 fn biometric_login_needs_the_biometrics_reason() {
     let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nbiometric-login = true\n"), "lairport.toml");
     let error = format!("{:?}", without.unwrap_err());

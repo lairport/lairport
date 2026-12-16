@@ -52,6 +52,8 @@ pub enum Feature {
     Store,
     /// Downloads and uploads with progress, with `native.files`.
     Transfer,
+    /// The store's review prompt, with `native.review`.
+    Review,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: hide the app in the app switcher, and lock it after time away.
@@ -95,7 +97,9 @@ impl Feature {
             Feature::PushNotifications | Feature::Notification => "Notifications",
             Feature::Camera | Feature::BarcodeScanner => "Camera",
             Feature::Biometric => "Sign-in",
-            Feature::Share | Feature::Browser | Feature::ClipboardManager | Feature::Transfer => "Sharing and links",
+            Feature::Share | Feature::Browser | Feature::ClipboardManager | Feature::Transfer | Feature::Review => {
+                "Sharing and links"
+            }
             Feature::Haptics | Feature::Geolocation | Feature::Keyboard | Feature::Device | Feature::Store => "Device",
             Feature::BiometricLogin
             | Feature::PrivacyScreen

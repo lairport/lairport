@@ -84,6 +84,7 @@
         "opener": false,
         "os": false,
         "privacy-screen": false,
+        "review": false,
         "secure-storage": false,
         "share": false,
         "sqlite": false,
@@ -605,6 +606,11 @@
         "privacy-screen": {
           "type": "boolean",
           "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.\nNeeds `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "review": {
+          "type": "boolean",
+          "description": "The store's own review prompt, for `native.review`: Google Play's in-app review on\nAndroid and StoreKit's on iOS. Needs no permission. Alpha.",
           "default": false
         },
         "secure-storage": {

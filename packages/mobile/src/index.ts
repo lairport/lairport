@@ -871,6 +871,22 @@ const device = {
     },
 };
 
+/**
+ * The store's own review prompt. Needs `review = true` under [plugins]. Alpha. Does nothing in a
+ * browser or the desktop app.
+ */
+const review = {
+    /**
+     * Asks the store to show its review prompt: Google Play's review card on Android, and
+     * StoreKit's prompt on iOS. Both stores limit how often it shows, and neither says whether it
+     * did, so this resolves once the app has asked. Call it after a good moment, such as a
+     * finished order, never from a button.
+     */
+    async request(): Promise<void> {
+        await callPhone('plugin:review|request');
+    },
+};
+
 const clipboard = {
     /** Copies `text`, resolving whether it was copied. */
     async copy(text: string): Promise<boolean> {
@@ -2636,6 +2652,7 @@ export const native = {
     keyboard,
     notifications,
     push,
+    review,
     storage,
     clipboard,
     dialog,

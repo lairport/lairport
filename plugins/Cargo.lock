@@ -1538,6 +1538,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lairport-review"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "lairport-share"
 version = "0.1.0-alpha.2"
 dependencies = [
