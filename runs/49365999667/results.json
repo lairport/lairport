@@ -1017,7 +1017,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 20 cookie values in 6266705 bytes of log",
+          "expected": "none of 20 cookie values in 6903999 bytes of log",
           "got": "none found"
         }
       ]
