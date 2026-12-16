@@ -4,6 +4,19 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## [v0.11.1](https://github.com/lairport/lairport/compare/v0.11.0...v0.11.1) - 2026-12-16
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.11.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.11.1` in your app.
+
+### Fixed
+
+- Apps made with `laravel new --rust` since `laravel-rust` 0.4.0 came out on 16 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3 and 0.4, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.4, which came out after this lairport". Apps on 0.2 and 0.3 stay where they are.
+- `lairport::idempotent` leaves Precognition checks alone. On `laravel-rust` 0.4, a route marked `precognitive()` runs its middleware for a live validation check, and a check that carried the same `Idempotency-Key` as the form's real submission was kept and replayed in its place, so the submission appeared to succeed without saving anything.
+
 ## [v0.11.0](https://github.com/lairport/lairport/compare/v0.10.0...v0.11.0) - 2026-12-14
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.11.0.
