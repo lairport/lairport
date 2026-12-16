@@ -4,6 +4,7 @@ use laravel::Application;
 use laravel::http::{Json, Redirect, Request};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
 static SAVED: AtomicUsize = AtomicUsize::new(0);
@@ -15,6 +16,13 @@ fn saved(request: Request) -> laravel::http::Response {
     laravel::http::Response::new(Json(json!({ "number": number, "query": request.uri().query() }))).with_status(201)
 }
 
+#[laravel::input]
+#[validate(anyone)]
+struct Note {
+    #[validate(required)]
+    title: String,
+}
+
 fn app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -22,6 +30,12 @@ fn app() -> Application {
             routing.web(|route| {
                 route.get("/", async || "Home");
                 route.post("/drafts", async |request: Request| saved(request)).middleware(lairport::idempotent);
+                route
+                    .post("/notes", async |_: ValidRequest<Note>| {
+                        laravel::http::Response::new(Json(json!({ "saved": true }))).with_status(201)
+                    })
+                    .middleware(lairport::idempotent)
+                    .precognitive();
                 route
                     .post("/flaky", async || {
                         FAILED.fetch_add(1, Ordering::SeqCst);
@@ -146,6 +160,28 @@ async fn a_redirect_is_not_kept_so_a_retry_runs_again() {
         .assert_redirect_to("/login")
         .assert_header_missing("idempotent-replayed");
     assert_eq!(REDIRECTED.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_precognition_check_does_not_stand_in_for_the_submission() {
+    let app = app();
+    let key = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a";
+    let phone = session(&app).await;
+    let check = app
+        .post("/notes")
+        .with_cookies_from(&phone)
+        .header("precognition", "true")
+        .header("idempotency-key", key)
+        .json(json!({ "title": "Lunch" }))
+        .await;
+    check.assert_status(204);
+    app.post("/notes")
+        .with_cookies_from(&phone)
+        .header("idempotency-key", key)
+        .json(json!({ "title": "Lunch" }))
+        .await
+        .assert_status(201)
+        .assert_header_missing("idempotent-replayed");
 }
 
 #[tokio::test]
