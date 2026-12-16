@@ -2253,7 +2253,7 @@ const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as
  * because the app only sees what the user picks. In a browser and the desktop app, it opens the
  * file chooser, and `save` downloads the file instead.
  *
- * Enable it with `camera = true` under [plugins]. Saving needs `[permissions] save_photos` on iOS.
+ * Enable it with `camera = true` under [plugins]. Saving also needs `[permissions] save_photos`.
  */
 const gallery = {
     /** Lets the user pick one photo or video. Resolves `null` when they cancel. */

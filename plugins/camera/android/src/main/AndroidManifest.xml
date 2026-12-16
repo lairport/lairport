@@ -10,9 +10,6 @@
         </intent>
     </queries>
 
-    <!-- Android 9 and earlier need it to save to the photo library; later versions need nothing. -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-
     <application>
         <!-- The camera app saves the photo or video here, in the app's cache. -->
         <provider

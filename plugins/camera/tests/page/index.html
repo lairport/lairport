@@ -20,7 +20,8 @@ h1 { font-size: 20px; }
 <ol id="results"></ol>
 <script type="module">
 // Runs each step in order. The emulator script waits for each `step` line in the server's log,
-// then works the camera app or the picker the step opened.
+// then works the camera app or the picker the step opened. The iOS simulator has no camera, so
+// there the page only saves to the photo library, which needs no screen of its own.
 import { native } from './core.js';
 
 const list = document.getElementById('results');
@@ -67,50 +68,82 @@ async function upload(files) {
     return (await fetch('/upload', { method: 'POST', body: form })).text();
 }
 
-await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+const android = native.platform() === 'android';
+await step('runs in the app', async () => [native.isNative() && ['android', 'ios'].includes(native.platform()), native.platform()]);
 
-await step('take a photo', async () => {
-    const photo = await native.camera.takePhoto({ maxSize: 800 });
-    if (!photo) return [false, 'resolved null'];
-    const size = await show(photo, false);
-    const sent = await upload([photo]);
-    const longest = Math.max(...size.split('x').map(Number));
-    return [photo.type === 'image/jpeg' && longest <= 800 && longest > 0 && sent.includes(`=${photo.size}`), `${photo.name} ${photo.type} ${photo.size} bytes ${size}, uploaded ${sent}`];
+if (android) {
+    await step('take a photo', async () => {
+        const photo = await native.camera.takePhoto({ maxSize: 800 });
+        if (!photo) return [false, 'resolved null'];
+        const size = await show(photo, false);
+        const sent = await upload([photo]);
+        const longest = Math.max(...size.split('x').map(Number));
+        return [photo.type === 'image/jpeg' && longest <= 800 && longest > 0 && sent.includes(`=${photo.size}`), `${photo.name} ${photo.type} ${photo.size} bytes ${size}, uploaded ${sent}`];
+    });
+
+    await step('cancel the camera', async () => {
+        const photo = await native.camera.takePhoto();
+        return [photo === null, String(photo)];
+    });
+
+    await step('pick two photos', async () => {
+        const files = await native.gallery.pick({ limit: 2, maxSize: 100 });
+        const sizes = [];
+        for (const file of files) sizes.push(await show(file));
+        const sent = await upload(files);
+        // The sideways photo is 400x200 with EXIF orientation 6, so it comes back 50x100, upright.
+        return [files.length === 2 && sizes.includes('50x100') && files.every((file) => file.type === 'image/jpeg'), `${files.map((file) => file.name).join(', ')} ${sizes.join(', ')}, uploaded ${sent}`];
+    });
+
+    await step('pick one at full size', async () => {
+        const file = await native.gallery.pickOne();
+        if (!file) return [false, 'resolved null'];
+        const size = await show(file);
+        // Without maxSize, the picked file is the original, EXIF and all, which the WebView turns upright.
+        return [file.size > 0 && ['200x400', '300x300'].includes(size), `${file.name} ${file.type} ${file.size} bytes ${size}`];
+    });
+
+    await step('cancel the picker', async () => {
+        const file = await native.gallery.pickOne();
+        return [file === null, String(file)];
+    });
+
+    await step('read a file only once', async () => {
+        try {
+            await native.invoke('plugin:camera|read', { id: '0' });
+            return [false, 'read it again'];
+        } catch (error) {
+            return [String(error).includes('can be read once'), String(error)];
+        }
+    });
+}
+
+// A photo the page drew, as a canvas export would be. The scripts then find it in the library.
+await step('save a photo to the library', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 80;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#16a34a';
+    context.fillRect(0, 0, 120, 80);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const saved = await native.gallery.save(new File([blob], 'check-saved.png', { type: 'image/png' }));
+    return [Boolean(saved?.id) && saved.name === 'check-saved.png', JSON.stringify(saved)];
 });
 
-await step('cancel the camera', async () => {
-    const photo = await native.camera.takePhoto();
-    return [photo === null, String(photo)];
+// A Blob has no name, so the plugin names it after its type.
+await step('save a video to the library', async () => {
+    const video = await (await fetch('/clip.mp4')).blob();
+    const saved = await native.gallery.save(new Blob([video], { type: 'video/mp4' }));
+    return [Boolean(saved?.id) && saved.name === 'video.mp4', JSON.stringify(saved)];
 });
 
-await step('pick two photos', async () => {
-    const files = await native.gallery.pick({ limit: 2, maxSize: 100 });
-    const sizes = [];
-    for (const file of files) sizes.push(await show(file));
-    const sent = await upload(files);
-    // The sideways photo is 400x200 with EXIF orientation 6, so it comes back 50x100, upright.
-    return [files.length === 2 && sizes.includes('50x100') && files.every((file) => file.type === 'image/jpeg'), `${files.map((file) => file.name).join(', ')} ${sizes.join(', ')}, uploaded ${sent}`];
-});
-
-await step('pick one at full size', async () => {
-    const file = await native.gallery.pickOne();
-    if (!file) return [false, 'resolved null'];
-    const size = await show(file);
-    // Without maxSize, the picked file is the original, EXIF and all, which the WebView turns upright.
-    return [file.size > 0 && ['200x400', '300x300'].includes(size), `${file.name} ${file.type} ${file.size} bytes ${size}`];
-});
-
-await step('cancel the picker', async () => {
-    const file = await native.gallery.pickOne();
-    return [file === null, String(file)];
-});
-
-await step('read a file only once', async () => {
+await step('refuse a file that is not a photo or video', async () => {
     try {
-        await native.invoke('plugin:camera|read', { id: '0' });
-        return [false, 'read it again'];
+        await native.gallery.save(new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' }));
+        return [false, 'saved it'];
     } catch (error) {
-        return [String(error).includes('can be read once'), String(error)];
+        return [String(error).includes('"report.pdf" is neither'), String(error)];
     }
 });
 

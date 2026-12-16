@@ -952,7 +952,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
     assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
 
-    // Saving to the library asks iOS for add-only access, and Android 10 and later for nothing.
+    // Saving to the library asks iOS for add-only access, and only Android 9 and earlier for storage.
     let saving = Config::parse(
         &format!("{MINIMAL}\n[plugins]\ncamera = true\n\n[permissions]\nsave_photos = \"Keep receipts in Photos.\"\n"),
         "lairport.toml",
@@ -963,7 +963,10 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
         plist.contains("<key>NSPhotoLibraryAddUsageDescription</key>\n    <string>Keep receipts in Photos.</string>")
     );
     assert!(!plist.contains("NSPhotoLibraryUsageDescription"), "reading the library is a separate reason");
-    assert!(saving.android_permissions().is_empty());
+    assert_eq!(
+        saving.android_permissions(),
+        [r#"<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />"#]
+    );
 }
 
 #[test]

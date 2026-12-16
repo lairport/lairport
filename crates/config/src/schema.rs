@@ -334,7 +334,8 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photos: Option<String>,
     /// Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS
-    /// asks only to add, so the app never sees the user's other photos. Android needs no reason.
+    /// asks only to add, so the app never sees the user's other photos. Android 9 and earlier ask
+    /// for storage, and later versions ask for nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_photos: Option<String>,
     /// Why the app uses the device's location while it is open.
@@ -374,7 +375,7 @@ pub struct Plugins {
     /// Photos and videos from the camera and the photo library, for `native.camera` and
     /// `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
     /// `permissions.microphone`. Picking from the photo library needs no permission, and saving
-    /// to it needs `permissions.save_photos` on iOS. Alpha.
+    /// to it needs `permissions.save_photos`. Alpha.
     #[serde(default)]
     pub camera: bool,
     /// Read and write the clipboard.

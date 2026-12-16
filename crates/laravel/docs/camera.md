@@ -148,7 +148,7 @@ On iOS, saving asks your user for permission to add to their photo library, whic
 save_photos = "Save your receipts to Photos."
 ```
 
-Android 10 and later need no permission at all. On Android 9 and earlier, the phone asks your user to allow storage the first time your app saves.
+Android 10 and later need no permission at all. On Android 9 and earlier, the same `save_photos` key lets your app ask for storage, and the phone asks your user the first time your app saves.
 
 ## Running in a Browser
 
@@ -158,7 +158,7 @@ Your pages keep working in a browser. There, each method opens the browser's fil
 
 The first time your app opens the camera, the phone asks your user to allow it, showing your `camera` permission's text on iOS. If they don't allow it, `takePhoto` and `recordVideo` resolve `null`, as if they cancelled. iOS doesn't ask a second time, and Android stops asking once your user has said no twice, so your page may tell them they can allow the camera in the phone's Settings app.
 
-If the `camera` permission is missing from your `lairport.toml` file, `takePhoto` throws an error that says which line to add. The same is true of `recordVideo` on iOS without the `microphone` permission, and of `gallery.save` on iOS without the `save_photos` permission. The camera and the photo library open one at a time, so a second call while one is open, such as from a double tap, throws an error too.
+If the `camera` permission is missing from your `lairport.toml` file, `takePhoto` throws an error that says which line to add. The same is true of `recordVideo` on iOS without the `microphone` permission, and of `gallery.save` without the `save_photos` permission, on iOS and on Android 9 and earlier. The camera and the photo library open one at a time, so a second call while one is open, such as from a double tap, throws an error too.
 
 ## Next Steps
 

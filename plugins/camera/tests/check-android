@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
 # photo in the camera app, cancels it, picks two photos and then one in the system photo picker,
-# and cancels the picker. Takes a screenshot at each screen into out/, and exits non-zero unless
-# every check passes. With tests/visual in the tree, `results.mjs` then compares done.png with its
+# cancels the picker, then saves a photo and a video to the photo library and finds them there.
+# Takes a screenshot at each screen into out/, and exits non-zero unless every check passes. With tests/visual in the tree, `results.mjs` then compares done.png with its
 # reference for the public screenshot runs.
 #
 #   plugins/camera/tests/check-android out/camera.apk
@@ -37,6 +37,11 @@ for photo in sideways square; do
     done
 done
 adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
+# What an earlier run saved to the app's albums, so this run's files keep their names.
+for kind in images:Pictures video:Movies; do
+    adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
+        --where "\"relative_path LIKE '${kind#*:}/Camera Check%'\"" > /dev/null 2>&1 || true
+done
 sleep 3
 
 # Demo mode, as tests/visual/run.mjs sets it: a fixed clock, full battery and signal, and no
@@ -250,5 +255,19 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 screenshot done
+
+# The photo and video the page saved, as the Photos app finds them: in MediaStore, in the album
+# named after the app, and no longer pending.
+library() {
+    adb shell content query --uri "content://media/external/$1/media" --projection _display_name:relative_path:is_pending \
+        --where "\"relative_path LIKE '$2/Camera Check%'\""
+}
+library images Pictures | tee "$out/library.txt"
+library video Movies | tee -a "$out/library.txt"
+grep -q '_display_name=check-saved.png, relative_path=Pictures/Camera Check/, is_pending=0' "$out/library.txt" \
+    && echo "PASS the photo is in the library" || echo "FAIL the photo is in the library" >> "$log"
+grep -q '_display_name=video.mp4, relative_path=Movies/Camera Check/, is_pending=0' "$out/library.txt" \
+    && echo "PASS the video is in the library" || echo "FAIL the video is in the library" >> "$log"
+
 cat "$log"
 grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

@@ -2555,6 +2555,13 @@ impl Config {
                 r#"<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />"#,
             ],
         );
+        // Android 10 and later add to the photo library without a permission.
+        add(
+            p.save_photos.is_some(),
+            &[
+                r#"<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />"#,
+            ],
+        );
         add(
             p.location.is_some(),
             &[

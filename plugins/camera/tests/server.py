@@ -26,6 +26,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if url.path == "/clip.mp4":
+            # A one-second video for the page to save to the library.
+            data = (HERE / "fixtures" / "clip.mp4").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         super().do_GET()
 
     def do_POST(self):

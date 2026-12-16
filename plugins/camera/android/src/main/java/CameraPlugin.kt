@@ -118,12 +118,18 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * Adds a photo or video to the photo library: Pictures or Movies, in a folder named after the
-     * app. Android 10 and later need no permission; earlier versions ask for storage first.
+     * app. Android 10 and later need no permission; earlier versions ask for storage first, which
+     * the app declares with `[permissions] save_photos`. Declared here, in the plugin's manifest,
+     * Gradle would also give every app READ_EXTERNAL_STORAGE on every version.
      */
     @Command
     fun save(invoke: Invoke) {
         if (Build.VERSION.SDK_INT >= 29 || getPermissionState("storage") == PermissionState.GRANTED) {
             saveToLibrary(invoke)
+        } else if (!isPermissionDeclared("storage")) {
+            invoke.reject(
+                "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
+            )
         } else {
             requestPermissionForAlias("storage", invoke, "storageAllowed")
         }

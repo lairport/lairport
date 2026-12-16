@@ -487,7 +487,7 @@
             "string",
             "null"
           ],
-          "description": "Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS\nasks only to add, so the app never sees the user's other photos. Android needs no reason."
+          "description": "Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS\nasks only to add, so the app never sees the user's other photos. Android 9 and earlier ask\nfor storage, and later versions ask for nothing."
         },
         "location": {
           "type": [
@@ -543,7 +543,7 @@
         },
         "camera": {
           "type": "boolean",
-          "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. Picking from the photo library needs no permission, and saving\nto it needs `permissions.save_photos` on iOS. Alpha.",
+          "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. Picking from the photo library needs no permission, and saving\nto it needs `permissions.save_photos`. Alpha.",
           "default": false
         },
         "clipboard-manager": {
