@@ -46,6 +46,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
+    do_PUT = do_POST
+
     def save(self, file, data, extra):
         OUT.mkdir(exist_ok=True)
         (OUT / file).write_bytes(data)
