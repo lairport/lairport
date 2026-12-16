@@ -250,6 +250,15 @@ wait_for_step 'cancel the picker'
 wait_away picker
 back_until 'cancel the picker'
 
+# Android 9 and earlier ask for storage before the first save; later versions save at once.
+wait_for_step 'save a photo to the library'
+for _ in $(seq 1 30); do
+    logged 'save a photo to the library' && break
+    tap '^(Allow|ALLOW)$' || true
+    sleep 1
+done
+wait_for_result 'refuse a file that is not a photo or video'
+
 for _ in $(seq 1 60); do
     grep -q '^PASS done' "$log" && break
     sleep 1
