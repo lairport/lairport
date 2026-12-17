@@ -55,7 +55,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Fixed
 
-- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. After Google Play rotates an app's signing key, Lairport Cloud keeps both keys, since phones that installed under the older one still check it.
+- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. Lairport Cloud keeps every app signing key Google Play reports, and never drops one it read before.
 
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 
