@@ -53,6 +53,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 - `lairport dev --tunnel` shows its address only once cloudflared has connected, so the QR code no longer opens a tunnel that isn't ready, and it tries again over HTTP/2 when QUIC is blocked. With `--no-server`, it reminds you to restart your server with the tunnel's `APP_URL`.
 - `lairport build android --apk` warns when the APK is unsigned, which Android won't install, and names the ways to sign it.
 
+### Fixed
+
+- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. After Google Play rotates an app's signing key, Lairport Cloud keeps both keys, since phones that installed under the older one still check it.
+
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.10.0, with the paid plugins `lairport-biometric-login`, `lairport-offline`, `lairport-privacy-screen`, `lairport-secure-storage`, and `lairport-sqlite` at 0.1.1.
