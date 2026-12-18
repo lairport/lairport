@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::{Config, Presentation};
+use crate::Config;
 
 /// A file `lairport sync` writes, relative to `apps/native`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +117,7 @@ const COMMANDS: &[&str] = &[
     "page_dialog",
     "set_theme",
     "visiting",
+    "page",
     "toast",
     "action_sheet",
     "lock_orientation",
@@ -213,7 +214,11 @@ struct Rule {
     let pullToRefresh: Bool?
     let header: Bool?
     let largeTitle: Bool?
-    let modal: Bool?
+    /// `push`, `modal`, or `native`.
+    let presentation: String?
+
+    var modal: Bool { presentation == "modal" }
+    var native: Bool { presentation == "native" }
 }
 
 /// The rules in a server's path-configuration.json, or nil when they can't stand in for the
@@ -228,9 +233,9 @@ func parseRules(_ data: Data) -> [Rule]? {
         let properties = rule["properties"] as? [String: Any] ?? [:]
         parsed.append(Rule(
             patterns: patterns, pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
-            largeTitle: properties["large_title"] as? Bool, modal: (properties["presentation"] as? String).map { $0 == "modal" }))
+            largeTitle: properties["large_title"] as? Bool, presentation: properties["presentation"] as? String))
     }
-    guard let first = parsed.first, first.pullToRefresh != nil, first.header != nil, first.modal != nil else { return nil }
+    guard let first = parsed.first, first.pullToRefresh != nil, first.header != nil, first.presentation != nil else { return nil }
     return parsed
 }
 
@@ -305,7 +310,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     ]
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
     private let builtInRules: [Rule] = [
-        Rule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, modal: false),
+        Rule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, presentation: "push"),
         RULES
     ]
     private lazy var rules: [Rule] = builtInRules
@@ -518,8 +523,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let matching = rules.filter { rule in
             rule.patterns.contains { page.range(of: $0, options: .regularExpression) != nil }
         }
-        func last(_ key: (Rule) -> Bool?) -> Bool? { matching.reversed().compactMap(key).first }
-        return Rule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, modal: last { $0.modal })
+        func last<Value>(_ key: (Rule) -> Value?) -> Value? { matching.reversed().compactMap(key).first }
+        return Rule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation })
     }
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
@@ -1167,10 +1172,14 @@ class Tab(val title: String, val path: String, val icon: Int)
 
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
 /// that sets it, so `null` leaves it to the rules before.
-class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean?, val header: Boolean?, val modal: Boolean?)
+/// `presentation` is `push`, `modal`, or `native`.
+class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean?, val header: Boolean?, val presentation: String?)
 
 /// What a page's matching rules add up to.
-class PageRule(val pullToRefresh: Boolean, val header: Boolean, val modal: Boolean)
+class PageRule(val pullToRefresh: Boolean, val header: Boolean, val presentation: String) {
+    val modal get() = presentation == "modal"
+    val native get() = presentation == "native"
+}
 
 /// The rules in a server's path-configuration.json, or null when they can't stand in for the
 /// built-in ones: the first rule must set every key, as the built-in first rule does.
@@ -1183,11 +1192,24 @@ fun parseRules(text: String): List<Rule>? {
         val patterns = rule.getJSONArray("patterns")
         val properties = rule.optJSONObject("properties") ?: org.json.JSONObject()
         fun flag(key: String): Boolean? = if (properties.has(key)) properties.getBoolean(key) else null
-        val modal = if (properties.has("presentation")) properties.getString("presentation") == "modal" else null
-        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), modal)
+        val presentation = if (properties.has("presentation")) properties.getString("presentation") else null
+        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), presentation)
     }
     val first = parsed.firstOrNull() ?: return null
-    return if (first.pullToRefresh != null && first.header != null && first.modal != null) parsed else null
+    return if (first.pullToRefresh != null && first.header != null && first.presentation != null) parsed else null
+}
+
+/// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
+/// through the WebView, as the page's own links and forms do.
+class ScreenActions(val visit: (String) -> Unit, val post: (String, String) -> Unit, val back: () -> Unit)
+
+/// The app's own screens, which `LairportScreens.kt` draws when apps/native/android/screens has them.
+interface ScreenHost {
+    /// Draws the screen for `page`, an Inertia page object as JSON, over the WebView in `frame`, or
+    /// returns false when the app has no screen for its component. `saved` is a page kept from an
+    /// earlier visit, shown while the server can't be reached.
+    fun show(frame: FrameLayout, page: String, saved: Boolean, night: Boolean, actions: ScreenActions): Boolean
+    fun hide()
 }
 
 @TauriPlugin(permissions = [Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork")])
@@ -1197,7 +1219,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     )
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
     private val builtInRules = listOf<Rule>(
-        Rule(listOf(Regex(".*")), true, true, false),
+        Rule(listOf(Regex(".*")), true, true, "push"),
         RULES
     )
     private var rules = builtInRules
@@ -1238,6 +1260,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private var onTabPage = false
     private var keyboardOpen = false
     private var webView: WebView? = null
+    // The frame the WebView sits in, where a native screen covers it.
+    private var frame: FrameLayout? = null
+    // The app's own screens for `presentation = "native"` pages, from apps/native/android/screens.
+    private val screens: ScreenHost? = SCREENS
+    private var screenShown = false
     private val back = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = goBack()
     }
@@ -1327,6 +1354,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
                 this.tabBar = tabBar
             }
             parent.addView(column, index, params)
+            this.frame = frame
             this.column = column
             this.refresh = refresh
             paint(activity.resources.configuration)
@@ -1438,12 +1466,14 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // The strips behind the status and navigation bars, the header, and the tab bar match the
     // splash screen, in dark mode too, with icons and text that stay readable on it.
+    private fun night(configuration: Configuration) = when (preferences.getString("theme", "system")) {
+        "dark" -> true
+        "light" -> false
+        else -> (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun paint(configuration: Configuration) {
-        val night = when (preferences.getString("theme", "system")) {
-            "dark" -> true
-            "light" -> false
-            else -> (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
+        val night = night(configuration)
         val background = Color.parseColor(if (night) "DARK_BACKGROUND" else "BACKGROUND")
         val light = ColorUtils.calculateLuminance(background) > 0.5
         val foreground = if (light) Color.BLACK else Color.WHITE
@@ -1473,6 +1503,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             itemTextColor = colors
             itemActiveIndicatorColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(foreground, 0x1F))
         }
+        if (screenShown) webView?.let { webView -> webView.url?.let { showScreen(webView, it) } }
     }
 
     // Each visit, including Inertia's, selects its tab and applies its rule. It also saves the
@@ -1486,7 +1517,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // Every rule that matches, merged in order, the way CSS cascades: the first rule sets every key.
     private fun rule(path: String): PageRule {
         val matching = rules.filter { rule -> rule.patterns.any { it.containsMatchIn(path) } }.asReversed()
-        return PageRule(matching.firstNotNullOf { it.pullToRefresh }, matching.firstNotNullOf { it.header }, matching.firstNotNullOf { it.modal })
+        return PageRule(matching.firstNotNullOf { it.pullToRefresh }, matching.firstNotNullOf { it.header }, matching.firstNotNullOf { it.presentation })
     }
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
@@ -1531,6 +1562,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         if (onConnectPage(webView)) {
             refresh?.isRefreshing = false
             refresh?.isEnabled = false
+            hideScreen()
             closeSheet()
             currentTab = null
             stacks.clear()
@@ -1548,6 +1580,7 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val rule = rule(path)
         refresh?.isRefreshing = false
         refresh?.isEnabled = rule.pullToRefresh
+        showScreen(webView, page)
         if (rule.modal) {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
             tabTapped = false
@@ -1607,6 +1640,86 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             nextBackdrop = path to picture
         }
     }
+
+    // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
+    // with errors, which a native screen draws.
+    @Command
+    fun page(invoke: Invoke) {
+        invoke.resolve()
+        if (screens == null) return
+        activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
+    }
+
+    // A `presentation = "native"` page shows the app's own screen over the WebView, which still
+    // makes each visit, so Back, the tabs, the session, and the page's title work as they do for
+    // web pages. The screen draws the page object Inertia got, and keeps it for the offline page
+    // to show the next time the server can't be reached.
+    private fun showScreen(webView: WebView, url: String) {
+        val screens = screens ?: return
+        val frame = frame ?: return
+        val page = Uri.parse(url)
+        if (page.host == "lairport.localhost") {
+            val to = page.getQueryParameter("to")
+            val saved = to?.takeIf { rule(Uri.parse(it).path ?: "/").native }?.let { savedPage(it) }
+            if (saved != null && screens.show(frame, saved, true, night(activity.resources.configuration), screenActions)) {
+                coverPage(webView)
+            } else {
+                hideScreen()
+            }
+            return
+        }
+        if (!rule(page.path ?: "/").native) return hideScreen()
+        webView.evaluateJavascript("JSON.stringify(window.__lairportPage ?? null)") { result ->
+            val json = runCatching { org.json.JSONTokener(result).nextValue() as? String }.getOrNull() ?: return@evaluateJavascript
+            val pageUrl = runCatching { org.json.JSONObject(json).getString("url") }.getOrNull()
+            // Inertia reports the page after the URL changes, so until then the page object is the
+            // one before, which the next report replaces.
+            if (webView.url != url || pageUrl == null || withoutFragment(java.net.URI(url).resolve(pageUrl).toString()) != withoutFragment(url)) {
+                return@evaluateJavascript
+            }
+            if (screens.show(frame, json, false, night(activity.resources.configuration), screenActions)) {
+                coverPage(webView)
+                Thread { runCatching { savedPageFile(url).writeText(json) } }.start()
+            } else {
+                hideScreen()
+            }
+        }
+    }
+
+    // The page under a screen keeps out of TalkBack's way, and its pull to refresh, which reloads
+    // only the WebView, is off.
+    private fun coverPage(webView: WebView) {
+        screenShown = true
+        refresh?.isEnabled = false
+        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    private fun hideScreen() {
+        if (!screenShown) return
+        screenShown = false
+        screens?.hide()
+        webView?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    private val screenActions = ScreenActions(
+        visit = { url -> webView?.let { visit(it, url, false) } },
+        post = { url, data ->
+            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
+        },
+        back = { goBack() },
+    )
+
+    // Each native page as it was last shown, by its URL, in storage that backups leave out, as
+    // they leave out the WebView's.
+    private fun savedPageFile(url: String): java.io.File {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(withoutFragment(url).toByteArray())
+        val dir = java.io.File(activity.noBackupFilesDir, "lairport-pages").apply { mkdirs() }
+        return java.io.File(dir, digest.joinToString("") { "%02x".format(it) })
+    }
+
+    private fun savedPage(url: String): String? = runCatching { savedPageFile(url).readText() }.getOrNull()
+
+    private fun withoutFragment(url: String) = url.substringBefore('#')
 
     // The page, with its pull to refresh, moves into a sheet that slides up over a picture of the
     // page before it. Back, Close, or a tap above the sheet goes back to that page.
@@ -2874,7 +2987,7 @@ if (lairportSigning.getProperty("storeFile") != null) {{
         }}
     }}
 }}
-{sdk}{push}{cleartext}// Release builds keep what the native plugins find by reflection, and carry the native
+{sdk}{push}{cleartext}{screens}// Release builds keep what the native plugins find by reflection, and carry the native
 // libraries' symbol tables in the AAB, so Google Play can read crash reports and doesn't warn.
 android {{
     buildTypes {{
@@ -2894,6 +3007,7 @@ dependencies {{
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
             sdk = self.android_sdk_levels(),
+            screens = self.android_screens_gradle(),
             cleartext = if self.picks_server() {
                 "// A development build reaches `lairport dev` over plain http on the local network.\n\
                  android {\n    buildTypes {\n        getByName(\"release\") { manifestPlaceholders[\"usesCleartextTraffic\"] = \"true\" }\n    }\n}\n"
@@ -2959,14 +3073,16 @@ dependencies {{
     }
 
     pub fn patch_android_root_gradle(&self, gradle: &str) -> String {
-        let mut lines: Vec<&str> = gradle.lines().filter(|line| *line != GOOGLE_SERVICES_CLASSPATH).collect();
+        let mut lines: Vec<String> =
+            gradle.lines().filter(|line| *line != GOOGLE_SERVICES_CLASSPATH).map(str::to_owned).collect();
         if self.push_notifications()
             && let Some(at) = lines
                 .iter()
                 .position(|line| line.trim_start().starts_with("classpath(\"com.android.tools.build:gradle"))
         {
-            lines.insert(at + 1, GOOGLE_SERVICES_CLASSPATH);
+            lines.insert(at + 1, GOOGLE_SERVICES_CLASSPATH.to_owned());
         }
+        self.patch_compose_classpath(&mut lines);
         let mut patched = lines.join("\n");
         if gradle.ends_with('\n') {
             patched.push('\n');
@@ -3045,7 +3161,7 @@ dependencies {{
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "null"),
                     optional(rule.header, "null"),
-                    optional(rule.presentation.map(|presentation| presentation == Presentation::Modal), "null")
+                    rule.presentation.map_or_else(|| "null".to_owned(), |presentation| quote(presentation.as_str()))
                 )
             })
             .collect();
@@ -3062,6 +3178,7 @@ dependencies {{
             })
             .collect();
         ANDROID_PLUGIN
+            .replace("SCREENS", if self.native_screens.android { "LairportScreens(activity)" } else { "null" })
             .replace("PACKAGE", &self.app.id)
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
@@ -3096,12 +3213,12 @@ dependencies {{
             .map(|rule| {
                 let patterns: Vec<String> = rule.patterns.iter().map(|pattern| quote(pattern)).collect();
                 format!(
-                    "        Rule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, modal: {}),",
+                    "        Rule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "nil"),
                     optional(rule.header, "nil"),
                     optional(rule.large_title, "nil"),
-                    optional(rule.presentation.map(|presentation| presentation == Presentation::Modal), "nil")
+                    rule.presentation.map_or_else(|| "nil".to_owned(), |presentation| quote(presentation.as_str()))
                 )
             })
             .collect();

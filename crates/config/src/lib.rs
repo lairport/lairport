@@ -24,6 +24,7 @@ mod parse;
 mod plugins;
 mod properties;
 mod schema;
+mod screens;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};
@@ -34,6 +35,7 @@ pub use generate::{
 pub use plugins::{ALWAYS_ON, PLUGINS, Plugin};
 pub use properties::parse_properties;
 pub use schema::*;
+pub use screens::{ANDROID_SCREENS_DIR, IOS_SCREENS_DIR};
 
 /// The name of the config file at the project root.
 pub const FILE_NAME: &str = "lairport.toml";

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
-    ANDROID_STRINGS, Config, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
+    ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, IOS_SCREENS_DIR, NativeScreens, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -67,6 +67,13 @@ pub struct Plan {
 
 pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
     let dir = project.native_dir();
+    // The app's own screens, for `presentation = "native"` pages, are compiled in when it has them.
+    let mut config = config.clone();
+    config.native_screens = NativeScreens {
+        ios: dir.join(IOS_SCREENS_DIR).join("Screens.swift").is_file(),
+        android: dir.join(ANDROID_SCREENS_DIR).join("Screens.kt").is_file(),
+    };
+    let config = &config;
     let manifest = dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest).map_err(|_| {
         miette!(
@@ -127,6 +134,7 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
     if let Ok(current) = std::fs::read_to_string(&activity) {
         files.push((activity, config.patch_android_activity(&current).into_bytes()));
         files.push((dir.join(config.android_plugin_path()), config.android_plugin().into_bytes()));
+        files.push((dir.join(config.android_screens_path()), config.android_screens().into_bytes()));
         files.extend(
             config.android_tab_icons().into_iter().map(|file| (dir.join(file.path), file.contents.into_bytes())),
         );

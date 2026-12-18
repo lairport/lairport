@@ -3349,27 +3349,50 @@ const offline = {
     },
 };
 
-/** The parts of Inertia's router that the app's tab bar and sheets use. */
+/** A native screen's form, as JSON. */
+type FormValue = string | number | boolean | null | FormValue[] | { [key: string]: FormValue };
+
+/** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
 interface InertiaRouter {
     visit(url: string): unknown;
+    post(url: string, data: Record<string, FormValue>): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
+    on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: { url: string } }>) => void): unknown;
+}
+
+interface RouterWindow {
+    __lairportVisit?: (url: string) => void;
+    __lairportPost?: (url: string, data: Record<string, FormValue>) => void;
+    __lairportPage?: unknown;
 }
 
 /**
  * Connects the app to Inertia's router: its tab bar opens pages as Inertia visits, so a tab tap
  * keeps the page's layout and state the way a `<Link>` does, and a page that opens in a sheet
- * slides up over the page it leaves. `@lairport/core/react` and `@lairport/core/vue` call it;
- * without it, a tab tap loads the page in full.
+ * slides up over the page it leaves. A native screen gets each page object from here, and sends
+ * its visits and forms through the router, so the session, redirects, and validation errors work
+ * as they do for the page. `@lairport/core/react` and `@lairport/core/vue` call it; without it, a
+ * tab tap loads the page in full.
  */
 export function connectRouter(router: InertiaRouter): void {
     if (typeof window === 'undefined') {
         return;
     }
 
-    (window as unknown as { __lairportVisit?: (url: string) => void }).__lairportVisit = (url) => router.visit(url);
+    const shell = window as unknown as RouterWindow;
+    shell.__lairportVisit = (url) => router.visit(url);
+    shell.__lairportPost = (url, data) => router.post(url, data);
     router.on('before', (event) => {
         void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });
+    // `navigate` is each new page, and `success` also a form that comes back to the same URL, such
+    // as with validation errors. The app reads the page object itself only for a native screen.
+    for (const name of ['navigate', 'success'] as const) {
+        router.on(name, (event) => {
+            shell.__lairportPage = event.detail.page;
+            void callPhone('plugin:lairport|page', { url: event.detail.page.url });
+        });
+    }
 }
 
 export const native = {

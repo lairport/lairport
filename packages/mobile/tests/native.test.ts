@@ -2050,16 +2050,31 @@ describe('the Inertia router', () => {
             const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g)');
             vi.resetModules();
             const visit = vi.fn();
+            const post = vi.fn();
             const listeners: Record<string, (event: unknown) => void> = {};
             const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
-            vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
+            vi.doMock(inertia, () => ({ router: { visit, post, on }, usePage: vi.fn() }));
             await import(entry);
+            const shell = globals.window as {
+                __lairportVisit: (url: string) => void;
+                __lairportPost: (url: string, data: Record<string, unknown>) => void;
+                __lairportPage?: unknown;
+            };
 
-            (globals.window as { __lairportVisit: (url: string) => void }).__lairportVisit('http://localhost/receipts?page=2');
+            shell.__lairportVisit('http://localhost/receipts?page=2');
             expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2');
 
             listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
             expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
+
+            // A native screen's form goes through the router, and the page that comes back,
+            // even to the same URL with errors, is kept for the screen.
+            shell.__lairportPost('/login', { email: 'a@b.c' });
+            expect(post).toHaveBeenCalledWith('/login', { email: 'a@b.c' });
+            const page = { component: 'auth/Login', url: '/login', props: { errors: { email: 'Wrong' } } };
+            listeners.success({ detail: { page } });
+            expect(shell.__lairportPage).toBe(page);
+            expect(invoke).toHaveBeenCalledWith('plugin:lairport|page', { url: '/login' });
             vi.doUnmock(inertia);
         }
     });

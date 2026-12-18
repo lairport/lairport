@@ -95,6 +95,9 @@ fn the_full_example_parses() {
     .unwrap();
     assert_eq!(native.rules[0].presentation, Some(Presentation::Native));
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
+    // Both apps keep the presentation itself, so a native page isn't read as "not modal".
+    assert!(native.ios_plugin().contains(r#"largeTitle: nil, presentation: "native"),"#));
+    assert!(native.android_plugin().contains(r#"Rule(listOf<Regex>(Regex("^/dashboard\$")), null, null, "native"),"#));
     // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
     let external = Config::parse(
         &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/docs\"]\npresentation = \"external\"\n"),
@@ -524,7 +527,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
     assert!(
         plugin.contains(
-            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, modal: true),"#
+            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal"),"#
         ),
         "{plugin}"
     );
@@ -541,7 +544,7 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(
-        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, true),"#),
+        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, "modal"),"#),
         "{plugin}"
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
@@ -612,7 +615,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
     assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(
-        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, modal: nil),"#
+        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil),"#
     ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
@@ -1445,6 +1448,27 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
         app.contains("if (file(\"google-services.json\").exists()) apply(plugin = \"com.google.gms.google-services\")")
     );
     assert!(!off.patch_android_gradle("android {\n}\n").contains("google-services"));
+
+    // Native screens bring Compose, with the compiler for the project's own Kotlin, and take it
+    // away again once the app has none, so a WebView-only app builds as before.
+    let mut screens = off.clone();
+    screens.native_screens.android = true;
+    let with_compose = screens.patch_android_root_gradle(root);
+    assert!(
+        with_compose.contains(
+            "kotlin-gradle-plugin:2.2.10\")\n        classpath(\"org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.10\")"
+        ),
+        "{with_compose}"
+    );
+    assert_eq!(screens.patch_android_root_gradle(&with_compose), with_compose, "patching again changes nothing");
+    assert_eq!(off.patch_android_root_gradle(&with_compose), root);
+    let app = screens.patch_android_gradle("android {\n}\n");
+    assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.compose\")"), "{app}");
+    assert!(app.contains("java.srcDir(\"../../../android/screens\")"), "{app}");
+    assert!(!off.patch_android_gradle("android {\n}\n").contains("compose"));
+    assert!(screens.android_plugin().contains("private val screens: ScreenHost? = LairportScreens(activity)"));
+    assert!(off.android_plugin().contains("private val screens: ScreenHost? = null"));
+    assert!(!off.android_screens().contains("import"), "a WebView-only app compiles no Compose");
 
     // Tauri's entitlements start empty; aps-environment comes and goes with push.
     let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";

@@ -71,6 +71,19 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schemars(schema_with = "profiles_schema")]
     pub profiles: std::collections::BTreeMap<String, toml::Table>,
+    /// Which phones the app has native screens for. `lairport sync` sets it from the files in
+    /// `apps/native/ios/Screens` and `apps/native/android/screens`, not from lairport.toml.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub native_screens: NativeScreens,
+}
+
+/// Whether the app has its own SwiftUI and Compose screens, which `presentation = "native"` pages
+/// open in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NativeScreens {
+    pub ios: bool,
+    pub android: bool,
 }
 
 fn profiles_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -600,6 +613,17 @@ pub enum Presentation {
     /// page opens in the WebView until the native runtime lands, so the schema leaves it out.
     #[schemars(skip)]
     Native,
+}
+
+impl Presentation {
+    /// The name lairport.toml and path-configuration.json use, such as `modal`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Push => "push",
+            Self::Modal => "modal",
+            Self::Native => "native",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
