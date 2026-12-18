@@ -184,11 +184,11 @@ fn link_ios_plugin() {
         std::fs::copy("ios/LairportScreens.swift", sources.join("LairportScreens.swift")).unwrap();
         copy(screens, &sources.join("Screens"));
     }
-    let manifest = if screens.is_dir() {
-        PACKAGE_SWIFT.replace("swift-tools-version:5.3", "swift-tools-version:5.5").replace(".iOS(.v13)", ".iOS(.v15)")
-    } else {
-        PACKAGE_SWIFT.to_owned()
-    };
+    let mut manifest = PACKAGE_SWIFT.to_owned();
+    if screens.is_dir() {
+        manifest = manifest.replace("swift-tools-version:5.3", "swift-tools-version:5.5");
+        manifest = manifest.replace(".iOS(.v13)", ".iOS(.v15)");
+    }
     std::fs::write(package.join("Package.swift"), manifest).unwrap();
     tauri_utils::build::link_apple_library("lairport", &package);
 }
