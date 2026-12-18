@@ -16,12 +16,10 @@ interface NativeNavigator {
     fun visit(url: String)
 
     /**
-     * Sends the form like an Inertia form, with the method its route takes, such as `"patch"`:
-     * validation errors come back as `props["errors"]`.
+     * Sends the form like an Inertia form: validation errors come back as `props["errors"]`. For a
+     * route that takes PATCH, PUT, or DELETE, add `"_method" to "patch"`, as a Laravel form does.
      */
-    fun send(method: String, url: String, data: Map<String, Any?>)
-
-    fun post(url: String, data: Map<String, Any?>) = send("post", url, data)
+    fun post(url: String, data: Map<String, Any?>)
 
     fun back()
 }

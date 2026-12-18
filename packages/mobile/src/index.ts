@@ -3352,7 +3352,7 @@ const offline = {
 /** A native screen's form, as JSON. */
 type FormValue = string | number | boolean | null | FormValue[] | { [key: string]: FormValue };
 
-/** How a native screen sends its form, as the route expects it, such as `patch` for an update. */
+/** How a native screen sends its form, as its route takes it, such as `patch` for an update. */
 type FormMethod = 'post' | 'put' | 'patch' | 'delete';
 
 /** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
@@ -3371,7 +3371,7 @@ interface InertiaPage {
 
 interface RouterWindow {
     __lairportVisit?: (url: string) => void;
-    __lairportPost?: (url: string, data: Record<string, FormValue>, method?: FormMethod) => void;
+    __lairportPost?: (url: string, data: Record<string, FormValue>) => void;
     __lairportPage?: unknown;
 }
 
@@ -3390,7 +3390,11 @@ export function connectRouter(router: InertiaRouter): void {
 
     const shell = window as unknown as RouterWindow;
     shell.__lairportVisit = (url) => router.visit(url);
-    shell.__lairportPost = (url, data, method = 'post') => router.visit(url, { method, data });
+    // `_method` in a screen's form picks its method, such as `patch`, as in a Laravel form.
+    shell.__lairportPost = (url, { _method, ...data }) => {
+        const method = typeof _method === 'string' ? (_method.toLowerCase() as FormMethod) : 'post';
+        router.visit(url, { method, data });
+    };
     router.on('before', (event) => {
         void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });

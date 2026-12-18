@@ -133,8 +133,7 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
         val url = json["url"]?.jsonPrimitive?.contentOrNull ?: ""
         val navigator = object : NativeNavigator {
             override fun visit(url: String) = actions.visit(url)
-            override fun send(method: String, url: String, data: Map<String, Any?>) =
-                actions.send(method, url, org.json.JSONObject(data).toString())
+            override fun post(url: String, data: Map<String, Any?>) = actions.post(url, org.json.JSONObject(data).toString())
             override fun back() = actions.back()
         }
         shown = Shown(url, component, props, saved, night, navigator)
@@ -153,7 +152,6 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
     }
 
     @Composable
-    // Not `Content`, which would call ComposeView's own `Content()` and recurse forever.
     private fun ShownScreen() {
         val shown = shown ?: return
         val screen = registry[shown.component] ?: return
@@ -266,9 +264,9 @@ final class Navigator: NativeNavigator {
         actions.visit(url)
     }
 
-    func send(_ method: String, _ url: String, _ data: [String: Any]) {
+    func post(_ url: String, _ data: [String: Any]) {
         guard let json = try? JSONSerialization.data(withJSONObject: data), let text = String(data: json, encoding: .utf8) else { return }
-        actions.send(method, url, text)
+        actions.post(url, text)
     }
 
     func back() {

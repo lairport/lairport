@@ -267,8 +267,7 @@ class PageArgs: Decodable {
 /// through the WebView, as the page's own links and forms do.
 struct ScreenActions {
     let visit: (String) -> Void
-    /// The form's method, such as `patch`, its URL, and its data as JSON.
-    let send: (String, String, String) -> Void
+    let post: (String, String) -> Void
     let back: () -> Void
 }
 
@@ -952,9 +951,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private lazy var screenActions = ScreenActions(
         visit: { [weak self] url in self?.visit(url, fromTab: false) },
-        send: { [weak self] method, url, data in
-            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, method.lowercased()]), encoding: .utf8)!
-            self?.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(quoted)[1])")
+        post: { [weak self] url, data in
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
+            self?.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data))")
         },
         back: { [weak self] in self?.back() }
     )
@@ -1349,9 +1348,8 @@ fun parseRules(text: String): List<Rule>? {
 }
 
 /// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
-/// through the WebView, as the page's own links and forms do. `send` takes the form's method, such
-/// as `patch`, its URL, and its data.
-class ScreenActions(val visit: (String) -> Unit, val send: (String, String, String) -> Unit, val back: () -> Unit)
+/// through the WebView, as the page's own links and forms do.
+class ScreenActions(val visit: (String) -> Unit, val post: (String, String) -> Unit, val back: () -> Unit)
 
 /// The app's own screens, which `LairportScreens.kt` draws when apps/native/android/screens has them.
 interface ScreenHost {
@@ -1362,8 +1360,18 @@ interface ScreenHost {
     fun hide()
 }
 
+/// The plugin, so MainActivity can hand it the WebView of an activity Android made again.
+private var lairportPlugin: LairportPlugin? = null
+
+/// Called by MainActivity for each WebView it makes. See `LairportPlugin.reattach`.
+fun reattachLairport(activity: Activity, webView: WebView) = lairportPlugin?.reattach(activity, webView)
+
 @TauriPlugin(permissions = [Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork")])
-class LairportPlugin(private val activity: Activity) : Plugin(activity) {
+class LairportPlugin(private var activity: Activity) : Plugin(activity) {
+    init {
+        lairportPlugin = this
+    }
+
     private val tabs = listOf<Tab>(
         TABS
     )
@@ -1413,17 +1421,44 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     // The frame the WebView sits in, where a native screen covers it.
     private var frame: FrameLayout? = null
     // The app's own screens for `presentation = "native"` pages, from apps/native/android/screens.
-    private val screens: ScreenHost? = SCREENS
+    private var screens: ScreenHost? = SCREENS
     private var screenShown = false
     private val back = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = goBack()
+    }
+
+    // Android makes the activity again for changes it can't hand to a running one, such as the
+    // theme colors it applies just after the phone starts, and the new activity has a new
+    // WebView. Tauri loads each plugin only once, so the header, tabs, and screen move to the new
+    // WebView here, as the first one got them in `load`.
+    fun reattach(activity: Activity, webView: WebView) {
+        val old = this.webView ?: return
+        if (old === webView) return
+        old.removeCallbacks(revealPage)
+        this.activity = activity
+        header = null
+        backIcon = null
+        tabBar = null
+        refresh = null
+        column = null
+        frame = null
+        sheet = null
+        sheetCard = null
+        sheetBar = null
+        backdrop = null
+        nextBackdrop = null
+        keyboardOpen = false
+        screenShown = false
+        screens = SCREENS
+        load(webView)
     }
 
     // Wraps the WebView in pull to refresh, and puts the tab bar under it.
     override fun load(webView: WebView) {
         this.webView = webView
         // Added after Tauri's own, so it handles Back first.
-        (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
+        val owner = activity as AppCompatActivity
+        owner.onBackPressedDispatcher.addCallback(owner, back)
         restorePage = preferences.getString(RESTORE_PAGE, null)
         if (restorePage != null) preferences.edit().remove(RESTORE_PAGE).apply()
         webView.post {
@@ -1848,10 +1883,14 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     // The page under a screen keeps out of TalkBack's way, and its pull to refresh, which reloads
-    // only the WebView, is off.
+    // only the WebView, is off. Chromium reports the page to TalkBack whatever the WebView's
+    // importantForAccessibility says once TalkBack has read it, but leaves out a page nobody can
+    // see, so the page stays transparent under the screen.
     private fun coverPage(webView: WebView) {
         screenShown = true
         refresh?.isEnabled = false
+        webView.removeCallbacks(revealPage)
+        webView.alpha = 0f
         webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
@@ -1868,9 +1907,8 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val screenActions = ScreenActions(
         visit = { url -> webView?.let { visit(it, serverUrl(it, url), false) } },
-        send = { method, url, data ->
-            val args = "${org.json.JSONObject.quote(url)}, $data, ${org.json.JSONObject.quote(method.lowercase())}"
-            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost($args)", null)
+        post = { url, data ->
+            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
         },
         back = { goBack() },
     )
@@ -3612,6 +3650,8 @@ dependencies {{
                 "// lairport: mark requests from the app. Written by `lairport sync`; do not edit.".to_owned(),
                 "override fun onWebViewCreate(webView: android.webkit.WebView) {".to_owned(),
                 "  super.onWebViewCreate(webView)".to_owned(),
+                "  // A recreated activity's WebView gets the header, tabs, and native screens again.".to_owned(),
+                "  reattachLairport(this, webView)".to_owned(),
                 format!("  webView.settings.userAgentString += \" {}\"", self.user_agent_marker("android")),
                 "  if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_AUTHENTICATION)) {".to_owned(),
                 "    androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(".to_owned(),

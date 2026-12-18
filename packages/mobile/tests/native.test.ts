@@ -2056,7 +2056,7 @@ describe('the Inertia router', () => {
             await import(entry);
             const shell = globals.window as {
                 __lairportVisit: (url: string) => void;
-                __lairportPost: (url: string, data: Record<string, unknown>, method?: string) => void;
+                __lairportPost: (url: string, data: Record<string, unknown>) => void;
                 __lairportPage?: unknown;
             };
 
@@ -2066,12 +2066,12 @@ describe('the Inertia router', () => {
             listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
             expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
 
-            // A native screen's form goes through the router, and the page that comes back,
-            // even to the same URL with errors, is kept for the screen.
+            // A native screen's form goes through the router, with the method its `_method` names,
+            // such as a profile's PATCH, and the page that comes back, even to the same URL with errors,
+            // is kept for the screen.
             shell.__lairportPost('/login', { email: 'a@b.c' });
             expect(visit).toHaveBeenCalledWith('/login', { method: 'post', data: { email: 'a@b.c' } });
-            // A route that takes another method, such as a profile's PATCH.
-            shell.__lairportPost('/settings/profile', { name: 'Ada' }, 'patch');
+            shell.__lairportPost('/settings/profile', { _method: 'PATCH', name: 'Ada' });
             expect(visit).toHaveBeenCalledWith('/settings/profile', { method: 'patch', data: { name: 'Ada' } });
             const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
             listeners.navigate({ detail: { page } });

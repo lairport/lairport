@@ -10,16 +10,9 @@ import SwiftUI
 @MainActor
 protocol NativeNavigator {
     func visit(_ url: String)
-    /// Sends the form like an Inertia form, with the method its route takes, such as `"patch"`:
-    /// validation errors come back as `props["errors"]`.
-    func send(_ method: String, _ url: String, _ data: [String: Any])
+    /// Sends the form like an Inertia form: validation errors come back as `props["errors"]`.
+    func post(_ url: String, _ data: [String: Any])
     func back()
-}
-
-extension NativeNavigator {
-    func post(_ url: String, _ data: [String: Any]) {
-        send("post", url, data)
-    }
 }
 
 enum Screens {

@@ -1199,7 +1199,9 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
         patched.contains("class MainActivity : TauriActivity() {\n  // lairport: mark requests from the app."),
         "{patched}"
     );
-    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n"), "{patched}");
+    // A recreated activity's WebView gets the header, tabs, and native screens back from the plugin.
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    // A recreated activity's WebView gets the header, tabs, and native screens again.\n    reattachLairport(this, webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n"), "{patched}");
+    assert!(config.android_plugin().contains("fun reattachLairport(activity: Activity, webView: WebView)"));
     assert!(patched.contains("WEB_AUTHENTICATION_SUPPORT_FOR_APP"), "{patched}");
     assert!(
         patched.contains("  override fun onPause() {\n    super.onPause()\n    android.webkit.CookieManager.getInstance().flush()\n  }\n"),
@@ -1469,8 +1471,8 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
     assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.compose\")"), "{app}");
     assert!(app.contains("java.srcDir(\"../../../android/screens\")"), "{app}");
     assert!(!off.patch_android_gradle("android {\n}\n").contains("compose"));
-    assert!(screens.android_plugin().contains("private val screens: ScreenHost? = LairportScreens(activity)"));
-    assert!(off.android_plugin().contains("private val screens: ScreenHost? = null"));
+    assert!(screens.android_plugin().contains("private var screens: ScreenHost? = LairportScreens(activity)"));
+    assert!(off.android_plugin().contains("private var screens: ScreenHost? = null"));
     assert!(!off.android_screens().contains("import"), "a WebView-only app compiles no Compose");
 
     // Tauri's entitlements start empty; aps-environment comes and goes with push.
