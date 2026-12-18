@@ -145,6 +145,31 @@ When asked for suggestions only, such as by a dashboard that shows them to the d
 - `files` lists the app's files its `follow_up` edits change, as you found them, relative to the project root, so whoever applies it starts there instead of searching again.
 - Each `id` appears once. `version` stays `1` when a field is added, and becomes `2` when one is renamed, removed, or changes meaning.
 
+Then review every route in `src/routes/` (`web.rs`, `api.rs`), and add each page and form to a `routes` list next to `suggestions`, with the verdict that fits it and why:
+
+```json
+"routes": [
+  { "method": "GET", "path": "/notes/create", "verdict": "sheet", "reason": "A form for a new note, which people close to go back to the list.", "files": ["resources/js/pages/notes/create.tsx"] },
+  { "method": "GET", "path": "/dashboard", "verdict": "keep", "reason": "Shows today's numbers, which must be live.", "files": ["resources/js/pages/dashboard.tsx"] }
+]
+```
+
+| `verdict` | When | What applying it does |
+| --- | --- | --- |
+| `sheet` | A create or edit page | `presentation = "modal"` in a `[[rules]]` entry, so it opens as a sheet |
+| `no_header` | A page with its own branding, such as login or registration | `header = false` in a `[[rules]]` entry |
+| `pull_to_refresh` | A list people check for new entries | Keeps `pull_to_refresh` on, which it is by default, against broader rules |
+| `no_pull_to_refresh` | A long form, where a reload loses what was typed | `pull_to_refresh = false` in a `[[rules]]` entry |
+| `offline` (paid) | A form people fill in where the network is poor | Sends it with `native.offline` |
+| `sqlite` (paid) | A page whose data must read offline | Keeps its data on the phone with `sqlite` |
+| `keep` | A page that needs live data, or is fine as it is | Nothing |
+| `native_screen` | A good candidate for a future native SwiftUI or Compose screen, such as a map or camera view | Nothing; it's a note |
+
+- Every route appears at least once. One that two verdicts fit appears once for each, and a JSON route in `api.rs` that no page posts to is `keep`.
+- `path` is the route as `src/routes/` declares it, with its parameters, such as `/notes/{note}/edit`. `reason` names what the page does in this app, in one sentence.
+- `files` lists the page and form files the verdict changes, relative to the project root.
+- The rows the developer picks are applied as one suggestion of each kind: `rules` (with `command` `null`) for `sheet`, `no_header`, `pull_to_refresh`, and `no_pull_to_refresh`, and `offline` or `sqlite` for theirs, with one `follow_up` line for each row.
+
 ### Applying chosen suggestions
 
 When asked to apply chosen suggestions by `id`, such as "apply mobile suggestions tabs, push-notifications", run each one's `command`, then make its `follow_up` edits, starting from its `files`. Run nothing that wasn't chosen. Before you finish each one, run the app's own checks as its `AGENTS.md` and `package.json` list them, such as `cargo fmt`, `npm run check:fix`, `npm run types:check`, and `cargo test`, and fix what your change broke; add a feature test for each route you add, and update the typed route helpers when the app has them. Finish with `lairport doctor`, `lairport sync --check`, and `lairport verify`. Then write what happened next to the suggestions, as `mobile-applied.json`:
