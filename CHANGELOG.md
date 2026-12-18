@@ -6,6 +6,14 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+## [v0.12.2](https://github.com/lairport/lairport/compare/v0.12.1...v0.12.2) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.2.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.12.2` in your app.
+
 ### Fixed
 
 - On Android, the bars behind the status bar and the navigation bar take the connect page's own color, so Lairport Preview's navy introduction no longer sits between two white bars. A server's pages get your app's colors back. Run `lairport sync` and rebuild a development build to pick it up.
