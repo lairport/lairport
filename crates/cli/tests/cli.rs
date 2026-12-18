@@ -1757,6 +1757,20 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .code(1)
         .stderr(predicate::str::contains("Google Play could not start an edit (404 Not Found): Package not found"))
         .stderr(predicate::str::contains("create the app in Play Console"));
+
+    // Play's bare FAILED_PRECONDITION, as on a first production release without production access.
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server
+        .mock("POST", format!("{api}/edits").as_str())
+        .with_status(400)
+        .with_body(r#"{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}"#)
+        .create();
+    run(&server.url())
+        .args(["--track", "production"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Apply for production"));
 }
 
 #[test]
