@@ -6,6 +6,8 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+- Native screens: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for the page, drawn from the props its Inertia handler already sends. The app still makes each visit as an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A component with no screen opens as the web page. A native page the user opened before opens again while the server can't be reached. `lairport install native-screens` adds the two screen registries, and `lairport init --starter-kit=native` no longer needs `LAIRPORT_PREVIEW_NATIVE_KIT`. `@lairport/core` hands the app each page object, and needs this release's app.
+
 ## [v0.13.0](https://github.com/lairport/lairport/compare/v0.12.2...v0.13.0) - 2026-12-18
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.0. New free plugin `lairport-media` 0.1.0-alpha.1, with its JavaScript package `@lairport/plugin-media`.

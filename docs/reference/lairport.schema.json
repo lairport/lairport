@@ -762,7 +762,7 @@
         },
         "presentation": {
           "$ref": "#/$defs/Presentation",
-          "description": "How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over\nthe page before, such as a form for a new record.",
+          "description": "How matching pages open: `push`, the default; `modal`, which opens them in a sheet over the\npage before, such as a form for a new record; or `native`, which shows the app's own\nSwiftUI or Compose screen for the page.",
           "default": "push"
         },
         "pull_to_refresh": {
@@ -796,6 +796,11 @@
           "type": "string",
           "const": "modal",
           "description": "Open in a sheet that slides up over the page before it. Close, a swipe down on iOS, or Back\non Android goes back to that page, and a page that isn't `modal`, such as where the sheet's\nform redirects, closes the sheet and opens under it."
+        },
+        {
+          "type": "string",
+          "const": "native",
+          "description": "Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the\npage's props, in place of the web page. Register the screen in\n`apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`, which\n`lairport install native-screens` creates. A component with no screen opens as a web page."
         }
       ],
       "description": "How a page opens."

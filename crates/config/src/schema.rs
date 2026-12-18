@@ -559,8 +559,9 @@ impl TabIcon {
 pub struct Rule {
     /// Regular expressions matched against the URL path, such as `/edit$`.
     pub patterns: Vec<String>,
-    /// How matching pages open: `push`, the default, or `modal`, which opens them in a sheet over
-    /// the page before, such as a form for a new record.
+    /// How matching pages open: `push`, the default; `modal`, which opens them in a sheet over the
+    /// page before, such as a form for a new record; or `native`, which shows the app's own
+    /// SwiftUI or Compose screen for the page.
     // Each key is unset when a rule leaves it out, so it comes from the rules before; the schema
     // shows the default a page ends up with when no rule sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -609,9 +610,9 @@ pub enum Presentation {
     /// form redirects, closes the sheet and opens under it.
     Modal,
     /// Show the app's own SwiftUI or Compose screen for the page's Inertia component, with the
-    /// page's props, instead of the WebView. Only the native starter kit preview uses it, and the
-    /// page opens in the WebView until the native runtime lands, so the schema leaves it out.
-    #[schemars(skip)]
+    /// page's props, in place of the web page. Register the screen in
+    /// `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`, which
+    /// `lairport install native-screens` creates. A component with no screen opens as a web page.
     Native,
 }
 
