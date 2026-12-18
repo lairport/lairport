@@ -6,11 +6,23 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+## [v0.12.0](https://github.com/lairport/lairport/compare/v0.11.1...v0.12.0) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.0. New free plugins `lairport-microphone` and `lairport-review` 0.1.0-alpha.1, and `lairport-camera` 0.1.0-alpha.3.
+
+### Upgrading
+
+- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.12"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.12.0`. Run `lairport sync` before rebuilding to include the new native plugins and photo-saving permission.
+
 ### Added
 
 - `native.microphone`, with `microphone = true` under `[plugins]` or `lairport install microphone`, records from the microphone as AAC in an `.m4a` file: `start()`, `pause()`, `resume()`, and `stop()`, which resolves the recording's `path`, `name`, `type`, `duration`, and `size`, and a `file()` to post with Inertia. `onLevel(callback)` hears the level from `0` to `1` for a meter, and `onInterrupt(callback)` hears a phone call or another app pausing the recording, which `resume()` carries on. It needs `[permissions] microphone`, and refusals throw a `MicrophoneError` with a `code`, such as `permissionDenied`. In a browser and the desktop app it records with `getUserMedia` and `MediaRecorder`. It comes from the new free plugin `lairport-microphone` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
 - `native.review.request()`, with `review = true` under `[plugins]` or `lairport install review`, asks the store for its own review prompt: Google Play's in-app review card on Android and StoreKit's rating prompt on iOS. Neither store says whether the prompt appeared, so the call resolves once the app has asked, and in a browser and the desktop app it resolves at once. Both stores limit how often the prompt shows, so ask after a good moment, such as a finished order, never from a button. It comes from the new free plugin `lairport-review` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
 - `native.gallery.save(file)` saves a photo or video to the phone's photo library: a `File` or `Blob` from your page, or the `path` of a file `native.files.download` saved. It resolves where the file went, or `null` when your user doesn't allow it, and in a browser and the desktop app it downloads the file instead. It needs the new `[permissions] save_photos`, which `lairport install camera` now adds: iOS shows it when asking to add photos, never to read them, and Android 9 and earlier ask for storage. Android 10 and later ask for nothing. It comes from `lairport-camera` 0.1.0-alpha.3, which the next `lairport sync` uses.
+
+### Fixed
+
+- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. Lairport Cloud keeps every app signing key Google Play reports, and never drops one it read before.
 
 ## [v0.11.1](https://github.com/lairport/lairport/compare/v0.11.0...v0.11.1) - 2026-12-16
 
@@ -52,10 +64,6 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 - On Android, Back closes the menus and sheets that packages such as Radix open as manual popovers, letting the package animate them closed, and pull to refresh leaves them alone. Toast stacks stay out of the way of both.
 - `lairport dev --tunnel` shows its address only once cloudflared has connected, so the QR code no longer opens a tunnel that isn't ready, and it tries again over HTTP/2 when QUIC is blocked. With `--no-server`, it reminds you to restart your server with the tunnel's `APP_URL`.
 - `lairport build android --apk` warns when the APK is unsigned, which Android won't install, and names the ways to sign it.
-
-### Fixed
-
-- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. Lairport Cloud keeps every app signing key Google Play reports, and never drops one it read before.
 
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 
