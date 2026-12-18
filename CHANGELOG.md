@@ -6,9 +6,21 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+## [v0.12.1](https://github.com/lairport/lairport/compare/v0.12.0...v0.12.1) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.1, with the new JavaScript packages `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.12.1` in your app.
+
 ### Added
 
 - `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1, the microphone and review plugins' own JavaScript packages, so any Tauri 2 app can use them without `@lairport/core`. Each crate's README shows how.
+
+### Changed
+
+- The connect page that Lairport Preview opens counts the live demo's 32 native features, with the microphone, the store review prompt, and saving photos.
 
 ## [v0.12.0](https://github.com/lairport/lairport/compare/v0.11.1...v0.12.0) - 2026-12-18
 
