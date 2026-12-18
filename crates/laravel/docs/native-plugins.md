@@ -76,7 +76,7 @@ Three of these plugins come with every app, so you never add a `[plugins]` line 
 
 The `browser`, `camera`, `device`, `keyboard`, `microphone`, `review`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
 
-Any Tauri 2 app may use the `browser`, `camera`, `keyboard`, and `share` plugins without Lairport. Each has its own JavaScript package for that, such as `@lairport/plugin-camera`, and its README on crates.io shows how to add it. In a Lairport app, you need none of them: `@lairport/core` already calls every plugin.
+Any Tauri 2 app may use the `browser`, `camera`, `keyboard`, `microphone`, `review`, and `share` plugins without Lairport. Each has its own JavaScript package for that, such as `@lairport/plugin-camera`, and its README on crates.io shows how to add it. In a Lairport app, you need none of them: `@lairport/core` already calls every plugin.
 
 ## Plugin Permissions
 

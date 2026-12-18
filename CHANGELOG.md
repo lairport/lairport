@@ -6,6 +6,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Added
+
+- `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1, the microphone and review plugins' own JavaScript packages, so any Tauri 2 app can use them without `@lairport/core`. Each crate's README shows how.
+
 ## [v0.12.0](https://github.com/lairport/lairport/compare/v0.11.1...v0.12.0) - 2026-12-18
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.0. New free plugins `lairport-microphone` and `lairport-review` 0.1.0-alpha.1, and `lairport-camera` 0.1.0-alpha.3.

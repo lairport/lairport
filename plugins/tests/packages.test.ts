@@ -6,6 +6,8 @@ vi.mock('@tauri-apps/api/core', () => core);
 import * as browser from '../browser/guest-js';
 import * as camera from '../camera/guest-js';
 import * as keyboard from '../keyboard/guest-js';
+import * as microphone from '../microphone/guest-js';
+import * as review from '../review/guest-js';
 import * as share from '../share/guest-js';
 
 beforeEach(() => {
@@ -67,6 +69,47 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|hide');
         expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
         expect(core.addPluginListener).toHaveBeenCalledWith('keyboard', 'change', callback);
+    });
+
+    it('records, reads the recording it stopped by its path, and listens for its level', async () => {
+        core.invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:microphone|stop'
+                ? { path: '/data/cache/recording-1.m4a', name: 'recording-1.m4a', type: 'audio/mp4', duration: 2.5, size: 3 }
+                : command === 'plugin:microphone|read'
+                  ? [1, 2, 3]
+                  : null,
+        );
+        core.addPluginListener.mockImplementation(async (_plugin: string, _event: string, handler: (payload: unknown) => void) => {
+            handler({ level: 0.4 });
+            return { unregister: vi.fn() };
+        });
+        const levels: number[] = [];
+
+        await microphone.onLevel((level) => levels.push(level));
+        await microphone.start();
+        const recording = await microphone.stop();
+        const file = await recording.file();
+
+        expect(levels).toEqual([0.4]);
+        expect(core.addPluginListener).toHaveBeenCalledWith('microphone', 'level', expect.any(Function));
+        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|start', undefined);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|read', { path: '/data/cache/recording-1.m4a' });
+        expect(recording.duration).toBe(2.5);
+        expect([file.name, file.type, file.size]).toEqual(['recording-1.m4a', 'audio/mp4', 3]);
+    });
+
+    it("turns the microphone's refusals into a MicrophoneError with their code", async () => {
+        core.invoke.mockRejectedValue({ message: 'The recording was too short to save.', code: 'tooShort' });
+
+        const error = await microphone.stop().catch((error: unknown) => error);
+
+        expect(error).toBeInstanceOf(microphone.MicrophoneError);
+        expect(error).toMatchObject({ code: 'tooShort', message: 'The recording was too short to save.' });
+    });
+
+    it("asks for the store's review prompt", async () => {
+        await review.request();
+        expect(core.invoke).toHaveBeenCalledWith('plugin:review|request');
     });
 
     it('shares files as base64 under their own names', async () => {
