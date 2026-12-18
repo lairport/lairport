@@ -1496,6 +1496,41 @@ esac
     }
 }
 
+#[test]
+fn credentials_android_setup_separate_keeps_an_apps_own_key_beside_the_shared_one() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let shared = home.join(".lairport/google-play.json");
+    let own = home.join(".lairport/google-play/com.acme.app.json");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "{}").unwrap();
+    let setup = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(["credentials", "android", "setup", "--dry-run"])
+            .args(args)
+            .env("HOME", &home)
+            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        command
+    };
+
+    // An app on another Play developer account gets its own key; the shared one stays as it is.
+    setup(&["--separate", "--project", "other-play"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("keys create {}", own.display())));
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), "{}");
+
+    // Once the app has its own key, every later run uses it without the flag.
+    std::fs::write(&own, "{}").unwrap();
+    setup(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("check the service account in {} can reach", own.display())));
+}
+
 #[cfg(unix)]
 #[test]
 fn credentials_android_create_makes_the_key_release_builds_use() {
