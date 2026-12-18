@@ -408,6 +408,7 @@ fn native_files_carry_the_config() {
             "opener:default",
             "os:default",
             "lairport:default",
+            "lairport-files:default",
             "allow-app-commands"
         ])
     );
@@ -854,6 +855,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
             "opener:default",
             "os:default",
             "lairport:default",
+            "lairport-files:default",
             "allow-app-commands"
         ])
     );

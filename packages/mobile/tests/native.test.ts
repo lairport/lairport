@@ -577,6 +577,25 @@ describe('inside the app', () => {
         await expect(native.files.upload('https://acme.com/up', '/docs/a.txt')).rejects.toThrow('`transfer = true` under [plugins]');
     });
 
+    it('moves, copies, and lists the app’s own files, refusing to replace one unless asked', async () => {
+        const invoke = inApp(undefined, (command, args) => (command === 'plugin:lairport-files|list' ? [] : `/docs/${args?.to}`));
+
+        expect(await native.files.move('a.pdf', 'b.pdf')).toBe('/docs/b.pdf');
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|move_file', { from: 'a.pdf', to: 'b.pdf', overwrite: false });
+        await native.files.copy('/docs/b.pdf', 'c.pdf', { overwrite: true });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|copy_file', { from: '/docs/b.pdf', to: 'c.pdf', overwrite: true });
+        await native.files.list();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|list', {});
+
+        // An app synced before these commands is told to sync, not to turn a plugin on.
+        invoke.mockRejectedValueOnce('plugin lairport-files not found');
+        await expect(native.files.list('/docs')).rejects.toThrow('Run `lairport sync` and rebuild the app');
+
+        delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+        expect(await native.files.list()).toEqual([]);
+        await expect(native.files.move('a.pdf', 'b.pdf')).rejects.toThrow('Only the app has files of its own');
+    });
+
     it('hides the keyboard, and its accessory bar only on iOS', async () => {
         const invoke = inApp();
 

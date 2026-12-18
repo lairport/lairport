@@ -182,9 +182,9 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
             // Tauri's upload plugin is `transfer` in lairport.toml.
             const key = plugin === 'upload' ? 'transfer' : plugin;
 
-            // The app's own plugin comes with every app, and only an app synced before this
+            // The app's own plugins come with every app, and only an app synced before this
             // version of @lairport/core lacks the command.
-            if (plugin === 'lairport') {
+            if (plugin === 'lairport' || plugin === 'lairport-files') {
                 throw new Error(`${message}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`);
             }
 
@@ -2335,6 +2335,33 @@ export interface DownloadedFile {
     size: number;
 }
 
+/** A file or folder `native.files.list` found. */
+export interface ListedFile {
+    name: string;
+    /** Its full path, to pass to `native.files.move`, `.copy`, or `.upload`. */
+    path: string;
+    /** Its size in bytes. */
+    size: number;
+    /** Whether it's a folder. */
+    folder: boolean;
+    /** When it last changed, in milliseconds since 1970, as `Date.now()` counts. */
+    modified: number;
+}
+
+export interface MoveOptions {
+    /** Replaces a file already at the destination. Defaults to `false`, which refuses. */
+    overwrite?: boolean;
+}
+
+/** Calls the app's own files plugin, which only the phone and desktop apps have. */
+async function callFiles<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    if (!internals()) {
+        throw new Error('Only the app has files of its own. In a browser, native.files.download saves to the downloads instead.');
+    }
+
+    return (await call<T>(`plugin:lairport-files|${command}`, args)) as T;
+}
+
 export interface UploadOptions {
     /** `'POST'` (the default), `'PUT'`, or `'PATCH'`. A `File` is always posted, with `_method` set for the others, as Inertia does. */
     method?: 'POST' | 'PUT' | 'PATCH';
@@ -2467,8 +2494,9 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
 }
 
 /**
- * Downloads and uploads with progress, for files too big to wait on without a progress bar. Needs
- * `transfer = true` under [plugins]. Alpha.
+ * The app's own files. Downloads and uploads show progress, for files too big to wait on without a
+ * progress bar, and need `transfer = true` under [plugins]. Moving, copying, and listing work in
+ * every app, inside its own folders: documents, data, cache, and Downloads on the desktop. Alpha.
  *
  * ```ts
  * const report = await native.files.download(signedUrl, {
@@ -2536,6 +2564,32 @@ const files = {
         } catch (error) {
             throw transferError(error, url);
         }
+    },
+
+    /**
+     * Moves a file, resolving its new path. `from` and `to` are paths from `native.files`, or
+     * bare names such as `report.pdf` in the documents folder, where `download` saves. A file
+     * already at `to` is kept unless you pass `{ overwrite: true }`.
+     */
+    async move(from: string, to: string, options: MoveOptions = {}): Promise<string> {
+        return callFiles<string>('move_file', { from, to, overwrite: options.overwrite ?? false });
+    },
+
+    /** Copies a file, resolving the copy's path. Takes the same paths and options as `move`. */
+    async copy(from: string, to: string, options: MoveOptions = {}): Promise<string> {
+        return callFiles<string>('copy_file', { from, to, overwrite: options.overwrite ?? false });
+    },
+
+    /**
+     * Lists a folder's files and folders by name: the documents folder, where `download` saves,
+     * unless you name another of the app's folders. Resolves `[]` in a browser, which has none.
+     */
+    async list(folder?: string): Promise<ListedFile[]> {
+        if (!internals()) {
+            return [];
+        }
+
+        return callFiles<ListedFile[]>('list', folder === undefined ? {} : { folder });
     },
 };
 
