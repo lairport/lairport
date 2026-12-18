@@ -123,6 +123,8 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `media`:
+    Audio that keeps playing in the background and on the lock screen, with `native.media`
   - `transfer`:
     Downloads and uploads with progress, with `native.files`
   - `review`:
@@ -193,6 +195,8 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `media`:
+    Audio that keeps playing in the background and on the lock screen, with `native.media`
   - `transfer`:
     Downloads and uploads with progress, with `native.files`
   - `review`:

@@ -9,6 +9,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 ### Added
 
 - `native.files.move(from, to)`, `copy(from, to)`, and `list(folder)` move, copy, and list the app's own files: documents (where `download` saves), app data, the cache, and Downloads on the desktop. A bare name means a file in documents, any other path is refused, and an existing file is replaced only with `{ overwrite: true }`. Run `lairport sync` to add it.
+- `native.media` plays audio that keeps playing in the background, such as podcasts, music, and audiobooks, with play, pause, and seek on the lock screen and in the notification. `media = true` adds the new free plugin `lairport-media` (MIT or Apache-2.0), which plays through Media3 on Android and `AVPlayer` on iOS, pauses for phone calls and unplugged headphones, and adds the `audio` background mode to the iOS app. In a browser and the desktop app it plays through an `<audio>` element. Any Tauri 2 app may use it through `@lairport/plugin-media`. See [Playing Media](https://docs.lairport.app/media/).
 - The agent's review in Lairport Cloud gives every page and form in `src/routes/` a verdict: open as a sheet, no header, pull to refresh or not, an offline form, SQLite, leave as is, or a native screen later. Pick rows in the review's Routes table and they apply as one page rules, `offline`, or `sqlite` suggestion. `mobile-suggestions.json` gains a `routes` list and stays version 1.
 
 ## [v0.12.2](https://github.com/lairport/lairport/compare/v0.12.1...v0.12.2) - 2026-12-18

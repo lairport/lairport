@@ -1034,6 +1034,45 @@ fn the_review_plugin_comes_from_crates_io_for_phones_only() {
 }
 
 #[test]
+fn the_media_player_comes_from_crates_io_and_plays_in_the_background_on_ios() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nmedia = true\n"), "lairport.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "media").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-media", None, None));
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("media:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_media::init());"));
+    assert!(
+        config
+            .info_plist()
+            .contains("    <key>UIBackgroundModes</key>\n    <array>\n        <string>audio</string>\n    </array>\n")
+    );
+
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!plain.info_plist().contains("UIBackgroundModes"));
+
+    // The app's own modes keep theirs, with `audio` added once.
+    let own = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmedia = true\n\n[ios.info_plist]\nUIBackgroundModes = [\"fetch\", \"audio\", \"processing\"]\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plist = own.info_plist();
+    assert_eq!(plist.matches("<key>UIBackgroundModes</key>").count(), 1);
+    assert_eq!(plist.matches("<string>audio</string>").count(), 1);
+    assert!(plist.contains("<string>fetch</string>") && plist.contains("<string>processing</string>"));
+
+    let fetch = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmedia = true\n\n[ios.info_plist]\nUIBackgroundModes = [\"fetch\"]\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    assert!(fetch.info_plist().contains(
+        "    <key>UIBackgroundModes</key>\n    <array>\n        <string>fetch</string>\n        <string>audio</string>\n    </array>\n"
+    ));
+}
+
+#[test]
 fn the_microphone_comes_from_crates_io_and_needs_its_reason() {
     let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nmicrophone = true\n"), "lairport.toml");
     assert!(format!("{:?}", without.unwrap_err()).contains("the `microphone` plugin needs `permissions.microphone`"));

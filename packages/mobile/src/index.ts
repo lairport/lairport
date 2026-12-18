@@ -2905,6 +2905,372 @@ function listenToMicrophone<T>(event: string, callback: (payload: T) => void): (
     };
 }
 
+/** What `native.media.play()` plays, and what the lock screen and notification show while it plays. */
+export interface MediaItem {
+    /**
+     * An https:// address, or a path on your app's server such as `/storage/episodes/42.mp3`. The
+     * app also plays http:// on localhost and on your app's own server, and files in its own
+     * folders, such as a recording's `path` or a download.
+     */
+    url: string;
+    title: string;
+    artist?: string;
+    album?: string;
+    /** The address of a square image, such as the show's cover. */
+    artwork?: string;
+}
+
+/** Where playback is, as `native.media.state()` resolves it. */
+export interface MediaState {
+    playing: boolean;
+    /** Seconds from the start. */
+    position: number;
+    /** Seconds long, or `null` until it is known and for a live stream. */
+    duration: number | null;
+    /** The address that is playing or paused, or `null` when nothing is. */
+    url: string | null;
+}
+
+/**
+ * What the player did: `position` arrives about once a second while it plays and after a seek,
+ * and `interrupted` when a phone call, another app, or unplugged headphones pause it.
+ */
+export type MediaEvent = 'playing' | 'paused' | 'ended' | 'position' | 'interrupted' | 'stopped' | 'error';
+
+/** A change `native.media.onChange()` hears, with where playback is now. */
+export interface MediaChange extends MediaState {
+    event: MediaEvent;
+    /** Why it could not play, with `error`. */
+    message?: string;
+}
+
+/** Why the player refused, as `MediaError`'s `code` says it. */
+export type MediaErrorCode = 'notAllowed' | 'notPlaying' | 'unavailable' | 'unsupported';
+
+/**
+ * The player refused. `code` says why: `notAllowed` for an address it won't play, such as plain
+ * http:// to another server, or before the user has tapped the page in a browser; `notPlaying`
+ * when nothing is playing or paused; and `unavailable` while a phone call holds the audio.
+ */
+export class MediaError extends Error {
+    constructor(
+        message: string,
+        public readonly code: MediaErrorCode,
+    ) {
+        super(message);
+        this.name = 'MediaError';
+    }
+}
+
+/** Calls the media plugin, turning its refusals into a `MediaError`. */
+async function callMedia<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(`plugin:media|${command}`, args);
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+            const refusal = error as { message: string; code: MediaErrorCode };
+
+            throw new MediaError(refusal.message, refusal.code);
+        }
+
+        throw error;
+    }
+}
+
+/** The `<audio>` element that plays in a browser and the desktop app, and what it plays. */
+let audio: HTMLAudioElement | undefined;
+let audioItem: MediaItem | undefined;
+const mediaListeners = new Set<(change: MediaChange) => void>();
+
+function browserMediaState(): MediaState {
+    if (!audio || !audioItem) {
+        return { playing: false, position: 0, duration: null, url: null };
+    }
+
+    const duration = Number.isFinite(audio.duration) ? audio.duration : null;
+
+    return { playing: !audio.paused && !audio.ended, position: audio.currentTime, duration, url: audioItem.url };
+}
+
+function reportInBrowser(event: MediaEvent, message?: string): void {
+    const change: MediaChange = { ...browserMediaState(), event, ...(message ? { message } : {}) };
+    mediaListeners.forEach((listener) => listener(change));
+
+    // The position bar on the lock screen and in the browser's own controls.
+    if (change.duration !== null) {
+        try {
+            navigator.mediaSession?.setPositionState?.({
+                duration: change.duration,
+                position: Math.min(change.position, change.duration),
+                playbackRate: 1,
+            });
+        } catch {
+            // Browsers refuse a position state they can't show.
+        }
+    }
+}
+
+function audioElement(): HTMLAudioElement {
+    if (audio) {
+        return audio;
+    }
+
+    if (typeof Audio === 'undefined') {
+        throw new MediaError("This browser can't play audio here.", 'unsupported');
+    }
+
+    const element = new Audio();
+    element.preload = 'auto';
+    let ticked = 0;
+    element.addEventListener('playing', () => reportInBrowser('playing'));
+    element.addEventListener('pause', () => audioItem && !element.ended && reportInBrowser('paused'));
+    element.addEventListener('ended', () => reportInBrowser('ended'));
+    element.addEventListener('seeked', () => reportInBrowser('position'));
+    element.addEventListener('timeupdate', () => {
+        if (!element.paused && Date.now() - ticked >= 1000) {
+            ticked = Date.now();
+            reportInBrowser('position');
+        }
+    });
+    element.addEventListener('error', () => {
+        if (audioItem) {
+            reportInBrowser('error', `The audio could not play: ${element.error?.message || "the browser can't play this address."}`);
+        }
+    });
+    audio = element;
+
+    return element;
+}
+
+/** The address to play in a browser: https://, a blob: URL, or http:// on localhost or this page's server. */
+function playableInBrowser(address: string): string {
+    const page = typeof location === 'undefined' ? undefined : location;
+    let url: URL;
+
+    try {
+        url = new URL(address, page?.href);
+    } catch {
+        throw new MediaError(`"${address}" can't be played. Play an https:// address.`, 'notAllowed');
+    }
+
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.hostname === page?.hostname;
+
+    if (url.protocol === 'https:' || url.protocol === 'blob:' || (url.protocol === 'http:' && local)) {
+        return url.href;
+    }
+
+    throw new MediaError(
+        `"${address}" can't be played over ${url.protocol}//. Play it from an https:// address, or from localhost while you develop.`,
+        'notAllowed',
+    );
+}
+
+function seekInBrowser(element: HTMLAudioElement, seconds: number): void {
+    const end = Number.isFinite(element.duration) ? element.duration : Infinity;
+    element.currentTime = Math.min(end, Math.max(0, seconds));
+}
+
+async function playInBrowser(item: MediaItem): Promise<void> {
+    const element = audioElement();
+    const url = playableInBrowser(item.url);
+    audioItem = item;
+    element.src = url;
+
+    const session = typeof navigator === 'undefined' ? undefined : navigator.mediaSession;
+
+    if (session) {
+        session.metadata =
+            typeof MediaMetadata === 'undefined'
+                ? null
+                : new MediaMetadata({
+                      title: item.title,
+                      artist: item.artist ?? '',
+                      album: item.album ?? '',
+                      artwork: item.artwork ? [{ src: item.artwork }] : [],
+                  });
+        const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
+            ['play', () => void element.play().catch(() => {})],
+            ['pause', () => element.pause()],
+            ['stop', () => void mediaPlayer.stop()],
+            ['seekbackward', (details) => seekInBrowser(element, element.currentTime - (details.seekOffset ?? 15))],
+            ['seekforward', (details) => seekInBrowser(element, element.currentTime + (details.seekOffset ?? 15))],
+            ['seekto', (details) => seekInBrowser(element, details.seekTime ?? element.currentTime)],
+        ];
+
+        for (const [action, handler] of actions) {
+            try {
+                session.setActionHandler(action, handler);
+            } catch {
+                // Older browsers don't know every action.
+            }
+        }
+    }
+
+    await playElement(element);
+}
+
+async function playElement(element: HTMLAudioElement): Promise<void> {
+    try {
+        await element.play();
+    } catch (error) {
+        const name = error instanceof Error ? error.name : '';
+
+        // Another play() replaced this one before it started.
+        if (name === 'AbortError') {
+            return;
+        }
+
+        throw new MediaError(
+            name === 'NotAllowedError'
+                ? "The browser won't play audio until the user taps the page. Call native.media.play() from a tap."
+                : `The audio could not play: ${error instanceof Error ? error.message : String(error)}`,
+            name === 'NotAllowedError' ? 'notAllowed' : 'unavailable',
+        );
+    }
+}
+
+function browserAudio(): HTMLAudioElement {
+    if (!audio || !audioItem) {
+        throw new MediaError('Nothing is playing. Start something with native.media.play() first.', 'notPlaying');
+    }
+
+    return audio;
+}
+
+/**
+ * Plays audio that keeps playing in the background, such as podcasts, music, and audiobooks,
+ * with play, pause, and seek on the lock screen and in the notification. A phone call, another
+ * app, or unplugged headphones pause it. Needs `media = true` under [plugins]. Alpha.
+ *
+ * ```ts
+ * const stop = native.media.onChange((change) => setPosition(change.position));
+ *
+ * await native.media.play({
+ *     url: 'https://cdn.acme.com/episodes/42.mp3',
+ *     title: 'Episode 42',
+ *     artist: 'The Acme Show',
+ *     artwork: 'https://cdn.acme.com/covers/acme.jpg',
+ * });
+ * ```
+ *
+ * In a browser and the desktop app it plays with an `<audio>` element and shows the browser's
+ * own media controls through the Media Session API. A refusal throws a `MediaError` whose `code`
+ * says why. For video, use a `<video>` element, which plays full screen in the app.
+ */
+const mediaPlayer = {
+    /** Starts playing `item`, replacing what was playing. */
+    async play(item: MediaItem): Promise<void> {
+        if (phone()) {
+            await callMedia('play', { item });
+
+            return;
+        }
+
+        await playInBrowser(item);
+    },
+
+    async pause(): Promise<void> {
+        if (phone()) {
+            await callMedia('pause');
+
+            return;
+        }
+
+        browserAudio().pause();
+    },
+
+    /** Carries on from where it paused, or from the start once it ended. */
+    async resume(): Promise<void> {
+        if (phone()) {
+            await callMedia('resume');
+
+            return;
+        }
+
+        const element = browserAudio();
+
+        if (element.ended) {
+            element.currentTime = 0;
+        }
+
+        await playElement(element);
+    },
+
+    /** Stops playing, and takes the controls off the lock screen and the notification. */
+    async stop(): Promise<void> {
+        if (phone()) {
+            await callMedia('stop');
+
+            return;
+        }
+
+        if (!audio || !audioItem) {
+            return;
+        }
+
+        audioItem = undefined;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+
+        if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+            navigator.mediaSession.metadata = null;
+        }
+
+        reportInBrowser('stopped');
+    },
+
+    /** Moves to `seconds` from the start. */
+    async seek(seconds: number): Promise<void> {
+        if (phone()) {
+            await callMedia('seek', { seconds });
+
+            return;
+        }
+
+        seekInBrowser(browserAudio(), seconds);
+    },
+
+    /** Where playback is: whether it plays, its position and duration in seconds, and its address. */
+    async state(): Promise<MediaState> {
+        if (phone()) {
+            return (await callMedia<MediaState>('state'))!;
+        }
+
+        return browserMediaState();
+    },
+
+    /**
+     * Calls `callback` with each thing the player does, including from the lock screen: when it
+     * plays, pauses, ends, is interrupted, or stops, and its position about once a second while
+     * it plays. Returns a function that stops calling it.
+     */
+    onChange(callback: (change: MediaChange) => void): () => void {
+        if (phone()) {
+            return listenToMedia(callback);
+        }
+
+        mediaListeners.add(callback);
+
+        return () => void mediaListeners.delete(callback);
+    },
+};
+
+/** Listens to the media plugin's changes until the returned function is called. */
+function listenToMedia(callback: (change: MediaChange) => void): () => void {
+    let listening = true;
+
+    listen<MediaChange>('media', 'change', (change) => listening && callback(change)).catch((error) =>
+        console.error(
+            `${error instanceof Error ? error.message : String(error)}. The player needs \`media = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+        ),
+    );
+
+    return () => {
+        listening = false;
+    };
+}
+
 /** Tauri's `BaseDirectory` values: the user's documents, which on a phone are the app's own, and downloads. */
 const DOCUMENT_DIRECTORY = 6;
 const DOWNLOAD_DIRECTORY = 7;
@@ -3067,6 +3433,7 @@ export const native = {
     device,
     files,
     keyboard,
+    media: mediaPlayer,
     microphone,
     notifications,
     push,

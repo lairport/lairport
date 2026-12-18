@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/api/core', () => core);
 import * as browser from '../browser/guest-js';
 import * as camera from '../camera/guest-js';
 import * as keyboard from '../keyboard/guest-js';
+import * as media from '../media/guest-js';
 import * as microphone from '../microphone/guest-js';
 import * as review from '../review/guest-js';
 import * as share from '../share/guest-js';
@@ -105,6 +106,29 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         expect(error).toBeInstanceOf(microphone.MicrophoneError);
         expect(error).toMatchObject({ code: 'tooShort', message: 'The recording was too short to save.' });
+    });
+
+    it('plays, seeks, and reads the player, turning its refusals into a MediaError', async () => {
+        const playing = { playing: true, position: 12, duration: 1800, url: 'https://cdn.acme.com/1.mp3' };
+        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:media|state' ? playing : null));
+        const listener = { unregister: vi.fn() };
+        core.addPluginListener.mockResolvedValue(listener);
+        const callback = vi.fn();
+
+        expect(await media.onChange(callback)).toBe(listener);
+        await media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' });
+        await media.seek(90);
+        expect(await media.state()).toEqual(playing);
+        expect(core.addPluginListener).toHaveBeenCalledWith('media', 'change', callback);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:media|play', {
+            item: { url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' },
+        });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:media|seek', { seconds: 90 });
+
+        core.invoke.mockRejectedValue({ message: 'Nothing is playing.', code: 'notPlaying' });
+        const error = await media.pause().catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(media.MediaError);
+        expect(error).toMatchObject({ code: 'notPlaying', message: 'Nothing is playing.' });
     });
 
     it("asks for the store's review prompt", async () => {

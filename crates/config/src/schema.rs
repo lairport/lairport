@@ -402,6 +402,11 @@ pub struct Plugins {
     /// it, and the bar above it on iOS. Alpha.
     #[serde(default)]
     pub keyboard: bool,
+    /// Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for
+    /// `native.media`, with play, pause, and seek on the lock screen and in the notification.
+    /// Adds the `audio` background mode to the iOS app. Needs no permission. Alpha.
+    #[serde(default)]
+    pub media: bool,
     /// Microphone recording for `native.microphone`: start, pause, resume, and stop, with the
     /// sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.
     /// Alpha.

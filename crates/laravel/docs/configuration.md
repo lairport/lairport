@@ -176,7 +176,7 @@ Each text permission is the reason iOS shows in its permission prompt. Setting o
 | `camera` | string | unset | Why the app uses the camera. |
 | `microphone` | string | unset | Why the app uses the microphone. |
 | `photos` | string | unset | Why the app reads the photo library. |
-| `save_photos` | string | unset | Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS asks only to add, so the app never sees the user's other photos. Android needs no reason. |
+| `save_photos` | string | unset | Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS asks only to add, so the app never sees the user's other photos. Android 9 and earlier ask for storage, and later versions ask for nothing. |
 | `location` | string | unset | Why the app uses the device's location while it is open. |
 | `contacts` | string | unset | Why the app reads contacts. |
 | `biometrics` | string | unset | Why the app uses Face ID or fingerprint unlock. |
@@ -194,7 +194,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `biometric` | boolean | `false` | Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`. |
 | `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `browser` | boolean | `false` | An in-app browser for `native.browser`: web pages such as your terms open over the app, in a Custom Tab on Android and a Safari view on iOS. Alpha. |
-| `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. Picking from the photo library needs no permission, and saving to it needs `permissions.save_photos` on iOS. Alpha. |
+| `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. Picking from the photo library needs no permission, and saving to it needs `permissions.save_photos`. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
 | `device` | boolean | `false` | The device for `native.device`: an ID for this install, the model, the battery's level and charging, the flashlight, and opening the app's page in Settings. Needs no permission. Alpha. |
@@ -202,6 +202,7 @@ Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
 | `keyboard` | boolean | `false` | The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding it, and the bar above it on iOS. Alpha. |
+| `media` | boolean | `false` | Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for `native.media`, with play, pause, and seek on the lock screen and in the notification. Adds the `audio` background mode to the iOS app. Needs no permission. Alpha. |
 | `microphone` | boolean | `false` | Microphone recording for `native.microphone`: start, pause, resume, and stop, with the sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`. Alpha. |
 | `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/native/google-services.json`. |

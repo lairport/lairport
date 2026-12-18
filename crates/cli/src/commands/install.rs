@@ -52,6 +52,8 @@ pub enum Feature {
     Device,
     /// A key-value store on the device, with `native.storage`.
     Store,
+    /// Audio that keeps playing in the background and on the lock screen, with `native.media`.
+    Media,
     /// Downloads and uploads with progress, with `native.files`.
     Transfer,
     /// The store's review prompt, with `native.review`.
@@ -102,7 +104,12 @@ impl Feature {
             Feature::Share | Feature::Browser | Feature::ClipboardManager | Feature::Transfer | Feature::Review => {
                 "Sharing and links"
             }
-            Feature::Haptics | Feature::Geolocation | Feature::Keyboard | Feature::Device | Feature::Store => "Device",
+            Feature::Haptics
+            | Feature::Geolocation
+            | Feature::Keyboard
+            | Feature::Device
+            | Feature::Store
+            | Feature::Media => "Device",
             Feature::BiometricLogin
             | Feature::PrivacyScreen
             | Feature::Oauth

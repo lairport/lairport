@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MicrophoneError, native, nativeChrome } from '../src/index';
+import { MediaError, MicrophoneError, native, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 
@@ -55,6 +55,74 @@ describe('outside the app, including server-side rendering', () => {
         expect(error).toBeInstanceOf(MicrophoneError);
         expect(error.code).toBe('unsupported');
         await expect(native.microphone.stop()).rejects.toThrow('Start one with native.microphone.start() first.');
+    });
+
+    it('plays audio with an <audio> element and the Media Session API', async () => {
+        await expect(native.media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'One' })).rejects.toMatchObject({
+            code: 'unsupported',
+        });
+        await expect(native.media.pause()).rejects.toThrow('Start something with native.media.play() first.');
+
+        class FakeAudio extends EventTarget {
+            src = '';
+            preload = '';
+            paused = true;
+            ended = false;
+            currentTime = 0;
+            duration = 120;
+            error = null;
+            async play() {
+                this.paused = false;
+                this.dispatchEvent(new Event('playing'));
+            }
+            pause() {
+                if (!this.paused) {
+                    this.paused = true;
+                    this.dispatchEvent(new Event('pause'));
+                }
+            }
+            removeAttribute() {
+                this.src = '';
+            }
+            load() {}
+        }
+        const handlers: Record<string, (details: Record<string, number>) => void> = {};
+        const session = {
+            metadata: null as unknown,
+            setActionHandler: (action: string, handler: (details: Record<string, number>) => void) => (handlers[action] = handler),
+            setPositionState: vi.fn(),
+        };
+        globals.Audio = FakeAudio;
+        globals.MediaMetadata = class {
+            constructor(init: object) {
+                Object.assign(this, init);
+            }
+        };
+        globals.navigator = { userAgent: 'Mozilla/5.0 (Macintosh)', mediaSession: session };
+        const events: string[] = [];
+        const stop = native.media.onChange((change) => events.push(change.event));
+
+        const refused = await native.media.play({ url: 'http://cdn.acme.com/1.mp3', title: 'One' }).catch((error) => error);
+        expect(refused).toBeInstanceOf(MediaError);
+        expect(refused.code).toBe('notAllowed');
+
+        await native.media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'One', artist: 'Acme', artwork: 'https://cdn.acme.com/1.jpg' });
+        expect(session.metadata).toEqual({ title: 'One', artist: 'Acme', album: '', artwork: [{ src: 'https://cdn.acme.com/1.jpg' }] });
+        expect(await native.media.state()).toEqual({ playing: true, position: 0, duration: 120, url: 'https://cdn.acme.com/1.mp3' });
+
+        handlers.seekforward({});
+        expect((await native.media.state()).position).toBe(15);
+        handlers.pause({});
+        await native.media.seek(500);
+        expect(await native.media.state()).toMatchObject({ playing: false, position: 120 });
+        await native.media.stop();
+        expect(session.metadata).toBeNull();
+        expect(await native.media.state()).toEqual({ playing: false, position: 0, duration: null, url: null });
+        expect(events).toEqual(['playing', 'paused', 'stopped']);
+
+        stop();
+        delete globals.Audio;
+        delete globals.MediaMetadata;
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
@@ -500,6 +568,58 @@ describe('inside the app', () => {
         handlers[0]({ index: 1, message: { level: 0.75 } });
         expect(levels).toEqual([0.25]);
         expect(interrupted).toHaveBeenCalledOnce();
+    });
+
+    it('plays with the media plugin, sending each command its arguments', async () => {
+        const playing = { playing: true, position: 12.5, duration: 1800, url: 'https://cdn.acme.com/42.mp3' };
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) =>
+            command === 'plugin:media|state' ? playing : undefined,
+        );
+        const item = { url: 'https://cdn.acme.com/42.mp3', title: 'Episode 42', artist: 'The Acme Show', artwork: '/covers/acme.jpg' };
+
+        await native.media.play(item);
+        await native.media.pause();
+        await native.media.resume();
+        await native.media.seek(90);
+        expect(await native.media.state()).toEqual(playing);
+        await native.media.stop();
+
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:media|play', { item }],
+            ['plugin:media|pause', undefined],
+            ['plugin:media|resume', undefined],
+            ['plugin:media|seek', { seconds: 90 }],
+            ['plugin:media|state', undefined],
+            ['plugin:media|stop', undefined],
+        ]);
+    });
+
+    it('throws the media plugin refusal as a MediaError, and hears its changes until the page stops listening', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce({ message: '"http://cdn.acme.com/1.mp3" can\'t be played over http://.', code: 'notAllowed' });
+
+        const error = await native.media.play({ url: 'http://cdn.acme.com/1.mp3', title: 'One' }).catch((error) => error);
+        expect(error).toBeInstanceOf(MediaError);
+        expect(error.code).toBe('notAllowed');
+
+        invoke.mockRejectedValueOnce('plugin media not found');
+        await expect(native.media.pause()).rejects.toThrow('`media = true` under [plugins] in lairport.toml');
+
+        const handlers: ((raw: unknown) => void)[] = [];
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => handlers.push(callback) - 1,
+        };
+        const events: string[] = [];
+        const stop = native.media.onChange((change) => events.push(`${change.event} ${change.position}`));
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:media|register_listener', { event: 'change', handler: '__CHANNEL__:0' });
+
+        handlers[0]({ index: 0, message: { event: 'playing', playing: true, position: 0, duration: 60, url: 'a' } });
+        handlers[0]({ index: 1, message: { event: 'interrupted', playing: false, position: 3, duration: 60, url: 'a' } });
+        stop();
+        handlers[0]({ index: 2, message: { event: 'position', playing: true, position: 4, duration: 60, url: 'a' } });
+        expect(events).toEqual(['playing 0', 'interrupted 3']);
     });
 
     it('says how to enable the device plugin when the app lacks it', async () => {

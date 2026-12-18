@@ -77,6 +77,7 @@
         "geolocation": false,
         "haptics": false,
         "keyboard": false,
+        "media": false,
         "microphone": false,
         "notification": false,
         "push-notifications": false,
@@ -579,6 +580,11 @@
         "keyboard": {
           "type": "boolean",
           "description": "The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
+          "default": false
+        },
+        "media": {
+          "type": "boolean",
+          "description": "Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for\n`native.media`, with play, pause, and seek on the lock screen and in the notification.\nAdds the `audio` background mode to the iOS app. Needs no permission. Alpha.",
           "default": false
         },
         "microphone": {

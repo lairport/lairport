@@ -14,6 +14,7 @@ These guides match the version of `lairport` this application depends on.
 - [Toasts and Action Sheets](toasts-and-action-sheets.md): Show a short message that goes by itself, and offer a list of actions from the bottom of the screen.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
 - [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
+- [Playing Media](media.md): Play podcasts, music, and audiobooks that keep playing in the background, with controls on the lock screen and in the notification.
 - [The Microphone](microphone.md): Record from the phone's microphone with pause, resume, and a level meter, and upload the recording to your Laravel app.
 - [Store Reviews](reviews.md): Ask for a rating with the store's own review prompt, Google Play's in-app review on Android and StoreKit's on iOS, without leaving your app.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.

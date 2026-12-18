@@ -2417,7 +2417,16 @@ impl Config {
                 "    <string>Opens apps from servers on your Wi-Fi, such as lairport dev on your computer.</string>\n",
             ));
         }
-        for (key, value) in &self.ios.info_plist {
+        // `media` plays on with the app in the background, which iOS allows only in the `audio`
+        // mode. It joins any modes the app sets itself.
+        let mut own = self.ios.info_plist.clone();
+        if self.plugins.media {
+            let modes = own.entry("UIBackgroundModes".to_owned()).or_insert_with(|| json!([]));
+            if let Some(modes) = modes.as_array_mut().filter(|modes| !modes.contains(&json!("audio"))) {
+                modes.push(json!("audio"));
+            }
+        }
+        for (key, value) in &own {
             plist.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
             plist_value(&mut plist, value, 1);
         }

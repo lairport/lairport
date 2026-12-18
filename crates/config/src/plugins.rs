@@ -214,6 +214,12 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.media`. iOS keeps it playing in
+    // the background through `UIBackgroundModes`, which `info_plist` adds.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin("media", "lairport-media", "lairport_media::init()", &["media:default"], "@lairport/core", None, false)
+    },
     // Free, MIT or Apache-2.0, from crates.io. Pages use `native.microphone`. Every command
     // records, so `[permissions] microphone` is required up front.
     Plugin {
@@ -337,6 +343,7 @@ impl Plugins {
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
             "keyboard" => self.keyboard,
+            "media" => self.media,
             "microphone" => self.microphone,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
