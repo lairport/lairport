@@ -3357,7 +3357,14 @@ interface InertiaRouter {
     visit(url: string): unknown;
     post(url: string, data: Record<string, FormValue>): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
-    on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: { url: string } }>) => void): unknown;
+    on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
+    on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage }>) => void): unknown;
+}
+
+/** The parts of an Inertia page object the app reads. */
+interface InertiaPage {
+    url: string;
+    props: Record<string, unknown>;
 }
 
 interface RouterWindow {
@@ -3385,14 +3392,26 @@ export function connectRouter(router: InertiaRouter): void {
     router.on('before', (event) => {
         void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });
-    // `navigate` is each new page, and `success` also a form that comes back to the same URL, such
-    // as with validation errors. The app reads the page object itself only for a native screen.
-    for (const name of ['navigate', 'success'] as const) {
-        router.on(name, (event) => {
-            shell.__lairportPage = event.detail.page;
-            void callPhone('plugin:lairport|page', { url: event.detail.page.url });
-        });
-    }
+    // `navigate` is each new page, `success` also a form that comes back to the same URL, and
+    // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
+    // page. The app reads the page object itself only for a native screen.
+    // A page whose shared `auth.user` is empty, such as after logging out, also has the app
+    // forget the native pages it kept for offline, which show the last user's data.
+    const changed = (page: InertiaPage) => {
+        shell.__lairportPage = page;
+        const auth = page.props.auth as { user?: unknown } | undefined;
+        const signedOut = typeof auth === 'object' && auth !== null && 'user' in auth && auth.user == null;
+        void callPhone('plugin:lairport|page', { signedOut });
+    };
+    router.on('navigate', (event) => changed(event.detail.page));
+    router.on('success', (event) => changed(event.detail.page));
+    router.on('error', (event) => {
+        const last = shell.__lairportPage as InertiaPage | undefined;
+        const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
+        if (page) {
+            changed(page);
+        }
+    });
 }
 
 export const native = {

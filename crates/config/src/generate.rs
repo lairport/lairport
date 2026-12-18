@@ -259,6 +259,10 @@ class VisitArgs: Decodable {
     let url: String
 }
 
+class PageArgs: Decodable {
+    let signedOut: Bool?
+}
+
 /// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
 /// through the WebView, as the page's own links and forms do.
 struct ScreenActions {
@@ -882,9 +886,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
-    @objc public func page(_ invoke: Invoke) {
+    // A page for a signed-out user, such as after logging out, also forgets the pages kept for
+    // offline, which show the last user's data.
+    @objc public func page(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(PageArgs.self)
         invoke.resolve()
         guard screens != nil else { return }
+        if args.signedOut == true, let dir = savedPages() {
+            DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: dir) }
+        }
         DispatchQueue.main.async { self.showScreen() }
     }
 
@@ -950,11 +960,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // Each native page as it was last shown, by its URL, kept out of backups as the WebView's
     // data is.
+    private func savedPages() -> URL? {
+        try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("lairport-pages", isDirectory: true)
+    }
+
     private func savedPageFile(_ url: URL) -> URL? {
-        guard var dir = try? FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        else { return nil }
-        dir.appendPathComponent("lairport-pages", isDirectory: true)
+        guard var dir = savedPages() else { return nil }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -1274,6 +1286,11 @@ class TitleArgs {
 @InvokeArg
 class PageDialogArgs {
     var open: Boolean = false
+}
+
+@InvokeArg
+class PageArgs {
+    var signedOut: Boolean = false
 }
 
 @InvokeArg
@@ -1774,10 +1791,14 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
+    // A page for a signed-out user, such as after logging out, also forgets the pages kept for
+    // offline, which show the last user's data.
     @Command
     fun page(invoke: Invoke) {
+        val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
         if (screens == null) return
+        if (args.signedOut) Thread { savedPages().deleteRecursively() }.start()
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
     }
 
@@ -1842,10 +1863,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
 
     // Each native page as it was last shown, by its URL, in storage that backups leave out, as
     // they leave out the WebView's.
+    private fun savedPages() = java.io.File(activity.noBackupFilesDir, "lairport-pages")
+
     private fun savedPageFile(url: String): java.io.File {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(withoutFragment(url).toByteArray())
-        val dir = java.io.File(activity.noBackupFilesDir, "lairport-pages").apply { mkdirs() }
-        return java.io.File(dir, digest.joinToString("") { "%02x".format(it) })
+        return java.io.File(savedPages().apply { mkdirs() }, digest.joinToString("") { "%02x".format(it) })
     }
 
     private fun savedPage(url: String): String? = runCatching { savedPageFile(url).readText() }.getOrNull()

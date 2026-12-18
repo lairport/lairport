@@ -2071,10 +2071,23 @@ describe('the Inertia router', () => {
             // even to the same URL with errors, is kept for the screen.
             shell.__lairportPost('/login', { email: 'a@b.c' });
             expect(post).toHaveBeenCalledWith('/login', { email: 'a@b.c' });
-            const page = { component: 'auth/Login', url: '/login', props: { errors: { email: 'Wrong' } } };
-            listeners.success({ detail: { page } });
+            const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
+            listeners.navigate({ detail: { page } });
             expect(shell.__lairportPage).toBe(page);
-            expect(invoke).toHaveBeenCalledWith('plugin:lairport|page', { url: '/login' });
+            expect(invoke).toHaveBeenCalledWith('plugin:lairport|page', { signedOut: false });
+            // A guest's page, as after logging out, has the app forget the pages it kept.
+            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: null } } } } });
+            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: true });
+            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: { name: 'Ada' } } } } } });
+            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: false });
+            listeners.navigate({ detail: { page } });
+            // Inertia 3 sends the page that came back with errors; Inertia 2 sends only the errors,
+            // which replace the last page's.
+            const failed = { ...page, props: { status: 'Welcome', errors: { email: 'Wrong' } } };
+            listeners.error({ detail: { errors: failed.props.errors, page: failed } });
+            expect(shell.__lairportPage).toBe(failed);
+            listeners.error({ detail: { errors: { password: 'Too short' } } });
+            expect(shell.__lairportPage).toEqual({ ...page, props: { status: 'Welcome', errors: { password: 'Too short' } } });
             vi.doUnmock(inertia);
         }
     });
