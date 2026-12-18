@@ -2,9 +2,8 @@ import SwiftUI
 
 // Your app's native screens. A route with `presentation = "native"` in lairport.toml's [[rules]]
 // opens the screen registered here for the Inertia component its handler renders, with the same
-// props the web page gets. Add a screen by adding a case.
-//
-// Alpha: the runtime that calls this lands with Lairport's native screens.
+// props the web page gets. Add a screen by adding a case. A component with no case opens as a web
+// page, as it does in the browser.
 
 /// What a native screen can do: visit a route, send a form to one, or go back. A route that isn't
 /// native opens as a web page, and Back returns here.
@@ -17,12 +16,12 @@ protocol NativeNavigator {
 }
 
 enum Screens {
-    @MainActor @ViewBuilder
-    static func screen(for component: String, props: [String: Any], navigator: NativeNavigator) -> some View {
+    @MainActor
+    static func screen(for component: String, props: [String: Any], navigator: NativeNavigator) -> AnyView? {
         switch component {
-        case "Dashboard": DashboardScreen(props: props, navigator: navigator)
-        case "auth/Login": LoginScreen(props: props, navigator: navigator)
-        default: EmptyView()
+        case "Dashboard": return AnyView(DashboardScreen(props: props, navigator: navigator))
+        case "auth/Login": return AnyView(LoginScreen(props: props, navigator: navigator))
+        default: return nil
         }
     }
 }

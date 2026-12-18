@@ -8,9 +8,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 // Your app's native screens. A route with `presentation = "native"` in lairport.toml's [[rules]]
 // opens the screen registered here for the Inertia component its handler renders, with the same
-// props the web page gets. Add a screen by adding an entry.
-//
-// Alpha: the runtime that calls this lands with Lairport's native screens.
+// props the web page gets. Add a screen by adding an entry. A component with no entry opens as a
+// web page, as it does in the browser.
 
 /** What a native screen can do: visit a route, send a form to one, or go back. */
 interface NativeNavigator {

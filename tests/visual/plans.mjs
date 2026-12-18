@@ -92,6 +92,23 @@ export const plans = {
         { upstream: true, visit: '/dashboard', expectPath: '/login', label: 'Deleting the account removes the user on the server' },
     ],
 
+    // The hybrid kit's pages, with login and the dashboard drawn as the kit's SwiftUI and Compose
+    // screens. The check drives the page under each screen, which still makes every visit, so the
+    // screenshots show what each screen drew from the page's props.
+    native: [
+        { visit: '/login', screen: 'login', label: 'Log in, a native screen', expect: '^/login$' },
+        { visit: '/register' },
+        { fill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password } },
+        { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering, a web page, creates the user on the server' },
+        { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
+        { visit: '/dashboard', screen: 'dashboard', label: "Dashboard, a native screen with the user's name from its props", expect: '^/dashboard$' },
+        { visit: '/settings/profile', screen: 'settings', label: 'Settings, a web page in the same app', expect: '^/settings/profile$' },
+        { dark: true },
+        { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
+        { dark: false },
+        { secrets: true, label: 'No session or CSRF cookie in the device log' },
+    ],
+
     // An open source app we did not write, as `lairport init` leaves it: tests/starter-kits/seed gives it
     // the seeder's user and a household, and the plan signs in and adds a shopping list item.
     huis: [
