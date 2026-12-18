@@ -267,7 +267,8 @@ class PageArgs: Decodable {
 /// through the WebView, as the page's own links and forms do.
 struct ScreenActions {
     let visit: (String) -> Void
-    let post: (String, String) -> Void
+    /// The form's method, such as `patch`, its URL, and its data as JSON.
+    let send: (String, String, String) -> Void
     let back: () -> Void
 }
 
@@ -951,9 +952,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private lazy var screenActions = ScreenActions(
         visit: { [weak self] url in self?.visit(url, fromTab: false) },
-        post: { [weak self] url, data in
-            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
-            self?.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data))")
+        send: { [weak self] method, url, data in
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, method.lowercased()]), encoding: .utf8)!
+            self?.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(quoted)[1])")
         },
         back: { [weak self] in self?.back() }
     )
@@ -1348,8 +1349,9 @@ fun parseRules(text: String): List<Rule>? {
 }
 
 /// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
-/// through the WebView, as the page's own links and forms do.
-class ScreenActions(val visit: (String) -> Unit, val post: (String, String) -> Unit, val back: () -> Unit)
+/// through the WebView, as the page's own links and forms do. `send` takes the form's method, such
+/// as `patch`, its URL, and its data.
+class ScreenActions(val visit: (String) -> Unit, val send: (String, String, String) -> Unit, val back: () -> Unit)
 
 /// The app's own screens, which `LairportScreens.kt` draws when apps/native/android/screens has them.
 interface ScreenHost {
@@ -1821,6 +1823,13 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         if (!rule(page.path ?: "/").native) return hideScreen()
+        // Until its screen draws, the web page stays hidden, so it doesn't show for a moment first.
+        // It shows after a few seconds anyway, for a page that never reports its page object.
+        if (!screenShown) {
+            webView.alpha = 0f
+            webView.removeCallbacks(revealPage)
+            webView.postDelayed(revealPage, 3000)
+        }
         webView.evaluateJavascript("JSON.stringify(window.__lairportPage ?? null)") { result ->
             val json = runCatching { org.json.JSONTokener(result).nextValue() as? String }.getOrNull() ?: return@evaluateJavascript
             val pageUrl = runCatching { org.json.JSONObject(json).getString("url") }.getOrNull()
@@ -1846,7 +1855,11 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
+    private val revealPage = Runnable { if (!screenShown) webView?.alpha = 1f }
+
     private fun hideScreen() {
+        webView?.removeCallbacks(revealPage)
+        webView?.alpha = 1f
         if (!screenShown) return
         screenShown = false
         screens?.hide()
@@ -1854,9 +1867,10 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private val screenActions = ScreenActions(
-        visit = { url -> webView?.let { visit(it, url, false) } },
-        post = { url, data ->
-            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
+        visit = { url -> webView?.let { visit(it, serverUrl(it, url), false) } },
+        send = { method, url, data ->
+            val args = "${org.json.JSONObject.quote(url)}, $data, ${org.json.JSONObject.quote(method.lowercase())}"
+            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost($args)", null)
         },
         back = { goBack() },
     )
@@ -1873,6 +1887,15 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private fun savedPage(url: String): String? = runCatching { savedPageFile(url).readText() }.getOrNull()
 
     private fun withoutFragment(url: String) = url.substringBefore('#')
+
+    // A saved screen on the offline page opens its links on the server the page came from, not
+    // on the offline page's own origin, where nothing would bring them back once it answers.
+    private fun serverUrl(webView: WebView, url: String): String {
+        val page = Uri.parse(webView.url ?: return url)
+        if (page.host != "lairport.localhost") return url
+        val to = page.getQueryParameter("to") ?: return url
+        return runCatching { java.net.URI(to).resolve(url).toString() }.getOrDefault(url)
+    }
 
     // The page, with its pull to refresh, moves into a sheet that slides up over a picture of the
     // page before it. Back, Close, or a tap above the sheet goes back to that page.
@@ -2927,12 +2950,18 @@ impl Config {
             }
         }
 
-        // Changing the system font or display size would otherwise recreate the activity and lose
-        // the page and anything typed into it (catalog EDGE-06).
+        // Changing the system font, bold text, or display size would otherwise recreate the
+        // activity and lose the page, anything typed into it (catalog EDGE-06), and the header,
+        // tabs, and native screen, which Tauri doesn't load again for a new activity.
         let mut handled: Vec<String> = lines
             .iter()
             .filter(|line| !APPLICATION_ATTRIBUTES.contains(&line.trim()))
-            .map(|line| with_orientation(&with_config_changes(line, &["fontScale", "density"]), self.app.orientation))
+            .map(|line| {
+                with_orientation(
+                    &with_config_changes(line, &["fontScale", "density", "fontWeightAdjustment"]),
+                    self.app.orientation,
+                )
+            })
             .collect();
         // Point the application at the backup rules from `android_backup_rules`, and mirror its
         // native views in right to left languages.

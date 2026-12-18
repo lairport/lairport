@@ -15,8 +15,13 @@ import kotlinx.serialization.json.jsonPrimitive
 interface NativeNavigator {
     fun visit(url: String)
 
-    /** Sends the form like an Inertia form: validation errors come back as `props["errors"]`. */
-    fun post(url: String, data: Map<String, Any?>)
+    /**
+     * Sends the form like an Inertia form, with the method its route takes, such as `"patch"`:
+     * validation errors come back as `props["errors"]`.
+     */
+    fun send(method: String, url: String, data: Map<String, Any?>)
+
+    fun post(url: String, data: Map<String, Any?>) = send("post", url, data)
 
     fun back()
 }

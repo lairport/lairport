@@ -2050,14 +2050,13 @@ describe('the Inertia router', () => {
             const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g)');
             vi.resetModules();
             const visit = vi.fn();
-            const post = vi.fn();
             const listeners: Record<string, (event: unknown) => void> = {};
             const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
-            vi.doMock(inertia, () => ({ router: { visit, post, on }, usePage: vi.fn() }));
+            vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
             await import(entry);
             const shell = globals.window as {
                 __lairportVisit: (url: string) => void;
-                __lairportPost: (url: string, data: Record<string, unknown>) => void;
+                __lairportPost: (url: string, data: Record<string, unknown>, method?: string) => void;
                 __lairportPage?: unknown;
             };
 
@@ -2070,7 +2069,10 @@ describe('the Inertia router', () => {
             // A native screen's form goes through the router, and the page that comes back,
             // even to the same URL with errors, is kept for the screen.
             shell.__lairportPost('/login', { email: 'a@b.c' });
-            expect(post).toHaveBeenCalledWith('/login', { email: 'a@b.c' });
+            expect(visit).toHaveBeenCalledWith('/login', { method: 'post', data: { email: 'a@b.c' } });
+            // A route that takes another method, such as a profile's PATCH.
+            shell.__lairportPost('/settings/profile', { name: 'Ada' }, 'patch');
+            expect(visit).toHaveBeenCalledWith('/settings/profile', { method: 'patch', data: { name: 'Ada' } });
             const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
             listeners.navigate({ detail: { page } });
             expect(shell.__lairportPage).toBe(page);

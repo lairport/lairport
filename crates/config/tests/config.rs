@@ -729,7 +729,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
     );
     assert_eq!(config.patch_android_manifest(&patched_line), patched_line);
     // Font and display size changes keep the activity, and the page in it (catalog EDGE-06).
-    assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density""#));
+    assert!(patched.contains(r#"android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density|fontWeightAdjustment""#));
 
     // The WebView's cookies stay out of cloud backups and device transfers (catalog SEC-11).
     assert!(patched.contains(
@@ -745,7 +745,7 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
     assert_eq!(
         none.patch_android_manifest(&patched),
         template
-            .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density\"")
+            .replace("screenLayout|uiMode\"", "screenLayout|uiMode|fontScale|density|fontWeightAdjustment\"")
             .replace(
                 "    <application\n",
                 "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:enableOnBackInvokedCallback=\"true\"\n"
@@ -770,7 +770,10 @@ fn orientation_reaches_the_manifest_and_the_iphone_info_plist() {
 
     let portrait = with("portrait");
     let patched = portrait.patch_android_manifest(template);
-    assert!(patched.contains(r#"|fontScale|density" android:screenOrientation="portrait""#), "{patched}");
+    assert!(
+        patched.contains(r#"|fontScale|density|fontWeightAdjustment" android:screenOrientation="portrait""#),
+        "{patched}"
+    );
     assert_eq!(portrait.patch_android_manifest(&patched), patched, "patching again changes nothing");
     // Changing it replaces the attribute, and `any` removes it.
     let landscape = with("landscape").patch_android_manifest(&patched);
