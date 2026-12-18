@@ -6,6 +6,14 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+## [v0.13.0](https://github.com/lairport/lairport/compare/v0.12.2...v0.13.0) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.0. New free plugin `lairport-media` 0.1.0-alpha.1, with its JavaScript package `@lairport/plugin-media`.
+
+### Upgrading
+
+- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.13"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.13.0`. Run `lairport sync` before rebuilding to pick up the new file commands.
+
 ### Added
 
 - `native.files.move(from, to)`, `copy(from, to)`, and `list(folder)` move, copy, and list the app's own files: documents (where `download` saves), app data, the cache, and Downloads on the desktop. A bare name means a file in documents, any other path is refused, and an existing file is replaced only with `{ overwrite: true }`. Run `lairport sync` to add it.
