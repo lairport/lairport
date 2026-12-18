@@ -119,6 +119,7 @@ const COMMANDS: &[&str] = &[
     "lock_orientation",
     "register_listener",
     "local_network",
+    "connect_bars",
 ];
 
 fn main() {
@@ -1137,6 +1138,11 @@ class ThemeArgs {
 }
 
 @InvokeArg
+class ConnectBarsArgs {
+    var color: String = ""
+}
+
+@InvokeArg
 class VisitArgs {
     var url: String = ""
 }
@@ -1218,6 +1224,9 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
     private var backdrop: ImageView? = null
     private var nextBackdrop: Pair<String, Bitmap>? = null
     private var barColor = Color.WHITE
+    // The connect page's own color behind the status and navigation bars, such as the
+    // introduction's navy, until a server's page loads.
+    private var connectBars: Int? = null
     private var onTabPage = false
     private var keyboardOpen = false
     private var webView: WebView? = null
@@ -1431,11 +1440,13 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
         val light = ColorUtils.calculateLuminance(background) > 0.5
         val foreground = if (light) Color.BLACK else Color.WHITE
         barColor = background
-        activity.window.decorView.setBackgroundColor(background)
+        val strips = connectBars ?: background
+        val lightStrips = ColorUtils.calculateLuminance(strips) > 0.5
+        activity.window.decorView.setBackgroundColor(strips)
         paintSheet()
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = light
-            isAppearanceLightNavigationBars = light
+            isAppearanceLightStatusBars = lightStrips
+            isAppearanceLightNavigationBars = lightStrips
         }
         header?.apply {
             setBackgroundColor(background)
@@ -1520,6 +1531,10 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             onTabPage = false
             showTabBar()
             return
+        }
+        if (connectBars != null) {
+            connectBars = null
+            paint(activity.resources.configuration)
         }
         val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
@@ -1959,6 +1974,22 @@ class LairportPlugin(private val activity: Activity) : Plugin(activity) {
             activity.requestedOrientation = wanted
             invoke.resolve()
         }
+    }
+
+    // The connect page draws behind no bar, so it hands the shell its background for the strips
+    // behind the status and navigation bars, such as the introduction's navy.
+    @Command
+    fun connectBars(invoke: Invoke) {
+        val args = invoke.parseArgs(ConnectBarsArgs::class.java)
+        val color = runCatching { Color.parseColor(args.color) }.getOrNull()
+            ?: return invoke.reject("connect_bars takes a color such as #0b1020.")
+        activity.runOnUiThread {
+            if (webView?.let(::onConnectPage) == true) {
+                connectBars = color
+                paint(activity.resources.configuration)
+            }
+        }
+        invoke.resolve()
     }
 
     // Android 17 blocks the local network, the WebView's traffic included, until the user allows

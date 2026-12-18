@@ -304,7 +304,16 @@
         if (intro) $('#steps').append($('#connect'));
         else $('#hint').after($('#connect'));
         window.scrollTo(0, 0);
+        paintBars();
     }
+
+    // Android colors the strips behind its status and navigation bars itself, so the page tells it
+    // its background: navy on the introduction, and the tool's own in light and dark mode.
+    function paintBars() {
+        const color = getComputedStyle(document.body).getPropertyValue('--bg').trim();
+        tauri?.invoke('plugin:lairport|connect_bars', { color }).catch(() => {});
+    }
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintBars);
 
     // Back while the camera is open closes it, and on the introduction reopened from the tool it
     // returns to the tool, rather than leaving the app.
