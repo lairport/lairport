@@ -6,6 +6,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Fixed
+
+- On Android, the bars behind the status bar and the navigation bar take the connect page's own color, so Lairport Preview's navy introduction no longer sits between two white bars. A server's pages get your app's colors back. Run `lairport sync` and rebuild a development build to pick it up.
+
 ## [v0.12.1](https://github.com/lairport/lairport/compare/v0.12.0...v0.12.1) - 2026-12-18
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.1, with the new JavaScript packages `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1.
