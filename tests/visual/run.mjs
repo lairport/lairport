@@ -368,6 +368,30 @@ const platforms = {
         dark(on) {
             adb('shell', 'cmd', 'uimode', 'night', on ? 'yes' : 'no');
         },
+        // Android makes the activity again for a change the app doesn't take itself, such as a
+        // theme overlay turned on after boot. A display cutout overlay is one.
+        recreate(on) {
+            adb('shell', 'cmd', 'overlay', on ? 'enable' : 'disable', 'com.android.internal.display.cutout.emulation.corner');
+        },
+        // The text of the native screen, which a uiautomator dump lists under its ComposeView.
+        nativeText() {
+            adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
+            const ui = adb('shell', 'cat', '/sdcard/ui.xml').stdout ?? '';
+            const texts = [];
+            let depth = 0;
+            for (const [tag] of ui.matchAll(/<\/node>|<node [^>]*>/g)) {
+                if (tag === '</node>') {
+                    if (depth) depth--;
+                    continue;
+                }
+                if (depth || tag.includes('class="androidx.compose.ui.platform.ComposeView"')) {
+                    const text = /\btext="([^"]+)"/.exec(tag)?.[1];
+                    if (text) texts.push(text);
+                    if (!tag.endsWith('/>')) depth++;
+                }
+            }
+            return texts.join(' | ');
+        },
         screenshot() {
             // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
             // tap Wait until it's gone, so the screenshot shows the app.
@@ -635,6 +659,15 @@ try {
             if (step.screen) await screen(step, landed);
             return;
         }
+        if (step.recreate) {
+            if (!device.recreate) return;
+            // On, then off again: each makes the activity again, and its new WebView loads a page.
+            for (const on of [true, false]) {
+                const after = reports.length;
+                device.recreate(on);
+                await nextReport(after, 60);
+            }
+        }
         if (step.secrets) {
             const text = device.logs?.() ?? '';
             const found = [...secrets].filter((value) => value.length >= 16 && text.includes(value));
@@ -663,6 +696,12 @@ try {
         // A page the app must reach after the last click, which must itself have worked.
         if (step.visit && step.expectPath) {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
+        }
+        if (step.native) {
+            // Compose draws a moment after the page.
+            await sleep(1500);
+            const text = device.nativeText();
+            check(step.label, text.includes(step.native), `${step.native} on the native screen`, text || 'no native screen');
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql && !upstreamUrl) {

@@ -1,10 +1,12 @@
 // The screens each starter kit's check takes, in order. A step can switch the device to dark mode,
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
-// page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps, and
-// one with `debug: true` only on debug builds, not the cloud's release APK. Against a deployed
-// server (`--upstream`), steps with `upstream: true` run too, SQL is skipped, and a `query` is
-// checked with its `page` instead: a prop on that page, such as the signed-in user's name.
+// page must match `expect`. On Android, `recreate: true` makes the app's activity again, and
+// `native` is text the step's native screen must show. A step with `phone: true` runs only on the
+// iOS and Android apps, and one with `debug: true` only on debug builds, not the cloud's release
+// APK. Against a deployed server (`--upstream`), steps with `upstream: true` run too, SQL is
+// skipped, and a `query` is checked with its `page` instead: a prop on that page, such as the
+// signed-in user's name.
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -106,6 +108,9 @@ export const plans = {
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { dark: false },
+        // Android makes the activity again after a change such as a theme overlay. The plugin must
+        // move to the new activity, or no screen shows over the new WebView.
+        { recreate: true, visit: '/dashboard', native: user.name, label: 'The native dashboard shows again after Android makes the activity again' },
         { secrets: true, label: 'No session or CSRF cookie in the device log' },
     ],
 
