@@ -1,8 +1,8 @@
 {
-  "run": "48416701592",
-  "commit": "61227fee36ee759406d14b3fa7448cad2ca01d2d",
+  "run": "50490156400",
+  "commit": "d3acf956497b689c148e98976bfc4c67f063cfe8",
   "totals": {
-    "pass": 15,
+    "pass": 22,
     "fail": 0,
     "new": 0,
     "error": 0
@@ -11,7 +11,7 @@
     {
       "kit": "hybrid",
       "platform": "android",
-      "commit": "61227fee36ee759406d14b3fa7448cad2ca01d2d",
+      "commit": "d3acf956497b689c148e98976bfc4c67f063cfe8",
       "screens": [
         {
           "name": "login",
@@ -84,7 +84,7 @@
           "path": "/__lairport/insets",
           "expected": null,
           "status": "pass",
-          "share": 0.0002643419572553431,
+          "share": 0.0021372328458942632,
           "images": {
             "actual": "hybrid/android/insets.png",
             "reference": "hybrid/android/insets.reference.png",
@@ -97,7 +97,7 @@
           "path": "/__lairport/insets",
           "expected": null,
           "status": "pass",
-          "share": 0.0002643419572553431,
+          "share": 0.0021372328458942632,
           "images": {
             "actual": "hybrid/android/insets-keyboard.png",
             "reference": "hybrid/android/insets-keyboard.reference.png",
@@ -123,7 +123,7 @@
           "path": "/dashboard",
           "expected": null,
           "status": "pass",
-          "share": 0.0017660292463442069,
+          "share": 0.0017688413948256467,
           "images": {
             "actual": "hybrid/android/dashboard-rtl.png",
             "reference": "hybrid/android/dashboard-rtl.reference.png",
@@ -189,7 +189,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 120 cookie values in 11709052 bytes of log",
+          "expected": "none of 120 cookie values in 10169984 bytes of log",
           "got": "none found"
         },
         {
@@ -203,7 +203,7 @@
     {
       "kit": "hybrid",
       "platform": "desktop-linux",
-      "commit": "61227fee36ee759406d14b3fa7448cad2ca01d2d",
+      "commit": "d3acf956497b689c148e98976bfc4c67f063cfe8",
       "screens": [
         {
           "name": "login",
@@ -328,6 +328,126 @@
           "got": "0"
         }
       ]
+    },
+    {
+      "kit": "huis",
+      "platform": "android",
+      "commit": "d3acf956497b689c148e98976bfc4c67f063cfe8",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "huis/android/login.png",
+            "reference": "huis/android/login.reference.png",
+            "diff": "huis/android/login.diff.png"
+          }
+        },
+        {
+          "name": "shopping-list",
+          "label": "Shopping list",
+          "path": "/sunny-house/lists",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "huis/android/shopping-list.png",
+            "reference": "huis/android/shopping-list.reference.png",
+            "diff": "huis/android/shopping-list.diff.png"
+          }
+        },
+        {
+          "name": "shopping-list-item",
+          "label": "Shopping list with an item",
+          "path": "/sunny-house/lists",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "huis/android/shopping-list-item.png",
+            "reference": "huis/android/shopping-list-item.reference.png",
+            "diff": "huis/android/shopping-list-item.diff.png"
+          }
+        },
+        {
+          "name": "notes",
+          "label": "Notes",
+          "path": "/sunny-house/notes",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "huis/android/notes.png",
+            "reference": "huis/android/notes.reference.png",
+            "diff": "huis/android/notes.diff.png"
+          }
+        },
+        {
+          "name": "expenses",
+          "label": "Expenses",
+          "path": "/sunny-house/expenses",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "huis/android/expenses.png",
+            "reference": "huis/android/expenses.reference.png",
+            "diff": "huis/android/expenses.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Adding an item saves it on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 48 cookie values in 6160240 bytes of log",
+          "got": "none found"
+        }
+      ]
+    },
+    {
+      "kit": "dont-text-them",
+      "platform": "android",
+      "commit": "d3acf956497b689c148e98976bfc4c67f063cfe8",
+      "screens": [
+        {
+          "name": "first-page",
+          "label": "Pick three red flags",
+          "path": "/",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0064904386951631044,
+          "images": {
+            "actual": "dont-text-them/android/first-page.png",
+            "reference": "dont-text-them/android/first-page.reference.png",
+            "diff": "dont-text-them/android/first-page.diff.png"
+          }
+        },
+        {
+          "name": "three-flags",
+          "label": "Three red flags picked, and the monster they make",
+          "path": "/m/brings-up-2019.never-happened.youre-angry",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0002643419572553431,
+          "images": {
+            "actual": "dont-text-them/android/three-flags.png",
+            "reference": "dont-text-them/android/three-flags.reference.png",
+            "diff": "dont-text-them/android/three-flags.diff.png"
+          }
+        }
+      ],
+      "checks": []
     }
   ]
 }
