@@ -22,11 +22,11 @@ struct LoginScreen: View {
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                error("email")
+                FieldError(props, "email")
 
                 SecureField("Password", text: $password)
                     .textContentType(.password)
-                error("password")
+                FieldError(props, "password")
 
                 Toggle("Remember me", isOn: $remember)
             }
@@ -44,12 +44,5 @@ struct LoginScreen: View {
             }
         }
         .navigationTitle("Log in")
-    }
-
-    @ViewBuilder
-    private func error(_ field: String) -> some View {
-        if let message = props.text("errors", field) {
-            Text(message).font(.footnote).foregroundStyle(.red)
-        }
     }
 }

@@ -3358,6 +3358,7 @@ type FormMethod = 'post' | 'put' | 'patch' | 'delete';
 /** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
 interface InertiaRouter {
     visit(url: string, options?: { method?: FormMethod; data?: Record<string, FormValue> }): unknown;
+    reload(): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
     on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
     on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage }>) => void): unknown;
@@ -3372,6 +3373,7 @@ interface InertiaPage {
 interface RouterWindow {
     __lairportVisit?: (url: string) => void;
     __lairportPost?: (url: string, data: Record<string, FormValue>) => void;
+    __lairportReload?: () => void;
     __lairportPage?: unknown;
 }
 
@@ -3395,6 +3397,8 @@ export function connectRouter(router: InertiaRouter): void {
         const method = typeof _method === 'string' ? (_method.toLowerCase() as FormMethod) : 'post';
         router.visit(url, { method, data });
     };
+    // A native screen's pull to refresh asks for the page's props again, keeping its state.
+    shell.__lairportReload = () => router.reload();
     router.on('before', (event) => {
         void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });

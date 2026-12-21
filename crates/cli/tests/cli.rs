@@ -2295,8 +2295,10 @@ route.get("/settings/password", passwords::edit);
         .stderr(predicate::str::contains("presentation = \"native\""));
     let swift = std::fs::read_to_string(root.join("apps/native/ios/Screens/Screens.swift")).unwrap();
     let kotlin = std::fs::read_to_string(root.join("apps/native/android/screens/Screens.kt")).unwrap();
-    assert!(swift.contains("default: return nil") && !swift.contains("Dashboard"), "{swift}");
-    assert!(kotlin.contains("interface NativeNavigator") && !kotlin.contains("Dashboard"), "{kotlin}");
+    for kit in ["Dashboard", "Login", "Register", "Profile", "Password", "Appearance"] {
+        assert!(!swift.contains(&format!("{kit}Screen")) && !kotlin.contains(&format!("{kit}Screen")), "{kit}");
+    }
+    assert!(swift.contains("default: return nil") && kotlin.contains("interface NativeNavigator"), "{swift}{kotlin}");
     assert_eq!(mobile(), before, "it adds no rule");
     let host = std::fs::read_to_string(root.join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens"), "{host}");
@@ -3290,16 +3292,17 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     let native = laravel_app();
     std::fs::create_dir_all(native.path().join("resources/js/pages")).unwrap();
     cli(native.path()).args(["init", "--yes", "--no-install", "--starter-kit=native"]).assert().success();
-    for screen in ["apps/native/ios/Screens/LoginScreen.swift", "apps/native/android/screens/LoginScreen.kt"] {
+    for screen in ["apps/native/ios/Screens/ProfileScreen.swift", "apps/native/android/screens/ProfileScreen.kt"] {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }
     let mobile = std::fs::read_to_string(native.path().join("lairport.toml")).unwrap();
-    // The last matching rule decides everything, so login's native rule, after the guest rule,
-    // keeps the header off.
-    let guest = mobile.find("\"^/login\", \"^/register\"").unwrap();
-    let login = "[[rules]]\npatterns = [\"^/login$\"]\npresentation = \"native\"\nheader = false\n";
+    // The last matching rule decides everything, so the native rule for the guest pages, after
+    // the guest rule, keeps the header off.
+    let guest = mobile.find("\"^/login\", \"^/register\", ").unwrap();
+    let login = "[[rules]]\npatterns = [\"^/login$\", \"^/register$\"]\npresentation = \"native\"\nheader = false\n";
     assert!(mobile.find(login).is_some_and(|at| at > guest), "{mobile}");
-    assert!(mobile.contains("[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n\n"), "{mobile}");
+    let signed_in = "[[rules]]\npatterns = [\"^/dashboard$\", \"^/settings/(profile|password|appearance)$\"]\npresentation = \"native\"\n\n";
+    assert!(mobile.contains(signed_in), "{mobile}");
     // The iOS app compiles the screens with their host; the hybrid app above has neither.
     let host = std::fs::read_to_string(native.path().join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens: ScreenHost"), "{host}");

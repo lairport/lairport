@@ -29,9 +29,11 @@ const KIT_BACKGROUND: (&str, &str) = ("#FFFFFF", "#0A0A0A");
 /// The kit's guest pages, which draw their own branding instead of the native header.
 const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
 
-/// The pages the native kit draws natively, with whether each keeps the native header. Rules
-/// aren't merged, the last match decides everything, so login's rule turns the header off again.
-const NATIVE_PAGES: &[(&str, bool)] = &[("^/dashboard$", true), ("^/login$", false)];
+/// The pages the native kit draws natively, with whether they keep the native header. Rules
+/// aren't merged, the last match decides everything, so the guest pages' rule turns the header
+/// off again.
+const NATIVE_PAGES: &[(&[&str], bool)] =
+    &[(&["^/dashboard$", "^/settings/(profile|password|appearance)$"], true), (&["^/login$", "^/register$"], false)];
 
 /// What the kit adds to the root view's `<html>` tag: `data-app` in the iOS and Android app.
 const APP_ATTRIBUTE: &str =
@@ -85,9 +87,9 @@ impl StarterKit {
         guest.insert("header", value(false));
         let mut rules = vec![guest];
         if self == StarterKit::Native {
-            for &(pattern, header) in NATIVE_PAGES {
+            for &(patterns, header) in NATIVE_PAGES {
                 let mut native = Table::new();
-                native.insert("patterns", value([pattern].into_iter().collect::<Array>()));
+                native.insert("patterns", value(patterns.iter().copied().collect::<Array>()));
                 native.insert("presentation", value("native"));
                 if !header {
                     native.insert("header", value(false));

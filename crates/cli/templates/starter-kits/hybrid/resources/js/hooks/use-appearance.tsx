@@ -71,6 +71,19 @@ const mediaQuery = (): MediaQueryList | null => {
 
 const handleSystemThemeChange = (): void => applyTheme(currentAppearance);
 
+const storeAppearance = (mode: Appearance): void => {
+    currentAppearance = mode;
+
+    // Store in localStorage for client-side persistence...
+    localStorage.setItem('appearance', mode);
+
+    // Store in cookie for SSR...
+    setCookie('appearance', mode);
+
+    applyTheme(mode);
+    notify();
+};
+
 export function initializeTheme(): void {
     if (typeof window === 'undefined') {
         return;
@@ -88,6 +101,11 @@ export function initializeTheme(): void {
 
     // Set up system theme change listener
     mediaQuery()?.addEventListener('change', handleSystemThemeChange);
+
+    // A native screen, such as the native kit's Appearance screen, changed the app's setting.
+    window.addEventListener('lairport:theme', (event) => {
+        storeAppearance((event as CustomEvent<Appearance>).detail);
+    });
 }
 
 export function useAppearance(): UseAppearanceReturn {
@@ -102,17 +120,8 @@ export function useAppearance(): UseAppearanceReturn {
         : 'light';
 
     const updateAppearance = (mode: Appearance): void => {
-        currentAppearance = mode;
-
-        // Store in localStorage for client-side persistence...
-        localStorage.setItem('appearance', mode);
-
-        // Store in cookie for SSR...
-        setCookie('appearance', mode);
-
-        applyTheme(mode);
+        storeAppearance(mode);
         void native.setTheme(mode);
-        notify();
     };
 
     return { appearance, resolvedAppearance, updateAppearance } as const;

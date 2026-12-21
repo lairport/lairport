@@ -99,8 +99,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -120,12 +122,25 @@ import screens.screens as registry
 /// Draws the screen apps/native/android/screens registers for each native page's Inertia
 /// component, with the page's props, over the WebView.
 class LairportScreens(private val activity: Activity) : ScreenHost {
-    private class Shown(val url: String, val component: String, val props: JsonObject, val saved: Boolean, val night: Boolean, val navigator: NativeNavigator)
+    private class Shown(
+        val url: String,
+        val component: String,
+        val props: JsonObject,
+        val saved: Boolean,
+        val refreshable: Boolean,
+        val night: Boolean,
+        val navigator: NativeNavigator,
+        val reload: () -> Unit,
+    )
 
     private var shown by mutableStateOf<Shown?>(null)
     private var view: ComposeView? = null
 
-    override fun show(frame: FrameLayout, page: String, saved: Boolean, night: Boolean, actions: ScreenActions): Boolean {
+    // A pull's spinner turns until the page comes back with its props, or gives up after a while.
+    private var refreshing by mutableStateOf(false)
+    private val settle = Runnable { refreshing = false }
+
+    override fun show(frame: FrameLayout, page: String, saved: Boolean, refreshable: Boolean, night: Boolean, actions: ScreenActions): Boolean {
         val json = runCatching { Json.parseToJsonElement(page).jsonObject }.getOrNull() ?: return false
         val component = json["component"]?.jsonPrimitive?.contentOrNull ?: return false
         if (component !in registry) return false
@@ -135,8 +150,12 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
             override fun visit(url: String) = actions.visit(url)
             override fun post(url: String, data: Map<String, Any?>) = actions.post(url, org.json.JSONObject(data).toString())
             override fun back() = actions.back()
+            override fun theme() = actions.theme()
+            override fun setTheme(theme: String) = actions.setTheme(theme)
         }
-        shown = Shown(url, component, props, saved, night, navigator)
+        shown = Shown(url, component, props, saved, refreshable, night, navigator, actions.reload)
+        view?.removeCallbacks(settle)
+        refreshing = false
         val view = view ?: ComposeView(activity).apply { setContent { ShownScreen() } }.also { view = it }
         if (view.parent !== frame) {
             (view.parent as? ViewGroup)?.removeView(view)
@@ -148,26 +167,46 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
 
     override fun hide() {
         view?.visibility = View.GONE
+        view?.removeCallbacks(settle)
+        refreshing = false
         shown = null
     }
 
+    // Pull to refresh loads the page's props again, as the page's own pull does. It reaches a
+    // screen that scrolls, such as a list or a column with `verticalScroll`.
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun ShownScreen() {
         val shown = shown ?: return
         val screen = registry[shown.component] ?: return
         MaterialTheme(colorScheme = if (shown.night) darkColorScheme() else lightColorScheme()) {
             Surface(Modifier.fillMaxSize()) {
-                Column {
-                    if (shown.saved) {
-                        Text(
-                            "Offline. This is the page as you last saw it.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                val content = @Composable {
+                    Column {
+                        if (shown.saved) {
+                            Text(
+                                "Offline. This is the page as you last saw it.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        // A screen starts afresh for each page, such as another receipt.
+                        key(shown.url) { screen(shown.props, shown.navigator) }
                     }
-                    // A screen starts afresh for each page, such as another receipt.
-                    key(shown.url) { screen(shown.props, shown.navigator) }
+                }
+                if (shown.refreshable) {
+                    PullToRefreshBox(
+                        isRefreshing = refreshing,
+                        onRefresh = {
+                            refreshing = true
+                            shown.reload()
+                            view?.postDelayed(settle, 15_000)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    ) { content() }
+                } else {
+                    content()
                 }
             }
         }
@@ -189,7 +228,7 @@ final class LairportScreens: ScreenHost {
     private lazy var host = UIHostingController(rootView: ScreenRoot(model: model))
 
     // The app calls it on the main thread, where the screens live.
-    func show(over webview: WKWebView, page: Data, saved: Bool, actions: ScreenActions) -> Bool {
+    func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: ScreenActions) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: page) as? [String: Any],
             let component = object["component"] as? String else { return false }
         let props = object["props"] as? [String: Any] ?? [:]
@@ -197,7 +236,8 @@ final class LairportScreens: ScreenHost {
             Screens.screen(for: component, props: props, navigator: Navigator(actions: actions))
         }
         guard let screen = screen else { return false }
-        model.shown = Shown(url: object["url"] as? String ?? "", screen: screen, saved: saved)
+        model.shown = Shown(url: object["url"] as? String ?? "", screen: screen, saved: saved, refreshable: refreshable, reload: actions.reload)
+        model.settle()
         let view = host.view!
         if view.superview !== webview.superview, let parent = webview.superview {
             view.removeFromSuperview()
@@ -217,6 +257,7 @@ final class LairportScreens: ScreenHost {
     func hide() {
         host.view.isHidden = true
         model.shown = nil
+        model.settle()
     }
 }
 
@@ -224,16 +265,51 @@ struct Shown {
     let url: String
     let screen: AnyView
     let saved: Bool
+    let refreshable: Bool
+    let reload: () -> Void
 }
 
 final class ScreenModel: ObservableObject {
     @Published var shown: Shown?
+
+    // A pull's spinner turns until the page comes back with its props, or gives up after a while.
+    private var pull: CheckedContinuation<Void, Never>?
+    private var pulls = 0
+
+    @MainActor
+    func refresh() async {
+        await withCheckedContinuation { continuation in
+            settle()
+            pull = continuation
+            pulls += 1
+            let this = pulls
+            shown?.reload()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                if self?.pulls == this { self?.settle() }
+            }
+        }
+    }
+
+    func settle() {
+        pull?.resume()
+        pull = nil
+    }
 }
 
 struct ScreenRoot: View {
     @ObservedObject var model: ScreenModel
 
     var body: some View {
+        // Pull to refresh loads the page's props again, as the page's own pull does. It reaches a
+        // screen that scrolls, such as a List, a Form, or a ScrollView.
+        if model.shown?.refreshable ?? false {
+            content.refreshable { await model.refresh() }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if let shown = model.shown {
                 if shown.saved {
@@ -271,6 +347,14 @@ final class Navigator: NativeNavigator {
 
     func back() {
         actions.back()
+    }
+
+    func theme() -> String {
+        actions.theme()
+    }
+
+    func setTheme(_ theme: String) {
+        actions.setTheme(theme)
     }
 }
 "#;

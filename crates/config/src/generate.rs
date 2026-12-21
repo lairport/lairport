@@ -269,6 +269,11 @@ struct ScreenActions {
     let visit: (String) -> Void
     let post: (String, String) -> Void
     let back: () -> Void
+    /// Loads the page's props again, for pull to refresh.
+    let reload: () -> Void
+    /// The app's Appearance setting, `light`, `dark`, or `system`, and a way to change it.
+    let theme: () -> String
+    let setTheme: (String) -> Void
 }
 
 /// The app's own screens, which `LairportScreens.swift` draws when apps/native/ios/Screens has them.
@@ -276,7 +281,8 @@ protocol ScreenHost: AnyObject {
     /// Draws the screen for `page`, an Inertia page object as JSON, over the WebView, or returns
     /// false when the app has no screen for its component. `saved` is a page kept from an earlier
     /// visit, shown while the server can't be reached.
-    func show(over webview: WKWebView, page: Data, saved: Bool, actions: ScreenActions) -> Bool
+    /// `refreshable` is the page's `pull_to_refresh`.
+    func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: ScreenActions) -> Bool
     func hide()
 }
 
@@ -908,14 +914,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .first { $0.name == "to" }?.value.flatMap { URL(string: $0) }
             if let to = to, rule(for: to.path)?.native ?? false, let saved = savedPage(to),
-                screens.show(over: webview, page: saved, saved: true, actions: screenActions) {
+                screens.show(over: webview, page: saved, saved: true, refreshable: true, actions: screenActions) {
                 coverPage(webview)
             } else {
                 hideScreen()
             }
             return
         }
-        guard rule(for: url.path)?.native ?? false else { return hideScreen() }
+        guard let rule = rule(for: url.path), rule.native else { return hideScreen() }
         webview.evaluateJavaScript("JSON.stringify(window.__lairportPage ?? null)") { [weak self] result, _ in
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
@@ -923,7 +929,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let pageURL = (object["url"] as? String).flatMap({ URL(string: $0, relativeTo: url) }),
                 self.withoutFragment(pageURL.absoluteURL) == self.withoutFragment(url) else { return }
-            if screens.show(over: webview, page: data, saved: false, actions: self.screenActions) {
+            if screens.show(over: webview, page: data, saved: false, refreshable: rule.pullToRefresh ?? true, actions: self.screenActions) {
                 self.coverPage(webview)
                 if let file = self.savedPageFile(url) {
                     DispatchQueue.global(qos: .utility).async { try? data.write(to: file) }
@@ -950,13 +956,51 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     private lazy var screenActions = ScreenActions(
-        visit: { [weak self] url in self?.visit(url, fromTab: false) },
-        post: { [weak self] url, data in
-            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
-            self?.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data))")
+        visit: { [weak self] url in
+            guard let self = self else { return }
+            self.visit(self.serverURL(url), fromTab: false)
         },
-        back: { [weak self] in self?.back() }
+        post: { [weak self] url, data in
+            guard let self = self else { return }
+            // A saved screen on the offline page has no server to send its form to.
+            if self.offlinePage() != nil {
+                return self.showBanner("You're offline. Connect to the internet, then try again.", for: 3.5)
+            }
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
+            self.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data))")
+        },
+        back: { [weak self] in self?.back() },
+        reload: { [weak self] in
+            guard let self = self else { return }
+            // On the offline page, a pull tries the server again, as Try again does.
+            if let to = self.offlinePage() {
+                self.webview?.load(URLRequest(url: to))
+            } else {
+                self.webview?.evaluateJavaScript("window.__lairportReload ? window.__lairportReload() : location.reload()")
+            }
+        },
+        theme: { UserDefaults.standard.string(forKey: "lairport.theme") ?? "system" },
+        setTheme: { [weak self] theme in
+            UserDefaults.standard.set(theme, forKey: "lairport.theme")
+            self?.applyTheme()
+            // The web pages keep the setting too, as when a page calls `native.setTheme`.
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [theme]), encoding: .utf8)!
+            self?.webview?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('lairport:theme', { detail: \(quoted)[0] }))")
+        }
     )
+
+    // The page the offline page stands in for, while it shows.
+    private func offlinePage() -> URL? {
+        guard let url = webview?.url, url.scheme == "lairport" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "to" }?.value.flatMap { URL(string: $0) }
+    }
+
+    // A saved screen's links go to the server its page came from, not the offline page's origin.
+    private func serverURL(_ url: String) -> String {
+        guard let to = offlinePage() else { return url }
+        return URL(string: url, relativeTo: to)?.absoluteString ?? url
+    }
 
     // Each native page as it was last shown, by its URL, kept out of backups as the WebView's
     // data is.
@@ -1349,14 +1393,24 @@ fun parseRules(text: String): List<Rule>? {
 
 /// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
 /// through the WebView, as the page's own links and forms do.
-class ScreenActions(val visit: (String) -> Unit, val post: (String, String) -> Unit, val back: () -> Unit)
+/// `reload` loads the page's props again, for pull to refresh, and `theme` and `setTheme` read and
+/// change the app's Appearance setting, `light`, `dark`, or `system`.
+class ScreenActions(
+    val visit: (String) -> Unit,
+    val post: (String, String) -> Unit,
+    val back: () -> Unit,
+    val reload: () -> Unit,
+    val theme: () -> String,
+    val setTheme: (String) -> Unit,
+)
 
 /// The app's own screens, which `LairportScreens.kt` draws when apps/native/android/screens has them.
 interface ScreenHost {
     /// Draws the screen for `page`, an Inertia page object as JSON, over the WebView in `frame`, or
     /// returns false when the app has no screen for its component. `saved` is a page kept from an
     /// earlier visit, shown while the server can't be reached.
-    fun show(frame: FrameLayout, page: String, saved: Boolean, night: Boolean, actions: ScreenActions): Boolean
+    /// `refreshable` is the page's `pull_to_refresh`.
+    fun show(frame: FrameLayout, page: String, saved: Boolean, refreshable: Boolean, night: Boolean, actions: ScreenActions): Boolean
     fun hide()
 }
 
@@ -1850,14 +1904,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (page.host == "lairport.localhost") {
             val to = page.getQueryParameter("to")
             val saved = to?.takeIf { rule(Uri.parse(it).path ?: "/").native }?.let { savedPage(it) }
-            if (saved != null && screens.show(frame, saved, true, night(activity.resources.configuration), screenActions)) {
+            if (saved != null && screens.show(frame, saved, true, true, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
             } else {
                 hideScreen()
             }
             return
         }
-        if (!rule(page.path ?: "/").native) return hideScreen()
+        val rule = rule(page.path ?: "/")
+        if (!rule.native) return hideScreen()
         // Until its screen draws, the web page stays hidden, so it doesn't show for a moment first.
         // It shows after a few seconds anyway, for a page that never reports its page object.
         if (!screenShown) {
@@ -1873,7 +1928,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (webView.url != url || pageUrl == null || withoutFragment(java.net.URI(url).resolve(pageUrl).toString()) != withoutFragment(url)) {
                 return@evaluateJavascript
             }
-            if (screens.show(frame, json, false, night(activity.resources.configuration), screenActions)) {
+            if (screens.show(frame, json, false, rule.pullToRefresh, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
                 Thread { runCatching { savedPageFile(url).writeText(json) } }.start()
             } else {
@@ -1907,11 +1962,48 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     private val screenActions = ScreenActions(
         visit = { url -> webView?.let { visit(it, serverUrl(it, url), false) } },
-        post = { url, data ->
-            webView?.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
-        },
+        post = { url, data -> sendForm(url, data) },
         back = { goBack() },
+        reload = { reloadPage() },
+        theme = { preferences.getString("theme", "system") ?: "system" },
+        setTheme = { theme -> changeTheme(theme) },
     )
+
+    private fun sendForm(url: String, data: String) {
+        val webView = webView ?: return
+        // A saved screen on the offline page has no server to send its form to.
+        if (offlinePage(webView) != null) {
+            Snackbar.make(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG).apply {
+                tabBar?.takeIf { it.visibility == View.VISIBLE }?.let { anchorView = it }
+            }.show()
+            return
+        }
+        webView.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
+    }
+
+    // On the offline page, a pull tries the server again, as Try again does.
+    private fun reloadPage() {
+        val webView = webView ?: return
+        val to = offlinePage(webView)
+        if (to != null) webView.loadUrl(to)
+        else webView.evaluateJavascript("window.__lairportReload ? window.__lairportReload() : location.reload()", null)
+    }
+
+    // The web pages keep the setting too, as when a page calls `native.setTheme`.
+    private fun changeTheme(theme: String) {
+        preferences.edit().putString("theme", theme).apply()
+        paint(activity.resources.configuration)
+        // The screen draws again in the new mode.
+        webView?.let { webView -> webView.url?.let { showScreen(webView, it) } }
+        val detail = org.json.JSONObject.quote(theme)
+        webView?.evaluateJavascript("window.dispatchEvent(new CustomEvent('lairport:theme', { detail: $detail }))", null)
+    }
+
+    // The page the offline page stands in for, while it shows.
+    private fun offlinePage(webView: WebView): String? {
+        val page = Uri.parse(webView.url ?: return null)
+        return if (page.host == "lairport.localhost") page.getQueryParameter("to") else null
+    }
 
     // Each native page as it was last shown, by its URL, in storage that backups leave out, as
     // they leave out the WebView's.
@@ -1929,9 +2021,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // A saved screen on the offline page opens its links on the server the page came from, not
     // on the offline page's own origin, where nothing would bring them back once it answers.
     private fun serverUrl(webView: WebView, url: String): String {
-        val page = Uri.parse(webView.url ?: return url)
-        if (page.host != "lairport.localhost") return url
-        val to = page.getQueryParameter("to") ?: return url
+        val to = offlinePage(webView) ?: return url
         return runCatching { java.net.URI(to).resolve(url).toString() }.getOrDefault(url)
     }
 
