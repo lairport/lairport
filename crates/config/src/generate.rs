@@ -930,7 +930,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 let pageURL = (object["url"] as? String).flatMap({ URL(string: $0, relativeTo: url) }),
                 self.withoutFragment(pageURL.absoluteURL) == self.withoutFragment(url) else { return }
             if screens.show(over: webview, page: data, saved: false, refreshable: rule.pullToRefresh ?? true, actions: self.screenActions) {
-                self.coverPage(webview)
+                self.coverPage(webview, pageURL: object["url"] as? String)
                 if let file = self.savedPageFile(url) {
                     DispatchQueue.global(qos: .utility).async { try? data.write(to: file) }
                 }
@@ -942,10 +942,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // The page under a screen keeps out of VoiceOver's way, and its pull to refresh, which
     // reloads only the WebView, is off.
-    private func coverPage(_ webview: WKWebView) {
+    // The page learns which of its URLs a screen draws, as `data-lairport-screen` on its root,
+    // so it can leave messages such as a form's status toast to the screen.
+    private func coverPage(_ webview: WKWebView, pageURL: String? = nil) {
         screenShown = true
         webview.scrollView.refreshControl = nil
         webview.accessibilityElementsHidden = true
+        if let pageURL = pageURL,
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [pageURL]), encoding: .utf8) {
+            webview.evaluateJavaScript("document.documentElement.dataset.lairportScreen = \(quoted)[0]")
+        }
     }
 
     private func hideScreen() {
@@ -953,6 +959,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         screenShown = false
         screens?.hide()
         webview?.accessibilityElementsHidden = false
+        webview?.evaluateJavaScript("delete document.documentElement.dataset.lairportScreen")
     }
 
     private lazy var screenActions = ScreenActions(
@@ -1929,7 +1936,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 return@evaluateJavascript
             }
             if (screens.show(frame, json, false, rule.pullToRefresh, night(activity.resources.configuration), screenActions)) {
-                coverPage(webView)
+                coverPage(webView, pageUrl)
                 Thread { runCatching { savedPageFile(url).writeText(json) } }.start()
             } else {
                 hideScreen()
@@ -1941,12 +1948,17 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // only the WebView, is off. Chromium reports the page to TalkBack whatever the WebView's
     // importantForAccessibility says once TalkBack has read it, but leaves out a page nobody can
     // see, so the page stays transparent under the screen.
-    private fun coverPage(webView: WebView) {
+    // The page learns which of its URLs a screen draws, as `data-lairport-screen` on its root,
+    // so it can leave messages such as a form's status toast to the screen.
+    private fun coverPage(webView: WebView, pageUrl: String? = null) {
         screenShown = true
         refresh?.isEnabled = false
         webView.removeCallbacks(revealPage)
         webView.alpha = 0f
         webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (pageUrl != null) {
+            webView.evaluateJavascript("document.documentElement.dataset.lairportScreen = ${org.json.JSONObject.quote(pageUrl)}", null)
+        }
     }
 
     private val revealPage = Runnable { if (!screenShown) webView?.alpha = 1f }
@@ -1958,6 +1970,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         screenShown = false
         screens?.hide()
         webView?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        webView?.evaluateJavascript("delete document.documentElement.dataset.lairportScreen", null)
+        // The screen had the focus, which blurs the page's window, and toasts wait for it to come
+        // back before they count down. The page gets it back now that it shows.
+        webView?.requestFocus()
     }
 
     private val screenActions = ScreenActions(
