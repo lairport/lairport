@@ -9,6 +9,18 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 - Native screens: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for the page, drawn from the props its Inertia handler already sends. The app still makes each visit as an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A component with no screen opens as the web page. A native page the user opened before opens again while the server can't be reached; a form sent from it says the app is offline. Pull to refresh loads a screen's props again, and `navigator.theme()` and `setTheme` change the app's Appearance from a screen. `lairport install native-screens` adds the two screen registries, and `lairport init --starter-kit=native` no longer needs `LAIRPORT_PREVIEW_NATIVE_KIT` and draws login, register, the dashboard, and the profile, password, and appearance settings natively. `@lairport/core` hands the app each page object, and needs this release's app.
 - `lairport init --starter-kit=hybrid` and `native` load the scaffold's web font without blocking the page, so on a slow or captive network the app shows its first page in a few seconds instead of after half a minute.
 
+## [v0.13.1](https://github.com/lairport/lairport/compare/v0.13.0...v0.13.1) - 2026-12-22
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.13.1` in your app.
+
+### Fixed
+
+- Apps made with `laravel new --rust` since `laravel-rust` 0.5.0 came out on 22 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3, 0.4 and 0.5, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.5, which came out after this lairport". Apps on 0.2, 0.3 and 0.4 stay where they are.
+
 ## [v0.13.0](https://github.com/lairport/lairport/compare/v0.12.2...v0.13.0) - 2026-12-18
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.0. New free plugin `lairport-media` 0.1.0-alpha.1, with its JavaScript package `@lairport/plugin-media`.

@@ -491,9 +491,9 @@ impl Project {
 
 /// The oldest and newest `laravel-rust` minor versions this release works with. `lairport-laravel`
 /// asks Cargo for the same range, and a test keeps the two in step.
-pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 4));
+pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 5));
 
-/// The versions in [`LARAVEL_RUST`], as messages name them: "0.2, 0.3 and 0.4".
+/// The versions in [`LARAVEL_RUST`], as messages name them: "0.2, 0.3, 0.4 and 0.5".
 pub fn laravel_rust_range() -> String {
     let ((major, oldest), (_, newest)) = LARAVEL_RUST;
     let mut versions: Vec<String> = (oldest..=newest).map(|minor| format!("{major}.{minor}")).collect();
