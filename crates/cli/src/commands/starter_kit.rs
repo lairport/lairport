@@ -197,24 +197,6 @@ fn load_fonts_later(view: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn web_fonts_stop_blocking_the_page() {
-        let view = r#"<link rel="preconnect" href="https://fonts.bunny.net">
-<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
-<link rel="stylesheet" href="/build/app.css">"#;
-        let updated = super::load_fonts_later(view);
-        assert_eq!(
-            updated,
-            r#"<link rel="preconnect" href="https://fonts.bunny.net">
-<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="/build/app.css">"#
-        );
-        assert_eq!(super::load_fonts_later(&updated), updated, "a second run changes nothing");
-    }
-}
-
 /// The native kit's screen registries, `Screens.swift` and `Screens.kt` in `apps/native`, with no
 /// screens in them, for `lairport install native-screens`.
 pub fn screen_registries() -> [(&'static str, String); 2] {
@@ -231,5 +213,23 @@ fn collect(dir: &'static Dir<'static>, files: &mut Vec<(String, &'static [u8])>)
     }
     for dir in dir.dirs() {
         collect(dir, files);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_fonts_stop_blocking_the_page() {
+        let view = r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
+<link rel="stylesheet" href="/build/app.css">"#;
+        let updated = super::load_fonts_later(view);
+        assert_eq!(
+            updated,
+            r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/build/app.css">"#
+        );
+        assert_eq!(super::load_fonts_later(&updated), updated, "a second run changes nothing");
     }
 }
