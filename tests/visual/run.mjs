@@ -431,7 +431,9 @@ const platforms = {
         nativeText() {
             const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
             const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
-            const ui = run('axe', ['describe-ui', '--udid', udid], { allowFailure: true }).stdout || '[]';
+            const described = run('axe', ['describe-ui', '--udid', udid], { allowFailure: true });
+            if (!described.stdout) log(`axe describe-ui: ${(described.stderr || described.error?.message || 'no output').trim()}`);
+            const ui = described.stdout || '[]';
             const texts = [];
             const walk = (node) => {
                 for (const text of [node.AXLabel, node.AXValue]) if (typeof text === 'string' && text) texts.push(text);
@@ -712,9 +714,13 @@ try {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
         }
         if (step.native && device.nativeText) {
-            // Compose draws a moment after the page.
-            await sleep(1500);
-            const text = device.nativeText();
+            // Compose draws a moment after the page, and the simulator's accessibility tree can
+            // come back empty while it settles, so read it a few times before failing.
+            let text = '';
+            for (let tries = 0; tries < 5 && !text.includes(step.native); tries++) {
+                await sleep(1500);
+                text = device.nativeText();
+            }
             check(step.label, text.includes(step.native), `${step.native} on the native screen`, text || 'no native screen');
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
