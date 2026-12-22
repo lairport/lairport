@@ -6,6 +6,14 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+## [v0.13.1](https://github.com/lairport/lairport/compare/v0.13.0...v0.13.1) - 2026-12-22
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.13.1` in your app.
+
 ### Fixed
 
 - Apps made with `laravel new --rust` since `laravel-rust` 0.5.0 came out on 22 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3, 0.4 and 0.5, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.5, which came out after this lairport". Apps on 0.2, 0.3 and 0.4 stay where they are.
