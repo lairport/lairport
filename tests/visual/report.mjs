@@ -24,7 +24,7 @@ const { values: args } = parseArgs({
 const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn', 'huis', 'dont-text-them'];
 const KIT_NAMES = {
     hybrid: 'Hybrid starter kit',
-    native: 'Native starter kit (preview)',
+    native: 'Native starter kit',
     existing: 'Existing app (`laravel new --rust`)',
     flux: 'Laravel Flux kit',
     shadcn: 'shadcn kit',

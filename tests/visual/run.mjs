@@ -426,6 +426,20 @@ const platforms = {
         stop() {
             simctl('terminate', 'booted', appId);
         },
+        // The text of the native screen: the app's accessibility tree, which leaves out the page
+        // under a screen, so it lists the screen's labels and field values and the native chrome.
+        nativeText() {
+            const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
+            const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
+            const ui = run('axe', ['describe-ui', '--udid', udid], { allowFailure: true }).stdout || '[]';
+            const texts = [];
+            const walk = (node) => {
+                for (const text of [node.AXLabel, node.AXValue]) if (typeof text === 'string' && text) texts.push(text);
+                (node.children ?? []).forEach(walk);
+            };
+            [JSON.parse(ui)].flat().forEach(walk);
+            return texts.join(' | ');
+        },
         link(url) {
             simctl('openurl', 'booted', url);
             // iOS asks "Open in “App”?" before a link from outside any app opens one with a custom
@@ -697,7 +711,7 @@ try {
         if (step.visit && step.expectPath) {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
         }
-        if (step.native) {
+        if (step.native && device.nativeText) {
             // Compose draws a moment after the page.
             await sleep(1500);
             const text = device.nativeText();

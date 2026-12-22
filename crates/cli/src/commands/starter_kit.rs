@@ -152,11 +152,17 @@ impl StarterKit {
         // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root
         // view sets it from the `native` prop, so a page rendered on the server has them too.
         let view_path = project.path("resources/views/app.html");
-        if let Ok(view) = std::fs::read_to_string(&view_path)
-            && !view.contains(" data-app")
-            && let Some(at) = view.find("<html").map(|at| at + "<html".len())
-        {
-            std::fs::write(&view_path, format!("{}{APP_ATTRIBUTE}{}", &view[..at], &view[at..])).into_diagnostic()?;
+        if let Ok(view) = std::fs::read_to_string(&view_path) {
+            let mut updated = view.clone();
+            if !updated.contains(" data-app")
+                && let Some(at) = updated.find("<html").map(|at| at + "<html".len())
+            {
+                updated.insert_str(at, APP_ATTRIBUTE);
+            }
+            updated = load_fonts_later(&updated);
+            if updated != view {
+                std::fs::write(&view_path, updated).into_diagnostic()?;
+            }
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)
@@ -165,6 +171,47 @@ impl StarterKit {
             std::fs::write(&package_path, updated).into_diagnostic()?;
         }
         Ok(files.len())
+    }
+}
+
+/// `view` with its web font stylesheets loading without blocking the page, so a slow or captive
+/// network shows the page in the system font at once instead of a blank app for half a minute.
+/// The native kit's screens wait for the page, so they wait for the font too.
+fn load_fonts_later(view: &str) -> String {
+    let mut out = String::with_capacity(view.len());
+    let mut rest = view;
+    while let Some(start) = rest.find("<link") {
+        let Some(len) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + len];
+        out.push_str(&rest[..start]);
+        if tag.contains("fonts.bunny.net") && tag.contains(r#"rel="stylesheet""#) && !tag.contains("media=") {
+            let tag = tag.trim_end_matches('/').trim_end();
+            out.push_str(tag);
+            out.push_str(r#" media="print" onload="this.media='all'""#);
+        } else {
+            out.push_str(tag);
+        }
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_fonts_stop_blocking_the_page() {
+        let view = r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
+<link rel="stylesheet" href="/build/app.css">"#;
+        let updated = super::load_fonts_later(view);
+        assert_eq!(
+            updated,
+            r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/build/app.css">"#
+        );
+        assert_eq!(super::load_fonts_later(&updated), updated, "a second run changes nothing");
     }
 }
 
