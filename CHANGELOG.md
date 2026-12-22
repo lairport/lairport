@@ -6,6 +6,10 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
+### Fixed
+
+- Apps made with `laravel new --rust` since `laravel-rust` 0.5.0 came out on 22 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3, 0.4 and 0.5, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.5, which came out after this lairport". Apps on 0.2, 0.3 and 0.4 stay where they are.
+
 ## [v0.13.0](https://github.com/lairport/lairport/compare/v0.12.2...v0.13.0) - 2026-12-18
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.0. New free plugin `lairport-media` 0.1.0-alpha.1, with its JavaScript package `@lairport/plugin-media`.

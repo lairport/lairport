@@ -80,7 +80,7 @@ impl Answers {
 pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
 
-    // The lairport-laravel that init adds asks for laravel-rust 0.2 to 0.4, so any other version
+    // The lairport-laravel that init adds asks for laravel-rust 0.2 to 0.5, so any other version
     // builds two `laravel` crates and the server stops compiling. Phone-only builds never compile
     // the server, so say it now.
     if let Some(version) = project.outdated_laravel_rust() {
