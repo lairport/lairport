@@ -1038,6 +1038,17 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool", extend("default" = false))]
     pub large_title: Option<bool>,
+    /// Whether the phone keeps the props of matching `native` pages, so their screens open without
+    /// a connection. Props can hold private data, so set `true` only for pages that need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool", extend("default" = false))]
+    pub save_offline: Option<bool>,
+    /// The oldest version of the app that gets this rule, such as `1.2.0`, for a page that needs
+    /// something new in the app, such as a native screen. Your server leaves the rule out for older
+    /// versions. Without it, every version gets the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = SEMVER_PATTERN), extend("examples" = ["1.2.0"]))]
+    pub minimum_version: Option<String>,
 }
 
 /// The native header. It has no settings yet: its title comes from each page, and its colors

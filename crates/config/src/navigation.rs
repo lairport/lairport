@@ -23,7 +23,7 @@ pub struct PageChrome {
 impl Config {
     /// What the app at `app_version` draws around the page at `path`, which has no query and is
     /// percent-decoded, as the phones see it. A page in a sheet has both, because the sheet has its
-    /// own bar and covers the page's. Rules don't depend on the version yet.
+    /// own bar and covers the page's. Without a version, no rule with a `minimum_version` applies.
     ///
     /// ```
     /// # let toml = r#"
@@ -46,10 +46,12 @@ impl Config {
     /// assert!(config.page_chrome("/settings/profile", None).tabs);
     /// assert!(!config.page_chrome("/login", None).tabs);
     /// ```
-    pub fn page_chrome(&self, path: &str, _app_version: Option<&str>) -> PageChrome {
+    pub fn page_chrome(&self, path: &str, app_version: Option<&str>) -> PageChrome {
         let path = if path.is_empty() { "/" } else { path };
-        let rules: Vec<&Rule> =
-            self.rules.iter().filter(|rule| rule.patterns.iter().any(|pattern| matches(pattern, path))).collect();
+        let rules: Vec<&Rule> = self
+            .rules_for(app_version)
+            .filter(|rule| rule.patterns.iter().any(|pattern| matches(pattern, path)))
+            .collect();
         // Each key comes from the last matching rule that sets it.
         if rules.iter().rev().find_map(|rule| rule.presentation) == Some(Presentation::Modal) {
             return PageChrome { header: true, tabs: true };
@@ -58,11 +60,38 @@ impl Config {
         PageChrome { header: self.header.is_some() && header, tabs: self.tab_of(path).is_some() }
     }
 
+    /// The rules that the app at `app_version` gets: those with no `minimum_version`, or one that it
+    /// has reached.
+    pub(crate) fn rules_for(&self, app_version: Option<&str>) -> impl Iterator<Item = &Rule> {
+        let app = app_version.and_then(version_numbers);
+        self.rules.iter().filter(move |rule| {
+            let Some(minimum) = &rule.minimum_version else { return true };
+            app.zip(version_numbers(minimum)).is_some_and(|(app, minimum)| app >= minimum)
+        })
+    }
+
     /// The tab that the page at `path` is under: of those that match, the one with the most
     /// segments, then the one with the most plain segments, then the first.
     fn tab_of(&self, path: &str) -> Option<usize> {
         let matching = self.tabs.iter().enumerate().filter(|(_, tab)| is_under(&tab.path, path));
         matching.min_by_key(|(_, tab)| Reverse(rank(&tab.path))).map(|(index, _)| index)
+    }
+
+    /// The phones without screens of their own, when a rule opens pages in them. The pages still
+    /// open there, as web pages, so this is no error.
+    pub fn native_screen_warnings(&self) -> Vec<String> {
+        if !self.rules_for(Some(&self.app.version)).any(|rule| rule.presentation == Some(Presentation::Native)) {
+            return Vec::new();
+        }
+        [("iOS", self.native_screens.ios), ("Android", self.native_screens.android)]
+            .into_iter()
+            .filter(|(_, has_screens)| !has_screens)
+            .map(|(phone, _)| {
+                format!(
+                    "The {phone} app has no native screens, so pages with `presentation = \"native\"` open there as web pages. Run `lairport install native-screens` to add them."
+                )
+            })
+            .collect()
     }
 
     /// Rule patterns that a phone may refuse or read in another way, and tab paths that can match
@@ -80,6 +109,13 @@ impl Config {
         });
         patterns.chain(tabs).collect()
     }
+}
+
+/// The three numbers of a version such as `1.2.0-beta.1`.
+fn version_numbers(version: &str) -> Option<[u64; 3]> {
+    let numbers = version.split(['-', '+']).next()?;
+    let numbers: Vec<u64> = numbers.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    numbers.try_into().ok()
 }
 
 /// Whether `pattern` matches `path`. The server asks for each page, so a pattern is compiled once.

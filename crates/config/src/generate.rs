@@ -312,6 +312,7 @@ struct LairportRule {
     let largeTitle: Bool?
     /// `push`, `modal`, or `native`.
     let presentation: String?
+    let saveOffline: Bool?
 
     var modal: Bool { presentation == "modal" }
     var native: Bool { presentation == "native" }
@@ -329,7 +330,8 @@ func lairportRules(_ data: Data) -> [LairportRule]? {
         let properties = rule["properties"] as? [String: Any] ?? [:]
         parsed.append(LairportRule(
             patterns: patterns, pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
-            largeTitle: properties["large_title"] as? Bool, presentation: properties["presentation"] as? String))
+            largeTitle: properties["large_title"] as? Bool, presentation: properties["presentation"] as? String,
+            saveOffline: properties["save_offline"] as? Bool))
     }
     guard let first = parsed.first, first.pullToRefresh != nil, first.header != nil, first.presentation != nil else { return nil }
     return parsed
@@ -498,7 +500,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     ]
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
     private let builtInRules: [LairportRule] = [
-        LairportRule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, presentation: "push"),
+        LairportRule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, presentation: "push", saveOffline: false),
         RULES
     ]
     private lazy var rules: [LairportRule] = builtInRules
@@ -616,10 +618,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func markUserAgent(_ webview: WKWebView) {
         let start = webview.url
         webview.stopLoading()
-        webview.evaluateJavaScript("navigator.userAgent") { agent, _ in
+        webview.evaluateJavaScript("navigator.userAgent") { [weak self] agent, _ in
             webview.customUserAgent = "\(agent as? String ?? "Mozilla/5.0") MARKER"
             if let start = start {
                 webview.load(URLRequest(url: start))
+                self?.fetchRules(start)
             }
         }
     }
@@ -733,22 +736,27 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             rule.patterns.contains { page.range(of: $0, options: .regularExpression) != nil }
         }
         func last<Value>(_ key: (LairportRule) -> Value?) -> Value? { matching.reversed().compactMap(key).first }
-        return LairportRule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation })
+        return LairportRule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation }, saveOffline: last { $0.saveOffline })
     }
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
     // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
     // server has none, can't be reached, or sends rules this app can't read. An app that picks its
     // server on the phone fetches again from each new server, starting over from the built-in rules.
+    // The request has the page's user agent, whose app version tells the server which rules to
+    // leave out, so it waits until `markUserAgent` has set it.
     private var rulesFrom: URL?
     private func fetchRules(_ page: URL) {
         // tauri://localhost is the bundled connect page, and lairport://localhost the offline page.
         guard ["http", "https"].contains(page.scheme ?? ""),
             let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL,
-            address != rulesFrom, rulesFrom == nil || picksServer else { return }
+            address != rulesFrom, rulesFrom == nil || picksServer,
+            let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }
         rulesFrom = address
         rules = builtInRules
-        URLSession.shared.dataTask(with: URLRequest(url: address, timeoutInterval: 5)) { [weak self] data, response, _ in
+        var request = URLRequest(url: address, timeoutInterval: 5)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, let fetched = lairportRules(data) else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.rulesFrom == address else { return }
@@ -1766,10 +1774,16 @@ class Tab(val title: String, val path: String, val icon: Int)
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
 /// that sets it, so `null` leaves it to the rules before.
 /// `presentation` is `push`, `modal`, or `native`.
-class Rule(val patterns: List<Regex>, val pullToRefresh: Boolean?, val header: Boolean?, val presentation: String?)
+class Rule(
+    val patterns: List<Regex>,
+    val pullToRefresh: Boolean?,
+    val header: Boolean?,
+    val presentation: String?,
+    val saveOffline: Boolean?,
+)
 
 /// What a page's matching rules add up to.
-class PageRule(val pullToRefresh: Boolean, val header: Boolean, val presentation: String) {
+class PageRule(val pullToRefresh: Boolean, val header: Boolean, val presentation: String, val saveOffline: Boolean) {
     val modal get() = presentation == "modal"
     val native get() = presentation == "native"
 }
@@ -1786,7 +1800,7 @@ fun parseRules(text: String): List<Rule>? {
         val properties = rule.optJSONObject("properties") ?: org.json.JSONObject()
         fun flag(key: String): Boolean? = if (properties.has(key)) properties.getBoolean(key) else null
         val presentation = if (properties.has("presentation")) properties.getString("presentation") else null
-        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), presentation)
+        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), presentation, flag("save_offline"))
     }
     val first = parsed.firstOrNull() ?: return null
     return if (first.pullToRefresh != null && first.header != null && first.presentation != null) parsed else null
@@ -1840,7 +1854,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     )
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
     private val builtInRules = listOf<Rule>(
-        Rule(listOf(Regex(".*")), true, true, "push"),
+        Rule(listOf(Regex(".*")), true, true, "push", false),
         RULES
     )
     private var rules = builtInRules
@@ -2176,13 +2190,21 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Every rule that matches, merged in order, the way CSS cascades: the first rule sets every key.
     private fun rule(path: String): PageRule {
         val matching = rules.filter { rule -> rule.patterns.any { it.containsMatchIn(path) } }.asReversed()
-        return PageRule(matching.firstNotNullOf { it.pullToRefresh }, matching.firstNotNullOf { it.header }, matching.firstNotNullOf { it.presentation })
+        return PageRule(
+            matching.firstNotNullOf { it.pullToRefresh },
+            matching.firstNotNullOf { it.header },
+            matching.firstNotNullOf { it.presentation },
+            // A server from before this key leaves it out of its first rule.
+            matching.firstNotNullOfOrNull { it.saveOffline } ?: false,
+        )
     }
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
     // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
     // server has none, can't be reached, or sends rules this app can't read. An app that picks its
     // server on the phone fetches again from each new server, starting over from the built-in rules.
+    // The request has the page's user agent, whose app version tells the server which rules to
+    // leave out.
     private var rulesFrom: String? = null
     private fun fetchRules(webView: WebView, url: String) {
         val origin = origin(url) ?: return
@@ -2190,11 +2212,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         rulesFrom = origin
         rules = builtInRules
         val address = "$origin/.well-known/lairport/path-configuration.json"
+        // Settings answer only on the main thread.
+        val userAgent = webView.settings.userAgentString
         Thread {
             val fetched = runCatching {
                 val connection = java.net.URL(address).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
+                connection.setRequestProperty("User-Agent", userAgent)
                 try {
                     if (connection.responseCode == 200) parseRules(connection.inputStream.bufferedReader().readText()) else null
                 } finally {
@@ -3790,8 +3815,16 @@ impl Config {
         }))
     }
 
-    /// `path-configuration.json`, which the native tab bar and the JS adapter read.
+    /// `path-configuration.json`, which the native tab bar and the JS adapter read, with the rules
+    /// for `app.version`.
     pub fn path_configuration(&self) -> Value {
+        self.path_configuration_for(Some(&self.app.version))
+    }
+
+    /// The `path-configuration.json` for the app at `app_version`, which the server answers with. It
+    /// leaves out each rule whose `minimum_version` is newer, and without a version, such as from
+    /// an app that doesn't send its own, every rule that has the key.
+    pub fn path_configuration_for(&self, app_version: Option<&str>) -> Value {
         let mut hosts = vec![self.server_host()];
         hosts.extend(self.server.allowed_hosts.iter().cloned());
         let tabs: Vec<Value> = self
@@ -3819,17 +3852,24 @@ impl Config {
             .collect();
         let default_rule = json!({
             "patterns": [".*"],
-            "properties": { "presentation": "push", "pull_to_refresh": true, "header": true, "large_title": false },
+            "properties": {
+                "presentation": "push",
+                "pull_to_refresh": true,
+                "header": true,
+                "large_title": false,
+                "save_offline": false,
+            },
         });
         // Only the keys a rule sets: a page merges the properties of every rule that matches it, in
         // order, so the ones left out come from the rules before.
-        let rules = std::iter::once(default_rule).chain(self.rules.iter().map(|rule| {
+        let rules = std::iter::once(default_rule).chain(self.rules_for(app_version).map(|rule| {
             let mut properties = serde_json::Map::new();
             for (key, value) in [
                 ("presentation", rule.presentation.map(|presentation| json!(presentation))),
                 ("pull_to_refresh", rule.pull_to_refresh.map(Value::from)),
                 ("header", rule.header.map(Value::from)),
                 ("large_title", rule.large_title.map(Value::from)),
+                ("save_offline", rule.save_offline.map(Value::from)),
             ] {
                 if let Some(value) = value {
                     properties.insert(key.into(), value);
@@ -4355,17 +4395,17 @@ dependencies {{
             })
             .collect();
         let rules: Vec<String> = self
-            .rules
-            .iter()
+            .rules_for(Some(&self.app.version))
             .map(|rule| {
                 let patterns: Vec<String> =
                     rule.patterns.iter().map(|pattern| format!("Regex({})", quote(pattern))).collect();
                 format!(
-                    "        Rule(listOf<Regex>({}), {}, {}, {}),",
+                    "        Rule(listOf<Regex>({}), {}, {}, {}, {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "null"),
                     optional(rule.header, "null"),
-                    rule.presentation.map_or_else(|| "null".to_owned(), |presentation| quote(presentation.as_str()))
+                    rule.presentation.map_or_else(|| "null".to_owned(), |presentation| quote(presentation.as_str())),
+                    optional(rule.save_offline, "null")
                 )
             })
             .collect();
@@ -4412,17 +4452,17 @@ dependencies {{
             })
             .collect();
         let rules: Vec<String> = self
-            .rules
-            .iter()
+            .rules_for(Some(&self.app.version))
             .map(|rule| {
                 let patterns: Vec<String> = rule.patterns.iter().map(|pattern| quote(pattern)).collect();
                 format!(
-                    "        LairportRule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}),",
+                    "        LairportRule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}, saveOffline: {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "nil"),
                     optional(rule.header, "nil"),
                     optional(rule.large_title, "nil"),
-                    rule.presentation.map_or_else(|| "nil".to_owned(), |presentation| quote(presentation.as_str()))
+                    rule.presentation.map_or_else(|| "nil".to_owned(), |presentation| quote(presentation.as_str())),
+                    optional(rule.save_offline, "nil")
                 )
             })
             .collect();

@@ -1519,6 +1519,22 @@
           "type": "boolean",
           "description": "iOS only: show matching pages' titles large, as the top page of an iOS app does.",
           "default": false
+        },
+        "save_offline": {
+          "type": "boolean",
+          "description": "Whether the phone keeps the props of matching `native` pages, so their screens open without\na connection. Props can hold private data, so set `true` only for pages that need it.",
+          "default": false
+        },
+        "minimum_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The oldest version of the app that gets this rule, such as `1.2.0`, for a page that needs\nsomething new in the app, such as a native screen. Your server leaves the rule out for older\nversions. Without it, every version gets the rule.",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "examples": [
+            "1.2.0"
+          ]
         }
       },
       "required": [

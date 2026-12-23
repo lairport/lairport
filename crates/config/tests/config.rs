@@ -99,8 +99,10 @@ fn the_full_example_parses() {
     assert_eq!(native.rules[0].presentation, Some(Presentation::Native));
     assert_eq!(native.path_configuration()["rules"][1]["properties"]["presentation"], "native");
     // Both apps keep the presentation itself, so a native page isn't read as "not modal".
-    assert!(native.ios_plugin().contains(r#"largeTitle: nil, presentation: "native"),"#));
-    assert!(native.android_plugin().contains(r#"Rule(listOf<Regex>(Regex("^/dashboard\$")), null, null, "native"),"#));
+    assert!(native.ios_plugin().contains(r#"largeTitle: nil, presentation: "native", saveOffline: nil),"#));
+    assert!(
+        native.android_plugin().contains(r#"Rule(listOf<Regex>(Regex("^/dashboard\$")), null, null, "native", null),"#)
+    );
     // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
     let external = Config::parse(
         &format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/docs\"]\npresentation = \"external\"\n"),
@@ -767,7 +769,13 @@ fn path_configuration_merges_defaults_tabs_and_rules() {
             "rules": [
                 {
                     "patterns": [".*"],
-                    "properties": { "presentation": "push", "pull_to_refresh": true, "header": true, "large_title": false },
+                    "properties": {
+                        "presentation": "push",
+                        "pull_to_refresh": true,
+                        "header": true,
+                        "large_title": false,
+                        "save_offline": false,
+                    },
                 },
                 {
                     "patterns": ["/new$", "/edit$"],
@@ -776,6 +784,127 @@ fn path_configuration_merges_defaults_tabs_and_rules() {
             ],
         })
     );
+}
+
+#[test]
+fn a_rule_with_a_minimum_version_is_left_out_for_older_apps() {
+    let config = |app: &str| {
+        let source = MINIMAL.replace("[server]", &format!("version = \"{app}\"\n[server]"));
+        let rules = indoc! {r#"
+            [header]
+
+            [[rules]]
+            patterns = ["^/teams$"]
+            header = false
+            minimum_version = "2.0.0"
+
+            [[rules]]
+            patterns = ["^/notes$"]
+            presentation = "native"
+            save_offline = true
+        "#};
+        Config::parse(&format!("{source}\n{rules}"), "lairport.toml").unwrap()
+    };
+    let old = config("1.10.0");
+    for (version, included) in [
+        (Some("2.0.0"), true),
+        (Some("2.0.0-beta.1"), true),
+        (Some("10.0.0"), true),
+        (Some("1.0.0"), false),
+        (Some("1.99.99"), false),
+        (Some("2.0"), false),
+        (None, false),
+    ] {
+        let paths = old.path_configuration_for(version);
+        let rules = paths["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), if included { 3 } else { 2 }, "{version:?}: {paths}");
+        assert!(!paths.to_string().contains("minimum_version"), "{paths}");
+        let notes =
+            json!({ "patterns": ["^/notes$"], "properties": { "presentation": "native", "save_offline": true } });
+        assert_eq!(rules.last(), Some(&notes));
+        assert_eq!(old.page_chrome("/teams", version).header, !included, "{version:?}");
+    }
+
+    // The app's own files follow the version they are built for.
+    let new = config("2.0.0");
+    assert_eq!(old.path_configuration(), old.path_configuration_for(None));
+    assert_eq!(new.path_configuration(), new.path_configuration_for(Some("2.0.0")));
+    for (config, included) in [(&old, false), (&new, true)] {
+        let (ios, android) = (config.ios_plugin(), config.android_plugin());
+        assert_eq!(ios.contains(r#"patterns: ["^/teams$"]"#), included);
+        assert_eq!(android.contains(r#"Regex("^/teams\$")"#), included);
+        assert!(ios.contains(r#"presentation: "native", saveOffline: true),"#), "{ios}");
+        assert!(android.contains(r#"null, null, "native", true),"#), "{android}");
+    }
+}
+
+#[test]
+fn a_rule_refuses_a_bad_minimum_version_and_save_offline_without_a_native_rule() {
+    let rule = |keys: &str| format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/notes$\"]\n{keys}\n");
+    let error = errors(&rule("minimum_version = \"1.2\"\nsave_offline = true"));
+    let issues: Vec<_> =
+        summary(&error).into_iter().map(|(at, _, message, help)| (at, message, help.unwrap())).collect();
+    assert_eq!(
+        issues,
+        [
+            (
+                "rules[0].minimum_version".to_owned(),
+                "`1.2` is not a version".to_owned(),
+                "use three numbers, such as `1.2.0`".to_owned(),
+            ),
+            (
+                "rules[0].save_offline".to_owned(),
+                "`save_offline` needs a native screen".to_owned(),
+                "add `presentation = \"native\"` to a rule, or remove `save_offline`".to_owned(),
+            ),
+        ]
+    );
+
+    // Another rule may make the page native, and `false` asks for nothing.
+    let native = "\n[[rules]]\npatterns = [\"^/\"]\npresentation = \"native\"\n";
+    Config::parse(&(rule("save_offline = true") + native), "lairport.toml").unwrap();
+    Config::parse(&rule("save_offline = false"), "lairport.toml").unwrap();
+}
+
+#[test]
+fn the_phones_send_their_user_agent_with_the_rules_request() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    let fetch = between(&ios, "    private func fetchRules(", "\n    }\n");
+    // Asked before the app has its marker, the server would leave out rules, for the whole launch.
+    let waits = fetch.find("let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }").unwrap();
+    assert!(waits < fetch.find("rulesFrom = address\n").unwrap(), "{fetch}");
+    assert!(fetch.contains(r#"request.setValue(userAgent, forHTTPHeaderField: "User-Agent")"#), "{fetch}");
+    assert!(fetch.contains("dataTask(with: request)"), "{fetch}");
+    let mark = between(&ios, "    private func markUserAgent(", "\n    }\n");
+    assert!(mark.find("webview.customUserAgent = ").unwrap() < mark.find("self?.fetchRules(start)").unwrap(), "{mark}");
+
+    let android = config.android_plugin();
+    let fetch = between(&android, "    private fun fetchRules(", "\n    }\n");
+    let read = fetch.find("val userAgent = webView.settings.userAgentString").unwrap();
+    assert!(read < fetch.find("Thread {").unwrap(), "on the main thread: {fetch}");
+    assert!(fetch.contains(r#"connection.setRequestProperty("User-Agent", userAgent)"#), "{fetch}");
+}
+
+#[test]
+fn a_native_rule_warns_about_a_phone_without_screens() {
+    let native = "\n[[rules]]\npatterns = [\"^/notes$\"]\npresentation = \"native\"\n";
+    let mut config = Config::parse(&format!("{MINIMAL}{native}"), "lairport.toml").unwrap();
+    let warning = |phone: &str| {
+        format!(
+            "The {phone} app has no native screens, so pages with `presentation = \"native\"` open there as web pages. Run `lairport install native-screens` to add them."
+        )
+    };
+    assert_eq!(config.native_screen_warnings(), [warning("iOS"), warning("Android")]);
+    config.native_screens.ios = true;
+    assert_eq!(config.native_screen_warnings(), [warning("Android")]);
+    config.native_screens.android = true;
+    assert!(config.native_screen_warnings().is_empty());
+
+    assert!(Config::parse(MINIMAL, "lairport.toml").unwrap().native_screen_warnings().is_empty());
+    // This version of the app skips the rule, so it needs no screens yet.
+    let later = format!("{MINIMAL}{native}minimum_version = \"99.0.0\"\n");
+    assert!(Config::parse(&later, "lairport.toml").unwrap().native_screen_warnings().is_empty());
 }
 
 #[test]
@@ -940,7 +1069,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     );
     assert!(
         plugin.contains(
-            r#"        LairportRule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal"),"#
+            r#"        LairportRule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal", saveOffline: nil),"#
         ),
         "{plugin}"
     );
@@ -960,7 +1089,8 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(
-        plugin.contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, "modal"),"#),
+        plugin
+            .contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, "modal", null),"#),
         "{plugin}"
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
@@ -1017,7 +1147,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
-    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null),"#), "{android}");
+    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null, null),"#), "{android}");
     // The server's rules replace these once they arrive, so a deploy changes navigation without a new build.
     assert!(
         android.contains("private val builtInRules = listOf<Rule>(")
@@ -1031,7 +1161,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
     assert!(ios.contains(r#"        LairportTab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(
-        r#"LairportRule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil),"#
+        r#"LairportRule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil, saveOffline: nil),"#
     ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.

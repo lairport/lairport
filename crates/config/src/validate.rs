@@ -9,7 +9,7 @@ use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
 use crate::plugins::{ALWAYS_ON, PLUGINS};
-use crate::{AutomationPlatform, Config, CustomPlugin, ShellArg};
+use crate::{AutomationPlatform, Config, CustomPlugin, Presentation, ShellArg};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -520,8 +520,26 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     validate_updater(config, &mut invalid);
     validate_cloud(config, &mut invalid);
 
+    let has_native_rule = config.rules.iter().any(|rule| rule.presentation == Some(Presentation::Native));
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
+        if let Some(version) = rule.minimum_version.as_ref().filter(|version| !SEMVER.is_match(version)) {
+            invalid(
+                at.clone().key("minimum_version"),
+                format!("`{version}` is not a version"),
+                "expected MAJOR.MINOR.PATCH",
+                Some("use three numbers, such as `1.2.0`".into()),
+            );
+        }
+        // Rules merge, so another rule may be the one that makes the page native.
+        if rule.save_offline == Some(true) && !has_native_rule {
+            invalid(
+                at.clone().key("save_offline"),
+                "`save_offline` needs a native screen".into(),
+                "no rule is native",
+                Some("add `presentation = \"native\"` to a rule, or remove `save_offline`".into()),
+            );
+        }
         if rule.patterns.is_empty() {
             invalid(
                 at.clone().key("patterns"),
