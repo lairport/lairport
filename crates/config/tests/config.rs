@@ -2947,7 +2947,7 @@ fn the_offline_page_keeps_its_server() {
     let open = between(&ios, "    private func open(", "\n    }\n");
     assert!(open.contains("let server = appOrigin ?? offlinePage(),"), "{open}");
     assert!(open.contains("URL(string: path, relativeTo: server)"), "{open}");
-    // The page that didn't load is in the tab's stack, so Back there goes by history instead.
+    // The offline page is in no tab's stack, so Back there goes by history instead.
     let back = between(&ios, "    private func goBack() {", "\n    }\n");
     assert!(back.contains(r#"if webview.url?.scheme == "lairport" { return historyBack() }"#), "{back}");
 
@@ -2975,6 +2975,87 @@ fn the_offline_page_keeps_its_server() {
     let plugins = config.plugins_rs();
     assert!(plugins.contains("let body = if to.is_empty() {"), "{plugins}");
     assert!(plugins.contains("<script>location.replace({start})</script>"), "{plugins}");
+}
+
+/// Back went through each filter value that the page had replaced in the history.
+#[test]
+fn a_replaced_page_leaves_its_tabs_stack() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    let replaced = between(&ios, "    private func replacedPage(", "\n    }\n");
+    assert!(replaced.contains("last.index == history.backList.count, last.url != url"), "{replaced}");
+    assert!(replaced.contains("history.backItem?.url != last.url"), "a full history keeps its length: {replaced}");
+    let follow = between(&ios, "    private func follow() {", "\n    }\n");
+    // The page of a sheet counts as the last page too, so its place is noted before the sheet opens.
+    let noted = follow.find("if !arriving { lastPage = (history.backList.count, url) }").unwrap();
+    assert!(follow.find("replacedPage(url, in: history)").unwrap() < noted, "{follow}");
+    assert!(noted < follow.find("return present(").unwrap(), "{follow}");
+    let dropped = follow.find("stacks[tab]?.removeLast()").unwrap();
+    assert!(dropped < follow.find("currentTab = current\n").unwrap(), "the tab it was under: {follow}");
+    assert!(follow.contains("if let current = current, !arriving {"), "{follow}");
+    // A full load goes on the stack once it is in the history.
+    assert!(between(&ios, "started: { [weak self] in", "\n        })").contains("self?.follow()"));
+
+    let android = config.android_plugin();
+    let replaced = between(&android, "    private fun replacedPage(", "\n    }\n");
+    assert!(replaced.contains("index == history.currentIndex && last != url && before != last"), "{replaced}");
+    let follow = between(&android, "    private fun follow(", "\n    }\n");
+    let noted = follow.find("if (!arriving) lastPage = history.currentIndex to page").unwrap();
+    assert!(follow.find("replacedPage(page, history)").unwrap() < noted, "{follow}");
+    assert!(noted < follow.find("return present(").unwrap(), "{follow}");
+    let dropped = follow.find("stacks[left] = stacks[left].orEmpty().dropLast(1)").unwrap();
+    assert!(dropped < follow.find("currentTab = current\n").unwrap(), "{follow}");
+    // The WebView of a new activity has a history of its own.
+    assert!(between(&android, "    fun reattach(", "\n    }\n").contains("lastPage = null"));
+}
+
+/// Close stepped back one page, so a sheet that had shown two stayed open, or opened again on iOS.
+#[test]
+fn closing_a_sheet_returns_to_the_page_under_it() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(between(&ios, "    private func closed() {", "\n    }\n").contains("closeToPage(webview)"));
+    let close = between(&ios, "    private func closeToPage(", "\n    }\n");
+    assert!(close.contains(r#"$0.scheme != "lairport" && !(rule(for: $0.path)?.modal ?? false)"#), "{close}");
+    assert!(close.contains(r"history.go(\(under - pages.count))"), "{close}");
+
+    let android = config.android_plugin();
+    let present = between(&android, "    private fun present(", "\n    }\n");
+    assert!(present.contains("setNavigationOnClickListener { closeToPage() }"), "{present}");
+    assert!(present.contains("setOnClickListener { closeToPage() }"), "{present}");
+    let close = between(&android, "    private fun closeToPage(", "\n    }\n");
+    assert!(close.contains(r#"page.host != "lairport.localhost" && !rule(page.path ?: "/").modal"#), "{close}");
+    assert!(close.contains("history.go(${under - history.currentIndex})"), "{close}");
+    // The phone's Back still goes one page back.
+    assert!(android.contains("override fun handleOnBackPressed() = goBack()"));
+    assert!(between(&android, "    private fun goBack() {", "\n    }\n").contains("history.go($steps)"));
+}
+
+/// Tabs opened the last user's pages after a logout, in apps without native screens too.
+#[test]
+fn a_new_user_starts_with_each_tabs_own_page() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(ios.contains("let userChanged: Bool?"), "older pages don't send it");
+    let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
+    let forgets = page.find("if args.userChanged == true {").unwrap();
+    assert!(forgets < page.find("guard screens != nil else { return }").unwrap(), "{page}");
+    let forget = between(&ios, "    private func forgetNavigation() {", "\n    }\n");
+    for step in ["stacks.removeAll()", "routeValues.removeAll()", "tabLanding = nil", "nextBackdrop = nil"] {
+        assert!(forget.find(step).unwrap() < forget.find("follow()").unwrap(), "{step} in {forget}");
+    }
+    assert!(between(&ios, "func resetNavigation(", "\n    }\n").contains("forgetNavigation()"));
+
+    let android = config.android_plugin();
+    assert!(android.contains("var userChanged: Boolean = false"), "older pages don't send it");
+    let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
+    let forgets = page.find("if (args.userChanged) activity.runOnUiThread { forgetNavigation() }").unwrap();
+    assert!(forgets < page.find("if (screens == null) return").unwrap(), "{page}");
+    let forget = between(&android, "    private fun forgetNavigation() {", "\n    }\n");
+    for step in ["stacks.clear()", "routeValues.clear()", "tabLanding = null", "nextBackdrop = null"] {
+        assert!(forget.find(step).unwrap() < forget.find("follow(it)").unwrap(), "{step} in {forget}");
+    }
+    assert!(between(&android, "fun resetNavigation(", "\n    }\n").contains("forgetNavigation()"));
 }
 
 /// A tab at `/` took every page of an allowed host, and tabs opened there on that host.
@@ -3135,6 +3216,7 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
         ("scanner_cancel_button", "scannerCancelButton"),
         ("haptic", "haptic"),
         ("keep_awake", "keepAwake"),
+        ("reset_navigation", "resetNavigation"),
     ] {
         assert!(own.contains(&format!("{command:?}")), "{command}");
         assert!(swift.contains(&format!("@objc public func {method}(_ invoke: Invoke) throws {{")), "{command}");

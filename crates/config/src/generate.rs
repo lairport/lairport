@@ -162,6 +162,7 @@ const COMMANDS: &[&str] = &[
     "set_theme",
     "visiting",
     "page",
+    "reset_navigation",
     "toast",
     "action_sheet",
     "lock_orientation",
@@ -340,6 +341,7 @@ class LairportVisitArgs: Decodable {
 
 class LairportPageArgs: Decodable {
     let signedOut: Bool?
+    let userChanged: Bool?
 }
 
 /// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
@@ -519,6 +521,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // stack again.
     private var currentTab: Int?
     private var stacks: [Int: [URL]] = [:]
+    // The last page shown and its place in the WebView's history, which tell a page that replaced
+    // it from one that came after it.
+    private var lastPage: (index: Int, url: URL)?
     // The app's own server, which its tabs and menu open on: `server.url`, this machine under
     // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
     private var appOrigin: URL?
@@ -556,6 +561,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             // The page that asked for these is gone, and the new one can't take them back.
             UIApplication.shared.isIdleTimerDisabled = false
             self?.hideScannerCancel()
+            // The page is in the history now, so it goes on its tab's stack.
+            DispatchQueue.main.async { self?.follow() }
         })
         webview.navigationDelegate = loadFailures
         markUserAgent(webview)
@@ -805,6 +812,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if url.scheme == "lairport" { return followOfflinePage(webview) }
         if appOrigin == nil { appOrigin = origin(url) }
         let elsewhere = origin(url) != appOrigin
+        // A full load gives its address before the page is in the history.
+        let history = webview.backForwardList
+        let arriving = webview.isLoading && history.currentItem?.url != url
+        let replaced = arriving ? nil : replacedPage(url, in: history)
+        if !arriving { lastPage = (history.backList.count, url) }
         let path = url.path
         let page = path.isEmpty ? "/" : path
         let rule = rule(for: page)
@@ -835,9 +847,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 tabTapped = false
             }
         }
+        if let replaced = replaced, let tab = currentTab, stacks[tab]?.last == replaced {
+            stacks[tab]?.removeLast()
+        }
         currentTab = current
-        if let current = current, let url = webview.url {
-            stacks[current] = stacked(url, on: stacks[current] ?? [], root: segments(page).count == segments(tabs[current].path).count || url == tabLanding)
+        if let current = current, !arriving {
+            let root = segments(page).count == segments(tabs[current].path).count || url == tabLanding
+            stacks[current] = stacked(url, on: stacks[current] ?? [], root: root, replaced: replaced != nil)
         }
         // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out,
         // except the first tab's in an app that picks its server, where Back returns to the connect page.
@@ -847,6 +863,33 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             ?? !webview.backForwardList.backList.isEmpty
         drawHeader(rule, back: canGoBack, elsewhere: elsewhere)
         drawTabBar()
+    }
+
+    // The page whose place in the history `url` took, as an Inertia visit with `replace` does. A
+    // page added to a full history also gets the last place, but then the last page is before it.
+    private func replacedPage(_ url: URL, in history: WKBackForwardList) -> URL? {
+        guard let last = lastPage, last.index == history.backList.count, last.url != url,
+            history.backItem?.url != last.url else { return nil }
+        return last.url
+    }
+
+    // The next user starts with each tab's own page, not where the last one was. The page on
+    // screen is the first of its tab's new stack.
+    private func forgetNavigation() {
+        stacks.removeAll()
+        routeValues.removeAll()
+        tabLanding = nil
+        nextBackdrop = nil
+        backdrop?.subviews.forEach { $0.removeFromSuperview() }
+        follow()
+    }
+
+    // `native.navigation.reset`, for pages that don't share who is signed in.
+    @objc public func resetNavigation(_ invoke: Invoke) throws {
+        DispatchQueue.main.async {
+            self.forgetNavigation()
+            invoke.resolve()
+        }
     }
 
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
@@ -1186,10 +1229,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
     // A page for a signed-out user, such as after logging out, also forgets the pages kept for
-    // offline, which show the last user's data.
+    // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
+    // another takes over.
     @objc public func page(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportPageArgs.self)
         invoke.resolve()
+        if args.userChanged == true {
+            DispatchQueue.main.async { self.forgetNavigation() }
+        }
         guard screens != nil else { return }
         if args.signedOut == true { forgetPages() }
         DispatchQueue.main.async { self.showScreen() }
@@ -1395,8 +1442,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func closed() {
         guard let webview = webview, sheet != nil else { return }
         restore(webview)
-        if !webview.backForwardList.backList.isEmpty {
-            historyBack()
+        closeToPage(webview)
+    }
+
+    // Goes back past every page the sheet showed, to the last one before it that isn't a sheet's.
+    private func closeToPage(_ webview: WKWebView) {
+        let pages = webview.backForwardList.backList.map { $0.url }
+        let under = pages.lastIndex { $0.scheme != "lairport" && !(rule(for: $0.path)?.modal ?? false) }
+        if let under = under, origin(pages[under]) != nil {
+            webview.evaluateJavaScript("history.go(\(under - pages.count))")
         } else {
             // The app opened on the sheet's page, from a link, so there is no page under it.
             open(filled(tabs.first?.path ?? "/"))
@@ -1442,12 +1496,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Each tab keeps its own stack of pages: a tab's own page starts it, a visit pushes, and Back
-    // pops, so Back never leaves the tab the page is under.
-    private func stacked(_ url: URL, on stack: [URL], root: Bool) -> [URL] {
+    // pops, so Back never leaves the tab the page is under. A page that `replaced` the top one, which
+    // is off the stack by now, is no step back, even to the address of the page before.
+    private func stacked(_ url: URL, on stack: [URL], root: Bool, replaced: Bool) -> [URL] {
         if root {
             return [url]
         }
-        if stack.count >= 2 && stack[stack.count - 2] == url {
+        if !replaced && stack.count >= 2 && stack[stack.count - 2] == url {
             return Array(stack.dropLast())
         }
         return stack.last == url ? stack : stack + [url]
@@ -1606,6 +1661,7 @@ import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
+import android.webkit.WebBackForwardList
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -1679,6 +1735,7 @@ class PageDialogArgs {
 @InvokeArg
 class PageArgs {
     var signedOut: Boolean = false
+    var userChanged: Boolean = false
 }
 
 @InvokeArg
@@ -1802,6 +1859,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
     private val routeValues = mutableMapOf<String, String>()
     private val stacks = mutableMapOf<Int, List<String>>()
+    // The last page shown and its place in the WebView's history, which tell a page that replaced
+    // it from one that came after it.
+    private var lastPage: Pair<Int, String>? = null
     // The app's own server, which its tabs and menu open on: `server.url`, this machine under
     // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
     private var appOrigin: String? = null
@@ -1858,6 +1918,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         sheetBar = null
         backdrop = null
         nextBackdrop = null
+        lastPage = null
         keyboardOpen = false
         screenShown = false
         keptAwake = false
@@ -2184,6 +2245,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (Uri.parse(page).host == "lairport.localhost") return followOfflinePage(webView, page)
         if (appOrigin == null) appOrigin = origin(page)
         val elsewhere = origin(page) != appOrigin
+        // A page the app loads gives its address before it is in the history.
+        val history = webView.copyBackForwardList()
+        val arriving = webView.progress < 100 && history.currentItem?.url != page
+        val replaced = if (arriving) null else replacedPage(page, history)
+        if (!arriving) lastPage = history.currentIndex to page
         val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
         refresh?.isRefreshing = false
@@ -2203,18 +2269,49 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             tabLanding = webView.url
             tabTapped = false
         }
+        val left = currentTab
+        if (replaced != null && left != null && stacks[left]?.lastOrNull() == replaced) {
+            stacks[left] = stacks[left].orEmpty().dropLast(1)
+        }
         currentTab = current
-        val url = webView.url
-        if (current != null && url != null) {
-            val root = segments(path).size == segments(tabs[current].path).size || url == tabLanding
-            stacks[current] = stacked(url, stacks[current].orEmpty(), root)
+        if (current != null && !arriving) {
+            val root = segments(path).size == segments(tabs[current].path).size || page == tabLanding
+            stacks[current] = stacked(page, stacks[current].orEmpty(), root, replaced != null)
         }
         // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
         // Chromium's own Back check skips entries a page added without a tap, such as a tab's visit, so it
         // reads the whole list instead.
-        val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.copyBackForwardList().currentIndex > 0
+        val back = if (current != null) stacks[current].orEmpty().size > 1 else history.currentIndex > 0
         drawHeader(webView, rule, back, elsewhere)
         drawTabBar()
+    }
+
+    // The page whose place in the history `url` took, as an Inertia visit with `replace` does. A
+    // page added to a full history also gets the last place, but then the last page is before it.
+    private fun replacedPage(url: String, history: WebBackForwardList): String? {
+        val (index, last) = lastPage ?: return null
+        val before = history.getItemAtIndex(history.currentIndex - 1)?.url
+        return last.takeIf { index == history.currentIndex && last != url && before != last }
+    }
+
+    // The next user starts with each tab's own page, not where the last one was. The page on
+    // screen is the first of its tab's new stack.
+    private fun forgetNavigation() {
+        stacks.clear()
+        routeValues.clear()
+        tabLanding = null
+        nextBackdrop = null
+        backdrop?.setImageDrawable(null)
+        webView?.let { follow(it) }
+    }
+
+    // `native.navigation.reset`, for pages that don't share who is signed in.
+    @Command
+    fun resetNavigation(invoke: Invoke) {
+        activity.runOnUiThread {
+            forgetNavigation()
+            invoke.resolve()
+        }
     }
 
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
@@ -2282,11 +2379,13 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
     // A page for a signed-out user, such as after logging out, also forgets the pages kept for
-    // offline, which show the last user's data.
+    // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
+    // another takes over.
     @Command
     fun page(invoke: Invoke) {
         val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
+        if (args.userChanged) activity.runOnUiThread { forgetNavigation() }
         if (screens == null) return
         if (args.signedOut) forgetPages()
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
@@ -2451,7 +2550,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     // The page, with its pull to refresh, moves into a sheet that slides up over a picture of the
-    // page before it. Back, Close, or a tap above the sheet goes back to that page.
+    // page before it. Close, or a tap above the sheet, goes back to that page, and Back goes back
+    // one page, which can be another one in the sheet.
     private fun present(webView: WebView, path: String) {
         if (sheet != null) {
             webView.title?.let { sheetBar?.title = it }
@@ -2474,7 +2574,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             title = webView.title
             navigationIcon = androidx.core.content.ContextCompat.getDrawable(activity, androidx.appcompat.R.drawable.abc_ic_clear_material)?.mutate()
             navigationContentDescription = "Close"
-            setNavigationOnClickListener { goBack() }
+            setNavigationOnClickListener { closeToPage() }
         }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -2485,7 +2585,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
         val scrim = View(activity).apply {
             setBackgroundColor(Color.argb(0x66, 0, 0, 0))
-            setOnClickListener { goBack() }
+            setOnClickListener { closeToPage() }
         }
         val sheet = FrameLayout(activity).apply {
             addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2503,6 +2603,27 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         scrim.animate().alpha(1f).setDuration(250).start()
         card.translationY = parent.height.toFloat()
         card.animate().translationY(0f).setDuration(250).start()
+    }
+
+    // Goes back past every page the sheet showed, to the last one before it that isn't a sheet's.
+    private fun closeToPage() {
+        val webView = webView ?: return
+        val history = webView.copyBackForwardList()
+        val pages = (0 until history.currentIndex).map { history.getItemAtIndex(it).url }
+        val under = pages.indexOfLast { url ->
+            val page = Uri.parse(url)
+            page.host != "lairport.localhost" && !rule(page.path ?: "/").modal
+        }
+        if (under >= 0 && origin(pages[under]) != null) {
+            webView.evaluateJavascript("history.go(${under - history.currentIndex})", null)
+        } else {
+            openFirstTab(webView)
+        }
+    }
+
+    // The app opened on the sheet's page, from a link, so there is no page under it.
+    private fun openFirstTab(webView: WebView) {
+        address(webView, tabs.firstOrNull()?.path ?: "/")?.let { visit(webView, it, false) }
     }
 
     // The page moves back in place of the picture, and the sheet slides away.
@@ -2567,18 +2688,18 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 // The page's own history.go, because Chromium's goBackOrForward skips entries a page
                 // added without a tap, which every visit a tab starts is.
                 history.currentIndex + steps >= 0 -> webView.evaluateJavascript("history.go($steps)", null)
-                // The app opened on the sheet's page, from a link, so there is no page under it.
-                sheet != null -> address(webView, tabs.firstOrNull()?.path ?: "/")?.let { visit(webView, it, false) }
+                sheet != null -> openFirstTab(webView)
                 else -> leave()
             }
         }
     }
 
     // Each tab keeps its own stack of pages: a tab's own page starts it, a visit pushes, and Back
-    // pops, so Back never leaves the tab the page is under.
-    private fun stacked(url: String, stack: List<String>, root: Boolean): List<String> = when {
+    // pops, so Back never leaves the tab the page is under. A page that `replaced` the top one, which
+    // is off the stack by now, is no step back, even to the address of the page before.
+    private fun stacked(url: String, stack: List<String>, root: Boolean, replaced: Boolean): List<String> = when {
         root -> listOf(url)
-        stack.size >= 2 && stack[stack.size - 2] == url -> stack.dropLast(1)
+        !replaced && stack.size >= 2 && stack[stack.size - 2] == url -> stack.dropLast(1)
         stack.lastOrNull() == url -> stack
         else -> stack + url
     }
