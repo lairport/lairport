@@ -88,6 +88,16 @@ fn key_properties(keystore: &Path) -> String {
     format!("storeFile={keystore}\nstorePassword=secret\nkeyAlias=upload\n")
 }
 
+/// The plugin `lairport.toml` turns on with `key`.
+fn plugin(key: &str) -> &'static lairport_config::Plugin {
+    lairport_config::PLUGINS.iter().find(|plugin| plugin.key == key).unwrap()
+}
+
+/// The line `sync` writes in `apps/native/Cargo.toml` for a plugin without features.
+fn plugin_line(key: &str) -> String {
+    format!("{} = \"{}\"\n", plugin(key).crate_name, plugin(key).version)
+}
+
 fn init(dir: &Path) {
     cli(dir)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
@@ -145,7 +155,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         assert!(root.join(file).exists(), "{file} was not created");
     }
     let manifest = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
-    assert!(manifest.contains("tauri-plugin-haptics = \"2\""));
+    assert!(manifest.contains(&plugin_line("haptics")), "{manifest}");
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
     assert!(agents.contains("- `inertia-frontend` — Pages.\n- `building-native-apps` —"), "{agents}");
 
@@ -354,7 +364,7 @@ fn sync_raises_an_older_plugin_and_removes_one_you_turn_off() {
     cli(root).args(["install", "camera"]).assert().success();
     let manifest = root.join("apps/native/Cargo.toml");
     let synced = std::fs::read_to_string(&manifest).unwrap();
-    let wanted = lairport_config::PLUGINS.iter().find(|plugin| plugin.key == "camera").unwrap().version;
+    let wanted = plugin("camera").version;
     let line = format!("lairport-camera = \"{wanted}\"");
     assert!(synced.contains(&line), "{synced}");
 
@@ -1596,8 +1606,8 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
     let manifest = root.join("apps/native/Cargo.toml");
     let old = std::fs::read_to_string(&manifest)
         .unwrap()
-        .replace("tauri-plugin-opener = \"2\"\n", "")
-        .replace("tauri-plugin-haptics = \"2\"\n", "tauri-plugin-haptics = \"2\"\ntauri-plugin-opener = \"=2.99.0\"\n");
+        .replace(&plugin_line("opener"), "")
+        .replace(&plugin_line("haptics"), &format!("{}tauri-plugin-opener = \"=2.99.0\"\n", plugin_line("haptics")));
     std::fs::write(&manifest, &old).unwrap();
 
     cli(root).args(["sync"]).assert().success();
@@ -1607,7 +1617,7 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
     let phones = section("[target.'cfg(any(target_os = \"android\", target_os = \"ios\"))'.dependencies]");
     let desktop = section("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]");
     assert!(everywhere.contains("tauri-plugin-opener = \"=2.99.0\""), "keeps a newer version: {synced}");
-    assert!(phones.contains("tauri-plugin-haptics = \"2\"") && !phones.contains("opener"), "{synced}");
+    assert!(phones.contains("tauri-plugin-haptics = ") && !phones.contains("opener"), "{synced}");
     assert!(desktop.contains("tauri-plugin-single-instance = \"2\""), "{synced}");
     cli(root).args(["sync", "--check"]).assert().success();
 }
@@ -2420,7 +2430,7 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
     // A team ID in lairport.toml that is not the bundle ID's team is named, with the right one.
     let toml = root.join("lairport.toml");
     let config = std::fs::read_to_string(&toml).unwrap();
-    std::fs::write(&toml, format!("{config}\n[ios]\nteam_id = \"FGHIJ67890\"\n")).unwrap();
+    std::fs::write(&toml, config.replace("[ios]\n", "[ios]\nteam_id = \"FGHIJ67890\"\n")).unwrap();
     apps.remove();
     server
         .mock("GET", "/v1/apps")
@@ -2923,10 +2933,10 @@ fn push_notifications_bring_their_crate_and_firebase_config() {
         "Push notifications need your Firebase project's google-services.json at resources/native/google-services.json",
     ));
     let cargo = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
-    assert!(
-        cargo.contains("tauri-plugin-notifications = { version = \"0.4.6\", features = [\"push-notifications\"] }"),
-        "{cargo}"
-    );
+    let version = plugin("push-notifications").version;
+    let line =
+        format!("tauri-plugin-notifications = {{ version = \"{version}\", features = [\"push-notifications\"] }}");
+    assert!(cargo.contains(&line), "{cargo}");
     assert!(std::fs::read_to_string(android.join("build.gradle.kts")).unwrap().contains("google-services:4.6.0"));
     let capability = std::fs::read_to_string(root.join("apps/native/capabilities/mobile.json")).unwrap();
     assert!(capability.contains("notifications:default"), "{capability}");

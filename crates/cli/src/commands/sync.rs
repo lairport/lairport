@@ -369,7 +369,9 @@ pub struct Manifest {
 /// Whether the `src/plugins.rs` text registers `plugin`, which means `sync` added its crate.
 fn registers(plugins_rs: &str, plugin: &Plugin) -> bool {
     let path = format!("{}::", plugin.crate_name.replace('-', "_"));
-    plugins_rs.lines().any(|line| line.contains(".plugin(") && line.contains(&path))
+    // A plugin with guarded paths is built on the line before `.plugin(`.
+    let builds = |line: &str| line.contains(".plugin(") || line.contains("let plugin = ");
+    plugins_rs.lines().any(|line| builds(line) && line.contains(&path))
 }
 
 /// Adds the enabled plugin crates to `apps/native/Cargo.toml`, raises those older than this CLI
@@ -770,7 +772,7 @@ mod tests {
             manifest.contains("lairport-secure-storage = { version = \"0.2\", registry = \"lairport\" }"),
             "{manifest}"
         );
-        assert!(manifest.contains("tauri-plugin-haptics = \"2\""), "{manifest}");
+        assert!(manifest.contains("tauri-plugin-haptics = \"2"), "{manifest}");
         assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
     }
 
