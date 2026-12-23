@@ -959,6 +959,19 @@ fn ios_ipad_false_builds_for_iphone_only() {
 }
 
 #[test]
+fn the_files_plugin_keeps_to_the_apps_own_folders() {
+    let files = Config::parse(MINIMAL, "lairport.toml").unwrap().generated_files(&[]);
+    let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
+    assert!(contents("build.rs").contains(r#".commands(&["move_file", "copy_file", "list", "destination"])"#));
+    let plugins = contents("src/plugins.rs");
+    assert!(plugins.contains("generate_handler![move_file, copy_file, list, destination]"));
+    // On the desktop, the documents folder is the user's own.
+    assert_eq!(plugins.matches("document_dir()").count(), 1);
+    assert!(plugins.contains("if cfg!(mobile) {\n            own.insert(0, path.document_dir()"));
+    assert!(!plugins.contains("cfg(test)") && !plugins.contains("APP_FILES"), "{plugins}");
+}
+
+#[test]
 fn the_generated_build_script_has_no_unwrap() {
     let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     let files = config.generated_files(&[]);

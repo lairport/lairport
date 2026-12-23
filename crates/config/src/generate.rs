@@ -114,7 +114,7 @@ fn app_commands_permission(commands: &[String]) -> String {
 /// The permission for the native side of `@lairport/core`, such as the share sheet.
 const LAIRPORT_PERMISSION: &str = "lairport:default";
 
-/// The permission for `native.files.move`, `.copy`, and `.list`.
+/// The permission for `native.files.move`, `.copy`, and `.list`, and for where `.download` saves.
 const FILES_PERMISSION: &str = "lairport-files:default";
 
 /// The commands of Tauri itself that `@lairport/core` calls, and `core:resources:allow-close`, which
@@ -157,9 +157,10 @@ fn main() {
     let lairport = tauri_build::InlinedPlugin::new()
         .commands(COMMANDS)
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
-    // `native.files.move`, `.copy`, and `.list`, inside the app's own folders.
+    // `native.files.move`, `.copy`, and `.list`, inside the app's own folders, and where
+    // `native.files.download` saves.
     let files = tauri_build::InlinedPlugin::new()
-        .commands(&["move_file", "copy_file", "list"])
+        .commands(&["move_file", "copy_file", "list", "destination"])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     let plugins = tauri_build::Attributes::new().plugin("lairport", lairport);
     let plugins = plugins.plugin("lairport-files", files);
@@ -3984,7 +3985,7 @@ dependencies {{
                 .replace("    HEADER_TITLES\n", HEADER_TITLES),
         );
         source.push_str(OFFLINE_RS);
-        source.push_str(FILES_RS);
+        source.push_str(&files_rs());
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
             source.push_str(
@@ -4273,143 +4274,125 @@ pub const OFFLINE_PAGE_PATH: &str = "offline.html";
 pub const CONNECT_PAGE_PATH: &str = "connect/index.html";
 const CONNECT_PAGE: &str = include_str!("connect.html");
 
-/// `native.files.move`, `.copy`, and `.list` in `src/plugins.rs`.
+/// `native.files.move`, `.copy`, and `.list` in `src/plugins.rs`, with [`APP_FILES`] in place of
+/// `APP_FILES`.
 const FILES_RS: &str = r#"
-/// Moves, copies, and lists files in the app's own folders: its documents, where
-/// `native.files.download` saves, its data and cache folders, and Downloads on the desktop. A
-/// bare name, such as `report.pdf`, is in the documents folder. Every other path is refused, so a
-/// page can't reach the rest of the device.
+/// Moves, copies, and lists files in the app's own folders: `lairport-files` in its data and cache
+/// folders and, on phones, its documents and recordings. On the desktop a download goes to
+/// Downloads, where a page reaches only the files this app saved. Every other path is refused, so
+/// a page can't reach the rest of the device.
 fn files<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     app_files::plugin()
 }
 
 mod app_files {
-    use std::fs;
-    use std::path::{Path, PathBuf};
+APP_FILES
+    use std::sync::{Mutex, PoisonError};
 
     use serde_json::{Value, json};
     use tauri::{AppHandle, Manager as _, Runtime};
 
-    type Answer<T> = Result<T, String>;
-
     pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         tauri::plugin::Builder::new("lairport-files")
-            .invoke_handler(tauri::generate_handler![move_file, copy_file, list])
+            .invoke_handler(tauri::generate_handler![move_file, copy_file, list, destination])
             .build()
     }
 
-    fn fail(error: impl ToString) -> String {
-        error.to_string()
-    }
-
-    fn documents<R: Runtime>(app: &AppHandle<R>) -> Answer<PathBuf> {
-        app.path().document_dir().map_err(fail)
-    }
-
-    /// The app's own folders, as the system names them.
-    fn folders<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
+    fn places<R: Runtime>(app: &AppHandle<R>) -> Answer<Places> {
         let path = app.path();
-        let mut folders = vec![path.document_dir(), path.app_data_dir()];
-        folders.push(path.app_cache_dir());
-        if cfg!(desktop) {
-            folders.push(path.download_dir());
+        let data = path.app_data_dir().map_err(fail)?;
+        let cache = path.app_cache_dir().map_err(fail)?;
+        let mut own = vec![data.join("lairport-files"), cache.join("lairport-files")];
+        if cfg!(mobile) {
+            own.insert(0, path.document_dir().map_err(fail)?);
+            let ios = cfg!(target_os = "ios");
+            let temporary = if ios { path.temp_dir().map_err(fail)? } else { cache };
+            own.push(temporary.join("lairport-microphone"));
         }
-        let real = |folder: PathBuf| fs::canonicalize(folder).ok();
-        folders.into_iter().flatten().filter_map(real).collect()
+        // A Linux system without a desktop's folder settings names no Downloads.
+        let home = || path.home_dir().map(|home| home.join("Downloads"));
+        let downloads = path.download_dir().or_else(|_| home());
+        let saved = fs::read(saved_list(app)?).ok();
+        let saved = saved.and_then(|list| serde_json::from_slice(&list).ok());
+        let downloads = downloads.ok().filter(|_| cfg!(desktop));
+        Places::new(own, downloads, saved.unwrap_or_default())
     }
 
-    fn inside<R: Runtime>(app: &AppHandle<R>, path: &str) -> Answer<PathBuf> {
-        within(&folders(app), &documents(app)?, path)
+    /// The list of files the app saved in Downloads, in a folder that no page can reach.
+    fn saved_list<R: Runtime>(app: &AppHandle<R>) -> Answer<PathBuf> {
+        let data = app.path().app_data_dir().map_err(fail)?;
+        Ok(data.join("lairport").join("saved.json"))
     }
 
-    /// `path` as a real path inside one of `folders`, with a bare name in `documents`. A path
-    /// that doesn't exist yet is checked through its folder, which must.
-    fn within(folders: &[PathBuf], documents: &Path, path: &str) -> Answer<PathBuf> {
-        let given = Path::new(path);
-        let bare = given.components().count() == 1 && !matches!(path, "" | "." | "..");
-        let full = if given.is_absolute() {
-            given.to_path_buf()
-        } else if bare {
-            documents.join(given)
-        } else {
-            let hint = "Use a path from native.files, or a bare name such as report.pdf.";
-            return Err(format!("{path} isn't in the app's folders. {hint}"));
-        };
-        let real = match fs::canonicalize(&full) {
-            Ok(real) => real,
-            Err(_) => {
-                let name = full.file_name().ok_or(format!("{path} names no file."))?;
-                let folder = full.parent().map(fs::canonicalize);
-                let missing = format!("The folder of {path} doesn't exist.");
-                folder.and_then(Result::ok).ok_or(missing)?.join(name)
-            }
-        };
-        if folders.iter().any(|folder| real.starts_with(folder)) {
-            return Ok(real);
+    /// Adds the file the app just wrote at `path` to the list, if it's in Downloads.
+    fn remember<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Answer<()> {
+        static LIST: Mutex<()> = Mutex::new(());
+        let _one_at_a_time = LIST.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut places = places(app)?;
+        if !places.remember(path) {
+            return Ok(());
         }
-        Err(format!("{path} is outside the app's own folders, so the app can't reach it."))
+        let list = saved_list(app)?;
+        create_folder(list.parent().unwrap_or(&list))?;
+        let json = serde_json::to_vec(&places.saved).map_err(fail)?;
+        replace(&list, |part| fs::write(part, json)).map_err(fail)
     }
 
-    fn pair<R: Runtime>(app: &AppHandle<R>, from: &str, to: &str) -> Answer<(PathBuf, PathBuf)> {
-        Ok((inside(app, from)?, inside(app, to)?))
-    }
-
-    /// Whether `from` may go to `to`: `from` is a file, and `to` isn't one unless replaced.
-    fn may_write(from: &Path, to: &Path, overwrite: Option<bool>) -> Answer<()> {
-        if !from.is_file() {
-            return Err(format!("There is no file at {}.", from.display()));
-        }
-        if to.is_dir() {
-            return Err(format!("{} is a folder.", to.display()));
-        }
-        if to.exists() && !overwrite.unwrap_or(false) {
-            let hint = "Pass { overwrite: true } to replace it.";
-            return Err(format!("{} already exists. {hint}", to.display()));
-        }
-        Ok(())
-    }
-
-    fn shown(path: PathBuf) -> String {
-        path.to_string_lossy().into_owned()
+    /// Does work on the disk away from the main thread, which draws the app.
+    async fn on_disk<T, W>(work: W) -> Answer<T>
+    where
+        T: Send + 'static,
+        W: FnOnce() -> Answer<T> + Send + 'static,
+    {
+        let work = tauri::async_runtime::spawn_blocking(work);
+        work.await.map_err(fail)?
     }
 
     #[tauri::command]
-    fn move_file<R: tauri::Runtime>(
-        app: tauri::AppHandle<R>,
+    async fn move_file<R: Runtime>(
+        app: AppHandle<R>,
         from: String,
         to: String,
         overwrite: Option<bool>,
     ) -> Answer<String> {
-        let (from, to) = pair(&app, &from, &to)?;
-        may_write(&from, &to, overwrite)?;
-        // Between two disks rename can't move, so it copies.
-        if fs::rename(&from, &to).is_err() {
-            fs::copy(&from, &to).map_err(fail)?;
-            fs::remove_file(&from).map_err(fail)?;
-        }
-        Ok(shown(to))
+        on_disk(move || {
+            let overwrite = overwrite.unwrap_or(false);
+            let path = places(&app)?.move_file(&from, &to, overwrite)?;
+            remember(&app, &path)?;
+            Ok(shown(&path))
+        })
+        .await
     }
 
     #[tauri::command]
-    fn copy_file<R: tauri::Runtime>(
-        app: tauri::AppHandle<R>,
+    async fn copy_file<R: Runtime>(
+        app: AppHandle<R>,
         from: String,
         to: String,
         overwrite: Option<bool>,
     ) -> Answer<String> {
-        let (from, to) = pair(&app, &from, &to)?;
-        may_write(&from, &to, overwrite)?;
-        fs::copy(&from, &to).map_err(fail)?;
-        Ok(shown(to))
+        on_disk(move || {
+            let overwrite = overwrite.unwrap_or(false);
+            let path = places(&app)?.copy_file(&from, &to, overwrite)?;
+            remember(&app, &path)?;
+            Ok(shown(&path))
+        })
+        .await
+    }
+
+    /// Where `native.files.download` saves a file named `name`.
+    #[tauri::command]
+    async fn destination<R: Runtime>(app: AppHandle<R>, name: String) -> Answer<String> {
+        on_disk(move || Ok(shown(&places(&app)?.destination(&name)?))).await
     }
 
     /// One file or folder, for `native.files.list`.
-    fn entry(entry: fs::DirEntry) -> Option<Value> {
-        let meta = entry.metadata().ok()?;
-        let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    fn entry(path: &Path) -> Option<Value> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        let since = meta.modified().ok()?.duration_since(UNIX_EPOCH);
         Some(json!({
-            "name": entry.file_name().to_string_lossy(),
-            "path": shown(entry.path()),
+            "name": path.file_name()?.to_string_lossy(),
+            "path": shown(path),
             "size": meta.len(),
             "folder": meta.is_dir(),
             "modified": since.ok()?.as_millis() as u64,
@@ -4417,23 +4400,25 @@ mod app_files {
     }
 
     #[tauri::command]
-    fn list<R: Runtime>(app: AppHandle<R>, folder: Option<String>) -> Answer<Value> {
-        let folder = match folder {
-            Some(folder) => inside(&app, &folder)?,
-            None => documents(&app)?,
-        };
-        let entries = match fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            // A new app's documents folder doesn't exist until something is saved there.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(json!([])),
-            Err(error) => return Err(fail(error)),
-        };
-        let mut files: Vec<Value> = entries.flatten().filter_map(entry).collect();
-        files.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        Ok(Value::from(files))
+    async fn list<R: Runtime>(app: AppHandle<R>, folder: Option<String>) -> Answer<Vec<Value>> {
+        on_disk(move || {
+            let files = places(&app)?.list(folder.as_deref())?;
+            Ok(files.iter().filter_map(|path| entry(path)).collect())
+        })
+        .await
     }
 }
 "#;
+
+/// The rules of `mod app_files` in `src/plugins.rs`, with their tests, which the app doesn't get.
+const APP_FILES: &str = include_str!("app_files.rs");
+
+/// [`FILES_RS`] with the rules in it.
+fn files_rs() -> String {
+    let rules = APP_FILES.split("\n#[cfg(test)]\n").next().unwrap_or(APP_FILES);
+    let indent = |line: &str| if line.is_empty() { "\n".to_owned() } else { format!("    {line}\n") };
+    FILES_RS.replacen("APP_FILES\n", &rules.lines().map(indent).collect::<String>(), 1)
+}
 
 /// The offline page in `src/plugins.rs`.
 const OFFLINE_RS: &str = r#"

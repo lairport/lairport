@@ -17,6 +17,11 @@
 //! assert_eq!(config.app.version, "1.0.0");
 //! ```
 
+// The rules of the app's own files plugin, which `generate` copies into every app. They are compiled
+// here only for their tests, and formatted as in the app.
+#[cfg(test)]
+#[rustfmt::skip]
+mod app_files;
 mod diagnostic;
 mod generate;
 mod icons;
