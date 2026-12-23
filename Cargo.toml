@@ -7,6 +7,7 @@ exclude = ["examples", "starter-kit", "crates/cli-compat"]
 [workspace.package]
 version = "0.13.1"
 edition = "2024"
+# The `msrv` job in .github/workflows/ci.yml proves it. lairport-laravel declares its own.
 rust-version = "1.88"
 repository = "https://github.com/lairport/lairport"
 homepage = "https://lairport.app"

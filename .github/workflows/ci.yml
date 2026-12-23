@@ -1,5 +1,5 @@
 # The CLI's, the config crate's, and the lairport crate's tests, and @lairport/core's, on Linux,
-# macOS, and Windows.
+# macOS, and Windows, the free plugins' Rust, and the oldest Rust versions the crates declare.
 name: Tests
 
 on:
@@ -80,6 +80,87 @@ jobs:
           env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u NDK_HOME -u ANDROID_NDK_HOME HOME="$home" USERPROFILE="$home" \
             LOCALAPPDATA="$home" CARGO_HOME="$USERPROFILE/.cargo" RUSTUP_HOME="$USERPROFILE/.rustup" \
             cargo test -p lairport --locked --test cli || { echo "::warning::Some of the CLI's end-to-end tests fail on Windows, whose CLI is in alpha."; exit 1; }
+
+      # A report until 1.0: it compares lairport-laravel's public API with the newest version on
+      # crates.io and lists what breaks an app, for the changelog. It never fails the job.
+      # `--release-type minor` lists them after the version is raised too: a new 0.x version may
+      # break apps, so the check would pass.
+      - name: Report lairport-laravel's breaking changes
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          name=cargo-semver-checks-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$name" "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/$name"
+          echo "4fc67b86b97db25d0bb8b0b0b90210cdf59289c19af5b2ab75e1f6b6c2afc771  $RUNNER_TEMP/$name" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/semver-checks" && tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/semver-checks"
+          export PATH="$RUNNER_TEMP/semver-checks:$PATH"
+          status=0
+          cargo semver-checks --color never -p lairport-laravel --release-type minor > "$RUNNER_TEMP/semver.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/semver.txt"
+          { echo "### lairport-laravel's public API"; echo '```'; cat "$RUNNER_TEMP/semver.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # The rust-version in the root Cargo.toml and in lairport-cli's. lairport-laravel is left out: it
+  # needs the newer Rust that laravel-rust needs, and declares that.
+  msrv:
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    name: Rust 1.88
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@1.88
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check lairport and lairport-config
+        run: cargo check --locked -p lairport-config -p lairport
+
+      - name: Check lairport-cli
+        run: cargo check --locked --manifest-path crates/cli-compat/Cargo.toml
+
+  plugins:
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    name: Plugins
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      # The plugins build Tauri, which needs the system WebView's headers on Linux.
+      - name: Install Tauri's Linux libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugins
+
+      - name: Check formatting
+        run: cargo fmt --all --check --manifest-path plugins/Cargo.toml
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked --manifest-path plugins/Cargo.toml -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked --manifest-path plugins/Cargo.toml
+
+      # The Tauri in plugins/Cargo.lock needs Rust 1.92, and so do the plugins that require it.
+      - name: Check on Rust 1.92
+        run: |
+          rustup toolchain install 1.92 --profile minimal --no-self-update
+          cargo +1.92 check --workspace --locked --manifest-path plugins/Cargo.toml
 
   javascript:
     name: "@lairport/core"
