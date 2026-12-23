@@ -228,6 +228,8 @@ const METHODS: Record<string, Method> = {
     'oauth.redirectUri': { plugin: 'oauth' },
     'oauth.signIn': { plugin: 'oauth' },
     'oauth.refresh': { plugin: 'oauth' },
+    'oauth.pendingResult': { plugin: 'oauth' },
+    'oauth.signOut': { plugin: 'oauth' },
     'db.select': { plugin: 'sqlite' },
     'db.selectOne': { plugin: 'sqlite' },
     'db.insert': { plugin: 'sqlite' },
@@ -666,6 +668,9 @@ const biometrics = {
      * Asks the user to confirm it's them, with biometrics or else the phone's passcode. Resolves
      * `true` once they do, and `false` when they cancel, fail, or the device can't check,
      * including in a browser. Pass `allowDeviceCredential: false` to accept biometrics only.
+     *
+     * The answer goes to your page, and your server can't check it. Use it to guard the screen, not
+     * as access control: a route that needs proof must ask for a password or a passkey itself.
      */
     async authenticate(reason: string, options: AuthenticateOptions = {}): Promise<boolean> {
         if (!phone()) {
@@ -2044,6 +2049,9 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
  * encrypted with a key in the Keystore. They never leave the device, not even in backups, and
  * are gone when the app is deleted. Values are JSON, like `native.storage`.
  *
+ * Every script on your pages can read these values, without asking the user, and so can a script
+ * someone injects. Keep long-lived tokens, such as refresh tokens, on your server.
+ *
  * A paid plugin: enable it with `secure-storage = true` under [plugins]. A browser and the
  * desktop app have nowhere safe to keep them, so there `get` returns the fallback and `put`
  * stores nothing.
@@ -2267,9 +2275,30 @@ export interface OAuthProvider {
     params?: Record<string, string>;
     /** iOS: sign in without the browser's cookies, so the provider always asks. */
     ephemeral?: boolean;
+    /**
+     * Where the provider sends people back to. Defaults to the app's scheme address, such as
+     * `acme://lairport/oauth`. For a provider that only takes https, use the address that
+     * `native.oauth.redirectUri({ https: true })` gives.
+     */
+    redirectUri?: string;
 }
 
-/** The tokens the provider returns. Send them to your server, or keep them in `native.secureStorage`. */
+/** What `native.oauth.signOut` ends: the refresh token, the provider's own session, or both. */
+export interface OAuthSignOut {
+    clientId: string;
+    /** The provider's revocation endpoint, such as `https://acme.us.auth0.com/oauth/revoke`. Needs `refreshToken`. */
+    revocationUrl?: string;
+    /** The refresh token to revoke. */
+    refreshToken?: string;
+    /** The provider's logout page, such as `https://acme.us.auth0.com/oidc/logout`. It opens in the sign-in sheet. */
+    endSessionUrl?: string;
+    /** The ID token from the sign-in, so that the logout page knows who is leaving. */
+    idToken?: string;
+    /** Where the logout page sends people back to, as in `signIn`. Add it to the provider's allowed logout URLs. */
+    redirectUri?: string;
+}
+
+/** The tokens the provider returns. Send the ID token to your server, which must verify it before it logs anyone in. */
 export interface OAuthTokens {
     accessToken: string;
     tokenType: string;
@@ -2301,6 +2330,16 @@ function oauthTokens(response: TokenResponse): OAuthTokens {
 }
 
 /**
+ * The address to come back to, or `null` outside the phone app. An https one still asks the app,
+ * because an older plugin would open the sheet and never come back from it.
+ */
+async function redirectFor(options: { redirectUri?: string }): Promise<string | null> {
+    const own = await oauth.redirectUri({ https: options.redirectUri?.startsWith('https://') });
+
+    return own && (options.redirectUri ?? own);
+}
+
+/**
  * Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in
  * sheet (ASWebAuthenticationSession on iOS, Custom Tabs on Android), with PKCE. The provider
  * sends people back to `native.oauth.redirectUri()`, such as `acme://lairport/oauth`, which you
@@ -2311,7 +2350,8 @@ function oauthTokens(response: TokenResponse): OAuthTokens {
  *     authorizeUrl: 'https://acme.us.auth0.com/authorize',
  *     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
  *     clientId: 'k3Yb…',
- *     scopes: ['openid', 'profile', 'email', 'offline_access'],
+ *     scopes: ['openid', 'profile', 'email'],
+ *     params: { nonce: props.nonce },
  * });
  *
  * if (tokens) {
@@ -2319,18 +2359,44 @@ function oauthTokens(response: TokenResponse): OAuthTokens {
  * }
  * ```
  *
+ * Your server must verify the ID token, with `lairport::oauth::IdTokenVerifier`. A token that is
+ * only decoded lets anyone log in as anyone.
+ *
  * A paid plugin: enable it with `oauth = true` under [plugins], and a scheme under [deep_links].
  * Outside the phone app `signIn` resolves `null`, so the page can fall back to signing in on the web.
  */
 const oauth = {
-    /** The URL the provider sends people back to, for its allowed callback URLs; `null` outside the phone app. */
-    async redirectUri(): Promise<string | null> {
-        return (await callPaid<string>('OAuth sign-in', 'plugin:oauth|redirect_uri')) ?? null;
+    /**
+     * The URL the provider sends people back to, for its allowed callback URLs; `null` outside the
+     * phone app. With `https: true` it is `https://acme.com/lairport/oauth`, on the first of your
+     * `deep_links.hosts`, for a provider that doesn't take the app's own scheme. That needs iOS 17.4.
+     */
+    async redirectUri(options: { https?: boolean } = {}): Promise<string | null> {
+        const https = options.https ?? false;
+        const address = (await callPaid<string>('OAuth sign-in', 'plugin:oauth|redirect_uri', { https })) ?? null;
+
+        // A plugin from before the option ignores it, and answers the scheme address.
+        if (https && address !== null && !address.startsWith('https://')) {
+            throw new UnsupportedError(
+                'This app has an older version of `oauth`, which can\'t come back to an https address. Run `lairport upgrade`, and release a new build.',
+                'oauth',
+                'oauth',
+            );
+        }
+
+        return address;
     },
 
-    /** Signs in, and resolves the provider's tokens, or `null` when the user closes the sheet. */
+    /**
+     * Signs in, and resolves the provider's tokens, or `null` when the user closes the sheet.
+     *
+     * Your server must verify the ID token's signature, issuer, audience, expiry, and nonce before
+     * it logs anyone in. A token that is only decoded lets anyone log in as anyone. Make the nonce
+     * on the server, keep it in the session until a sign-in uses it, and pass it from the page's
+     * props as `params: { nonce }`. A nonce that the page makes itself proves nothing.
+     */
     async signIn(provider: OAuthProvider): Promise<OAuthTokens | null> {
-        const redirectUri = await oauth.redirectUri();
+        const redirectUri = await redirectFor(provider);
         if (!redirectUri) {
             return null;
         }
@@ -2343,6 +2409,39 @@ const oauth = {
         });
 
         return result?.tokens ? oauthTokens(result.tokens) : null;
+    },
+
+    /**
+     * The tokens of a sign-in that finished after Android restarted the app, once, and `null` when
+     * there is none. Android can close the app while the user is in the browser, and the page that
+     * called `signIn` is then gone. Call this when your login page mounts, and send the tokens to
+     * your server as after `signIn`. Rejects once if that sign-in failed. Always `null` on iOS.
+     */
+    async pendingResult(): Promise<OAuthTokens | null> {
+        const result = await orElse(
+            callPaid<{ tokens?: TokenResponse }>('OAuth sign-in', 'plugin:oauth|pending_result'),
+            () => undefined,
+        );
+
+        return result?.tokens ? oauthTokens(result.tokens) : null;
+    },
+
+    /**
+     * Signs out at the provider: revokes `refreshToken` at `revocationUrl`, then opens the logout
+     * page at `endSessionUrl`. Pass either one or both. Resolves `true` once done, and `false` when
+     * the user closes the sheet, or outside the phone app. A token revoked before that stays revoked.
+     *
+     * This doesn't log the user out of your own app, so post to your logout route too. On a shared
+     * phone, also sign in with `params: { prompt: 'login' }`, so the provider asks for the password.
+     */
+    async signOut(options: OAuthSignOut): Promise<boolean> {
+        const redirectUri = await redirectFor(options);
+        if (!redirectUri) {
+            return false;
+        }
+        const result = await callPaid<{ signedOut: boolean }>('OAuth sign-in', 'plugin:oauth|sign_out', { ...options, redirectUri });
+
+        return result?.signedOut ?? false;
     },
 
     /** Trades a refresh token for new tokens, without showing anything. */
@@ -2377,7 +2476,10 @@ async function database<T>(command: string, args: Record<string, unknown>): Prom
 /**
  * A SQLite database on the phone, like Laravel's `DB` facade: rows the app keeps between
  * launches and while offline, such as drafts. It lives in the app's data folder and goes with
- * the app's backups, so keep secrets in `native.secureStorage`.
+ * the app's backups.
+ *
+ * The database file is not encrypted, and every script on your pages can read its rows. Keep
+ * long-lived tokens on your server, and other secrets in `native.secureStorage`.
  *
  * ```ts
  * await native.db.migrate({

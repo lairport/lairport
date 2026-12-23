@@ -123,6 +123,7 @@ describe('the table behind supports()', () => {
         'media.play': [{ url: '/a.mp3', title: 'A' }],
         'oauth.signIn': [{ authorizeUrl: 'https://a.test', tokenUrl: 'https://a.test', clientId: 'a' }],
         'oauth.refresh': [{ tokenUrl: 'https://a.test', clientId: 'a' }, 'token'],
+        'oauth.signOut': [{ clientId: 'a', endSessionUrl: 'https://a.test' }],
         'db.transaction': [[]],
         'db.migrate': [{}],
     };
