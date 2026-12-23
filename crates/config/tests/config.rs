@@ -539,7 +539,10 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
         "{plugin}"
     );
     // The marker tells the server the app draws its own tab bar, so layouts can drop theirs.
-    assert!(plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios; tabs)""#), "{plugin}");
+    assert!(
+        plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios; tabs; lairport/"#),
+        "{plugin}"
+    );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("MARKER"));
 }
 
@@ -637,7 +640,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(themed.ios_plugin().contains("dark ? color(\"#FAFAFA\") : color(\"#18181B\")"));
     // Android only tells Tauri a page's title, so pages send it to the header themselves.
     assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
-    assert!(config.user_agent_marker("android").ends_with("(android; header)"));
+    assert!(config.user_agent_marker("android").contains("(android; header; lairport/"));
 
     // Without [header], there is no header, but titles are still sent: a page that opens in a
     // sheet shows its title in the sheet's bar, which kept the page before's (Moto, Dec 2026).
@@ -645,7 +648,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(minimal.android_plugin().contains("private val hasHeader = false"));
     assert!(minimal.ios_plugin().contains("private let hasHeader = false"));
     assert!(minimal.plugins_rs().contains("plugin:lairport|title"));
-    assert!(minimal.user_agent_marker("android").ends_with("(android; none)"));
+    assert!(minimal.user_agent_marker("android").contains("(android; none; lairport/"));
 
     // The menu opens from the header, so it needs one.
     let error = Config::parse(&toml.replace("[header]\n", ""), "lairport.toml").unwrap_err();
@@ -1539,7 +1542,7 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
         "{patched}"
     );
     // A recreated activity's WebView gets the header, tabs, and native screens back from the plugin.
-    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    // A recreated activity's WebView gets the header, tabs, and native screens again.\n    reattachLairport(this, webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none)\"\n"), "{patched}");
+    assert!(patched.contains("  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    // A recreated activity's WebView gets the header, tabs, and native screens again.\n    reattachLairport(this, webView)\n    webView.settings.userAgentString += \" Lairport/1.0.0 (android; none; lairport/"), "{patched}");
     assert!(config.android_plugin().contains("fun reattachLairport(activity: Activity, webView: WebView)"));
     assert!(patched.contains("WEB_AUTHENTICATION_SUPPORT_FOR_APP"), "{patched}");
     assert!(
@@ -1930,12 +1933,135 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
         let agent = window["userAgent"].as_str().unwrap();
         assert!(agent.contains(system), "{agent}");
         // The desktop app draws no header or tabs, even when the phones do.
-        assert!(agent.ends_with(&format!("Lairport/{} ({os}; none)", config.app.version)), "{agent}");
+        assert!(agent.contains(&format!("Lairport/{} ({os}; none; lairport/", config.app.version)), "{agent}");
         // Tauri replaces the window list, so the platform file keeps the whole window.
         assert_eq!(window["url"], config.tauri_config()["app"]["windows"][0]["url"]);
         assert_eq!(window["dragDropEnabled"], false);
     }
-    assert!(config.user_agent_marker("ios").ends_with("(ios; header; tabs)"));
+    assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; lairport/"));
+}
+
+/// The text of `file` between `start` and the next `end`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let (_, rest) = text.split_once(start).unwrap_or_else(|| panic!("no {start:?} in:\n{text}"));
+    rest.split_once(end).unwrap_or_else(|| panic!("no {end:?} after {start:?}")).0
+}
+
+#[test]
+fn the_app_reports_its_lairport_version_to_the_server() {
+    let version = env!("CARGO_PKG_VERSION");
+    let toml = FULL.to_owned() + "\n[header]\n";
+    let mut config = Config::parse(&toml, "lairport.toml").unwrap();
+    config.app.version = "1.2.0".into();
+    assert_eq!(
+        config.user_agent_marker("android"),
+        format!("Lairport/1.2.0 (android; header; tabs; lairport/{version})")
+    );
+    assert_eq!(config.user_agent_marker("linux"), format!("Lairport/1.2.0 (linux; none; lairport/{version})"));
+
+    // `lairport sync` can name the version recorded in the app instead. It is no key.
+    config.made_by = "9.8.7".into();
+    assert!(config.user_agent_marker("ios").ends_with("; lairport/9.8.7)"));
+    assert!(config.plugins_rs().contains(r#"const MADE_BY: &str = "9.8.7";"#));
+    assert_eq!(summary(&errors(&format!("made_by = \"9.8.7\"\n{MINIMAL}")))[0].0, "made_by");
+    assert!(!lairport_config::json_schema().to_string().contains("made_by"));
+}
+
+#[test]
+fn installed_plugins_are_the_ones_on_that_platform() {
+    let toml = format!(
+        "{MINIMAL}\n[permissions]\nnotifications = true\n\n[plugins]\nhaptics = true\nnotification = true\npush-notifications = true\n"
+    );
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    for phone in ["ios", "android"] {
+        assert_eq!(config.installed_plugins(phone), ["dialog", "haptics", "push-notifications", "opener", "os"]);
+    }
+    for desktop in ["macos", "windows", "linux"] {
+        assert_eq!(config.installed_plugins(desktop), ["dialog", "notification", "opener", "os"]);
+    }
+    assert!(config.installed_plugins("web").is_empty());
+
+    // `src/plugins.rs` lists the same ones, each behind the condition that installs it.
+    assert_eq!(
+        between(&config.plugins_rs(), "const PLUGINS: &[&str] = &[\n", "];"),
+        concat!(
+            "    \"dialog\",\n    #[cfg(mobile)]\n    \"haptics\",\n    #[cfg(desktop)]\n    \"notification\",\n",
+            "    #[cfg(mobile)]\n    \"push-notifications\",\n    \"opener\",\n    \"os\",\n",
+        )
+    );
+}
+
+#[test]
+fn pages_learn_what_the_installed_app_has() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let commands = ["greet", "#[cfg(desktop)] open_window", "#[cfg(mobile)] open_window"].map(str::to_owned);
+    let files = config.generated_files(&commands);
+    let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
+    let plugins = contents("src/plugins.rs");
+
+    let details = between(plugins, "window.__LAIRPORT__ = Object.freeze({", "});");
+    for field in [
+        "platform: 'PLATFORM',",
+        "version: 'VERSION',",
+        "lairport: 'MADE_BY',",
+        "plugins: native ? PLUGINS : [],",
+        "commands: native ? COMMANDS : [],",
+        "debug: DEBUG,",
+    ] {
+        assert!(details.contains(field), "{field} is not in {details}");
+    }
+    assert!(plugins.contains(r#"const VERSION: &str = "1.0.0";"#));
+    assert!(plugins.contains(&format!("const MADE_BY: &str = {:?};", env!("CARGO_PKG_VERSION"))));
+
+    // Another host's page, such as one in `allowed_hosts`, may not call native code, so it gets no
+    // lists. A debug build and an app that picks its server don't know their address in advance.
+    assert!(plugins.contains("const native = EVERYWHERE || ORIGINS.includes(location.origin);"));
+    assert!(plugins.contains("let everywhere = PREVIEW || cfg!(debug_assertions);"));
+    let origins = |url: &str, more: &str| {
+        let toml = MINIMAL.replace("https://acme.com", url) + more;
+        let source = Config::parse(&toml, "lairport.toml").unwrap().plugins_rs();
+        between(&source, "const ORIGINS: &[&str] = &[", "];").to_owned()
+    };
+    // Written as `location.origin` is.
+    assert_eq!(origins("https://Acme.com:443/", "allowed_hosts = [\"auth.acme.com\"]\n"), r#""https://acme.com""#);
+    assert_eq!(origins("https://acme.com:8443", "preview = true\n"), r#""https://acme.com:8443""#);
+
+    // A command for one system is listed there only, and allowed once.
+    assert_eq!(
+        between(plugins, "const COMMANDS: &[&str] = &[\n", "];"),
+        "    \"greet\",\n    #[cfg(desktop)]\n    \"open_window\",\n    #[cfg(mobile)]\n    \"open_window\",\n"
+    );
+    assert!(contents("permissions/app-commands.toml").contains(r#"commands.allow = ["greet", "open_window"]"#));
+}
+
+/// Pages reach apps already in the stores, so a command that shipped keeps its name. Add the new
+/// ones here with each release.
+#[test]
+fn released_commands_stay() {
+    let files = Config::parse(MINIMAL, "lairport.toml").unwrap().generated_files(&[]);
+    let build = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
+    let own = between(build, "const COMMANDS: &[&str] = &[", "];");
+    let in_0_13_1 = [
+        "share",
+        "device_secure",
+        "title",
+        "page_dialog",
+        "set_theme",
+        "visiting",
+        "toast",
+        "action_sheet",
+        "lock_orientation",
+        "register_listener",
+        "local_network",
+        "connect_bars",
+    ];
+    for command in in_0_13_1 {
+        assert!(own.contains(&format!("{command:?}")), "`{command}` is in released apps");
+    }
+    let files = between(build, ".commands(&[", "])");
+    for command in ["move_file", "copy_file", "list"] {
+        assert!(files.contains(&format!("{command:?}")), "`{command}` is in released apps");
+    }
 }
 
 #[test]

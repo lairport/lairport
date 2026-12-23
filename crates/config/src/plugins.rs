@@ -10,6 +10,19 @@ pub enum Os {
     Linux,
 }
 
+impl Os {
+    /// The system's name in `window.__LAIRPORT__.platform`, such as `ios`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Os::Ios => "ios",
+            Os::Android => "android",
+            Os::Macos => "macos",
+            Os::Windows => "windows",
+            Os::Linux => "linux",
+        }
+    }
+}
+
 /// The phones.
 pub const PHONES: &[Os] = &[Os::Ios, Os::Android];
 /// The desktop systems.
@@ -466,6 +479,16 @@ impl Config {
             return DESKTOPS;
         }
         plugin.platforms
+    }
+
+    /// The keys of the plugins the app has on `platform`, such as `ios` or `linux`, as it reports
+    /// them to its pages.
+    pub fn installed_plugins(&self, platform: &str) -> Vec<&str> {
+        self.enabled_plugins()
+            .into_iter()
+            .filter(|plugin| self.platforms_of(plugin).iter().any(|os| os.name() == platform))
+            .map(|plugin| plugin.key)
+            .collect()
     }
 
     /// Whether `plugin` goes in the iOS and Android apps.

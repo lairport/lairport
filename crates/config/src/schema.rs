@@ -76,6 +76,15 @@ pub struct Config {
     #[serde(skip)]
     #[schemars(skip)]
     pub native_screens: NativeScreens,
+    /// The Lairport version the generated files name, which the app reports to its pages and
+    /// server. It is this crate's own, not a key in lairport.toml.
+    #[serde(skip, default = "this_version")]
+    #[schemars(skip)]
+    pub made_by: String,
+}
+
+fn this_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
 }
 
 /// Whether the app has its own SwiftUI and Compose screens, which `presentation = "native"` pages
