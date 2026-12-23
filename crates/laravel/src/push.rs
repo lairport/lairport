@@ -70,6 +70,7 @@ use laravel::cache;
 use laravel::config::{Config, Env, Section};
 use laravel::http::client::{self, Client, PendingRequest};
 use laravel::notification;
+use laravel::task;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -88,6 +89,9 @@ const SENDS_AT_ONCE: usize = 8;
 
 /// How long Google or Apple may take to answer. A queued job has 60 seconds for all its phones.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the cache may take to answer, so that one that hangs doesn't use up the job's time.
+const CACHE_TIME_LIMIT: Duration = Duration::from_secs(2);
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
@@ -269,8 +273,9 @@ impl PushMessage {
         self
     }
 
-    /// Plays a sound file that is part of the app. From Android 8 on, the notification's channel
-    /// picks the sound instead.
+    /// Plays a sound file that is part of the app. Give the iOS file's name with its extension, such
+    /// as `goal.wav`. Android 7 plays the file in `res/raw` with that name and any extension. From
+    /// Android 8 on, the notification's channel picks the sound instead.
     #[must_use]
     pub fn sound(mut self, name: impl Into<String>) -> Self {
         self.sound = Some(name.into());
@@ -370,15 +375,9 @@ pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairpo
 impl Push {
     async fn send(devices: Vec<Device>, message: PushMessage) -> laravel::Result<()> {
         let settings = laravel::config().section::<PushSettings>().clone();
-        let mut waiting = Vec::new();
-        let mut served = false;
-        for device in devices {
-            if was_served(&device, &message).await {
-                served = true;
-            } else {
-                waiting.push(device);
-            }
-        }
+        let phones = devices.len();
+        let waiting = not_served(devices, &message).await;
+        let mut served = waiting.len() < phones;
 
         let mut problems = Problems::default();
         let firebase = if waiting.iter().any(|device| device.platform == Platform::Android) {
@@ -491,7 +490,9 @@ fn fcm_message(message: &PushMessage) -> Value {
         fcm["android"]["notification"]["channel_id"] = json!(id);
     }
     if let Some(name) = &message.sound {
-        fcm["android"]["notification"]["sound"] = json!(name);
+        // Firebase looks for a resource in `res/raw`, and those are named without the extension.
+        let resource = name.rsplit_once('.').map_or(name.as_str(), |(resource, _)| resource);
+        fcm["android"]["notification"]["sound"] = json!(resource);
     }
     if let Some(changes) = &message.fcm {
         merge(&mut fcm, changes);
@@ -550,18 +551,22 @@ fn served_key(device: &Device, message: &PushMessage) -> Option<String> {
     Some(format!("lairport:push:{}:{token}", message.id))
 }
 
-/// Whether an earlier try reached the device. A cache that can't be read doesn't stop the push.
-async fn was_served(device: &Device, message: &PushMessage) -> bool {
-    match served_key(device, message) {
-        Some(key) => cache::has(&key).await.unwrap_or(false),
-        None => false,
-    }
+/// The devices no earlier try reached. A cache that can't be read, or doesn't answer in time,
+/// doesn't stop the push.
+async fn not_served(devices: Vec<Device>, message: &PushMessage) -> Vec<Device> {
+    let Some(keys) = devices.iter().map(|device| served_key(device, message)).collect::<Option<Vec<_>>>() else {
+        return devices;
+    };
+    let Ok(Ok(served)) = task::timeout(CACHE_TIME_LIMIT, cache::many::<bool>(keys)).await else {
+        return devices;
+    };
+    devices.into_iter().zip(served).filter(|(_, served)| served.is_none()).map(|(device, _)| device).collect()
 }
 
 async fn remember_served(device: &Device, message: &PushMessage) {
     if let Some(key) = served_key(device, message) {
         // The phone has its push, so a cache that is down is no reason to fail the send.
-        let _ = cache::put(&key, true, 1.hour()).await;
+        let _ = task::timeout(CACHE_TIME_LIMIT, cache::put(&key, true, 1.hour())).await;
     }
 }
 
@@ -586,7 +591,7 @@ impl Problems {
 
     /// The send's result. The queue ends a job for good when the error is permanent, so a failure
     /// that another try can fix comes first. Missing credentials are the result only when no phone
-    /// could be sent to, and are reported otherwise.
+    /// could be sent to. Every other problem is reported, once for all the phones that had it.
     fn settle(mut self, served: bool) -> laravel::Result<()> {
         let retryable = self.failures.iter().position(|error| !is_permanent(error)).unwrap_or(0);
         let result = if !self.failures.is_empty() {
@@ -596,7 +601,15 @@ impl Problems {
         } else {
             Ok(())
         };
-        self.setup.into_iter().for_each(laravel::report);
+        let failures = self.failures.into_iter().map(|error| error.context("couldn't send the push notification"));
+        let mut known: Vec<_> = result.as_ref().err().map(|error| format!("{error:#}")).into_iter().collect();
+        for error in self.setup.into_iter().chain(failures) {
+            let problem = format!("{error:#}");
+            if !known.contains(&problem) {
+                known.push(problem);
+                laravel::report(error);
+            }
+        }
         result
     }
 }
@@ -634,14 +647,20 @@ fn remember(key: String, token: &str, lifetime: u64) {
     tokens.insert(key, (token.to_owned(), now() + lifetime));
 }
 
-/// A credential's contents: the value itself, or the file it names, relative to the application.
+/// A credential's contents: the value itself, or the file it names, relative to the application. The
+/// error repeats the value only when it is a file's name, because it may be a key in a wrong format.
 fn contents(value: &str, name: &str, looks_inline: impl Fn(&str) -> bool) -> Result<String, String> {
     if looks_inline(value) {
         return Ok(value.to_owned());
     }
     let path = laravel::config().app.base_path.join(value);
-    std::fs::read_to_string(&path)
-        .map_err(|error| format!("`{name}` names {}, which can't be read: {error}", path.display()))
+    std::fs::read_to_string(&path).map_err(|error| {
+        if value.ends_with(".json") || value.ends_with(".p8") {
+            format!("`{name}` names {}, which can't be read: {error}", path.display())
+        } else {
+            format!("`{name}` is neither the key file's contents nor the path of a file that can be read: {error}")
+        }
+    })
 }
 
 /// Whether the provider said the device no longer exists.

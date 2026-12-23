@@ -422,6 +422,41 @@ async fn missing_credentials_for_both_platforms_return_one_error_and_report_the_
     assert!(reports[0].contains("`APNS_KEY`"), "{reports:?}");
 }
 
+#[tokio::test]
+async fn an_unreadable_credential_is_not_repeated_in_the_error() {
+    for (key, value, platform) in [
+        // As some hosts store them: the JSON as base64, and the key without its `-----BEGIN` line.
+        ("FIREBASE_CREDENTIALS", "eyJ0eXBlIjoic2VydmljZV9hY2NvdW50".repeat(20), Platform::Android),
+        ("APNS_KEY", "MIGTAgEAMBMGByqGSM49AgEGCCqGSM49".into(), Platform::Ios),
+    ] {
+        app(&[(key, &value), CREDENTIALS[2]])
+            .scope(async || {
+                let _http = client::fake().prevent_stray_requests();
+                let token = if platform == Platform::Ios { IPHONE } else { "fcm-token" };
+
+                let error = Push::send(vec![phone(token, platform)], PushMessage::new("Hello")).await.unwrap_err();
+
+                let error = format!("{error:#}");
+                assert!(error.contains(&format!("`{key}` is neither the key file's contents nor the path")), "{error}");
+                assert!(!error.contains(&value), "{error}");
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_credential_file_that_is_missing_is_named_in_the_error() {
+    app(&[("FIREBASE_CREDENTIALS", "storage/firebase.json")])
+        .scope(async || {
+            let devices = vec![phone("fcm-token", Platform::Android)];
+
+            let error = Push::send(devices, PushMessage::new("Hello")).await.unwrap_err();
+
+            assert!(error.to_string().contains("storage/firebase.json, which can't be read"), "{error}");
+        })
+        .await;
+}
+
 /// The errors the application reported.
 type Reports = Arc<Mutex<Vec<String>>>;
 
@@ -432,7 +467,7 @@ fn reporting(envs: &[(&str, &str)]) -> (Application, Reports) {
         .with_errors({
             let reports = Arc::clone(&reports);
             move |errors, _| {
-                errors.report_all(move |error| reports.lock().unwrap().push(error.to_string()));
+                errors.report_all(move |error| reports.lock().unwrap().push(format!("{error:#}")));
             }
         })
         .create();
@@ -564,20 +599,37 @@ async fn a_failed_sign_in_does_not_stop_the_other_platform() {
         .await;
 }
 
-/// A cache that takes a second to save a value, or can't be reached.
-struct SlowCache {
-    down: bool,
+/// How a [`SlowCache`] behaves.
+#[derive(Clone, Copy)]
+enum Speed {
+    /// Takes a second to save a value.
+    Slow,
+    /// Takes requests and never answers.
+    Hangs,
+    /// Can't be reached.
+    Down,
+}
+
+struct SlowCache(Speed);
+
+impl SlowCache {
+    async fn answer(&self) -> laravel::Result<()> {
+        match self.0 {
+            Speed::Slow => Ok(()),
+            Speed::Hangs => std::future::pending().await,
+            Speed::Down => Err(laravel::Error::msg("The cache is down.")),
+        }
+    }
 }
 
 impl Store for SlowCache {
     async fn get(&self, _key: &str) -> laravel::Result<Option<String>> {
-        if self.down { Err(laravel::Error::msg("The cache is down.")) } else { Ok(None) }
+        self.answer().await?;
+        Ok(None)
     }
 
     async fn put(&self, _key: &str, _value: String, _ttl: Duration) -> laravel::Result<()> {
-        if self.down {
-            return Err(laravel::Error::msg("The cache is down."));
-        }
+        self.answer().await?;
         tokio::time::sleep(Duration::from_secs(1)).await;
         Ok(())
     }
@@ -599,14 +651,14 @@ impl Store for SlowCache {
     }
 }
 
-fn with_slow_cache(down: bool) -> Application {
+fn with_slow_cache(speed: Speed) -> Application {
     configure(&CREDENTIALS)
         .with_config(|config, _| {
             config.cache.add_store("slow", StoreConfig::custom("slow"));
             config.cache.default = "slow".into();
         })
         .with_services(move |app| {
-            app.cache().extend("slow", move |_, _| async move { Ok(SlowCache { down }) });
+            app.cache().extend("slow", move |_, _| async move { Ok(SlowCache(speed)) });
         })
         .create()
 }
@@ -614,7 +666,7 @@ fn with_slow_cache(down: bool) -> Application {
 // The HTTP fakes answer at once, so the second each phone takes comes from the cache.
 #[tokio::test(start_paused = true)]
 async fn devices_are_sent_at_the_same_time() {
-    with_slow_cache(false)
+    with_slow_cache(Speed::Slow)
         .scope(async || {
             let http = fake_providers();
             for (phones, seconds) in [(8, 1), (9, 2)] {
@@ -632,7 +684,7 @@ async fn devices_are_sent_at_the_same_time() {
 
 #[tokio::test]
 async fn a_cache_that_is_down_does_not_stop_the_push() {
-    with_slow_cache(true)
+    with_slow_cache(Speed::Down)
         .scope(async || {
             let http = fake_providers();
 
@@ -641,6 +693,50 @@ async fn a_cache_that_is_down_does_not_stop_the_push() {
             assert_eq!(sent_to(&http, "fcm-token"), 1);
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cache_that_hangs_does_not_use_up_the_jobs_time() {
+    with_slow_cache(Speed::Hangs)
+        .scope(async || {
+            let http = fake_providers();
+            let devices = (0..16).map(|n| phone(&format!("phone-{n}"), Platform::Android)).collect();
+            let started = Instant::now();
+
+            Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap();
+
+            // One read for all the phones, and one round of saves for each 8, of 2 seconds each.
+            assert_eq!(started.elapsed().as_secs(), 6);
+            assert_eq!(sent_to(&http, "phone-"), 16);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_failures_that_are_not_returned_are_reported() {
+    let (app, reports) = reporting(&CREDENTIALS);
+    app.scope(async || {
+        let denied = json!({ "error": { "status": "PERMISSION_DENIED", "message": "Wrong role" } });
+        let _http = client::fake()
+            .with("oauth2.googleapis.com/*", json!({ "access_token": "ya29.test", "expires_in": 3600 }))
+            .with("fcm.googleapis.com/*", client::response().status(403).json(denied))
+            .with("api.sandbox.push.apple.com/*", refusal(503, "ServiceUnavailable"));
+        let devices = vec![
+            phone("fcm-token", Platform::Android),
+            phone("other-fcm-token", Platform::Android),
+            phone(IPHONE, Platform::Ios),
+        ];
+
+        let error = Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap_err();
+
+        assert!(format!("{error:#}").contains("ServiceUnavailable"), "{error:#}");
+    })
+    .await;
+
+    // Once for both Android phones.
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("Wrong role"), "{reports:?}");
 }
 
 #[tokio::test]
@@ -773,7 +869,7 @@ async fn delivery_options_reach_both_providers() {
                         "ttl": "600s",
                         "collapse_key": "k".repeat(64),
                         "priority": "high",
-                        "notification": { "notification_count": 1, "channel_id": "scores", "sound": "goal.wav" },
+                        "notification": { "notification_count": 1, "channel_id": "scores", "sound": "goal" },
                     },
                 } })
             );
