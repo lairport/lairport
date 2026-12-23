@@ -1,15 +1,19 @@
-//! Runs the guards that `src/plugins.rs` gets, with the calls that pages make. `guards/plugins.rs` is
-//! that part of the file, and the modules here stand in for `tauri`, which this crate doesn't build.
+//! Runs the guards that `src/plugins.rs` gets, with the calls that pages make, and its code for the
+//! `log` and `stronghold` plugins. `guards/plugins.rs` is that part of the file, and the modules here
+//! stand in for `tauri` and the two plugins, which this crate doesn't build.
 //! They have nothing that waits for another thread, except `Webview::url`.
 #![allow(unexpected_cfgs)]
 
 extern crate self as tauri;
+extern crate self as tauri_plugin_log;
+extern crate self as tauri_plugin_stronghold;
 
 #[path = "guards/plugins.rs"]
 mod plugins;
 
 use std::cell::Cell;
 use std::error::Error;
+use std::path::{Path, PathBuf};
 
 use http::HeaderMap;
 use ipc::{Invoke, InvokeBody, Message, Resolver};
@@ -40,6 +44,7 @@ public_key = "key"
 fs = true
 global-shortcut = true
 http = true
+log = true
 shell = true
 sql = true
 stronghold = true
@@ -51,7 +56,10 @@ pub trait Runtime: 'static {}
 pub struct Mock;
 impl Runtime for Mock {}
 
-pub struct AppHandle<R>(std::marker::PhantomData<R>);
+pub type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
+
+/// An app with this local data folder.
+pub struct AppHandle<R>(PathBuf, std::marker::PhantomData<R>);
 pub struct Window<R>(std::marker::PhantomData<R>);
 pub struct RunEvent;
 
@@ -74,12 +82,84 @@ impl<R: Runtime> Webview<R> {
 }
 
 pub trait Manager {
-    fn state<T>(&self) -> &plugins::vaults::Folder;
+    fn state<T>(&self) -> &plugins::vaults::Folder {
+        unimplemented!()
+    }
+    fn path(&self) -> Folders {
+        unimplemented!()
+    }
+    fn manage(&self, _: plugins::vaults::Folder) {}
+}
+
+pub struct Folders(PathBuf);
+
+impl Folders {
+    pub fn app_local_data_dir(self) -> Result<PathBuf> {
+        Ok(self.0)
+    }
+}
+
+impl<R: Runtime> Manager for AppHandle<R> {
+    fn path(&self) -> Folders {
+        Folders(self.0.clone())
+    }
 }
 
 impl<R: Runtime> Manager for Webview<R> {
     fn state<T>(&self) -> &plugins::vaults::Folder {
         &self.vaults
+    }
+}
+
+pub const WEBVIEW_TARGET: &str = "webview";
+
+pub mod log {
+    #[derive(Clone, Copy, PartialEq, PartialOrd)]
+    pub enum Level {
+        Error = 1,
+        Warn,
+        Info,
+        Debug,
+    }
+
+    pub struct Metadata(pub Level, pub &'static str);
+
+    impl Metadata {
+        pub fn level(&self) -> Level {
+            self.0
+        }
+
+        pub fn target(&self) -> &str {
+            self.1
+        }
+    }
+}
+
+pub mod kdf {
+    use super::*;
+
+    thread_local! {
+        /// Whether a write stops partway.
+        pub static DISK_IS_FULL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub struct KeyDerivation;
+
+    impl KeyDerivation {
+        /// Reads, writes and panics as the plugin does. The key is the salt and the password.
+        pub fn argon2(password: &str, salt_path: &Path) -> Vec<u8> {
+            let mut salt = [0; 32];
+            if salt_path.is_file() {
+                salt.clone_from_slice(&std::fs::read(salt_path).unwrap());
+            } else if DISK_IS_FULL.get() {
+                std::fs::write(salt_path, [7; 5]).unwrap();
+                panic!("Failed to write salt for Stronghold");
+            } else {
+                salt = [7; 32];
+                std::fs::write(salt_path, salt).unwrap();
+            }
+            [&salt, password.as_bytes()].concat()
+        }
     }
 }
 
@@ -229,11 +309,17 @@ fn the_guards_under_test_are_the_ones_an_app_gets() {
     let source = Config::parse(APP, "lairport.toml").unwrap().plugins_rs();
     let start = source.find("mod guarded {").unwrap();
     let end = start + source[start..].find("\n#[cfg(target_os = \"ios\")]\ntauri::ios_plugin_binding!").unwrap();
-    // The app keeps these to itself, and `vaults` has more than the guard needs.
+    let item = |start: &str| {
+        let item = &source[source.find(start).unwrap()..];
+        &item[..item.find("\n}\n").unwrap() + 3]
+    };
+    // The app keeps these to itself.
     let ours = source[start..end].replacen("mod guarded {", "pub mod guarded {", 1);
     let ours = ours.replacen("mod guards {", "pub mod guards {", 1);
-    let vaults = "pub mod vaults {\n    pub struct Folder(pub std::path::PathBuf);\n}\n";
-    let ours = format!("// Written by `UPDATE_DOCS=1 cargo test -p lairport-config --test guards`.\n{vaults}\n{ours}");
+    let (logged, vaults) = (item("fn logged("), item("mod vaults {"));
+    let ours = format!(
+        "// Written by `UPDATE_DOCS=1 cargo test -p lairport-config --test guards`.\npub {logged}\npub {vaults}\n{ours}"
+    );
 
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/guards/plugins.rs");
     if std::env::var_os("UPDATE_DOCS").is_some() {
@@ -335,4 +421,54 @@ fn the_desktop_plugins_and_sql_refuse_what_a_page_may_not_send() {
         let check: Check = check;
         assert_eq!(call(check, webview("main", None), "x", InvokeBody::Raw(Vec::new()), HeaderMap::default()), raw);
     }
+}
+
+#[test]
+fn the_log_has_no_sql_statements() {
+    use log::{Level, Metadata};
+    for (level, target, kept) in [
+        (Level::Warn, "acme", true),
+        (Level::Info, "sqlx::pool::acquire", true),
+        (Level::Debug, "webview:log@https://acme.com", true),
+        (Level::Debug, "acme", false),
+        // A statement that took a second.
+        (Level::Warn, "sqlx::query", false),
+        (Level::Error, "sqlx::query", false),
+    ] {
+        assert_eq!(plugins::logged(&Metadata(level, target)), kept, "{target}");
+    }
+}
+
+/// One test, because an app has one salt.
+#[test]
+fn a_salt_that_was_not_fully_written_is_replaced_until_there_is_a_vault() {
+    let folder = std::env::temp_dir().join(format!("lairport-vaults-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    plugins::vaults::prepare(&AppHandle::<Mock>(folder.clone(), std::marker::PhantomData)).unwrap();
+    let key = || plugins::vaults::key("secret");
+    let salt = folder.join("salt.txt");
+    let made = [&[7; 32], "secret".as_bytes()].concat();
+
+    // A full disk leaves no salt, and the next try works.
+    kdf::DISK_IS_FULL.set(true);
+    assert!(key().is_empty());
+    assert!(!salt.exists());
+    kdf::DISK_IS_FULL.set(false);
+    assert_eq!(key(), made);
+    assert_eq!(std::fs::read(&salt).unwrap(), [7; 32]);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+
+    // A whole salt stays.
+    std::fs::write(&salt, [9; 32]).unwrap();
+    assert_eq!(key(), [&[9; 32], "secret".as_bytes()].concat());
+
+    std::fs::write(&salt, [9; 5]).unwrap();
+    assert_eq!(key(), made);
+
+    // With a vault, the file stays as it is.
+    std::fs::write(folder.join("secrets.hold"), "").unwrap();
+    std::fs::write(&salt, [9; 5]).unwrap();
+    assert!(key().is_empty());
+    assert_eq!(std::fs::read(&salt).unwrap(), [9; 5]);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

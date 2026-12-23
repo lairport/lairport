@@ -1,6 +1,80 @@
 // Written by `UPDATE_DOCS=1 cargo test -p lairport-config --test guards`.
+pub fn logged(line: &tauri_plugin_log::log::Metadata) -> bool {
+    use tauri_plugin_log::{WEBVIEW_TARGET, log::Level};
+    let own = line.level() <= Level::Info && line.target() != "sqlx::query";
+    own || line.target().starts_with(WEBVIEW_TARGET)
+}
+
 pub mod vaults {
-    pub struct Folder(pub std::path::PathBuf);
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex, PoisonError};
+
+    use tauri::{AppHandle, Manager as _, Runtime};
+    use tauri_plugin_stronghold::kdf::KeyDerivation;
+
+    /// The file with the salt of every vault. Without it, no vault opens again.
+    static SALT: LazyLock<Mutex<PathBuf>> = LazyLock::new(Mutex::default);
+
+    /// The folder of the vaults, which the guard on `stronghold` can't look up during a call.
+    pub struct Folder(pub PathBuf);
+
+    /// Finds the folder of the vaults and their salt, before a page can open one.
+    pub fn prepare<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+        let folder = app.path().app_local_data_dir()?;
+        let _ = std::fs::create_dir_all(&folder);
+        *SALT.lock().unwrap_or_else(PoisonError::into_inner) = folder.join("salt.txt");
+        app.manage(Folder(folder));
+        Ok(())
+    }
+
+    /// Makes one key at a time, or two first vaults could each write a salt.
+    pub fn key(password: &str) -> Vec<u8> {
+        let salt = SALT.lock().unwrap_or_else(PoisonError::into_inner);
+        let salt: &Path = &salt;
+        if !needs_salt(salt) {
+            return argon2(password, salt);
+        }
+        // `argon2` makes a salt where there is none. It gets its name once all of it is on the disk,
+        // because a write that stops partway would leave a salt that never works.
+        let new = salt.with_extension("new");
+        let _ = std::fs::remove_file(&new);
+        let key = argon2(password, &new);
+        if key.is_empty() || keep(&new, salt).is_err() {
+            return Vec::new();
+        }
+        key
+    }
+
+    /// When the salt can't be read or written, the plugin panics, and the page would wait forever. No
+    /// key is an error instead.
+    fn argon2(password: &str, salt: &Path) -> Vec<u8> {
+        std::panic::catch_unwind(|| KeyDerivation::argon2(password, salt)).unwrap_or_default()
+    }
+
+    /// Whether there is no salt yet, or only a damaged one that no vault was made with.
+    fn needs_salt(salt: &Path) -> bool {
+        match std::fs::read(salt) {
+            Ok(bytes) => bytes.len() != 32 && !salt.parent().is_some_and(has_vault),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Whether `folder` has a vault, or can't be read to find out.
+    fn has_vault(folder: &Path) -> bool {
+        let Ok(mut files) = std::fs::read_dir(folder) else {
+            return true;
+        };
+        files.any(|file| file.map_or(true, |file| file.path().extension().is_some_and(is_hold)))
+    }
+
+    fn is_hold(extension: &std::ffi::OsStr) -> bool {
+        extension == "hold"
+    }
+
+    fn keep(new: &Path, salt: &Path) -> std::io::Result<()> {
+        std::fs::OpenOptions::new().append(true).open(new)?.sync_all()?;
+        std::fs::rename(new, salt)
+    }
 }
 
 pub mod guarded {
