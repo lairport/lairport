@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::commands::devices::{self, Device};
 use crate::process::output_within;
+use crate::project::cannot_write;
 use crate::{Platform, ScreenshotArgs, android, ios, ui};
 
 pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
@@ -39,7 +40,7 @@ pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
         }
     };
     if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).into_diagnostic()?;
+        std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
     }
     capture(&device, &file)?;
     ui::data("path", file.display().to_string());
@@ -75,7 +76,7 @@ pub fn capture(device: &Device, file: &PathBuf) -> Result<()> {
     };
     let output = output_within(&mut command, Duration::from_secs(30)).map_err(|error| failed(&error.to_string()))?;
     if device.platform() == Platform::Android && output.status.success() && output.stdout.starts_with(b"\x89PNG") {
-        std::fs::write(file, &output.stdout).into_diagnostic()?;
+        std::fs::write(file, &output.stdout).map_err(cannot_write(file))?;
     }
     if !output.status.success() || !file.exists() {
         return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));

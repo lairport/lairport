@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::commands::submit::PLAY_KEY_FILE;
 use crate::play::{Play, ServiceAccount};
-use crate::project::Project;
+use crate::project::{Project, cannot_write};
 use crate::ui;
 
 /// The service account's name in its project, which makes its email.
@@ -74,7 +74,7 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
             }
         }
         if let Some(dir) = key_path.parent() {
-            std::fs::create_dir_all(dir).into_diagnostic()?;
+            std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
         }
         // A new service account can take a few seconds to show up for its key; one key is made.
         ui::step(format!("Running {}...", ui::cyan(shown(&key_step))));
@@ -167,7 +167,7 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
             ));
         }
         eprintln!("  {}", ui::dim(error.to_string()));
-        let again = cliclack::confirm("Check again?").initial_value(true).interact().into_diagnostic()?;
+        let again = ui::answer(cliclack::confirm("Check again?").initial_value(true).interact())?;
         if !again {
             ui::info("Run `lairport credentials android setup` again once it's invited.");
             return Ok(1);
@@ -260,7 +260,13 @@ fn gcloud(args: &[String]) -> Result<()> {
 }
 
 fn run_gcloud(args: &[String]) -> Result<()> {
-    let output = Command::new("gcloud").args(args).arg("--quiet").output().into_diagnostic()?;
+    let output = Command::new("gcloud").args(args).arg("--quiet").output().map_err(|error| {
+        miette!(
+            code = "credentials::gcloud_failed",
+            help = "check that `gcloud --version` works in this terminal, then run this again",
+            "cannot run gcloud: {error}"
+        )
+    })?;
     if output.status.success() {
         return Ok(());
     }

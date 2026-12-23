@@ -5,11 +5,11 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
-use crate::project::Project;
+use crate::project::{Project, cannot_remove, cannot_write};
 use crate::ui;
 
 /// One run's changes: each added or changed file with its contents, and each deleted path.
@@ -99,13 +99,13 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     for (path, contents, mode) in &changes.files {
         let target = root.join(path);
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).into_diagnostic()?;
+            std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
-        std::fs::write(&target, contents).into_diagnostic()?;
+        std::fs::write(&target, contents).map_err(cannot_write(&target))?;
         #[cfg(unix)]
         if mode & 0o111 != 0 {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).into_diagnostic()?;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).map_err(cannot_write(&target))?;
         }
         #[cfg(not(unix))]
         let _ = mode;
@@ -113,7 +113,7 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     for path in &changes.deleted {
         let target = root.join(path);
         if target.is_file() || target.is_symlink() {
-            std::fs::remove_file(&target).into_diagnostic()?;
+            std::fs::remove_file(&target).map_err(cannot_remove(&target))?;
         }
     }
 
@@ -198,13 +198,20 @@ impl Changes {
     /// `deleted.txt`. Refuses any path that would leave the app's directory.
     fn read(tarball: &[u8]) -> Result<Self> {
         let mut changes = Self { files: Vec::new(), deleted: Vec::new(), skipped: Vec::new() };
+        let broken = |error: std::io::Error| {
+            miette!(
+                code = "agent::broken_download",
+                help = "nothing was written; run this command again to download the changes again",
+                "cannot read the run's changes: {error}"
+            )
+        };
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tarball));
-        for entry in archive.entries().into_diagnostic()? {
-            let mut entry = entry.into_diagnostic()?;
-            let path = entry.path().into_diagnostic()?.into_owned();
+        for entry in archive.entries().map_err(broken)? {
+            let mut entry = entry.map_err(broken)?;
+            let path = entry.path().map_err(broken)?.into_owned();
             if path == Path::new("deleted.txt") {
                 let mut text = String::new();
-                entry.read_to_string(&mut text).into_diagnostic()?;
+                entry.read_to_string(&mut text).map_err(broken)?;
                 for line in text.lines().filter(|line| !line.is_empty()) {
                     changes.deleted.push(inside(Path::new(line))?);
                 }
@@ -221,7 +228,7 @@ impl Changes {
             }
             let mode = entry.header().mode().unwrap_or(0o644);
             let mut contents = Vec::new();
-            entry.read_to_end(&mut contents).into_diagnostic()?;
+            entry.read_to_end(&mut contents).map_err(broken)?;
             changes.files.push((relative, contents, mode));
         }
         Ok(changes)

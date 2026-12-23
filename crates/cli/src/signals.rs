@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
-use miette::{IntoDiagnostic, Result};
+use miette::{Result, miette};
 
 type Handler = Box<dyn Fn() + Send>;
 type Cleanups = Vec<(u64, Box<dyn FnOnce() + Send>)>;
@@ -78,5 +78,11 @@ fn install() -> Result<()> {
             }
         });
     });
-    installed.into_diagnostic()
+    installed.map_err(|error| {
+        miette!(
+            code = "cli::no_interrupt_handler",
+            help = "open a new terminal, then run this command again",
+            "cannot listen for Ctrl+C: {error}"
+        )
+    })
 }

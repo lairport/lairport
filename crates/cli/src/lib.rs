@@ -418,6 +418,7 @@ impl ReleaseArgs {
             Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
                 miette::miette!(
                     code = "submit::no_notes_file",
+                    help = "check the path, or write the notes in the command with `--notes \"What's new\"`",
                     "cannot read the release notes in {}: {error}",
                     path.display()
                 )
@@ -1316,6 +1317,11 @@ pub fn main() -> ExitCode {
     };
     match run(cli) {
         Ok(code) => ExitCode::from(code),
+        // As an interrupt anywhere else ends a command, in signals.rs.
+        Err(report) if ui::cancelled(&report) => {
+            ui::info(report);
+            ExitCode::from(130)
+        }
         Err(report) => {
             report_error(&report);
             ExitCode::from(1)

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use lairport_config::CloudSettings;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
@@ -104,11 +104,12 @@ fn apply(cloud: &Cloud, project: &Project, app: &str, settings: &CloudSettings) 
             (each["environment"].as_str().unwrap_or_default(), each["name"].as_str().unwrap_or_default());
         let secret = each["secret"].as_bool().unwrap_or(false);
         let prompt = format!("{name} for {environment} (leave empty to set it later)");
-        let value: String = if secret {
-            cliclack::password(prompt).allow_empty().mask('•').interact().into_diagnostic()?
+        let value: std::io::Result<String> = if secret {
+            cliclack::password(prompt).allow_empty().mask('•').interact()
         } else {
-            cliclack::input(prompt).required(false).interact().into_diagnostic()?
+            cliclack::input(prompt).required(false).interact()
         };
+        let value = ui::answer(value)?;
         if value.is_empty() {
             continue;
         }
@@ -145,14 +146,13 @@ fn write_settings(cloud: &Cloud, project: &Project, app: &str, repo: &str, branc
             automation.format = None;
         }
     }
-    let section = toml::to_string(&json!({ "cloud": held })).into_diagnostic()?;
-    let path = project.path(project.config_file());
+    let section = toml::to_string(&json!({ "cloud": held })).expect("[cloud] always serializes");
     let source = project.config_source()?;
     let comment = "# Lairport Cloud: the repo it builds, its automations, and the names of each environment's\n\
                    # variables. Values and secrets stay in Lairport Cloud.\n";
-    std::fs::write(&path, format!("{}\n\n{comment}{section}", source.trim_end())).into_diagnostic()?;
+    project.write(project.config_file(), &format!("{}\n\n{comment}{section}", source.trim_end()))?;
     if let Err(error) = project.config() {
-        std::fs::write(&path, &source).into_diagnostic()?;
+        project.write(project.config_file(), &source)?;
         return Err(error);
     }
     ui::success(format!(

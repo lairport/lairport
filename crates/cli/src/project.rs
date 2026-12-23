@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Report, Result, miette};
 use semver::{Version, VersionReq};
 use toml_edit::DocumentMut;
 use url::Url;
@@ -142,6 +142,45 @@ pub fn refuse_credentials(url: &str, from: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The error for a file or folder that can't be read, for `map_err`.
+pub fn cannot_read(path: &Path) -> impl FnOnce(io::Error) -> Report {
+    move |error| {
+        let fix = match error.kind() {
+            ErrorKind::InvalidData => "save it as UTF-8",
+            ErrorKind::NotFound => "put it back",
+            _ => "make it readable for your user",
+        };
+        miette!(
+            code = "project::cannot_read",
+            help = format!("{fix}, then run this command again"),
+            "cannot read {}: {error}",
+            path.display()
+        )
+    }
+}
+
+/// The error for a file or folder that can't be written, for `map_err`.
+pub fn cannot_write(path: &Path) -> impl FnOnce(io::Error) -> Report {
+    move |error| cannot_change("write", &path.display().to_string(), &error)
+}
+
+/// The error for a file or folder that can't be removed, for `map_err`.
+pub fn cannot_remove(path: &Path) -> impl FnOnce(io::Error) -> Report {
+    move |error| cannot_change("remove", &path.display().to_string(), &error)
+}
+
+fn cannot_change(verb: &str, file: &str, error: &io::Error) -> Report {
+    let fix = match error.kind() {
+        ErrorKind::StorageFull => "free some space on the disk".to_owned(),
+        _ => format!("make {file} and its folder writable for your user"),
+    };
+    miette!(
+        code = "project::cannot_write",
+        help = format!("{fix}, then run this command again"),
+        "cannot {verb} {file}: {error}"
+    )
 }
 
 /// Writes `path` through a temporary file beside it, so a failed or interrupted write leaves the old
@@ -365,19 +404,13 @@ impl Project {
 
     /// Writes `file`, such as `.env`, or leaves it as it was.
     pub fn write(&self, file: &str, text: &str) -> Result<()> {
-        write_atomic(&self.path(file), text).map_err(|error| {
-            miette!(
-                code = "project::cannot_write",
-                help = format!("make {file} and its folder writable for your user, then run this command again"),
-                "cannot write {file}: {error}"
-            )
-        })
+        write_atomic(&self.path(file), text).map_err(|error| cannot_change("write", file, &error))
     }
 
     /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is. A bad address
     /// names its line, and leaves the file as it was.
     pub fn set_server_url(&self, url: &str) -> Result<()> {
-        let mut document: DocumentMut = self.config_source()?.parse().into_diagnostic()?;
+        let mut document = self.document()?;
         document["server"]["url"] = toml_edit::value(url);
         let text = document.to_string();
         Config::parse(&text, self.config_file())?;
@@ -431,8 +464,23 @@ impl Project {
                     self.root.display()
                 )
             } else {
-                miette!(code = "project::cannot_read", "cannot read {}: {error}", path.display())
+                cannot_read(&path)(error)
             }
+        })
+    }
+
+    /// `lairport.toml` to edit, with its comments and order. Broken TOML names its line. A bad value
+    /// is no error, so `config set` can repair it.
+    pub fn document(&self) -> Result<DocumentMut> {
+        let source = self.config_source()?;
+        source.parse().map_err(|error| match Config::parse(&source, self.config_file()) {
+            Err(problem) => problem.into(),
+            Ok(_) => miette!(
+                code = "lairport_toml::syntax",
+                help = "fix the line above, then run this command again",
+                "invalid TOML syntax in {}: {error}",
+                self.config_file()
+            ),
         })
     }
 

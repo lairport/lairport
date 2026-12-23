@@ -6,10 +6,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
-use crate::project::on_this_machine;
+use crate::project::{cannot_remove, cannot_write, on_this_machine};
 use crate::ui;
 
 /// The dashboard and API, unless LAIRPORT_CLOUD_URL names another.
@@ -102,7 +102,7 @@ pub fn logout() -> Result<u8> {
             if let Some(token) = saved["token"].as_str().filter(|token| !token.is_empty()) {
                 revoke(&saved, token);
             }
-            std::fs::remove_file(file).into_diagnostic()?;
+            std::fs::remove_file(file).map_err(cannot_remove(file))?;
             ui::success("Signed out. This machine no longer starts cloud builds or downloads paid plugins.");
         }
         None => ui::info("You are not signed in on this machine."),
@@ -169,15 +169,15 @@ fn host() -> String {
 /// Writes the sign-in so only this user can read it, since it holds a token.
 fn save(path: &Path, settings: &Value) -> Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).into_diagnostic()?;
+        std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
     }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path).into_diagnostic()?;
+    let mut file = options.open(path).map_err(cannot_write(path))?;
     // The mode above applies only to a new file; an older one may be readable by others.
     #[cfg(unix)]
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).into_diagnostic()?;
-    file.write_all(serde_json::to_string_pretty(settings).into_diagnostic()?.as_bytes()).into_diagnostic()
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(cannot_write(path))?;
+    file.write_all(format!("{settings:#}").as_bytes()).map_err(cannot_write(path))
 }

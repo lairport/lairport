@@ -4,7 +4,7 @@
 use std::io::Read as _;
 use std::path::Path;
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
@@ -30,7 +30,13 @@ pub fn run(cwd: &Path, command: Option<EnvironmentsCommand>) -> Result<u8> {
                     Some((key, value)) => pairs.push((key.trim().to_owned(), value.to_owned())),
                     None if secret => {
                         let mut value = String::new();
-                        std::io::stdin().read_to_string(&mut value).into_diagnostic()?;
+                        std::io::stdin().read_to_string(&mut value).map_err(|error| {
+                            miette!(
+                                code = "environments::missing_value",
+                                help = "pipe the value in on standard input, as UTF-8 text",
+                                "cannot read the value of `{pair}`: {error}"
+                            )
+                        })?;
                         pairs.push((pair, value.trim_end_matches(['\n', '\r']).to_owned()));
                     }
                     None => {

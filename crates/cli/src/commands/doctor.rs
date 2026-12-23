@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result};
+use miette::Result;
 use serde::Serialize;
 
 use crate::project::{Project, SHARED_DIR, local_url};
@@ -1016,7 +1016,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         let root = Project::find(cwd).map(|project| project.root).unwrap_or_else(|_| cwd.to_path_buf());
         for fix in fixes {
             if !args.yes && ui::interactive() {
-                let go = cliclack::confirm(format!("Run `{fix}`?")).initial_value(true).interact().into_diagnostic()?;
+                let go = ui::answer(cliclack::confirm(format!("Run `{fix}`?")).initial_value(true).interact())?;
                 if !go {
                     continue;
                 }

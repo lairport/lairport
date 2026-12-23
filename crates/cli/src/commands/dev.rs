@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
@@ -930,10 +930,11 @@ fn start_emulator(
         }
         None if connected.is_empty() && !avds.is_empty() && ui::interactive() && !args.dry_run => {
             let avd = choose_avd(config, &avds)?;
-            let start = cliclack::confirm(format!("No phone or emulator is connected. Start the {avd} emulator?"))
-                .initial_value(true)
-                .interact()
-                .into_diagnostic()?;
+            let start = ui::answer(
+                cliclack::confirm(format!("No phone or emulator is connected. Start the {avd} emulator?"))
+                    .initial_value(true)
+                    .interact(),
+            )?;
             if !start {
                 return Ok(None);
             }
@@ -989,7 +990,7 @@ fn choose_avd(config: &Config, avds: &[String]) -> Result<String> {
     for avd in avds {
         prompt = prompt.item(avd.clone(), avd, "");
     }
-    prompt.interact().into_diagnostic()
+    ui::answer(prompt.interact())
 }
 
 /// For `dev ios`: the iPhone or simulator `--device` names, else the connected iPhone, else a
@@ -1082,7 +1083,7 @@ fn choose_simulator(simulators: &[devices::Device]) -> Result<devices::Device> {
     for iphone in &iphones {
         prompt = prompt.item(iphone.id.clone(), &iphone.name, iphone.os.clone().unwrap_or_default());
     }
-    let id = prompt.interact().into_diagnostic()?;
+    let id = ui::answer(prompt.interact())?;
     Ok(iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list").clone())
 }
 

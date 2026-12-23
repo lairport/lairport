@@ -4,7 +4,7 @@ use std::path::Path;
 
 use clap::ValueEnum;
 use lairport_config::{Config, OFFLINE_PAGE_PATH};
-use miette::{IntoDiagnostic, Result};
+use miette::Result;
 use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -12,7 +12,7 @@ use crate::InstallArgs;
 use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
-use crate::project::{NATIVE_DIR, Project};
+use crate::project::{NATIVE_DIR, Project, cannot_write};
 use crate::{split, ui};
 
 /// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
@@ -204,7 +204,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     let source = project.config_source()?;
     // Check lairport.toml first, so its own problems aren't blamed on a feature.
     let config = Config::parse(&source, project.config_file())?;
-    let mut document: DocumentMut = source.parse().into_diagnostic()?;
+    let mut document = project.document()?;
 
     let mut results = Vec::new();
     let config_file = project.config_file();
@@ -292,11 +292,12 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     project.require_current_cli()?;
     for (path, contents) in &files {
         let full = project.path(path);
-        std::fs::create_dir_all(full.parent().expect("a folder")).into_diagnostic()?;
-        std::fs::write(&full, contents).into_diagnostic()?;
+        let dir = full.parent().expect("a folder");
+        std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
+        project.write(path, contents)?;
     }
     if updated != source {
-        std::fs::write(project.path(project.config_file()), &updated).into_diagnostic()?;
+        project.write(project.config_file(), &updated)?;
     }
     if results.iter().any(|(_, installed)| installed.added) {
         let config = project.config()?;

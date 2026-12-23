@@ -3,7 +3,7 @@
 
 use clap::ValueEnum;
 use clap_complete::engine::CompletionCandidate;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::{android, commands, ui};
 
@@ -18,12 +18,18 @@ pub enum Shell {
 /// `COMPLETE=<shell>`.
 pub fn run(shell: Shell) -> Result<u8> {
     let name = shell.to_possible_value().expect("no skipped shells").get_name().to_owned();
-    let output = std::process::Command::new(std::env::current_exe().into_diagnostic()?)
-        .env("COMPLETE", &name)
-        .output()
-        .into_diagnostic()?;
+    let failed = |why: &str| {
+        miette!(
+            code = "completions::failed",
+            help = format!("run `COMPLETE={name} lairport` to see what it answers"),
+            "cannot write the {name} completion script: {why}"
+        )
+    };
+    let output = std::env::current_exe()
+        .and_then(|lairport| std::process::Command::new(lairport).env("COMPLETE", &name).output())
+        .map_err(|error| failed(&error.to_string()))?;
     if !output.status.success() || output.stdout.is_empty() {
-        return Err(miette!(code = "completions::failed", "cannot write the {name} completion script"));
+        return Err(failed("lairport answered with nothing"));
     }
     ui::out(String::from_utf8_lossy(&output.stdout));
     ui::data("shell", name);

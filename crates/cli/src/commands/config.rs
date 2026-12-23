@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::Value;
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{Item, Table};
 
 use crate::ConfigCommand;
 use crate::project::Project;
@@ -69,7 +69,7 @@ fn pretty(value: &serde_json::Value) -> String {
 /// doesn't fit leaves the file as it was.
 fn set(project: &Project, key: &str, value: &str) -> Result<()> {
     let file = project.config_file();
-    let mut document: DocumentMut = project.config_source()?.parse().into_diagnostic()?;
+    let mut document = project.document()?;
     let parts: Vec<&str> = key.split('.').map(str::trim).collect();
     if parts.iter().any(|part| part.is_empty()) {
         return Err(miette!(

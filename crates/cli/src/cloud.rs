@@ -14,12 +14,12 @@ use base64::Engine as _;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::play::Release;
-use crate::project::Project;
+use crate::project::{Project, cannot_read, cannot_write};
 use crate::{DesktopTarget, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
@@ -211,12 +211,12 @@ pub fn build(
     // Read before packing, which can take long enough for another commit.
     let git = commit(root);
     let dir = root.join(OUTPUT_DIR);
-    std::fs::create_dir_all(&dir).into_diagnostic()?;
+    std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
     let tarball = dir.join("source.tar.gz");
 
     ui::step("Packing the app, without build output, .env files, or keys...");
-    pack(root, std::fs::File::create(&tarball).into_diagnostic()?)?;
-    let size = std::fs::metadata(&tarball).into_diagnostic()?.len();
+    pack(root, std::fs::File::create(&tarball).map_err(cannot_write(&tarball))?)?;
+    let size = std::fs::metadata(&tarball).map_err(cannot_read(&tarball))?.len();
     if size > WARN_UPLOAD {
         ui::warn(format!(
             "The app packs to {} MB, where most pack to a few. Add build output and large media to .gitignore.",
@@ -225,7 +225,7 @@ pub fn build(
     }
 
     // An upload that was interrupted resumes when the app packs to the same bytes.
-    let digest = sha256(&tarball).into_diagnostic()?;
+    let digest = sha256(&tarball).map_err(cannot_read(&tarball))?;
     let pending_file = dir.join("pending.json");
     let pending: Value = std::fs::read_to_string(&pending_file)
         .ok()
@@ -299,7 +299,7 @@ pub fn build(
                 "rollout": release.rollout,
                 "notes": release.notes,
             });
-            std::fs::write(&pending_file, pending.to_string()).into_diagnostic()?;
+            std::fs::write(&pending_file, pending.to_string()).map_err(cannot_write(&pending_file))?;
             let mut source = build["upload"].clone();
             source["uploaded"] = json!([]);
             (id, source)
@@ -359,14 +359,14 @@ fn check_uncommitted(root: &Path, submit: bool, allow_dirty: bool) -> Result<boo
     if !submit || allow_dirty {
         return Ok(true);
     }
-    cliclack::confirm("Send them to Google Play as they are?").initial_value(false).interact().into_diagnostic()
+    ui::answer(cliclack::confirm("Send them to Google Play as they are?").initial_value(false).interact())
 }
 
 /// Before anything is uploaded or charged, checks what a cloud build can't fix: a `path`
 /// dependency outside the app, which the upload leaves behind, and paid plugins on a plan that
 /// doesn't include them. The cloud serves the paid plugins to the account that builds.
 fn check_sources(cloud: &Cloud, project: &Project, config: &Config) -> Result<()> {
-    let root = std::fs::canonicalize(&project.root).into_diagnostic()?;
+    let root = std::fs::canonicalize(&project.root).map_err(cannot_read(&project.root))?;
     let mut outside = Vec::new();
     for manifest in ["Cargo.toml", "apps/native/Cargo.toml", "crates/shared/Cargo.toml"] {
         let file = project.root.join(manifest);
@@ -452,14 +452,15 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
     }
     let local = crate::commands::submit::play_key(&config.app.id).ok();
     if let Some(path) = local.filter(|_| ui::interactive()) {
-        let send = cliclack::confirm(format!(
-            "Lairport Cloud has no Google Play service account for {}. Send the one in {}?",
-            config.app.id,
-            path.display()
-        ))
-        .initial_value(true)
-        .interact()
-        .into_diagnostic()?;
+        let send = ui::answer(
+            cliclack::confirm(format!(
+                "Lairport Cloud has no Google Play service account for {}. Send the one in {}?",
+                config.app.id,
+                path.display()
+            ))
+            .initial_value(true)
+            .interact(),
+        )?;
         if send {
             return push_play_key(cloud, config, &path);
         }
@@ -644,7 +645,7 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
     let mut choice = choice
         .item("create", "Create one in Lairport Cloud", "for an app Google Play hasn't seen yet")
         .item("skip", skip, "set up a key later");
-    match choice.interact().into_diagnostic()? {
+    match ui::answer(choice.interact())? {
         "push" => push_android_key(config).map(drop),
         "create" => create_android_key(config).map(drop),
         _ => Ok(()),
@@ -767,9 +768,12 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
 
 fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, length: u64) -> Result<()> {
     let mut bytes = vec![0; length as usize];
-    let mut file = std::fs::File::open(tarball).into_diagnostic()?;
-    file.seek(SeekFrom::Start(offset)).into_diagnostic()?;
-    file.read_exact(&mut bytes).into_diagnostic()?;
+    std::fs::File::open(tarball)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(&mut bytes)
+        })
+        .map_err(cannot_read(tarball))?;
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
@@ -800,6 +804,13 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
     // With --json, stdout is the JSON document alone, so the log goes to stderr.
     let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
     let mut failures = 0u32;
+    let lost = |reason: &str| {
+        miette!(
+            code = "cloud::unreachable",
+            help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
+            "lost the build's log: {reason}"
+        )
+    };
     let state = loop {
         let response = cloud
             .agent
@@ -824,11 +835,7 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
                         Ok(response) => response.status().to_string(),
                         Err(error) => error.to_string(),
                     };
-                    return Err(miette!(
-                        code = "cloud::unreachable",
-                        help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
-                        "lost the build's log: {reason}"
-                    ));
+                    return Err(lost(&reason));
                 }
                 std::thread::sleep(Duration::from_secs(2u64.pow(failures.min(5))));
                 continue;
@@ -839,7 +846,7 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
         let next: u64 = header("x-next-offset").and_then(|value| value.parse().ok()).unwrap_or(offset);
         let state = header("x-build-state").unwrap_or_default();
         let mut bytes = Vec::new();
-        response.body_mut().as_reader().read_to_end(&mut bytes).into_diagnostic()?;
+        response.body_mut().as_reader().read_to_end(&mut bytes).map_err(|error| lost(&error.to_string()))?;
         // A closed pipe doesn't stop the build, so follow it to the end and download what it made.
         let _ = log.write_all(&bytes).and_then(|()| log.flush());
         offset = next;
@@ -935,14 +942,23 @@ fn download(cloud: &Cloud, id: &str, path: &str, to: &Path, what: &str) -> Resul
             response.status()
         ));
     }
-    let mut file = std::fs::File::create(to).into_diagnostic()?;
-    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).into_diagnostic()?;
+    let mut file = std::fs::File::create(to).map_err(cannot_write(to))?;
+    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).map_err(
+        |error| {
+            miette!(
+                code = "cloud::download_failed",
+                help = format!("download it from {}", cloud.build_url(id)),
+                "the build finished, but its {what} couldn't be saved to {}: {error}",
+                to.display()
+            )
+        },
+    )?;
     Ok(())
 }
 
 /// A desktop build's installers, each listed in the build's `artifacts`, into `dir`.
 fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value, dir: &Path) -> Result<u8> {
-    std::fs::create_dir_all(dir).into_diagnostic()?;
+    std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
     let mut shown = Vec::new();
     let mut unsigned_windows = false;
     for artifact in build["artifacts"].as_array().into_iter().flatten() {
@@ -1116,6 +1132,14 @@ pub fn create_android_key(config: &Config) -> Result<u8> {
 /// The project as a gzip tarball: what .gitignore keeps, minus build output and secrets. The same
 /// files always give the same bytes, so an interrupted upload can resume.
 fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
+    let failed = |what: &Path, error: &dyn std::fmt::Display| {
+        miette!(
+            code = "cloud::cannot_pack",
+            help = "make the app's files readable for your user, check that the disk has space, then run this command again",
+            "cannot pack {} for the upload: {error}",
+            what.display()
+        )
+    };
     let mut archive = tar::Builder::new(GzEncoder::new(out, Compression::fast()));
     let top = root.to_path_buf();
     let walk = ignore::WalkBuilder::new(root)
@@ -1132,24 +1156,24 @@ fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
         })
         .build();
     for entry in walk {
-        let entry = entry.into_diagnostic()?;
-        let relative = entry.path().strip_prefix(root).into_diagnostic()?;
+        let entry = entry.map_err(|error| failed(root, &error))?;
+        let relative = entry.path().strip_prefix(root).expect("the walk stays under the root");
         if relative.as_os_str().is_empty() || !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
         // Only the path, size, contents, and whether it runs: a touched file or another user's
         // checkout packs to the same bytes, so an interrupted upload resumes.
-        let file = std::fs::File::open(entry.path()).into_diagnostic()?;
-        let metadata = file.metadata().into_diagnostic()?;
+        let file = std::fs::File::open(entry.path()).map_err(|error| failed(relative, &error))?;
+        let metadata = file.metadata().map_err(|error| failed(relative, &error))?;
         let mut header = tar::Header::new_gnu();
         header.set_size(metadata.len());
         header.set_mode(if executable(&metadata) { 0o755 } else { 0o644 });
         header.set_mtime(0);
         header.set_uid(0);
         header.set_gid(0);
-        archive.append_data(&mut header, relative, file).into_diagnostic()?;
+        archive.append_data(&mut header, relative, file).map_err(|error| failed(relative, &error))?;
     }
-    archive.into_inner().into_diagnostic()?.finish().into_diagnostic()
+    archive.into_inner().and_then(GzEncoder::finish).map_err(|error| failed(root, &error))
 }
 
 #[cfg(unix)]

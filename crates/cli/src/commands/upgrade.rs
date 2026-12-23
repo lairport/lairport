@@ -8,7 +8,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use semver::Version;
 use toml_edit::{DocumentMut, Item, TableLike, value};
 
@@ -826,7 +826,7 @@ fn apply(project: &Project, changes: &[Change]) -> Result<()> {
                 ui::success(format!("Moved {old} to {new}."));
             }
             Change::Edit(path, updated) => {
-                std::fs::write(project.path(path), updated).into_diagnostic()?;
+                project.write(path, updated)?;
                 ui::success(format!("Updated {path}."));
             }
             Change::Remove(path) => match std::fs::remove_dir_all(project.path(path)) {

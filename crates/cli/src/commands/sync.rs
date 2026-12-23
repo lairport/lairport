@@ -6,7 +6,7 @@ use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
     ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, IOS_SCREENS_DIR, NativeScreens, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use semver::Version;
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -14,7 +14,8 @@ use crate::SyncArgs;
 use crate::commands::upgrade;
 use crate::paid;
 use crate::project::{
-    NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check, write_atomic,
+    NATIVE_DIR, Project, VERSION_FILE, cannot_write, cli_version, lowest_version, refuse_older_cli,
+    skips_version_check, write_atomic,
 };
 use crate::{signals, split, ui};
 
@@ -358,7 +359,7 @@ pub fn write(plan: &Plan) -> Result<()> {
     }
     for (path, contents) in &plan.writes {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).into_diagnostic()?;
+            std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
         write_atomic(path, contents)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;

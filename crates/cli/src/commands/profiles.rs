@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
@@ -320,5 +320,5 @@ pub fn confirm_delete(what: &str, force: bool) -> Result<bool> {
             "deleting {what} can't be undone"
         ));
     }
-    cliclack::confirm(format!("Delete {what}? This can't be undone.")).initial_value(false).interact().into_diagnostic()
+    ui::answer(cliclack::confirm(format!("Delete {what}? This can't be undone.")).initial_value(false).interact())
 }

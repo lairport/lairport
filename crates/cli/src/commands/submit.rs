@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord};
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
-use crate::project::{PRODUCTION, Project, local_url};
+use crate::project::{PRODUCTION, Project, cannot_read, cannot_write, local_url};
 use crate::{Platform, SubmitArgs, ui};
 
 /// release.play_track from lairport.toml, such as internal.
@@ -171,7 +171,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 true => None,
                 false if args.dry_run => None,
                 false => {
-                    let dir = tempfile::tempdir().into_diagnostic()?;
+                    let dir = tempfile::tempdir().map_err(cannot_write(&std::env::temp_dir()))?;
                     std::fs::copy(&key.path, dir.path().join(&named)).map_err(|error| {
                         miette!(
                             code = "app_store::no_key_file",
@@ -303,7 +303,7 @@ fn check(record: &BuildRecord, build: &Path, config: &Config, profile: &str, pla
         format!("{file} was built for `{}`, but this app is `{}`", record.app_id, config.app.id)
     } else if record.profile != profile {
         format!("{file} was built with the `{}` profile, not `{profile}`", record.profile)
-    } else if crate::cloud::sha256(build).into_diagnostic()? != record.sha256 {
+    } else if crate::cloud::sha256(build).map_err(cannot_read(build))? != record.sha256 {
         format!("{file} changed after it was built")
     } else {
         return Ok(());

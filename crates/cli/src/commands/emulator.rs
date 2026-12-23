@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::process::output_within;
+use crate::project::cannot_write;
 use crate::{android, ui};
 
 /// The ABI emulators run fast on this computer.
@@ -83,7 +84,7 @@ pub fn create(name: &str) -> Result<u8> {
             home.display()
         ));
     }
-    std::fs::create_dir_all(&home).into_diagnostic()?;
+    std::fs::create_dir_all(&home).map_err(cannot_write(&home))?;
     ui::step(format!("Creating the {name} emulator from {image}..."));
     let mut avdmanager = Command::new(&tool);
     avdmanager
@@ -109,7 +110,7 @@ pub fn create(name: &str) -> Result<u8> {
         let mut lines: Vec<String> =
             text.lines().filter(|line| !line.starts_with("hw.ramSize")).map(str::to_owned).collect();
         lines.push("hw.ramSize=4096".to_owned());
-        std::fs::write(&config, lines.join("\n") + "\n").into_diagnostic()?;
+        std::fs::write(&config, lines.join("\n") + "\n").map_err(cannot_write(&config))?;
     }
     ui::success(format!("Created the {name} emulator in {}.", home.display()));
     ui::next_steps(&[("lairport dev android --device emulator", "start it, then build and open the app on it")]);

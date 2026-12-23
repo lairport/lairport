@@ -11,6 +11,7 @@ use std::io::{ErrorKind, IsTerminal, Write as _};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use miette::miette;
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::{Map, Value, json};
 
@@ -193,6 +194,23 @@ pub fn interactive() -> bool {
     !json() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
+/// The answer to a prompt. Ctrl+C is the error [`cancelled`] knows, which ends the command with 130.
+pub fn answer<T>(result: std::io::Result<T>) -> miette::Result<T> {
+    result.map_err(|error| match error.kind() {
+        ErrorKind::Interrupted => miette!(code = "cli::cancelled", "Cancelled."),
+        _ => miette!(
+            code = "cli::prompt_failed",
+            help = "pass the answer as an option, which the command's `--help` lists, or run it in another terminal",
+            "cannot ask a question in this terminal: {error}"
+        ),
+    })
+}
+
+/// Whether the command ended because the developer cancelled a prompt.
+pub fn cancelled(report: &miette::Report) -> bool {
+    report.code().is_some_and(|code| code.to_string() == "cli::cancelled")
+}
+
 /// A path relative to the project root, for display.
 pub fn relative(path: &std::path::Path, root: &std::path::Path) -> String {
     match path.strip_prefix(root) {
@@ -218,4 +236,23 @@ pub fn strip_ansi(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_cancelled_prompt_is_not_a_failed_one() {
+        assert!(super::answer(Ok(true)).unwrap());
+
+        let cancelled = super::answer::<bool>(Err(ErrorKind::Interrupted.into())).unwrap_err();
+        assert!(super::cancelled(&cancelled));
+        assert_eq!(cancelled.to_string(), "Cancelled.");
+
+        let failed = super::answer::<bool>(Err(Error::other("not a terminal"))).unwrap_err();
+        assert!(!super::cancelled(&failed));
+        assert_eq!(failed.code().unwrap().to_string(), "cli::prompt_failed");
+        assert!(failed.to_string().contains("not a terminal") && failed.help().is_some());
+    }
 }

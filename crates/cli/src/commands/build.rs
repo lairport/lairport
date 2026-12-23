@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use lairport_config::{ANDROID_SIGNING_ENV, Config};
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::artifact::{self, BuildRecord};
 use crate::commands::sync;
@@ -194,19 +194,20 @@ fn set_production_url(project: &Project, config: &Config, platform: Platform) ->
         ));
     }
     ui::warn(format!("server.url in {file} is {}, {why}.", config.server.url));
-    let url: String = cliclack::input("Your production URL")
-        .placeholder("https://acme.com")
-        .validate(|text: &String| {
-            if !text.trim().starts_with("https://") {
-                Err("Use the https address of your server.")
-            } else if local_url(text.trim()) {
-                Err("Only this machine or its network reaches that address. Use your server's public address.")
-            } else {
-                Ok(())
-            }
-        })
-        .interact()
-        .into_diagnostic()?;
+    let url: String = ui::answer(
+        cliclack::input("Your production URL")
+            .placeholder("https://acme.com")
+            .validate(|text: &String| {
+                if !text.trim().starts_with("https://") {
+                    Err("Use the https address of your server.")
+                } else if local_url(text.trim()) {
+                    Err("Only this machine or its network reaches that address. Use your server's public address.")
+                } else {
+                    Ok(())
+                }
+            })
+            .interact(),
+    )?;
     let url = url.trim().trim_end_matches('/');
     project.set_server_url(url)?;
     ui::success(format!("Set server.url to {url} in {file}."));

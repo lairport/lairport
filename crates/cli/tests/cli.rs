@@ -1330,6 +1330,84 @@ fn config_set_refuses_a_bad_profile_value() {
     assert!(saved.contains("com.acme.staging") && saved.contains("com.acme.beta"), "{saved}");
 }
 
+#[test]
+fn config_set_on_broken_toml_names_the_file() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let broken = std::fs::read_to_string(&path).unwrap() + "\n[header\n";
+    std::fs::write(&path, &broken).unwrap();
+
+    for args in
+        [&["config", "set", "app.name", "Acme"][..], &["profiles", "set", "production", "--url", "https://acme.com"]]
+    {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("lairport_toml::syntax"))
+            .stderr(predicate::str::contains("lairport.toml:"));
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+}
+
+#[test]
+fn a_missing_notes_file_says_what_to_check() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root)
+        .args(["submit", "android", "--notes-file", "missing.md", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::no_notes_file"))
+        .stderr(predicate::str::contains("check the path"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_written_is_named_with_a_fix() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // A file where the folder goes, which stops every user, root included.
+    std::fs::write(root.join("blocked"), "").unwrap();
+    let home = root.join("blocked/home");
+    let mut command = cli(root);
+    crate::home(&mut command, &home)
+        .args(["credentials", "android", "create"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("project::cannot_write"))
+        .stderr(predicate::str::contains("blocked/home"))
+        .stderr(predicate::str::contains("writable for your user"));
+}
+
+/// An error turned into a report as it is has no code, no file, and no fix.
+#[test]
+fn no_error_is_shown_as_the_system_words_it() {
+    fn scan(dir: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scan(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let lines = source.lines().enumerate().filter(|(_, line)| line.contains("into_diagnostic()"));
+                found.extend(lines.map(|(at, _)| format!("{}:{}", path.display(), at + 1)));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    assert!(
+        found.is_empty(),
+        "use `ui::answer` for a prompt, `project::cannot_read` or `project::cannot_write` for a file, or `miette!` \
+         with a code and a help: {found:#?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlinked_env_stays_a_link() {

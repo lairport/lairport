@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::process::Process;
-use crate::project::Project;
+use crate::project::{Project, cannot_write};
 use crate::{AndroidCredentialsCommand, CredentialsCommand, IosCredentialsCommand, ui};
 
 /// The alias of the key inside the upload keystore.
@@ -166,7 +166,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
 
     let password = password()?;
     let dir = properties.parent().expect("the key file is inside a directory");
-    std::fs::create_dir_all(dir).into_diagnostic()?;
+    std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
     restrict(dir, 0o700)?;
     // Not through `Process::run`, which shows the command with its environment.
     ui::step(format!("Running {}...", ui::cyan(process.display())));
@@ -206,8 +206,10 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(&properties).into_diagnostic()?, contents.as_bytes())
-        .into_diagnostic()?;
+    options
+        .open(&properties)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, contents.as_bytes()))
+        .map_err(cannot_write(&properties))?;
     restrict(&properties, 0o600)?;
 
     ui::data("keystore", keystore.display().to_string());
@@ -257,7 +259,7 @@ fn restrict(path: &Path, mode: u32) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).into_diagnostic()?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(cannot_write(path))?;
     }
     #[cfg(not(unix))]
     let _ = (path, mode);

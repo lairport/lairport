@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use clap::ValueEnum;
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::commands::devices::{self, Device};
 use crate::commands::sync;
 use crate::process::read_lines;
-use crate::project::Project;
+use crate::project::{Project, cannot_remove, cannot_write};
 use crate::tauri::PackageManager;
 use crate::{Platform, VerifyArgs, android, ios, ui};
 
@@ -94,12 +94,21 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
 
     let out = project.root.join(&args.output).join(target.name());
     if out.exists() {
-        std::fs::remove_dir_all(&out).into_diagnostic()?;
+        std::fs::remove_dir_all(&out).map_err(cannot_remove(&out))?;
     }
     let runner = project.path("target/lairport/verify-runner");
-    std::fs::create_dir_all(&runner).into_diagnostic()?;
-    std::fs::write(runner.join("verify.mjs"), RUNNER).into_diagnostic()?;
-    std::fs::write(runner.join("driver.js"), DRIVER).into_diagnostic()?;
+    std::fs::create_dir_all(&runner).map_err(cannot_write(&runner))?;
+    for (name, contents) in [("verify.mjs", RUNNER), ("driver.js", DRIVER)] {
+        let file = runner.join(name);
+        std::fs::write(&file, contents).map_err(cannot_write(&file))?;
+    }
+    let stopped = |error: std::io::Error| {
+        miette!(
+            code = "verify::runner_failed",
+            help = "check that `node --version` works in this terminal, then run this command again",
+            "cannot run the verify runner: {error}"
+        )
+    };
     let platform = if target == Target::Ios { "ios" } else { "android" };
     let scripts = project.npm_scripts();
     let manager = PackageManager::detect(&project.root);
@@ -109,7 +118,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "port": args.port,
         "target": target.name(),
         "device": device,
-        "lairport": std::env::current_exe().into_diagnostic()?,
+        "lairport": std::env::current_exe().map_err(stopped)?,
         "adb": android::adb_path(),
         "xcrun": ios::xcrun(),
         "chrome": chrome,
@@ -131,7 +140,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     });
     // The settings hold the --login password, so they stay in target/ and are deleted after.
     let settings_file = runner.join("settings.json");
-    std::fs::write(&settings_file, settings.to_string()).into_diagnostic()?;
+    std::fs::write(&settings_file, settings.to_string()).map_err(cannot_write(&settings_file))?;
 
     let mut child = Command::new("node")
         .arg(runner.join("verify.mjs"))
@@ -139,7 +148,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         .current_dir(&project.root)
         .stdout(Stdio::piped())
         .spawn()
-        .into_diagnostic()?;
+        .map_err(stopped)?;
     read_lines(child.stdout.take().expect("piped"), |line| {
         let event: Value = serde_json::from_str(&line).unwrap_or_else(|_| json!({ "event": "info", "message": line }));
         let message = event["message"].as_str().unwrap_or_default();
@@ -154,7 +163,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         }
         true
     });
-    let status = child.wait().into_diagnostic()?;
+    let status = child.wait().map_err(stopped)?;
     std::fs::remove_file(&settings_file).ok();
     let results: Value = std::fs::read_to_string(out.join("results.json"))
         .ok()

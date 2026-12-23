@@ -4,14 +4,14 @@
 use std::path::Path;
 
 use lairport_config::{Config, FILE_NAME};
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::{sync, upgrade};
-use crate::project::{NATIVE_DIR, Project, SHARED_DIR, local_url};
+use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
 
@@ -118,13 +118,16 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if let Some(kit) = args.starter_kit {
         kit.check(&project)?;
     }
-    let (answers, mut features, starter_kit) = ask(&project, &args)?;
+    let (answers, mut features, starter_kit) = ask(&project, &args).map_err(|error| match ui::cancelled(&error) {
+        true => miette!(code = "cli::cancelled", "Cancelled. Nothing was written."),
+        false => error,
+    })?;
     let cargo_path = project.path("Cargo.toml");
-    let cargo = std::fs::read_to_string(&cargo_path).into_diagnostic()?;
+    let cargo = std::fs::read_to_string(&cargo_path).map_err(cannot_read(&cargo_path))?;
     let enclosing = project.enclosing_workspace();
     let (new_cargo, parent_ws) = match &enclosing {
         Some((ws_path, prefix)) if !cargo.parse::<DocumentMut>().is_ok_and(|doc| doc.contains_key("workspace")) => {
-            let ws_text = std::fs::read_to_string(ws_path).into_diagnostic()?;
+            let ws_text = std::fs::read_to_string(ws_path).map_err(cannot_read(ws_path))?;
             let new_ws = add_members_to_workspace(&ws_text, prefix)?;
             let new_app_cargo = add_package_dependency(&cargo)?;
             (new_app_cargo, (new_ws != ws_text).then(|| (ws_path.clone(), new_ws)))
@@ -137,7 +140,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let server_cargo = match server_dir.as_str() {
         "" => None,
         _ => {
-            let text = std::fs::read_to_string(&server_cargo_path).into_diagnostic()?;
+            let text = std::fs::read_to_string(&server_cargo_path).map_err(cannot_read(&server_cargo_path))?;
             let updated = use_workspace_package(&text, &server_dir)?;
             (updated != text).then_some(updated)
         }
@@ -248,36 +251,36 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     for (path, contents) in &writes {
         let full = project.path(path);
         if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).into_diagnostic()?;
+            std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
         std::fs::write(&full, contents)
             .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
     }
     ui::data("files", writes.iter().map(|(path, _)| path).collect::<Vec<_>>());
     if new_cargo != cargo {
-        std::fs::write(&cargo_path, &new_cargo).into_diagnostic()?;
+        project.write("Cargo.toml", &new_cargo)?;
     }
     if let Some((ws_path, new_ws)) = &parent_ws {
-        std::fs::write(ws_path, new_ws).into_diagnostic()?;
+        std::fs::write(ws_path, new_ws).map_err(cannot_write(ws_path))?;
     }
     if let Some(server_cargo) = &server_cargo {
-        std::fs::write(&server_cargo_path, server_cargo).into_diagnostic()?;
+        std::fs::write(&server_cargo_path, server_cargo).map_err(cannot_write(&server_cargo_path))?;
     }
     if let Some(app_rs) = &new_app_rs {
-        std::fs::write(project.path(&app_path), app_rs).into_diagnostic()?;
+        project.write(&app_path, app_rs)?;
     }
     if let Some(inertia_rs) = &new_inertia_rs {
-        std::fs::write(project.path(&inertia_path), inertia_rs).into_diagnostic()?;
+        project.write(&inertia_path, inertia_rs)?;
     }
     let agents_path = project.path("AGENTS.md");
     if let Ok(agents) = std::fs::read_to_string(&agents_path)
         && let Some(updated) = skill::list_in_agents(&agents)
     {
-        std::fs::write(&agents_path, updated).into_diagnostic()?;
+        project.write("AGENTS.md", &updated)?;
     }
 
     if let Some((new_package, _)) = &new_package {
-        std::fs::write(project.path("package.json"), new_package).into_diagnostic()?;
+        project.write("package.json", new_package)?;
     }
 
     let config = project.config()?;
@@ -381,12 +384,17 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let steps: Vec<(&str, &str)> = steps.iter().map(|(command, why)| (command.as_str(), *why)).collect();
     ui::next_steps(&steps);
 
-    if review
-        && cliclack::confirm("Have your coding agent review the app and suggest native features?")
-            .initial_value(true)
-            .interact()
-            .into_diagnostic()?
-    {
+    // The app is set up by now, so a cancel here is a no.
+    let review = review
+        && match ui::answer(
+            cliclack::confirm("Have your coding agent review the app and suggest native features?")
+                .initial_value(true)
+                .interact(),
+        ) {
+            Err(error) if ui::cancelled(&error) => false,
+            answer => answer?,
+        };
+    if review {
         eprintln!();
         ui::info("Paste this into Claude Code, Cursor, Amp, or any agent that reads .agents/skills:");
         eprintln!();
@@ -429,23 +437,24 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
     let mut starter_kit = args.starter_kit;
 
     if ui::interactive() && !args.yes {
-        cliclack::intro("lairport init").into_diagnostic()?;
+        ui::answer(cliclack::intro("lairport init"))?;
         // An APP_URL on this machine or its network is no use to other people's phones, so ask for the
         // production URL before offering the rest. Enter keeps it, and the warning below says what to
         // do later.
         let asked_url = args.url.is_none() && local_url(&answers.url);
         if asked_url {
             let current = answers.clone();
-            let url: String = cliclack::input("Production URL the app loads")
-                .placeholder("https://acme.com")
-                .default_input(&answers.url)
-                .validate(move |input: &String| -> Result<(), String> {
-                    let mut candidate = current.clone();
-                    set(&mut candidate, "server.url", input.trim());
-                    candidate.problem("server.url").map_or(Ok(()), Err)
-                })
-                .interact()
-                .into_diagnostic()?;
+            let url: String = ui::answer(
+                cliclack::input("Production URL the app loads")
+                    .placeholder("https://acme.com")
+                    .default_input(&answers.url)
+                    .validate(move |input: &String| -> Result<(), String> {
+                        let mut candidate = current.clone();
+                        set(&mut candidate, "server.url", input.trim());
+                        candidate.problem("server.url").map_or(Ok(()), Err)
+                    })
+                    .interact(),
+            )?;
             set(&mut answers, "server.url", url.trim());
             if args.id.is_none() {
                 answers.id = suggested_id(&answers.url, &project.package_name);
@@ -461,8 +470,8 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
         let accepted = valid && {
             let summary =
                 format!("App name     {}\nBundle ID    {}\nServer URL   {}", answers.name, answers.id, answers.url);
-            cliclack::note("From your .env and Cargo.toml", summary).into_diagnostic()?;
-            cliclack::confirm("Use these?").initial_value(true).interact().into_diagnostic()?
+            ui::answer(cliclack::note("From your .env and Cargo.toml", summary))?;
+            ui::answer(cliclack::confirm("Use these?").initial_value(true).interact())?
         };
         for (path, prompt, ask) in prompts {
             if accepted || !ask {
@@ -478,24 +487,26 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
                 _ => &answers.url,
             }
             .clone();
-            let answer: String = cliclack::input(prompt)
-                .default_input(&default)
-                .validate(move |input: &String| -> Result<(), String> {
-                    let mut candidate = current.clone();
-                    set(&mut candidate, path, input.trim());
-                    candidate.problem(path).map_or(Ok(()), Err)
-                })
-                .interact()
-                .into_diagnostic()?;
+            let answer: String = ui::answer(
+                cliclack::input(prompt)
+                    .default_input(&default)
+                    .validate(move |input: &String| -> Result<(), String> {
+                        let mut candidate = current.clone();
+                        set(&mut candidate, path, input.trim());
+                        candidate.problem(path).map_or(Ok(()), Err)
+                    })
+                    .interact(),
+            )?;
             set(&mut answers, path, answer.trim());
         }
         // Only a new app is offered a kit, and the default is no: most apps already have pages.
         if starter_kit.is_none()
             && StarterKit::Hybrid.check(project).is_ok()
-            && cliclack::confirm("Add the starter kit's login, registration, and settings pages?")
-                .initial_value(false)
-                .interact()
-                .into_diagnostic()?
+            && ui::answer(
+                cliclack::confirm("Add the starter kit's login, registration, and settings pages?")
+                    .initial_value(false)
+                    .interact(),
+            )?
         {
             starter_kit = Some(StarterKit::Hybrid);
         }
@@ -507,9 +518,9 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
             for feature in install::COMMON {
                 prompt = prompt.item(*feature, feature.name(), feature.about());
             }
-            features = prompt.interact().into_diagnostic()?;
+            features = ui::answer(prompt.interact())?;
         }
-        cliclack::outro("Writing your iOS, Android, and desktop apps").into_diagnostic()?;
+        ui::answer(cliclack::outro("Writing your iOS, Android, and desktop apps"))?;
     }
 
     let problems: Vec<String> = [("app.name", "--name"), ("app.id", "--id"), ("server.url", "--url")]

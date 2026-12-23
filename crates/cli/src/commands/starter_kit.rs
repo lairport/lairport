@@ -4,11 +4,11 @@
 use clap::ValueEnum;
 use include_dir::{Dir, include_dir};
 use lairport_config::Config;
-use miette::{IntoDiagnostic, Result, miette};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
+use miette::{Result, miette};
+use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::commands::sync;
-use crate::project::Project;
+use crate::project::{Project, cannot_write};
 use crate::tauri;
 
 /// A starter kit `init` can add.
@@ -68,8 +68,7 @@ impl StarterKit {
     /// and points the native kit's pages at its native screens, once init has written
     /// lairport.toml. Then syncs.
     pub fn configure(self, project: &Project) -> Result<()> {
-        let source = project.config_source()?;
-        let mut document: DocumentMut = source.parse().into_diagnostic()?;
+        let mut document = project.document()?;
         if !document.contains_key("header") {
             document.insert("header", Item::Table(Table::new()));
         }
@@ -106,7 +105,7 @@ impl StarterKit {
         }
         let updated = document.to_string();
         Config::parse(&updated, project.config_file())?;
-        std::fs::write(project.path(project.config_file()), updated).into_diagnostic()?;
+        project.write(project.config_file(), &updated)?;
         sync::write(&sync::plan(project, &project.config()?)?)
     }
 
@@ -144,7 +143,7 @@ impl StarterKit {
         for (path, contents) in &files {
             let full = project.path(path);
             if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent).into_diagnostic()?;
+                std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
             }
             std::fs::write(&full, contents)
                 .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
@@ -161,14 +160,14 @@ impl StarterKit {
             }
             updated = load_fonts_later(&updated);
             if updated != view {
-                std::fs::write(&view_path, updated).into_diagnostic()?;
+                std::fs::write(&view_path, updated).map_err(cannot_write(&view_path))?;
             }
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)
             && let Some((updated, _)) = tauri::add_packages(&text, self.packages())?
         {
-            std::fs::write(&package_path, updated).into_diagnostic()?;
+            std::fs::write(&package_path, updated).map_err(cannot_write(&package_path))?;
         }
         Ok(files.len())
     }
