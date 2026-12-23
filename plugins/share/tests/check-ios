@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The share check on an iPhone and an iPad simulator, where the sheet is a popover: shares a link
+# with a space in it, checks that the sheet is open, and closes it with a tap beside it, through AXe
+# (https://github.com/cameroncooke/AXe). Without axe it checks only that the sheet opens, and says
+# so. Writes each run's server log and screenshots to out/, and exits non-zero unless every check
+# passes. Runs on macOS with Xcode.
+#
+#   plugins/share/tests/check-ios
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+out="$here/out"
+app_id=app.lairport.sharecheck
+rm -rf "${out:?}" && mkdir -p "$out"
+taps=false
+command -v axe > /dev/null && taps=true
+
+rm -rf /tmp/share-app
+"$here/make-app" /tmp/share-app || exit 1
+(cd /tmp/share-app && "${LAIRPORT:-$repo/target/debug/lairport}" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find /tmp/share-app/apps/native/gen/apple/build -name '*.app' -type d | head -1)"
+echo "App: $app"
+
+trap 'kill "${server:-}" 2>/dev/null || true' EXIT
+
+wait_for() {
+    for _ in $(seq 1 "${2:-90}"); do
+        grep -qE "$1" "$log" && return 0
+        sleep 1
+    done
+    return 1
+}
+screenshot() { xcrun simctl io "$device" screenshot "$out/$name-$1.png" > /dev/null 2>&1; }
+
+# The page's steps, from its launch to its last result.
+steps() {
+    wait_for '^(PASS|FAIL) open a link with a space' || { screenshot stuck; echo 'The page never opened the sheet.'; return 1; }
+    screenshot sheet
+    $taps || return 0
+    # Near the top left, which neither the iPhone's sheet nor the iPad's popover covers.
+    for _ in 1 2 3; do
+        axe tap -x 20 -y 120 --udid "$device" > /dev/null
+        wait_for '^PASS done' 5 && return 0
+    done
+    screenshot stuck
+    echo 'The sheet never closed.'
+    return 1
+}
+
+# Runs the page on the first simulator whose name starts with $1.
+run() {
+    name="$1"
+    log="$out/$name-server.log"
+    local passed=true
+    device="$(xcrun simctl list devices available --json \
+        | jq -r --arg name "^$name" '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($name))][0].udid // empty')"
+    [[ -n "$device" ]] || { echo "There is no $name simulator. Add one in Xcode, under Window > Devices and Simulators."; return 1; }
+    echo "$name simulator: $device"
+    xcrun simctl boot "$device" 2>/dev/null || true
+    xcrun simctl bootstatus "$device" -b > /dev/null
+    xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+    xcrun simctl install "$device" "$app" || return 1
+
+    python3 -u "$here/server.py" > "$log" 2>&1 &
+    server=$!
+    # The app loads the page once, so wait until the server answers.
+    for _ in $(seq 1 100); do
+        python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+        sleep 0.2
+    done
+    xcrun simctl launch "$device" "$app_id" > /dev/null
+    steps || passed=false
+    sleep 1
+    screenshot done
+    xcrun simctl terminate "$device" "$app_id" 2> /dev/null || true
+    kill "$server" 2>/dev/null
+    wait "$server" 2>/dev/null
+
+    echo "== $name"
+    cat "$log"
+    $passed && grep -q '^PASS open a link with a space' "$log" && ! grep -q '^FAIL' "$log"
+}
+
+failures=0
+run iPhone || failures=$((failures + 1))
+run iPad || failures=$((failures + 1))
+$taps || echo 'Not checked: closing the sheet, which needs axe. Install it from https://github.com/cameroncooke/AXe.'
+[[ "$failures" == 0 ]]

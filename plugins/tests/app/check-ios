@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Runs the packages check page on the iOS simulator, with a step for every plugin: makes and builds
+# the app, passing its own arguments to make-app, and reads the page's results. `simctl` can't tap, so
+# the page skips the steps that open a sheet which only a tap closes, and this prints them. The
+# simulator records from the Mac's audio input, or silence without one. Writes server.log and a
+# screenshot to out/, and exits non-zero unless every other check passes. Runs on macOS with Xcode.
+#
+#   plugins/tests/app/check-ios --without transfer
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+out="$here/out"
+log="$out/server.log"
+app_id=app.lairport.packagescheck
+rm -rf "${out:?}" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+rm -rf /tmp/packages-app
+"$here/make-app" /tmp/packages-app "$@" || exit 1
+(cd /tmp/packages-app && "${LAIRPORT:-$repo/target/debug/lairport}" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find /tmp/packages-app/apps/native/gen/apple/build -name '*.app' -type d | head -1)"
+echo "App: $app"
+xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+xcrun simctl install "$device" "$app" || exit 1
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+# The app loads the page once, so wait until the server answers.
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+
+xcrun simctl privacy "$device" grant microphone "$app_id"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+for _ in $(seq 1 180); do
+    grep -q '^PASS done' "$log" && break
+    sleep 1
+done
+sleep 1
+xcrun simctl io "$device" screenshot "$out/done.png" > /dev/null 2>&1
+xcrun simctl terminate "$device" "$app_id" 2> /dev/null || true
+
+cat "$log"
+grep -q '^PASS done' "$log" || { echo 'The page never finished.'; exit 1; }
+sed -n 's/^SKIP \([^ ]*\) \(.*\)$/Not checked: \1, as \2./p' "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

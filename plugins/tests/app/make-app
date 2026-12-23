@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
-# Makes a test app with the four free plugins from this repository in <dir>, whose page uses only
-# their own JavaScript packages (@lairport/plugin-browser, -camera, -keyboard, and -share), bundled
+# Makes a test app in <dir> with every plugin in plugins/, so a new one joins without an edit here.
+# The page uses only the plugins' own JavaScript packages, such as @lairport/plugin-camera, bundled
 # with @tauri-apps/api as any Tauri app would. It loads the page from http://127.0.0.1:8000.
+# `--without <plugin>` leaves one out, and the page then skips its steps.
 #
-#   plugins/tests/app/make-app /tmp/packages-app
+#   plugins/tests/app/make-app /tmp/packages-app --without transfer
 #   cd /tmp/packages-app && lairport build android --debug --apk
 set -euo pipefail
 
-dir="${1:?usage: make-app <dir>}"
+usage='usage: make-app <dir> [--without <plugin>]...'
+dir="${1:?$usage}"
+shift
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+
+without=' '
+while [[ $# -gt 0 ]]; do
+    [[ "$1" == --without && $# -ge 2 ]] || { echo "$usage" >&2; exit 1; }
+    [[ -f "$repo/plugins/$2/Cargo.toml" ]] || { echo "There is no \"$2\" plugin in $repo/plugins." >&2; exit 1; }
+    without+="$2 "
+    shift 2
+done
+plugins=()
+for manifest in "$repo"/plugins/*/Cargo.toml; do
+    plugin="$(basename "$(dirname "$manifest")")"
+    [[ "$without" == *" $plugin "* ]] || plugins+=("$plugin")
+done
+[[ ${#plugins[@]} -gt 0 ]] || { echo 'Leave at least one plugin in the app.' >&2; exit 1; }
 [[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
 
 mkdir -p "$dir/src"
@@ -25,22 +42,44 @@ edition = "2024"
 name = "app"
 
 [dependencies]
-laravel-rust = "0.3"
+laravel-rust = "0.5"
 TOML
 touch src/lib.rs
 echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
 "$lairport" init --yes --name "Packages Check" --id app.lairport.packagescheck --url http://127.0.0.1:8000 --no-install
+# The page is static, so the server-side crate isn't needed.
 perl -ni -e 'print unless /^lairport/' Cargo.toml
+# @lairport/core from this repository, since init pins the version about to be released.
+REPO="$repo" node -e '
+const fs = require("fs");
+const app = JSON.parse(fs.readFileSync("package.json"));
+for (const deps of [app.dependencies, app.devDependencies]) {
+    if (deps?.["@lairport/core"]) deps["@lairport/core"] = `file:${process.env.REPO}/packages/mobile`;
+}
+fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
+'
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\nbrowser = true\ncamera = true\nkeyboard = true\nshare = true/' lairport.toml
-printf '\n[permissions]\ncamera = "Take photos for the packages check."\n' >> lairport.toml
+ENABLED="$(printf '%s = true\n' "${plugins[@]}")" perl -pi -e 's/^\[plugins\]$/[plugins]\n$ENV{ENABLED}/' lairport.toml
+cat >> lairport.toml <<'TOML'
+
+[permissions]
+camera = "Take photos for the packages check."
+microphone = "Record audio for the packages check."
+save_photos = "Save photos for the packages check."
+TOML
 "$lairport" sync
-for plugin in browser camera keyboard share; do
+# Build the plugins from this repository rather than crates.io.
+for plugin in "${plugins[@]}"; do
     REPO="$repo" PLUGIN="$plugin" perl -pi -e 's|^lairport-$ENV{PLUGIN} = .*|lairport-$ENV{PLUGIN} = { path = "$ENV{REPO}/plugins/$ENV{PLUGIN}" }|' apps/native/Cargo.toml
-    grep -q "plugins/$plugin" apps/native/Cargo.toml
+    grep -qF "plugins/$plugin\"" apps/native/Cargo.toml || {
+        echo "\`lairport sync\` did not add lairport-$plugin to apps/native/Cargo.toml. Add the plugin to crates/config/src/plugins.rs, or pass \`--without $plugin\`." >&2
+        exit 1
+    }
 done
 
-# The page's script, bundled from the packages as they are in this repository.
-(cd "$repo/plugins" && { [[ -d node_modules ]] || npm ci --no-audit --no-fund --loglevel=error; } \
-    && npx esbuild "$here/page/check.js" --bundle --format=esm --outfile="$here/page/bundle.js" --log-level=warning)
-echo "Made $dir. Serve the page with: python3 $here/server.py"
+# The page's script, bundled from the packages as they are in this repository. npm links each of
+# them into node_modules, so install again in case a plugin is new.
+(cd "$repo/plugins" && npm ci --no-audit --no-fund --loglevel=error && npm run -s build \
+    && npx esbuild "$here/page/check.js" --bundle --format=esm --define:WITHOUT="\"$without\"" \
+        --outfile="$here/page/bundle.js" --log-level=warning)
+echo "Made $dir with ${plugins[*]}. Serve the page with: python3 $here/server.py"

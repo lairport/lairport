@@ -425,3 +425,17 @@ describe('the plugins that take a path share one check', () => {
         expect(new Set(Object.values(copies)).size).toBe(1);
     });
 });
+
+describe('every plugin has a device check', () => {
+    const folders = Object.keys(import.meta.glob('../*/Cargo.toml', { query: '?raw' })).map((file) => file.split('/')[1]);
+    const makeApps = Object.keys(import.meta.glob('../*/tests/make-app', { query: '?raw' })).map((file) => file.split('/')[1]);
+    const [check] = Object.values(import.meta.glob<string>('./app/page/check.js', { query: '?raw', import: 'default', eager: true }));
+
+    it.each(folders)('for %s', (plugin) => {
+        expect(check.includes(`await step('${plugin}',`), `Add a "${plugin}" step to plugins/tests/app/page/check.js.`).toBe(true);
+        // The check of transfer is tests/transfer, in the root of the repository.
+        if (plugin !== 'transfer') {
+            expect(makeApps.includes(plugin), `Add plugins/${plugin}/tests/make-app, which makes its check app.`).toBe(true);
+        }
+    });
+});
