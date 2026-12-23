@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use miette::{Result, miette};
-use semver::Version;
+use semver::{Version, VersionReq};
 use toml_edit::{DocumentMut, Item, TableLike, value};
 
 use crate::UpgradeArgs;
@@ -39,13 +39,24 @@ pub fn warning(project: &Project) -> Option<String> {
     })
 }
 
-/// The app's `Cargo.toml`, the server crate's when it has its own, and that of the workspace
-/// around the app when it is a member of one, with their text.
+/// The app's `Cargo.toml`, those of its workspace's members, the server crate's among them, and that
+/// of the workspace around the app when it is a member of one, with their text.
 fn cargo_files(project: &Project) -> Vec<(String, String)> {
     let server_dir = project.server_dir();
     let mut paths = vec!["Cargo.toml".to_owned()];
     if !server_dir.is_empty() {
         paths.push(format!("{server_dir}/Cargo.toml"));
+    }
+    let members = project.workspace_members();
+    for dir in project.workspace_member_dirs() {
+        // Cargo leaves out an excluded folder that a glob matches.
+        let excluded = !members.contains(&dir) && project.workspace_excludes(&dir);
+        let path = format!("{}/Cargo.toml", dir.trim_start_matches("./").trim_end_matches('/'));
+        // A folder with a name from before 0.5 moves first. Its crates never had the library.
+        let moves = RENAMED.iter().any(|(old, _)| path.starts_with(&format!("{old}/")));
+        if dir != "." && !excluded && !moves && !paths.contains(&path) {
+            paths.push(path);
+        }
     }
     let own_workspace = std::fs::read_to_string(project.path("Cargo.toml"))
         .is_ok_and(|text| text.parse::<DocumentMut>().is_ok_and(|doc| doc.contains_key("workspace")));
@@ -156,7 +167,34 @@ fn library(project: &Project) -> Option<Version> {
 
 /// The `@lairport/core` version `package.json` asks for.
 fn core(project: &Project) -> Option<Version> {
-    named_version(&core_requirement(&std::fs::read_to_string(project.path("package.json")).ok()?)?)
+    npm_version(&core_requirement(&std::fs::read_to_string(project.path("package.json")).ok()?)?)
+}
+
+/// The lowest version an npm requirement names, of the newest range in one with `||`, which is the
+/// one npm installs from.
+fn npm_version(requirement: &str) -> Option<Version> {
+    npm_ranges(requirement).iter().filter_map(|range| named_version(range)).max()
+}
+
+/// The ranges of an npm requirement as Cargo writes them: `>=0.9.1, <0.11` for `>=0.9.1 <0.11`, and
+/// two for `^0.9.1 || ^0.10.0`. Empty for anything else, such as `latest` or `file:../core`.
+fn npm_ranges(requirement: &str) -> Vec<String> {
+    let range = |text: &str| {
+        let text = text.split_once(" - ").map_or(text.to_owned(), |(from, to)| format!(">={from} <={to}"));
+        let mut range = String::new();
+        for word in text.split_whitespace() {
+            // npm allows a space after the operator, and a `v` before the version.
+            let version = word.trim_start_matches(['<', '>', '=', '^', '~']);
+            let operator = &word[..word.len() - version.len()];
+            if !range.is_empty() && !range.ends_with(['<', '>', '=', '^', '~']) {
+                range.push_str(", ");
+            }
+            range.push_str(operator);
+            range.push_str(version.strip_prefix('v').unwrap_or(version));
+        }
+        VersionReq::parse(&range).is_ok().then_some(range)
+    };
+    requirement.split("||").map(range).collect::<Option<_>>().unwrap_or_default()
 }
 
 /// What a `package.json` asks for as `@lairport/core`, such as `^0.9.1` or `file:../core`.
@@ -574,8 +612,8 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     if syncs {
         commands.push("lairport sync".to_owned());
     }
-    commands.extend(locked.iter().map(|(name, _)| {
-        let mut update = cargo_update(&project, name);
+    commands.extend(locked.iter().map(|(name, found)| {
+        let mut update = cargo_update(&project, name, found);
         if splits && !is_library(name) {
             update.dir = NATIVE_DIR.to_owned();
         }
@@ -634,13 +672,18 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         ui::data("files", plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect::<Vec<_>>());
         ui::success(format!("Generated {} files from {}.", plan.writes.len(), project.config_file()));
     }
-    update_cargo_lock(&project, &pins)?;
+    let held_back = update_cargo_lock(&project, &pins)?;
     repair_lock(&project);
     if installs && !args.no_install {
         install_packages(&project, manager)?;
     }
 
-    let what = if pins.is_empty() { "this app" } else { "the rest of this app" };
+    let all = pins.is_empty() && !held_back;
+    if !all && summary.is_empty() && !syncs && !installs {
+        ui::info(format!("The rest of this app already uses Lairport {}.", cli_version()));
+        return Ok(list_old_names(&old_names));
+    }
+    let what = if all { "this app" } else { "the rest of this app" };
     let from = from.map(|from| format!(" from Lairport {from}")).unwrap_or_default();
     let to = if from.is_empty() { "to Lairport" } else { "to" };
     ui::success(format!("Upgraded {what}{from} {to} {}.", cli_version()));
@@ -860,15 +903,19 @@ fn locked_behind(project: &Project, pins: &[Pin]) -> Vec<(String, Version)> {
     old.into_iter().chain(skews.map(|skew| (skew.name, skew.found))).collect()
 }
 
-/// `cargo <args> <crate_name>`, run in the workspace that depends on the crate.
-fn cargo(project: &Project, args: [&str; 2], crate_name: &str) -> Process {
+/// `cargo <args> <crate_name>`, run in the workspace that depends on the crate. With several
+/// versions in `Cargo.lock`, Cargo needs to know which: `<crate_name>@<version>`.
+fn cargo(project: &Project, args: &[&str], crate_name: &str, version: &str) -> Process {
     let native = !is_library(crate_name) && project.native_workspace();
     let dir = if native { project.native_dir_name() } else { "" };
-    Process::new("cargo", "cargo", &[args[0], args[1], crate_name], dir)
+    let mut command = Process::new("cargo", "cargo", args, dir);
+    let several = locked(project, crate_name).len() > 1;
+    command.args.push(if several { format!("{crate_name}@{version}") } else { crate_name.to_owned() });
+    command
 }
 
-fn cargo_update(project: &Project, crate_name: &str) -> Process {
-    cargo(project, ["update", "-p"], crate_name)
+fn cargo_update(project: &Project, crate_name: &str, version: &Version) -> Process {
+    cargo(project, &["update", "-p"], crate_name, &version.to_string())
 }
 
 /// The `Cargo.lock` a Cargo command works on, relative to the root.
@@ -876,14 +923,14 @@ fn lock_name(command: &Process) -> String {
     if command.dir.is_empty() { "Cargo.lock".to_owned() } else { format!("{}/Cargo.lock", command.dir) }
 }
 
-/// Runs `cargo update` for each crate that `Cargo.lock` still holds at an older version.
-fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
-    for (name, _) in locked_behind(project, pins) {
-        // The update of a crate before it can move this one too.
-        let Some((_, found)) = locked_behind(project, pins).into_iter().find(|(behind, _)| *behind == name) else {
-            continue;
-        };
-        let update = cargo_update(project, &name);
+/// Runs `cargo update` for each crate that `Cargo.lock` still holds at an older version, and
+/// returns whether one stays there.
+fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<bool> {
+    // Read again after each update, which can move other crates too, or leave another old version.
+    let mut tried = Vec::new();
+    while let Some(behind) = locked_behind(project, pins).into_iter().find(|behind| !tried.contains(behind)) {
+        let (name, found) = &behind;
+        let update = cargo_update(project, name, found);
         update.run(project).map_err(|error| {
             ui::error(error);
             miette!(
@@ -894,24 +941,33 @@ fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
                 lock_name(&update)
             )
         })?;
+        tried.push(behind);
     }
-    for (name, found) in locked_behind(project, pins) {
-        let tree = cargo(project, ["tree", "-i"], &name);
+    let held_back = locked_behind(project, pins);
+    for (name, found) in &held_back {
+        // Without these flags, Cargo looks only at the root crate, built for this machine.
+        let tree = cargo(project, &["tree", "--workspace", "--target", "all", "-i"], name, &found.to_string());
         ui::warn(format!(
             "{} still has {name} {found}, because a requirement holds it back. Run `{}` to see whose.",
             lock_name(&tree),
             tree.display()
         ));
     }
-    Ok(())
+    Ok(!held_back.is_empty())
 }
 
 /// The command that takes `Cargo.lock` back to one `laravel-rust` when it holds two, as after a
 /// `cargo update` that gave `lairport-laravel` a newer one than the app asks for. `None` when it
 /// holds one, or no `lairport-laravel` yet, which Cargo then cannot update.
 pub fn lock_repair(project: &Project) -> Option<Process> {
-    let two = project.locked_laravel_rust().len() > 1 && !project.locked(PACKAGE_NAME).is_empty();
-    two.then(|| cargo_update(project, PACKAGE_NAME))
+    if project.locked_laravel_rust().len() < 2 {
+        return None;
+    }
+    let locked = project.locked(PACKAGE_NAME);
+    let mut versions = locked.iter().map(|(version, _)| version);
+    let mut repair = cargo(project, &["update", "-p"], PACKAGE_NAME, versions.next()?);
+    repair.args.extend(versions.flat_map(|version| ["-p".to_owned(), format!("{PACKAGE_NAME}@{version}")]));
+    Some(repair)
 }
 
 /// Runs [`lock_repair`]. A failure, such as without a network, is a warning: the caller's own work
@@ -928,7 +984,7 @@ pub fn repair_lock(project: &Project) {
         format!("Fix the error above, then run `{}`.", repair.display())
     } else {
         let trees: Vec<String> =
-            locked.iter().map(|version| format!("`cargo tree -i laravel-rust@{version}`")).collect();
+            locked.iter().map(|version| format!("`cargo tree --workspace -i laravel-rust@{version}`")).collect();
         format!("Run {} to see which crates ask for them.", trees.join(" and "))
     };
     ui::warn(format!("Cargo.lock still has laravel-rust {}, so the server won't compile. {fix}", locked.join(" and ")));
@@ -949,17 +1005,21 @@ fn install_packages(project: &Project, manager: PackageManager) -> Result<()> {
 }
 
 /// Whether the package manager's lock file was made for another `@lairport/core` range than the
-/// one in `package.json`. Each of them records the range beside the name or on the line below.
+/// one in `package.json`. Each of them records the range beside the name or on the line below, but
+/// for Bun's binary one, which has the two in different places.
 fn core_lock_is_behind(project: &Project) -> bool {
     let package_json = std::fs::read_to_string(project.path("package.json")).unwrap_or_default();
     let Some(wanted) = core_requirement(&package_json).filter(|wanted| wanted == CORE_VERSION) else { return false };
-    ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"].iter().any(|name| {
-        let Ok(lock) = std::fs::read_to_string(project.path(name)) else { return false };
-        let lines: Vec<&str> = lock.lines().collect();
-        !lines.iter().enumerate().any(|(at, line)| {
-            line.split_once(CORE_PACKAGE).is_some_and(|(_, rest)| {
-                rest.contains(&wanted) || lines.get(at + 1).is_some_and(|next| next.contains(&wanted))
-            })
+    let Some(path) = PackageManager::lock_file(&project.root) else { return false };
+    let Ok(lock) = std::fs::read(&path) else { return false };
+    if path.extension().is_some_and(|extension| extension == "lockb") {
+        return !lock.windows(wanted.len()).any(|bytes| bytes == wanted.as_bytes());
+    }
+    let lock = String::from_utf8_lossy(&lock);
+    let lines: Vec<&str> = lock.lines().collect();
+    !lines.iter().enumerate().any(|(at, line)| {
+        line.split_once(CORE_PACKAGE).is_some_and(|(_, rest)| {
+            rest.contains(&wanted) || lines.get(at + 1).is_some_and(|next| next.contains(&wanted))
         })
     })
 }
@@ -969,11 +1029,21 @@ fn core_lock_is_behind(project: &Project) -> bool {
 fn upgrade_package_json(text: &str) -> (String, Option<String>) {
     let unchanged = (text.to_owned(), None);
     let Some(requirement) = core_requirement(text) else { return unchanged };
-    if !named_version(&requirement).is_some_and(|version| version < cli_version()) {
+    let is_older = match npm_version(&requirement) {
+        Some(version) => version < cli_version(),
+        // Without a lowest version, as in `<0.11`, it is older when it doesn't allow this one.
+        None => {
+            let ranges = npm_ranges(&requirement);
+            let release = Version { pre: semver::Prerelease::EMPTY, ..cli_version() };
+            let allows = |range: &String| VersionReq::parse(range).is_ok_and(|range| range.matches(&release));
+            !ranges.is_empty() && !ranges.iter().any(allows)
+        }
+    };
+    if !is_older {
         return unchanged;
     }
     // npm reads a full version without `^` as that one version.
-    if Version::parse(requirement.trim_start_matches(['=', ' '])).is_ok() {
+    if Version::parse(requirement.trim().trim_start_matches(['=', 'v', ' '])).is_ok() {
         return (text.to_owned(), Some(requirement));
     }
     // Edited as text, so the file keeps its formatting.
@@ -1370,13 +1440,29 @@ mod tests {
                 "{{\n    \"files\": [\"@lairport/core\"],\n    \"dependencies\": {{\n\t\"@lairport/core\" : \"{version}\",\n\t\"react\": \"^0.9.1\"\n    }}\n}}\n"
             )
         };
-        for old in ["^0.2.1", "^0.9.1", "~0.12.0", "0.8", "0.10.x", ">=0.7"] {
+        for old in [
+            "^0.2.1",
+            "^0.9.1",
+            "~0.12.0",
+            "0.8",
+            "0.10.x",
+            ">=0.7",
+            ">=0.9.1 <0.11",
+            ">= 0.9.1 < 0.11",
+            "^0.9.1 || ^0.10.0",
+            "0.9.1 - 0.11",
+            "^v0.9.1",
+            "<0.11",
+        ] {
             assert_eq!(upgrade_package_json(&text(old)), (text(CORE_VERSION), None), "{old}");
         }
-        for own in [CORE_VERSION, "^99.0.0", "file:../packages/mobile", "workspace:*", "latest", "*"] {
+        let also_current = format!("^0.9.1 || {CORE_VERSION}");
+        for own in
+            [CORE_VERSION, &also_current, "^99.0.0", "file:../packages/mobile", "workspace:*", "latest", "*", "<99"]
+        {
             assert_eq!(upgrade_package_json(&text(own)), (text(own), None), "{own}");
         }
-        for pin in ["0.9.1", "=0.9.1"] {
+        for pin in ["0.9.1", "=0.9.1", "v0.9.1"] {
             assert_eq!(upgrade_package_json(&text(pin)), (text(pin), Some(pin.to_owned())));
         }
     }
@@ -1400,6 +1486,30 @@ mod tests {
             assert!(!core_lock_is_behind(&project), "{lock}");
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn only_the_lock_file_in_use_is_read_and_it_can_be_above_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        app(&root, "version = \"0.9\"", CORE_VERSION, "\"0.1.0-alpha.1\"", "0.9.1");
+        // The repository, a JavaScript workspace, is the folder above.
+        std::fs::remove_dir(root.join(".git")).unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let project = Project::find(&root).unwrap();
+        let above = dir.path().join("package-lock.json");
+        std::fs::write(&above, "\"@lairport/core\": \"^0.9.1\"").unwrap();
+        assert!(core_lock_is_behind(&project));
+        std::fs::write(&above, format!("\"@lairport/core\": \"{CORE_VERSION}\"")).unwrap();
+        assert!(!core_lock_is_behind(&project));
+
+        std::fs::write(root.join("bun.lockb"), b"\0@lairport/core\0\xff^0.9.1\0").unwrap();
+        assert!(core_lock_is_behind(&project));
+        std::fs::write(root.join("bun.lockb"), [b"\0@lairport/core\0\xff", CORE_VERSION.as_bytes()].concat()).unwrap();
+        assert!(!core_lock_is_behind(&project));
+        // Left over from another package manager.
+        std::fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n").unwrap();
+        assert!(!core_lock_is_behind(&project));
     }
 
     #[test]

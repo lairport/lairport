@@ -540,18 +540,34 @@ pub struct Manifest {
     pub warnings: Vec<String>,
 }
 
-/// Whether the `src/plugins.rs` text registers `plugin`, which means `sync` added its crate.
+/// Whether the `src/plugins.rs` text registers `plugin` itself, which means `sync` added its crate.
 fn registers(plugins_rs: &str, plugin: &Plugin) -> bool {
-    let path = format!("{}::", plugin.crate_name.replace('-', "_"));
+    let path = crate_path(plugin);
     // A plugin with guarded paths is built on the line before `.plugin(`.
     let builds = |line: &str| line.contains(".plugin(") || line.contains("let plugin = ");
-    plugins_rs.lines().any(|line| builds(line) && line.contains(&path))
+    let mut above = "";
+    plugins_rs.lines().any(|line| {
+        // `sync` puts this attribute only on a custom plugin, whose `init` is the developer's code.
+        let custom = std::mem::replace(&mut above, line).trim() == "#[rustfmt::skip]";
+        !custom && builds(line) && line.contains(&path)
+    })
+}
+
+/// Whether a plugin under `[plugins.custom]` is built with the crate of `plugin`.
+fn custom_uses(config: &Config, plugin: &Plugin) -> bool {
+    let path = crate_path(plugin);
+    config.plugins.custom.iter().any(|(name, custom)| custom.init_code(name).is_some_and(|init| init.contains(&path)))
+}
+
+/// How Rust code names a plugin's crate, such as `tauri_plugin_store::`.
+fn crate_path(plugin: &Plugin) -> String {
+    format!("{}::", plugin.crate_name.replace('-', "_"))
 }
 
 /// Adds the enabled plugin crates to `apps/native/Cargo.toml`, raises those older than this CLI
 /// needs, and removes disabled ones, keeping the rest of the file. `plugins_rs` is the app's
-/// `src/plugins.rs` before this sync: a disabled plugin's crate it doesn't register is the
-/// developer's own, and stays.
+/// `src/plugins.rs` before this sync: a disabled plugin's crate it doesn't register, or that a
+/// custom plugin uses, is the developer's own, and stays.
 pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<Manifest> {
     let mut doc: DocumentMut = text.parse().map_err(|error| {
         miette!(code = "sync::invalid_cargo_toml", "the native app's Cargo.toml is not valid TOML: {error}")
@@ -590,8 +606,9 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
         (false, _) => Some(DESKTOP_TARGET),
     };
     let is_enabled = |plugin: &Plugin| enabled.contains(&plugin.crate_name);
-    let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) =
-        PLUGINS.iter().partition(|plugin| is_enabled(plugin) || registers(plugins_rs, plugin));
+    let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) = PLUGINS
+        .iter()
+        .partition(|plugin| is_enabled(plugin) || (registers(plugins_rs, plugin) && !custom_uses(config, plugin)));
     let (mut changes, mut warnings) = (Vec::new(), Vec::new());
     let mut moving: Vec<(&str, Item)> = Vec::new();
     for plugin in &managed {
@@ -627,11 +644,15 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
         let item = deps.entry(name).or_insert_with(|| moved.unwrap_or_else(|| dependency(plugin)));
         let wanted = wanted_version(plugin);
         if let Some(old) = raise(item, wanted) {
-            changes.push(format!("Raised `{name}` from {old} to {wanted} in {NATIVE_DIR}/Cargo.toml."));
+            changes.push(if lowest_version(&old) == lowest_version(wanted) {
+                format!("Pinned `{name}` to {wanted} in {NATIVE_DIR}/Cargo.toml, the version this Lairport works with.")
+            } else {
+                format!("Raised `{name}` from {old} to {wanted} in {NATIVE_DIR}/Cargo.toml.")
+            });
         }
     }
     for plugin in own {
-        if plugin_item(&doc, plugin.crate_name).is_some() {
+        if plugin_item(&doc, plugin.crate_name).is_some() && !custom_uses(config, plugin) {
             warnings.push(format!(
                 "{NATIVE_DIR}/Cargo.toml has `{}`, which you added. To use it from pages, run `lairport install {}`.",
                 plugin.crate_name, plugin.key
@@ -671,12 +692,15 @@ pub fn wanted_version(plugin: &Plugin) -> &'static str {
 }
 
 /// Raises a dependency that allows a version below `wanted`, a `=` pin included, and returns the
-/// requirement it had. A `path`, `git` or `workspace` dependency is the developer's own.
+/// requirement it had. When `wanted` is a `=` pin, a range that starts at its version becomes that
+/// pin, so Cargo takes no later release. A `path`, `git` or `workspace` dependency is the developer's own.
 pub fn raise(item: &mut Item, wanted: &str) -> Option<String> {
     requirement(item)?;
     let version = if item.is_str() { item } else { item.as_table_like_mut()?.get_mut("version")? };
     let old = version.as_str()?.to_owned();
-    if lowest_version(&old)? >= lowest_version(wanted)? {
+    let (lowest, wanted_lowest) = (lowest_version(&old)?, lowest_version(wanted)?);
+    let opens_pin = wanted.starts_with('=') && !old.trim_start().starts_with('=');
+    if lowest > wanted_lowest || (lowest == wanted_lowest && !opens_pin) {
         return None;
     }
     let version = version.as_value_mut()?;
@@ -1008,6 +1032,23 @@ mod tests {
         // A version is never lowered.
         let newer = start.replace("=0.1.0-alpha.1", "=9.0.0");
         assert!(update_manifest(&newer, &config, "").unwrap().text.contains("lairport-camera = \"=9.0.0\""));
+    }
+
+    #[test]
+    fn an_open_range_becomes_the_pin() {
+        let config = config("camera = true\n");
+        let pin = wanted("camera");
+        let open = pin.strip_prefix('=').expect("camera is pinned");
+        for range in [open.to_owned(), format!("^{open}"), format!(">={open}, <1")] {
+            let start = format!("[target.'{MOBILE_TARGET}'.dependencies]\nlairport-camera = \"{range}\" # Photos.\n");
+            let manifest = update_manifest(&start, &config, "").unwrap();
+            assert!(manifest.text.contains(&format!("lairport-camera = \"{pin}\" # Photos.")), "{}", manifest.text);
+            let pinned = format!(
+                "Pinned `lairport-camera` to {pin} in apps/native/Cargo.toml, the version this Lairport works with."
+            );
+            assert_eq!(manifest.changes, [pinned]);
+            assert!(update_manifest(&manifest.text, &config, "").unwrap().changes.is_empty());
+        }
     }
 
     #[test]

@@ -429,6 +429,34 @@ fn sync_raises_an_older_plugin_and_removes_one_you_turn_off() {
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), own);
 }
 
+#[test]
+fn sync_keeps_the_crate_a_custom_plugin_uses() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "store"]).assert().success();
+    let (toml, manifest) = (root.join("lairport.toml"), root.join("apps/native/Cargo.toml"));
+    let on = std::fs::read_to_string(&toml).unwrap();
+    assert!(on.contains("store = true"), "{on}");
+    let off = on.replace("store = true", "store = false");
+    let custom = "\n[plugins.custom.settings]\ninit = \"tauri_plugin_store::Builder::new().build()\"\n";
+    std::fs::write(&toml, format!("{off}{custom}")).unwrap();
+    // The first sync still finds its own registration in src/plugins.rs, and the second the custom one.
+    for _ in 0..2 {
+        cli(root)
+            .arg("sync")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("Removed").not())
+            .stderr(predicate::str::contains("lairport install store").not());
+        assert!(std::fs::read_to_string(&manifest).unwrap().contains("tauri-plugin-store"));
+    }
+    // Without the entry the crate is still the developer's.
+    std::fs::write(&toml, off).unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("run `lairport install store`"));
+    assert!(std::fs::read_to_string(&manifest).unwrap().contains("tauri-plugin-store"));
+}
+
 /// The record of the CLI that made the native files.
 const VERSION_FILE: &str = "apps/native/.lairport-version";
 
@@ -7759,6 +7787,66 @@ fn upgrade_raises_the_workspace_around_the_app() {
 
 #[test]
 #[cfg(unix)]
+fn upgrade_raises_every_workspace_member_and_names_the_version_it_updates() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {text}");
+        std::fs::write(root.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("Cargo.toml", "\"crates/shared\"]", "\"crates/*\"]\nexclude = [\"crates/old\"]");
+    for name in ["billing", "old"] {
+        std::fs::create_dir_all(root.join("crates").join(name)).unwrap();
+        let manifest = format!("[package]\nname = \"{name}\"\n\n[dependencies]\nlairport-laravel = \"0.12\"\n");
+        std::fs::write(root.join("crates").join(name).join("Cargo.toml"), manifest).unwrap();
+    }
+    // As after an upgrade that raised only the root: two versions, and two of laravel-rust.
+    let entry = |name: &str, version: &str| locked(name, version).replace("version = 4\n", "");
+    let two = [
+        "version = 4\n".to_owned(),
+        entry("lairport-laravel", "0.12.2"),
+        entry("lairport-laravel", env!("CARGO_PKG_VERSION")),
+        entry("laravel-rust", "0.4.0"),
+        entry("laravel-rust", "0.5.0"),
+    ];
+    std::fs::write(root.join("Cargo.lock"), two.concat()).unwrap();
+    let bin = TempDir::new().unwrap();
+    let log = bin.path().join("log");
+    let cargo = bin.path().join("cargo");
+    std::fs::write(&cargo, format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let upgrade = || {
+        cli(root)
+            .args(["upgrade", "--no-install"])
+            .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()))
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("Run `cargo tree --workspace --target all -i lairport-laravel@0.12.2`"))
+            .stderr(predicate::str::contains("Upgraded this app").not())
+    };
+    upgrade()
+        .stderr(predicate::str::contains("Updated crates/billing/Cargo.toml."))
+        .stderr(predicate::str::contains("Upgraded the rest of this app"));
+    let billing = std::fs::read_to_string(root.join("crates/billing/Cargo.toml")).unwrap();
+    assert!(!billing.contains("\"0.12\""), "{billing}");
+    let old = std::fs::read_to_string(root.join("crates/old/Cargo.toml")).unwrap();
+    assert!(old.contains("\"0.12\""), "not a member: {old}");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        concat!(
+            "update -p lairport-laravel@0.12.2\nupdate -p lairport-laravel@0.12.2 -p lairport-laravel@",
+            env!("CARGO_PKG_VERSION"),
+            "\n"
+        )
+    );
+    upgrade().stderr(predicate::str::contains("The rest of this app already uses Lairport"));
+}
+
+#[test]
+#[cfg(unix)]
 fn upgrade_names_a_failed_cargo_update() {
     use std::os::unix::fs::PermissionsExt;
     let app = laravel_app();
@@ -8297,9 +8385,17 @@ fn upgrade_updates_a_plugin_in_the_native_apps_own_workspace() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Cargo.lock still has lairport-laravel 0.9.1"))
-        .stderr(predicate::str::contains("Run `cargo tree -i lairport-laravel`"))
+        .stderr(predicate::str::contains("Run `cargo tree --workspace --target all -i lairport-laravel`"))
         .stderr(predicate::str::contains("apps/native/Cargo.lock still has lairport-camera 0.0.1"))
-        .stderr(predicate::str::contains("Run `cd apps/native && cargo tree -i lairport-camera`"));
+        .stderr(predicate::str::contains(
+            "Run `cd apps/native && cargo tree --workspace --target all -i lairport-camera`",
+        ))
+        .stderr(predicate::str::contains("Upgraded this app").not())
+        .stderr(predicate::str::contains(concat!(
+            "The rest of this app already uses Lairport ",
+            env!("CARGO_PKG_VERSION"),
+            "."
+        )));
     let home = root.canonicalize().unwrap();
     assert_eq!(
         std::fs::read_to_string(bin.path().join("log")).unwrap(),

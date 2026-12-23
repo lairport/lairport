@@ -3,7 +3,7 @@
 //! tooling, pinned per project, with no `cargo install` step. Projects without it fall back to
 //! a globally installed `cargo tauri`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use miette::{Result, miette};
 use semver::Version;
@@ -203,16 +203,23 @@ impl PackageManager {
 
     /// The one whose lock file is in `dir` itself.
     pub fn locked_in(dir: &Path) -> Option<Self> {
-        let has = |file: &str| dir.join(file).exists();
-        if has("bun.lock") || has("bun.lockb") {
-            Some(Self::Bun)
-        } else if has("pnpm-lock.yaml") {
-            Some(Self::Pnpm)
-        } else if has("yarn.lock") {
-            Some(Self::Yarn)
-        } else {
-            has("package-lock.json").then_some(Self::Npm)
-        }
+        [Self::Bun, Self::Pnpm, Self::Yarn, Self::Npm].into_iter().find(|manager| manager.lock_in(dir).is_some())
+    }
+
+    /// The lock file that [`Self::detect`] goes by, or `None` without one.
+    pub fn lock_file(root: &Path) -> Option<PathBuf> {
+        js_roots(root).find_map(|dir| Self::locked_in(dir)?.lock_in(dir))
+    }
+
+    /// This one's lock file in `dir`. Bun reads its text file before its older binary one.
+    fn lock_in(self, dir: &Path) -> Option<PathBuf> {
+        let names: &[&str] = match self {
+            Self::Npm => &["package-lock.json"],
+            Self::Pnpm => &["pnpm-lock.yaml"],
+            Self::Yarn => &["yarn.lock"],
+            Self::Bun => &["bun.lock", "bun.lockb"],
+        };
+        names.iter().map(|name| dir.join(name)).find(|path| path.exists())
     }
 
     pub fn name(self) -> &'static str {
