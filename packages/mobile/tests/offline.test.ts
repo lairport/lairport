@@ -1107,6 +1107,23 @@ describe.each([
             expect(synced.mock.calls.slice(1)).toEqual([[{ sent: 1, failed: 0, pending: 0, blocked: null }]]);
         });
 
+        it('finishes the sync and tells the other callbacks when one throws', async () => {
+            const { outbox } = offlineApp(ok);
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const synced = vi.fn();
+            native.offline.as(1);
+            native.offline.onSync(() => {
+                throw new Error('broken callback');
+            });
+            native.offline.onSync(synced);
+            outbox.push(row('a_31', '/a'));
+
+            expect(await native.offline.sync()).toMatchObject({ sent: 1 });
+            expect(synced).toHaveBeenCalledOnce();
+            expect(error).toHaveBeenCalledOnce();
+            error.mockRestore();
+        });
+
         it('goes on after the outbox fails to answer', async () => {
             const { outbox, fetch, invoke } = offlineApp(ok);
             native.offline.as(1);

@@ -373,6 +373,28 @@ describe('native.shortcuts', () => {
         expect(registered.size).toBe(1);
     });
 
+    it('calls the other callbacks when one throws', async () => {
+        const { press } = appWithShortcuts();
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const callback = vi.fn();
+        const stops = [
+            await native.shortcuts.register(shortcut, () => {
+                throw new Error('broken callback');
+            }),
+            await native.shortcuts.register(shortcut, callback),
+        ];
+
+        try {
+            press();
+            expect(callback).toHaveBeenCalledOnce();
+            expect(error).toHaveBeenCalledOnce();
+        } finally {
+            stops.forEach((stop) => stop());
+            await settled();
+            error.mockRestore();
+        }
+    });
+
     it("passes on the app's refusal, and can try again", async () => {
         inApp(mac, () => {
             throw 'A shortcut needs Ctrl, Alt, Cmd, or Super, or a function key.';

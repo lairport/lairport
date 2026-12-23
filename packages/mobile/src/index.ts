@@ -424,14 +424,7 @@ function unsupported(command: string, key: string | null, cause: unknown): Unsup
     const method = Object.keys(METHODS).find((name) => METHODS[name].command === command);
 
     if (method || key === 'lairport' || key === 'lairport-files') {
-        const feature = method ?? command.split('|')[1];
-
-        return new UnsupportedError(
-            `This app is too old for \`native.${feature}\`. Check \`native.supports('${feature}')\` before you call it.`,
-            feature,
-            key,
-            cause,
-        );
+        return tooOld(method ?? command.split('|')[1], key, cause);
     }
 
     if (!KNOWN_PLUGINS.has(key)) {
@@ -456,6 +449,20 @@ function unsupported(command: string, key: string | null, cause: unknown): Unsup
         key,
         cause,
     );
+}
+
+function tooOld(method: string, key: string | null, cause: unknown): UnsupportedError {
+    return new UnsupportedError(
+        `This app is too old for \`native.${method}\`. Check \`native.supports('${method}')\` before you call it.`,
+        method,
+        key,
+        cause,
+    );
+}
+
+/** The failure of a command that several methods share, naming the `method` that the page called. */
+function failureOf(method: string, error: unknown): unknown {
+    return error instanceof UnsupportedError ? tooOld(method, error.plugin, error.cause) : error;
 }
 
 /** What `method` rejects with where nothing can answer it, such as in a browser. */
@@ -489,6 +496,22 @@ function warnOfFailure(error: unknown): void {
     if (!warned.has(message)) {
         warned.add(message);
         console.warn(message);
+    }
+}
+
+/** Calls each callback with `value`. One that throws doesn't stop the others. */
+function callEach<T>(callbacks: Set<(value: T) => void>, value: T): void {
+    for (const callback of [...callbacks]) {
+        // An earlier callback may have stopped this one.
+        if (!callbacks.has(callback)) {
+            continue;
+        }
+
+        try {
+            callback(value);
+        } catch (error) {
+            console.error(error);
+        }
     }
 }
 
@@ -732,8 +755,11 @@ async function sendCommand<T>(
 }
 
 /** Calls a native command that only adds polish, doing nothing in an app without it. */
-async function callExtra(command: string, args?: Record<string, unknown>): Promise<void> {
-    await orElse<unknown>(callPhone(command, args), () => undefined);
+async function callExtra(command: string, args?: Record<string, unknown>, method?: string): Promise<void> {
+    const called = callPhone(command, args).catch((error) => {
+        throw method ? failureOf(method, error) : error;
+    });
+    await orElse<unknown>(called, () => undefined);
 }
 
 /** What pages report that this app has no command for. A page load clears it. */
@@ -1322,14 +1348,17 @@ const screenTurns = {
 
     /** Lets the app turn the ways lairport.toml allows again. */
     async unlock(): Promise<void> {
-        await callExtra('plugin:lairport|lock_orientation', {});
+        await callExtra('plugin:lairport|lock_orientation', {}, 'screen.unlock');
     },
 };
 
 /** Calls `callback` each time the app leaves the screen or comes back to it. */
 function onLifecycle(event: 'pause' | 'resume', callback: () => void): () => void {
     if (phone()) {
-        return onNativeEvent('lairport', event, () => callback(), { keep: true });
+        const { stop, ready } = listen('lairport', event, () => callback(), { keep: true });
+        ready.catch((error) => warnOfFailure(failureOf(event === 'pause' ? 'app.onPause' : 'app.onResume', error)));
+
+        return stop;
     }
 
     if (typeof document === 'undefined') {
@@ -2055,18 +2084,7 @@ async function register(plugin: string, event: string, listener: NativeListener)
             return;
         }
 
-        for (const callback of [...listener.callbacks]) {
-            // An earlier callback may have stopped this one.
-            if (!listener.callbacks.has(callback)) {
-                continue;
-            }
-
-            try {
-                callback(wrapped ? message.message : raw);
-            } catch (error) {
-                console.error(error);
-            }
-        }
+        callEach(listener.callbacks, wrapped ? message.message : raw);
     });
 
     if (channel === undefined) {
@@ -2327,7 +2345,7 @@ async function listenForTaps(): Promise<void> {
 
 function openTapped(tapped: PushPayload): void {
     if (tapCallbacks.size > 0) {
-        tapCallbacks.forEach((callback) => callback(pushNotification(tapped)));
+        callEach(tapCallbacks, pushNotification(tapped));
 
         return;
     }
@@ -3947,7 +3965,7 @@ async function flush(): Promise<SyncSummary> {
 
     // A page often reloads after a sync, and a reload without a connection shows the offline page.
     if (syncReported || sent > 0 || failed > 0) {
-        syncListeners.forEach((callback) => callback(summary));
+        callEach(syncListeners, summary);
     }
 
     return summary;
@@ -6398,13 +6416,7 @@ function audience<T>(): { tell(value: T): void; listen(callback: (value: T) => v
             return;
         }
 
-        for (const callback of [...callbacks]) {
-            try {
-                callback(value);
-            } catch (error) {
-                console.error(error);
-            }
-        }
+        callEach(callbacks, value);
     };
 
     return {
@@ -6740,7 +6752,7 @@ async function claimShortcut(shortcut: string, callbacks: Set<() => void>): Prom
 
     const handler = channel((event) => {
         if ((event as { state?: string } | undefined)?.state === 'Pressed') {
-            [...callbacks].forEach((callback) => callback());
+            callEach(callbacks, undefined);
         }
     });
     await call('plugin:global-shortcut|register', { shortcuts: [shortcut], handler });

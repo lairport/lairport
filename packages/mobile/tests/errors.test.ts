@@ -246,6 +246,14 @@ describe('extras in an app without them', () => {
         expect(invoke).toHaveBeenCalledTimes(7);
     });
 
+    it('names the screen method that the page called', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        refusing('Command lock_orientation not found', { debug: true });
+
+        await native.screen.unlock();
+        expect(warn.mock.calls).toEqual([[expect.stringContaining('This app is too old for `native.screen.unlock`.')]]);
+    });
+
     it('shows a toast in the page', async () => {
         const body = fakePage();
         refusing('Command plugin:lairport|toast not allowed by ACL');

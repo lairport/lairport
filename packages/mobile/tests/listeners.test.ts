@@ -277,6 +277,21 @@ describe('native.push', () => {
         app.send(1, { data: { url: '/orders/42' } });
         expect(tapped).toHaveBeenCalledOnce();
     });
+
+    it('calls the other tap callbacks when one throws', async () => {
+        const app = listeningApp();
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const tapped = vi.fn();
+        native.push.onTap(() => {
+            throw new Error('broken callback');
+        });
+        native.push.onTap(tapped);
+        await settle();
+
+        app.send(1, { data: { url: '/orders/42' } });
+        expect(tapped).toHaveBeenCalledWith({ data: { url: '/orders/42' } });
+        expect(error).toHaveBeenCalledOnce();
+    });
 });
 
 it('warns when the app refuses a notification', async () => {
@@ -297,6 +312,21 @@ describe('an app that refuses every call', () => {
     const refused = (command: string) => {
         throw `Command ${command} not allowed by ACL`;
     };
+
+    it('names each lifecycle method that the page uses', async () => {
+        listeningApp(refused);
+        const tooOld = (method: string) => [
+            `This app is too old for \`native.${method}\`. Check \`native.supports('${method}')\` before you call it.`,
+        ];
+
+        native.app.onResume(() => {});
+        await settle();
+        expect(warn.mock.calls).toEqual([tooOld('app.onResume')]);
+
+        native.app.onPause(() => {});
+        await settle();
+        expect(warn.mock.calls).toEqual([tooOld('app.onResume'), tooOld('app.onPause')]);
+    });
 
     it('leaves no rejection unhandled, also as the page loads', async () => {
         listeningApp(refused);
