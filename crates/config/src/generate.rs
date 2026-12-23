@@ -444,6 +444,11 @@ protocol LairportScreenHost: AnyObject {
     /// `refreshable` is the page's `pull_to_refresh`.
     func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool
     func hide()
+    /// The user came to another page. Going `back` shows its screen where the user left it, and with
+    /// `keepState` the next screen keeps this one's state when both draw the same component.
+    func arrive(back: Bool, keepState: Bool)
+    /// Drops the state of every screen, for another user or server.
+    func forgetStates()
     /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
     /// form's files is sent.
     func progress(kind: String, running: Bool, percent: Int?)
@@ -715,8 +720,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // What shows that a page is on its way, and the wait before it.
     private var loadingSign: UIView?
     private var loadingWait: DispatchWorkItem?
-    // The page a screen asked to show as a web page, until the user leaves it.
-    private var webPage: URL?
+    // The page a screen asked to show as a web page, until the user leaves it, as `decoded` gives it.
+    private var webPage: String?
+    // The last page and its place in the WebView's history, which tell a screen how the user came to it.
+    private var arrived: (index: Int, url: URL)?
+    // The page that Back opens with a visit, when the history has another one behind this.
+    private var backTo: URL?
+    // Whether the screen's last visit keeps its state.
+    private var keepsState = false
     // The page whose screen the hidden web page waits for, or that shows as it is for want of one.
     private var awaited: URL?
     private var revealLimit: DispatchWorkItem?
@@ -1051,6 +1062,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             tabLanding = nil
             appOrigin = nil
             hideScreen()
+            screens?.forgetStates()
             if hasHeader {
                 header.isHidden = true
                 belowHeader?.isActive = false
@@ -1077,6 +1089,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         webview.scrollView.refreshControl = pulls ? refresh : nil
         webview.scrollView.bounces = pulls
         webview.scrollView.alwaysBounceVertical = pulls
+        if !arriving { arrive(url, in: history) }
         showScreen()
         if rule?.modal ?? false {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
@@ -1137,10 +1150,23 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return last.url
     }
 
+    // Tells the screens how the user came to a page: Back, or a new visit.
+    private func arrive(_ url: URL, in history: WKBackForwardList) {
+        let last = arrived
+        arrived = (history.backList.count, url)
+        guard last?.url != url else { return }
+        let back = url == backTo || last.map { history.backList.count < $0.index } ?? false
+        screens?.arrive(back: back, keepState: keepsState)
+        backTo = nil
+        // A search visits again before its last visit has come, so a new page doesn't end this.
+        if back { keepsState = false }
+    }
+
     // The next user starts with each tab's own page, not where the last one was. The page on
     // screen is the first of its tab's new stack.
     private func forgetNavigation() {
         forgetPage()
+        screens?.forgetStates()
         stacks.removeAll()
         routeValues.removeAll()
         tabLanding = nil
@@ -1165,6 +1191,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         refresh.endRefreshing()
         tabTapped = false
         leaveSheet(webview)
+        if let url = webview.url { arrive(url, in: webview.backForwardList) }
         showScreen()
         drawButtons()
         guard appOrigin == nil, let to = offlinePage() else { return }
@@ -1647,7 +1674,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     private func hasScreen(_ url: URL) -> Bool {
-        screens != nil && url != webPage && onServer(url) && (rule(for: url.path)?.native ?? false)
+        screens != nil && decoded(url) != webPage && onServer(url) && (rule(for: url.path)?.native ?? false)
     }
 
     // `native.forgetPages`, for an app whose pages don't share who is signed in.
@@ -1671,7 +1698,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // it, for the offline page to show the next time the server can't be reached.
     private func showScreen() {
         guard let screens = screens, let webview = webview, let url = webview.url else { return }
-        if url == webPage { return hideScreen() }
+        // A link to a part of the web page doesn't leave it.
+        if decoded(url) == webPage { return hideScreen() }
         webPage = nil
         if url != awaited { awaited = nil }
         if url.scheme == "lairport" {
@@ -1803,6 +1831,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     private func endVisit() {
+        keepsState = false
         screens?.endVisit()
         endLoading()
     }
@@ -1855,9 +1884,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self.visit(
                 self.serverURL(url), fromTab: false,
                 options: "{ replace: \(replace), preserveState: \(keepState), preserveScroll: \(keepState) }")
+            self.keepsState = keepState
         },
         post: { [weak self] url, data, files in
             guard let self = self else { return }
+            self.keepsState = false
             // A saved screen on the offline page has no server to send its form to.
             if self.offlinePage() != nil {
                 self.endVisit()
@@ -1895,7 +1926,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         },
         showWebPage: { [weak self] in
             guard let self = self else { return }
-            self.webPage = self.webview?.url
+            self.webPage = self.webview?.url.map(self.decoded)
             self.follow()
         },
         forgetPages: { [weak self] in self?.forgetPages() },
@@ -2129,6 +2160,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             historyBack()
         } else if let page = stack.last {
             visit(page.absoluteString, fromTab: false)
+            backTo = page
         }
     }
 
@@ -2423,6 +2455,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             let data = try? JSONSerialization.data(withJSONObject: [url]),
             let literal = String(data: data, encoding: .utf8) else { return }
         tabTapped = fromTab
+        backTo = nil
+        keepsState = false
         webview.evaluateJavaScript(
             "(u => window.__lairportVisit ? window.__lairportVisit(u, \(options)) : location.assign(u))(\(literal)[0])")
     }
@@ -2690,6 +2724,11 @@ interface ScreenHost {
     /// `refreshable` is the page's `pull_to_refresh`.
     fun show(frame: FrameLayout, page: String, saved: Boolean, refreshable: Boolean, night: Boolean, actions: ScreenActions): Boolean
     fun hide()
+    /// The user came to another page. Going `back` shows its screen where the user left it, and with
+    /// `keepState` the next screen keeps this one's state when both draw the same component.
+    fun arrive(back: Boolean, keepState: Boolean)
+    /// Drops the state of every screen, for another user or server.
+    fun forgetStates()
     /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
     /// form's files is sent.
     fun progress(kind: String, running: Boolean, percent: Int?)
@@ -2778,8 +2817,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var screenShown = false
     // What shows that a page is on its way.
     private var loadingSign: View? = null
-    // The page a screen asked to show as a web page, until the user leaves it.
+    // The page a screen asked to show as a web page, until the user leaves it, as `decoded` gives it.
     private var webPage: String? = null
+    // The last page and its place in the WebView's history, which tell a screen how the user came to it.
+    private var arrived: Pair<Int, String>? = null
+    // The page that Back opens with a visit, when the history has another one behind this.
+    private var backTo: String? = null
+    // Whether the screen's last visit keeps its state.
+    private var keepsState = false
     // The page whose screen the hidden web page waits for, or that shows as it is for want of one.
     private var awaited: String? = null
     // Saved pages are written, read, and deleted in turn.
@@ -2815,6 +2860,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         nextBackdrop = null
         turn = null
         lastPage = null
+        arrived = null
         keyboardOpen = false
         screenShown = false
         pageButtons = null
@@ -3335,6 +3381,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             refresh?.isRefreshing = false
             refresh?.isEnabled = false
             hideScreen()
+            screens?.forgetStates()
             closeSheet()
             turn = null
             currentTab = null
@@ -3363,6 +3410,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val rule = rule(path)
         refresh?.isRefreshing = false
         refresh?.isEnabled = rule.pullToRefresh
+        if (!arriving) arrive(page, history)
         showScreen(webView, page)
         if (rule.modal) {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
@@ -3430,10 +3478,23 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         return last.takeIf { index == history.currentIndex && last != url && before != last }
     }
 
+    // Tells the screens how the user came to a page: Back, or a new visit.
+    private fun arrive(url: String, history: WebBackForwardList) {
+        val last = arrived
+        arrived = history.currentIndex to url
+        if (last?.second == url) return
+        val back = url == backTo || (last != null && history.currentIndex < last.first)
+        screens?.arrive(back, keepsState)
+        backTo = null
+        // A search visits again before its last visit has come, so a new page doesn't end this.
+        if (back) keepsState = false
+    }
+
     // The next user starts with each tab's own page, not where the last one was. The page on
     // screen is the first of its tab's new stack.
     private fun forgetNavigation() {
         forgetPage()
+        screens?.forgetStates()
         stacks.clear()
         routeValues.clear()
         tabLanding = null
@@ -3458,6 +3519,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         refresh?.isRefreshing = false
         tabTapped = false
         closeSheet()
+        arrive(url, webView.copyBackForwardList())
         showScreen(webView, url)
         drawButtons()
         if (appOrigin != null) return
@@ -3665,7 +3727,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun showScreen(webView: WebView, url: String) {
         val screens = screens ?: return
         val frame = frame ?: return
-        if (url == webPage) return hideScreen()
+        // A link to a part of the web page doesn't leave it.
+        if (decoded(url) == webPage) return hideScreen()
         webPage = null
         if (url != awaited) awaited = null
         val page = Uri.parse(url)
@@ -3781,6 +3844,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     private fun endVisit() {
+        keepsState = false
         screens?.endVisit()
         endLoading()
     }
@@ -3829,6 +3893,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         visit = { url, replace, keepState ->
             val options = "{ replace: $replace, preserveState: $keepState, preserveScroll: $keepState }"
             webView?.let { visit(it, serverUrl(it, url), false, options) }
+            keepsState = keepState
         },
         post = { url, data, files -> sendForm(url, data, files) },
         back = { goBack() },
@@ -3838,7 +3903,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         },
         showWebPage = {
             webView?.let {
-                webPage = it.url
+                webPage = it.url?.let(::decoded)
                 follow(it)
             }
         },
@@ -3851,6 +3916,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     private fun sendForm(url: String, data: String, files: String) {
         val webView = webView ?: return
+        keepsState = false
         // A saved screen on the offline page has no server to send its form to.
         if (offlinePage(webView) != null) {
             endVisit()
@@ -4104,13 +4170,18 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val page = stack[stack.size - 2]
             turn = webView.url?.let { Turn(it, page) }
             // The WebView's own history keeps the page's scroll position, so it goes back when it agrees.
-            if (previous == page) webView.evaluateJavascript("history.back()", null) else visit(webView, page, false)
+            if (previous == page) webView.evaluateJavascript("history.back()", null) else returnTo(webView, page)
             return true
         }
         if (tab == 0) return false
         val first = stacks[0]?.lastOrNull()
-        if (first != null) visit(webView, first, false) else open(webView, tabs[0])
+        if (first != null) returnTo(webView, first) else open(webView, tabs[0])
         return true
+    }
+
+    private fun returnTo(webView: WebView, page: String) {
+        visit(webView, page, false)
+        backTo = page
     }
 
     // What Back does on an app's first page since Android 12: the app goes to the background.
@@ -4173,6 +4244,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // stay, as with a `<Link>`; a full load otherwise.
     private fun visit(webView: WebView, url: String, fromTab: Boolean, options: String = "undefined") {
         tabTapped = fromTab
+        backTo = null
+        keepsState = false
         val script = "(u => window.__lairportVisit ? window.__lairportVisit(u, $options) : location.assign(u))"
         webView.evaluateJavascript("$script(${org.json.JSONObject.quote(url)})", null)
     }

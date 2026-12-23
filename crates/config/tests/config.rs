@@ -4775,8 +4775,6 @@ fn the_navigator_is_generated() {
     let refused = host.find("if (!screen.accepts(props))").unwrap();
     assert!(refused < host.find("shown = Shown(").unwrap(), "{host}");
     assert!(host.contains("testTagsAsResourceId = true"), "{host}");
-    assert!(config.android_plugin().contains("if (url == webPage) return hideScreen()"));
-    assert!(config.ios_plugin().contains("if url == webPage { return hideScreen() }"));
 
     let off = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert!(off.android_navigator().ends_with("\npackage screens\n"), "{}", off.android_navigator());
@@ -4988,6 +4986,87 @@ fn a_native_page_hides_until_its_screen_draws_or_none_can() {
     }
     let finished = between(&ios, "webview.observe(\\.isLoading)", "\n        })");
     assert!(finished.contains("self?.follow()"), "{finished}");
+}
+
+/// Back from a row showed the list at its top.
+#[test]
+fn back_shows_a_native_screen_where_the_user_left_it() {
+    let config = with_screens("com.acme.app");
+    let host = config.android_screens();
+    assert!(host.contains("states.SaveableStateProvider(shown.stateKey) {"), "{host}");
+    // The holder outlives a screen, and a sheet that opens over it.
+    let drawn = between(&host, "    private fun ShownScreen() {", "\n    }\n");
+    let holder = drawn.find("rememberSaveableStateHolder()").unwrap();
+    assert!(holder < drawn.find("shown ?: return").unwrap(), "{drawn}");
+    assert!(drawn.contains("dropped.forEach(states::removeState)"), "{drawn}");
+    assert!(host.contains("ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed"), "{host}");
+    let key = between(&host, "    private fun stateKey(", "\n    }\n");
+    let steps =
+        ["before >= 0 -> visited[before].stateKey", "last.component == component -> last.stateKey", "++lastKey"];
+    assert!(steps.map(|step| key.find(step).unwrap()).is_sorted(), "{key}");
+
+    let swift = config.ios_screens();
+    assert!(swift.contains("ForEach(model.screens, id: \\.stateKey)"), "{swift}");
+    let key = between(&swift, "    private func stateKey(", "\n    }\n");
+    let steps = ["key = visited[before].stateKey", "last.component == component", "lastKey += 1", "behind.suffix(5)"];
+    assert!(steps.map(|step| key.find(step).unwrap()).is_sorted(), "{key}");
+    assert!(between(&swift, "    private func leave() {", "\n    }\n").contains("endEditing(true)"), "{swift}");
+
+    // The shell says how the user came to a page before its screen draws, and once for each page.
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let follow = between(&android, "    private fun follow(webView: WebView) {", "\n    }\n");
+    assert!(follow.contains("if (!arriving) arrive(page, history)\n        showScreen(webView, page)"), "{follow}");
+    let arrive = between(&android, "    private fun arrive(", "\n    }\n");
+    let steps = ["if (last?.second == url) return", "url == backTo", "screens?.arrive(back, keepsState)"];
+    assert!(steps.map(|step| arrive.find(step).unwrap()).is_sorted(), "{arrive}");
+    let follow = between(&ios, "    private func follow() {", "\n    }\n");
+    assert!(follow.contains("if !arriving { arrive(url, in: history) }\n        showScreen()"), "{follow}");
+    let arrive = between(&ios, "    private func arrive(", "\n    }\n");
+    let steps = ["guard last?.url != url", "url == backTo", "screens?.arrive(back: back, keepState: keepsState)"];
+    assert!(steps.map(|step| arrive.find(step).unwrap()).is_sorted(), "{arrive}");
+
+    // The next user doesn't see what the last one typed.
+    let forget = between(&android, "    private fun forgetNavigation() {", "\n    }\n");
+    assert!(forget.contains("screens?.forgetStates()"), "{forget}");
+    let forget = between(&ios, "    private func forgetNavigation() {", "\n    }\n");
+    assert!(forget.contains("screens?.forgetStates()"), "{forget}");
+}
+
+#[test]
+fn a_native_screen_replaces_a_page_and_loads_more() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    assert!(android.contains("{ replace: $replace, preserveState: $keepState, preserveScroll: $keepState }"));
+    assert!(ios.contains(r"{ replace: \(replace), preserveState: \(keepState), preserveScroll: \(keepState) }"));
+    assert!(android.contains("            keepsState = keepState\n"), "{android}");
+    assert!(ios.contains("            self.keepsState = keepState\n"), "{ios}");
+    assert!(android.contains("window.__lairportReload(${org.json.JSONArray(only)})"));
+    assert!(ios.contains(r"window.__lairportReload(\(props))"));
+    assert!(android.contains("window.__lairportMore(${org.json.JSONObject.quote(prop)})"));
+    assert!(ios.contains(r"window.__lairportMore(\(quoted)[0])"));
+    for navigator in [config.android_navigator(), config.ios_screens()] {
+        assert!(navigator.contains(r#"page["scrollProps"]"#) && navigator.contains(r#""nextPage""#), "{navigator}");
+    }
+}
+
+/// A form error for a field that this version of the app doesn't draw left the user stuck.
+#[test]
+fn a_native_page_can_show_as_a_web_page_until_the_user_leaves_it() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    assert!(android.contains("webPage = it.url?.let(::decoded)\n                follow(it)"), "{android}");
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    // A link to a part of the page changes only the fragment, which `decoded` leaves out.
+    assert!(show.contains("if (decoded(url) == webPage) return hideScreen()\n        webPage = null"), "{show}");
+    assert!(ios.contains("self.webPage = self.webview?.url.map(self.decoded)\n            self.follow()"), "{ios}");
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    assert!(show.contains("if decoded(url) == webPage { return hideScreen() }\n        webPage = nil"), "{show}");
+
+    let button = "Continue on the web page";
+    let errors = between(&config.android_navigator(), "fun FormErrors(", "\n}\n").to_owned();
+    assert!(errors.contains(button) && errors.contains("navigator.showWebPage()"), "{errors}");
+    let errors = between(&config.ios_screens(), "struct FormErrors: View {", "\n}\n").to_owned();
+    assert!(errors.contains(button) && errors.contains("navigator.showWebPage()"), "{errors}");
 }
 
 /// SwiftUI's keyboard, rotation and dialogs need a controller around the screen.

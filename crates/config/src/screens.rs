@@ -143,6 +143,8 @@ import kotlinx.serialization.serializer
  * What a native screen can do: visit a route, send a form to one, or go back. A route that isn't
  * native opens as a web page, and Back returns here. A pull on a screen that scrolls, such as a
  * column with `verticalScroll`, loads its props again, unless its rule says `pull_to_refresh = false`.
+ * Back shows a screen where the user left it: its scroll position, and what it holds in
+ * `rememberSaveable`. A new visit starts it afresh.
  */
 class NativeNavigator internal constructor(private val actions: ScreenActions) {
     /** Whether a form is on its way. */
@@ -321,13 +323,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -346,7 +350,7 @@ import screens.screens as registry
 /// component, with the page's props, over the WebView.
 class LairportScreens(private val activity: Activity) : ScreenHost {
     private class Shown(
-        val url: String,
+        val stateKey: Int,
         val screen: NativeScreen,
         val props: JsonObject,
         val saved: Boolean,
@@ -362,6 +366,17 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
     // The screen's component and path, which stay the same as a filter changes the query or a form
     // comes back with errors.
     private var place: String? = null
+
+    // The screens Back can return to, and the last one drawn. Each keeps its state under its key.
+    private class Visited(val url: String, val component: String, val stateKey: Int)
+    private var visited = emptyList<Visited>()
+    private var lastKey = 0
+    // The keys whose state Back can't return to anymore.
+    private val dropped = mutableListOf<Int>()
+    // How the user came to the page. Without a step to another page, such as for a form that comes
+    // back with errors, the screen keeps its state.
+    private var cameBack = false
+    private var keepsState = true
 
     // A pull's spinner turns until the page comes back with its props, or gives up after a while.
     private var refreshing by mutableStateOf(false)
@@ -379,10 +394,14 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
         val url = json["url"]?.jsonPrimitive?.contentOrNull ?: ""
         val navigator = navigator ?: NativeNavigator(actions).also { navigator = it }
         navigator.show(json)
-        shown = Shown(url, screen, props, saved, refreshable, night) { actions.reload(emptyList()) }
+        shown = Shown(stateKey(url, component), screen, props, saved, refreshable, night) { actions.reload(emptyList()) }
         view?.removeCallbacks(settle)
         refreshing = false
-        val view = view ?: ComposeView(activity).apply { setContent { ShownScreen() } }.also { view = it }
+        val view = view ?: ComposeView(activity).apply {
+            // The page and its screens leave the window for a moment as a sheet opens or closes.
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { ShownScreen() }
+        }.also { view = it }
         if (view.parent !== frame) {
             (view.parent as? ViewGroup)?.removeView(view)
             frame.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -394,6 +413,32 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
             moveTalkBack(view, place, actions)
         }
         return true
+    }
+
+    override fun arrive(back: Boolean, keepState: Boolean) {
+        cameBack = back
+        keepsState = keepState && !back
+    }
+
+    override fun forgetStates() {
+        dropped += visited.map { it.stateKey }
+        visited = emptyList()
+    }
+
+    private fun stateKey(url: String, component: String): Int {
+        val before = if (cameBack) visited.indexOfLast { it.url == url && it.component == component } else -1
+        val last = visited.lastOrNull()
+        val key = when {
+            before >= 0 -> visited[before].stateKey
+            keepsState && last != null && last.component == component -> last.stateKey
+            else -> ++lastKey
+        }
+        val behind = if (before >= 0) visited.take(before) else visited.filter { it.url != url && it.stateKey != key }
+        dropped += visited.map { it.stateKey } - behind.map { it.stateKey }.toSet() - key
+        visited = behind + Visited(url, component, key)
+        cameBack = false
+        keepsState = true
+        return key
     }
 
     // TalkBack moves to a pane as it appears, and says its title. Compose needs a moment to draw the
@@ -439,6 +484,11 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
     @Composable
     private fun ShownScreen() {
+        val states = rememberSaveableStateHolder()
+        SideEffect {
+            dropped.forEach(states::removeState)
+            dropped.clear()
+        }
         val shown = shown ?: return
         val navigator = navigator ?: return
         MaterialTheme(colorScheme = if (shown.night) colors.dark else colors.light) {
@@ -454,8 +504,7 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             )
                         }
-                        // A screen starts afresh for each page, such as another receipt.
-                        key(shown.url) { shown.screen.content(shown.props, navigator) }
+                        states.SaveableStateProvider(shown.stateKey) { shown.screen.content(shown.props, navigator) }
                     }
                 }
                 if (shown.refreshable) {
@@ -486,7 +535,8 @@ import WebKit
 
 /// What a native screen can do: visit a route, send a form to one, or go back. A route that isn't
 /// native opens as a web page, and Back returns here. A pull on a screen that scrolls loads its
-/// props again, unless its rule says `pull_to_refresh = false`.
+/// props again, unless its rule says `pull_to_refresh = false`. Back shows one of the last five
+/// screens where the user left it, with its scroll position and `@State`. A new visit starts it afresh.
 @MainActor
 final class NativeNavigator: ObservableObject {
     /// Whether a form is on its way.
@@ -655,6 +705,18 @@ final class LairportScreens: LairportScreenHost {
     // The screen's component and path, which stay the same as a filter changes the query or a form
     // comes back with errors.
     private var place: String?
+    // The screens Back can return to, and the last one drawn. Each keeps its state under its key.
+    private struct Visited {
+        let url: String
+        let component: String
+        let stateKey: Int
+    }
+    private var visited: [Visited] = []
+    private var lastKey = 0
+    // How the user came to the page. Without a step to another page, such as for a form that comes
+    // back with errors, the screen keeps its state.
+    private var cameBack = false
+    private var keepsState = true
 
     // The app calls it on the main thread, where the screens live.
     func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool {
@@ -678,8 +740,12 @@ final class LairportScreens: LairportScreenHost {
         }
         navigator.show(object)
         let url = object["url"] as? String ?? ""
-        model.shown = LairportShown(
-            url: url, screen: screen, saved: saved, refreshable: refreshable, reload: { actions.reload([]) })
+        let key = stateKey(url, component)
+        if model.visible && model.screens.last?.stateKey != key { leave() }
+        let kept = Set(visited.map { $0.stateKey }).subtracting([key])
+        model.screens = model.screens.filter { kept.contains($0.stateKey) } + [LairportShown(
+            stateKey: key, screen: screen, saved: saved, refreshable: refreshable, reload: { actions.reload([]) })]
+        model.visible = true
         model.settle()
         let view = host.view!
         if let parent = webview.superview { move(to: parent, over: webview) }
@@ -693,6 +759,49 @@ final class LairportScreens: LairportScreenHost {
             }
         }
         return true
+    }
+
+    func arrive(back: Bool, keepState: Bool) {
+        cameBack = back
+        keepsState = keepState && !back
+    }
+
+    func forgetStates() {
+        visited = []
+        // The one on screen goes as the next one draws.
+        if !model.visible { model.screens = [] }
+    }
+
+    private func stateKey(_ url: String, _ component: String) -> Int {
+        let before = cameBack ? visited.lastIndex { $0.url == url && $0.component == component } : nil
+        var behind: [Visited]
+        let key: Int
+        if let before = before {
+            key = visited[before].stateKey
+            behind = Array(visited.prefix(before))
+        } else {
+            if keepsState, let last = visited.last, last.component == component {
+                key = last.stateKey
+            } else {
+                lastKey += 1
+                key = lastKey
+            }
+            behind = visited.filter { $0.url != url && $0.stateKey != key }
+        }
+        behind.append(Visited(url: url, component: component, stateKey: key))
+        // A kept screen stays in memory, so only five do.
+        visited = Array(behind.suffix(5))
+        cameBack = false
+        keepsState = true
+        return key
+    }
+
+    // A screen that is kept would keep the keyboard too. One that shows a dialog or a sheet isn't
+    // kept, which closes it.
+    @MainActor
+    private func leave() {
+        host.view.endEditing(true)
+        if host.presentedViewController != nil { model.screens.removeLast() }
     }
 
     // The WebView moves between the window and a sheet, and the screen with it, as a child of the
@@ -739,8 +848,9 @@ final class LairportScreens: LairportScreenHost {
 
     func hide() {
         place = nil
+        MainActor.assumeIsolated { if model.visible { leave() } }
         host.view.isHidden = true
-        model.shown = nil
+        model.visible = false
         endVisit()
     }
 
@@ -765,7 +875,7 @@ final class LairportScreens: LairportScreenHost {
 }
 
 struct LairportShown {
-    let url: String
+    let stateKey: Int
     let screen: AnyView
     let saved: Bool
     let refreshable: Bool
@@ -773,7 +883,10 @@ struct LairportShown {
 }
 
 final class LairportScreenModel: ObservableObject {
-    @Published var shown: LairportShown?
+    /// The screens Back can return to, and the one to show last. SwiftUI keeps the scroll position and
+    /// state of a view only while it's there, so the others stay under it, unseen.
+    @Published var screens: [LairportShown] = []
+    @Published var visible = false
 
     // A pull's spinner turns until the page comes back with its props, or gives up after a while.
     private var pull: CheckedContinuation<Void, Never>?
@@ -786,7 +899,7 @@ final class LairportScreenModel: ObservableObject {
             pull = continuation
             pulls += 1
             let this = pulls
-            shown?.reload()
+            screens.last?.reload()
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
                 if self?.pulls == this { self?.settle() }
             }
@@ -803,32 +916,43 @@ struct LairportScreenRoot: View {
     @ObservedObject var model: LairportScreenModel
 
     var body: some View {
-        // Pull to refresh loads the page's props again, as the page's own pull does. It reaches a
-        // screen that scrolls, such as a List, a Form, or a ScrollView.
-        if model.shown?.refreshable ?? false {
-            content.refreshable { await model.refresh() }
-        } else {
-            content
-        }
-    }
-
-    @MainActor
-    private var content: some View {
-        VStack(spacing: 0) {
-            if let shown = model.shown {
-                if shown.saved {
-                    Text("Offline. This is the page as you last saw it.")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .padding(.vertical, 8)
-                }
-                // A screen starts afresh for each page, such as another receipt.
-                shown.screen.id(shown.url)
+        ZStack(alignment: .top) {
+            ForEach(model.screens, id: \.stateKey) { shown in
+                let current = model.visible && shown.stateKey == model.screens.last?.stateKey
+                screen(shown)
+                    .opacity(current ? 1 : 0)
+                    .allowsHitTesting(current)
+                    .accessibilityHidden(!current)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(UIColor.systemBackground))
         .tint(Screens.tint)
+    }
+
+    // Pull to refresh loads the page's props again, as the page's own pull does. It reaches a
+    // screen that scrolls, such as a List, a Form, or a ScrollView.
+    @MainActor @ViewBuilder
+    private func screen(_ shown: LairportShown) -> some View {
+        if shown.refreshable {
+            content(shown).refreshable { await model.refresh() }
+        } else {
+            content(shown)
+        }
+    }
+
+    @MainActor
+    private func content(_ shown: LairportShown) -> some View {
+        VStack(spacing: 0) {
+            if shown.saved {
+                Text("Offline. This is the page as you last saw it.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 8)
+            }
+            shown.screen
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 "#;
