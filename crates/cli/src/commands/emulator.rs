@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use miette::{IntoDiagnostic, Result, miette};
 
+use crate::process::output_within;
 use crate::{android, ui};
 
 /// The ABI emulators run fast on this computer.
@@ -83,21 +85,23 @@ pub fn create(name: &str) -> Result<u8> {
     }
     std::fs::create_dir_all(&home).into_diagnostic()?;
     ui::step(format!("Creating the {name} emulator from {image}..."));
-    let output = Command::new(&tool)
+    let mut avdmanager = Command::new(&tool);
+    avdmanager
         .args(["create", "avd", "--name", name, "--package", &image, "--device", "pixel_9"])
         .arg("--path")
         .arg(home.join(format!("{name}.avd")))
-        .env("ANDROID_AVD_HOME", &home)
-        .stdin(std::process::Stdio::piped())
-        .output()
-        .into_diagnostic()?;
-    if !output.status.success() {
-        return Err(miette!(
+        .env("ANDROID_AVD_HOME", &home);
+    let failed = |why: &str| {
+        miette!(
             code = "emulator::create_failed",
             help = "run `lairport doctor --platform android` to check the SDK",
-            "avdmanager couldn't create {name}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+            "avdmanager couldn't create {name}: {why}"
+        )
+    };
+    let output =
+        output_within(&mut avdmanager, Duration::from_secs(120)).map_err(|error| failed(&error.to_string()))?;
+    if !output.status.success() {
+        return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
     }
     // 4 GB, as the WebView and a dev build are slow in the default 2 GB.
     let config = home.join(format!("{name}.avd/config.ini"));

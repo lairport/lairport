@@ -2,6 +2,9 @@
 //! `cargo tauri android` will work.
 
 use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crate::process::{QUERY_LIMIT, output_within, shell_quote};
 
 /// Where the SDK is, and whether `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) says so.
 pub struct Sdk {
@@ -69,14 +72,26 @@ pub fn adb_path() -> PathBuf {
     adb(sdk().as_ref().map(|sdk| sdk.path.as_path()))
 }
 
-/// Every device `adb devices` lists as ready, or none when adb is missing.
+/// Runs adb and returns its output. A stuck adb server or phone never answers, so it gets a limit.
+fn run_adb(args: &[&str]) -> std::io::Result<Output> {
+    output_within(std::process::Command::new(adb_path()).args(args), QUERY_LIMIT)
+}
+
+/// Every device `adb devices` lists as ready, or none when adb is missing or not answering.
 pub fn devices() -> Vec<Device> {
-    let adb = adb_path();
-    let run = |args: &[&str]| {
-        let output = std::process::Command::new(&adb).args(args).output().ok()?;
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    let list = run_adb(&["devices"]);
+    if list.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            let adb = shell_quote(&adb_path().display().to_string());
+            crate::ui::warn(format!("adb is not answering. Run `{adb} kill-server`, then try again."));
+        });
+    }
+    let text = |output: std::io::Result<Output>| {
+        let output = output.ok().filter(|output| output.status.success())?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let Some(list) = run(&["devices"]) else { return Vec::new() };
+    let Some(list) = text(list) else { return Vec::new() };
     list.lines()
         .skip(1)
         .filter_map(|line| {
@@ -86,10 +101,11 @@ pub fn devices() -> Vec<Device> {
         })
         .map(|serial| {
             let name = if serial.starts_with("emulator-") {
-                run(&["-s", serial, "emu", "avd", "name"])
+                run_adb(&["-s", serial, "emu", "avd", "name"])
             } else {
-                run(&["-s", serial, "shell", "getprop", "ro.product.model"])
+                run_adb(&["-s", serial, "shell", "getprop", "ro.product.model"])
             };
+            let name = text(name);
             let name = name.as_deref().and_then(|name| name.lines().next()).map(str::trim).unwrap_or_default();
             Device {
                 serial: serial.to_owned(),
@@ -108,10 +124,7 @@ pub fn tauri_name(device: &Device) -> String {
     if device.serial.starts_with("emulator-") {
         return device.name.clone();
     }
-    let output = std::process::Command::new(adb_path())
-        .args(["-s", &device.serial, "shell", "dumpsys", "bluetooth_manager"])
-        .output();
-    output
+    run_adb(&["-s", &device.serial, "shell", "dumpsys", "bluetooth_manager"])
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| bluetooth_name(&String::from_utf8_lossy(&output.stdout)))
@@ -139,10 +152,7 @@ pub struct Installed {
 
 /// What `app_id` the device has installed, if anything.
 pub fn installed(serial: &str, app_id: &str) -> Option<Installed> {
-    let output = std::process::Command::new(adb_path())
-        .args(["-s", serial, "shell", "dumpsys", "package", app_id])
-        .output()
-        .ok()?;
+    let output = run_adb(&["-s", serial, "shell", "dumpsys", "package", app_id]).ok()?;
     parse_installed(&String::from_utf8_lossy(&output.stdout), app_id)
 }
 
@@ -214,7 +224,7 @@ pub struct StartedEmulator {
 
 impl Drop for StartedEmulator {
     fn drop(&mut self) {
-        let _ = std::process::Command::new(adb_path()).args(["-s", &self.serial, "emu", "kill"]).output();
+        let _ = run_adb(&["-s", &self.serial, "emu", "kill"]);
     }
 }
 
@@ -241,9 +251,8 @@ pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
         miette::miette!(code = "emulator::cannot_start", "cannot start the {avd} emulator: {error}")
     })?;
     let started = std::time::Instant::now();
-    let adb = adb_path();
     let read = |args: &[&str]| {
-        let output = std::process::Command::new(&adb).args(args).output().ok()?;
+        let output = run_adb(args).ok()?;
         Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
     let mut serial: Option<String> = None;
@@ -278,10 +287,7 @@ pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
 
 /// When `app_id` was last installed on the device, from `dumpsys package`.
 pub fn last_installed(serial: &str, app_id: &str) -> Option<String> {
-    let output = std::process::Command::new(adb_path())
-        .args(["-s", serial, "shell", "dumpsys", "package", app_id])
-        .output()
-        .ok()?;
+    let output = run_adb(&["-s", serial, "shell", "dumpsys", "package", app_id]).ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let package = text.split(&format!("Package [{app_id}]")).nth(1)?;
     Some(package.split("lastUpdateTime=").nth(1)?.lines().next()?.trim().to_owned())
@@ -289,9 +295,7 @@ pub fn last_installed(serial: &str, app_id: &str) -> Option<String> {
 
 /// Whether `app_id` is running on the device.
 pub fn app_running(serial: &str, app_id: &str) -> bool {
-    std::process::Command::new(adb_path())
-        .args(["-s", serial, "shell", "pidof", app_id])
-        .output()
+    run_adb(&["-s", serial, "shell", "pidof", app_id])
         .is_ok_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
 }
 

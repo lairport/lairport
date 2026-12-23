@@ -7,6 +7,7 @@ use miette::Result;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::process::{QUERY_LIMIT, output_within};
 use crate::{Platform, android, ui};
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,7 +106,9 @@ fn ios() -> Vec<Device> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let Ok(output) = Command::new("xcrun").args(["simctl", "list", "devices", "available", "--json"]).output() else {
+    let mut simctl = Command::new("xcrun");
+    simctl.args(["simctl", "list", "devices", "available", "--json"]);
+    let Ok(output) = output_within(&mut simctl, QUERY_LIMIT) else {
         return Vec::new();
     };
     let list: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
@@ -153,7 +156,9 @@ fn android_devices() -> Vec<Device> {
         .as_ref()
         .map(|sdk| sdk.path.join("emulator").join(if cfg!(windows) { "emulator.exe" } else { "emulator" }))
         .filter(|path| path.is_file());
-    if let Some(output) = emulator.and_then(|emulator| Command::new(emulator).arg("-list-avds").output().ok()) {
+    if let Some(output) =
+        emulator.and_then(|emulator| output_within(Command::new(emulator).arg("-list-avds"), QUERY_LIMIT).ok())
+    {
         for avd in String::from_utf8_lossy(&output.stdout).lines().map(str::trim) {
             // The emulator prints notices such as "INFO | ..." before the names.
             if avd.is_empty() || avd.contains(' ') || connected.iter().any(|device| device.name == avd) {

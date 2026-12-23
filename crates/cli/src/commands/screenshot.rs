@@ -3,10 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::devices::{self, Device};
+use crate::process::output_within;
 use crate::{Platform, ScreenshotArgs, android, ui};
 
 pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
@@ -43,31 +45,32 @@ pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
 
 /// Writes the device's screen to `file` as a PNG.
 pub fn capture(device: &Device, file: &PathBuf) -> Result<()> {
-    let output = match device.platform() {
-        Platform::Android => {
-            let output = Command::new(android::adb_path())
-                .args(["-s", &device.id, "exec-out", "screencap", "-p"])
-                .output()
-                .into_diagnostic()?;
-            if output.status.success() && output.stdout.starts_with(b"\x89PNG") {
-                std::fs::write(file, &output.stdout).into_diagnostic()?;
-            }
-            output
-        }
-        _ => Command::new("xcrun")
-            .args(["simctl", "io", &device.id, "screenshot", "--type=png"])
-            .arg(file)
-            .output()
-            .into_diagnostic()?,
-    };
-    if !output.status.success() || !file.exists() {
-        return Err(miette!(
+    let failed = |why: &str| {
+        miette!(
             code = "screenshot::failed",
             help = "check that the device is unlocked and still running with `lairport devices`",
-            "couldn't take a screenshot of {}: {}",
-            device.name,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+            "couldn't take a screenshot of {}: {why}",
+            device.name
+        )
+    };
+    let mut command = match device.platform() {
+        Platform::Android => {
+            let mut adb = Command::new(android::adb_path());
+            adb.args(["-s", &device.id, "exec-out", "screencap", "-p"]);
+            adb
+        }
+        _ => {
+            let mut simctl = Command::new("xcrun");
+            simctl.args(["simctl", "io", &device.id, "screenshot", "--type=png"]).arg(file);
+            simctl
+        }
+    };
+    let output = output_within(&mut command, Duration::from_secs(30)).map_err(|error| failed(&error.to_string()))?;
+    if device.platform() == Platform::Android && output.status.success() && output.stdout.starts_with(b"\x89PNG") {
+        std::fs::write(file, &output.stdout).into_diagnostic()?;
+    }
+    if !output.status.success() || !file.exists() {
+        return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
     }
     Ok(())
 }

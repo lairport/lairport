@@ -1,7 +1,9 @@
 //! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
 
-use std::io::IsTerminal;
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
 use owo_colors::AnsiColors;
@@ -215,6 +217,68 @@ fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::
     }
 }
 
+/// How long adb, simctl, and the emulator get to answer a question, such as which devices there are.
+pub const QUERY_LIMIT: Duration = Duration::from_secs(10);
+
+/// Runs `command` without input and returns its output, like [`Command::output`], but stops it
+/// and fails with [`ErrorKind::TimedOut`] when it takes longer than `limit`.
+pub fn output_within(command: &mut Command, limit: Duration) -> std::io::Result<Output> {
+    let deadline = Instant::now() + limit;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = read_in_background(child.stdout.take().expect("piped"));
+    let stderr = read_in_background(child.stderr.take().expect("piped"));
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let status = loop {
+        let status = child.try_wait()?;
+        if status.is_some() || left().is_zero() {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    match status {
+        // A program it started may still hold the pipes open, so reading them has the limit too.
+        Some(status) => {
+            if let (Ok(stdout), Ok(stderr)) = (stdout.recv_timeout(left()), stderr.recv_timeout(left())) {
+                return Ok(Output { status, stdout, stderr });
+            }
+        }
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    let words = std::iter::once(command.get_program()).chain(command.get_args());
+    let line = words.map(|word| shell_quote(&word.to_string_lossy())).collect::<Vec<_>>().join(" ");
+    Err(std::io::Error::new(ErrorKind::TimedOut, format!("`{line}` did not finish within {} seconds", limit.as_secs())))
+}
+
+/// Everything `from` holds, sent once it ends.
+fn read_in_background(mut from: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = from.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    rx
+}
+
+/// Calls `each` with every line of `from`, without its line ending, until `from` ends or `each`
+/// returns false. Bytes that are not UTF-8 become `\u{fffd}`, so one such line in a log doesn't
+/// end it, as it does with [`BufRead::lines`].
+pub fn read_lines(from: impl Read, mut each: impl FnMut(String) -> bool) {
+    let mut from = BufReader::new(from);
+    let mut line = Vec::new();
+    // `read_until` itself tries again when a signal interrupts it.
+    while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        let text = line.strip_suffix(b"\n").map_or(&line[..], |text| text.strip_suffix(b"\r").unwrap_or(text));
+        if !each(String::from_utf8_lossy(text).into_owned()) {
+            break;
+        }
+        line.clear();
+    }
+}
+
 /// The executable `Command` runs for `program`. On Windows, npm and the package managers it
 /// installs are `.cmd` scripts, which `Command` finds only by their full name.
 pub fn executable(program: &str) -> String {
@@ -235,7 +299,10 @@ pub fn shell_quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Process;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::{Process, output_within, read_lines};
     use crate::project::Project;
 
     /// A process that fails with `output` on its first run and passes on its second.
@@ -257,5 +324,45 @@ mod tests {
         let other = flaky("linker `cc` not found");
         assert!(other.run_retrying(&project(&dir), flake, "Again.").is_err(), "no second run");
         assert!(dir.path().join("ran").exists());
+    }
+
+    #[test]
+    fn read_lines_survives_bytes_that_are_not_utf8() {
+        let mut lines = Vec::new();
+        read_lines(&b"caf\xe9\r\n\nafter\nend"[..], |line| {
+            lines.push(line);
+            true
+        });
+        assert_eq!(lines, ["caf\u{fffd}", "", "after", "end"]);
+
+        let mut first = Vec::new();
+        read_lines(&b"one\ntwo\n"[..], |line| {
+            first.push(line);
+            false
+        });
+        assert_eq!(first, ["one"], "false stops the reading");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_within_stops_a_stuck_command() {
+        let sh = |script: &str, limit| output_within(Command::new("sh").args(["-c", script]), limit);
+
+        let output = sh("echo out; echo err >&2; exit 3", Duration::from_secs(30)).unwrap();
+        assert_eq!((&output.stdout[..], &output.stderr[..]), (&b"out\n"[..], &b"err\n"[..]));
+        assert_eq!(output.status.code(), Some(3));
+
+        // More than a pipe holds, which would block a command whose output nobody reads.
+        let output = sh("head -c 300000 /dev/zero", Duration::from_secs(30)).unwrap();
+        assert_eq!(output.stdout.len(), 300_000);
+
+        // The second one ends at once, but leaves a program behind that holds its output open.
+        for script in ["exec sleep 20", "sleep 20 & echo started"] {
+            let started = Instant::now();
+            let error = sh(script, Duration::from_secs(1)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            assert_eq!(error.to_string(), format!("`sh -c '{script}'` did not finish within 1 seconds"));
+            assert!(started.elapsed() < Duration::from_secs(10), "{script} was not stopped");
+        }
     }
 }

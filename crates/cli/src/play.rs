@@ -2,11 +2,14 @@
 //! as a service account. https://developers.google.com/android-publisher/edits
 
 use std::path::Path;
+use std::time::Duration;
 
 use miette::{Result, miette};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ureq::Agent;
+
+use crate::http;
 
 /// Overrides the Google API hosts, for tests.
 const API_ENV: &str = "LAIRPORT_GOOGLE_API";
@@ -71,7 +74,7 @@ pub struct Play {
 impl Play {
     /// Signs in as the service account.
     pub fn sign_in(account: &ServiceAccount) -> Result<Self> {
-        let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+        let agent = http::agent();
         let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://androidpublisher.googleapis.com".into());
         let token_uri = match std::env::var(API_ENV) {
             Ok(api) => format!("{api}/token"),
@@ -153,8 +156,9 @@ impl Play {
                 bundle.display()
             )
         })?;
+        // Google processes the bundle before it answers.
         let uploaded = read(
-            self.agent
+            http::agent_waiting(Duration::from_secs(600))
                 .post(&format!(
                     "{}/upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media",
                     self.base

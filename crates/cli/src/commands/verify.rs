@@ -3,7 +3,6 @@
 //! (`verify/verify.mjs` and `verify/driver.js`), the same driver the screenshot check in
 //! tests/visual uses.
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -13,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::commands::devices::{self, Device};
 use crate::commands::sync;
+use crate::process::read_lines;
 use crate::project::Project;
 use crate::tauri::PackageManager;
 use crate::{Platform, VerifyArgs, android, ui};
@@ -139,7 +139,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         .stdout(Stdio::piped())
         .spawn()
         .into_diagnostic()?;
-    for line in BufReader::new(child.stdout.take().expect("piped")).lines().map_while(std::result::Result::ok) {
+    read_lines(child.stdout.take().expect("piped"), |line| {
         let event: Value = serde_json::from_str(&line).unwrap_or_else(|_| json!({ "event": "info", "message": line }));
         let message = event["message"].as_str().unwrap_or_default();
         match (event["event"].as_str(), event["status"].as_str()) {
@@ -151,7 +151,8 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
             (Some("fail"), _) => ui::error(message),
             _ => ui::info(message),
         }
-    }
+        true
+    });
     let status = child.wait().into_diagnostic()?;
     std::fs::remove_file(&settings_file).ok();
     let results: Value = std::fs::read_to_string(out.join("results.json"))

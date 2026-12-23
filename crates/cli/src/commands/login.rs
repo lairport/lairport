@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::{Value, json};
-use ureq::Agent;
 
 use crate::project::on_this_machine;
 use crate::ui;
@@ -27,7 +26,7 @@ pub fn login() -> Result<u8> {
     let saved: Value =
         std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
     let url = api_url(&saved)?;
-    let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+    let agent = crate::http::agent();
     let post = |path: &str, body: Value| -> Result<(bool, Value)> {
         let mut response = agent.post(format!("{url}{path}")).send_json(body).map_err(|error| {
             miette!(
@@ -117,7 +116,7 @@ pub fn logout() -> Result<u8> {
 /// Revokes `token` in the cloud, so a copy of cloud.json stops working too. Signing out still
 /// goes ahead when the cloud can't be reached, with a warning that the token stays valid.
 fn revoke(saved: &Value, token: &str) {
-    let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+    let agent = crate::http::agent();
     let revoked = api_url(saved).ok().and_then(|url| {
         let response =
             agent.delete(format!("{url}/v1/tokens/current")).header("Authorization", &format!("Bearer {token}")).call();

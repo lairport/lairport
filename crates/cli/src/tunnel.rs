@@ -1,12 +1,14 @@
 //! `dev --tunnel`: a public HTTPS address for the dev server, for a phone that isn't on this
 //! machine's network. It uses whichever tunnel the developer has installed.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
+
+use crate::process::read_lines;
 
 /// A tunnel program `dev --tunnel` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -134,9 +136,10 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
         let tx = tx.clone();
         // Keep reading after the address arrives, so the tunnel never blocks on a full pipe.
         std::thread::spawn(move || {
-            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            read_lines(stream, |line| {
                 let _ = tx.send(line);
-            }
+                true
+            });
         });
     }
     drop(tx);

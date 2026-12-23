@@ -91,7 +91,7 @@ impl AppStore {
                 "cannot sign the App Store Connect token: {error}"
             )
         })?;
-        let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+        let agent = crate::http::agent();
         let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://api.appstoreconnect.apple.com".into());
         Ok(Self { agent, token, base })
     }
@@ -220,7 +220,7 @@ mod tests {
     use super::*;
 
     fn store(server: &mockito::Server) -> AppStore {
-        let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+        let agent = crate::http::agent();
         AppStore { agent, token: "token".into(), base: server.url() }
     }
 

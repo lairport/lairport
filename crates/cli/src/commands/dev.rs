@@ -3,11 +3,11 @@
 //! `dev desktop` serves on 127.0.0.1 instead.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, TcpListener};
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::android::{self, Device};
 use crate::commands::sync;
-use crate::process::{Process, shell_quote};
+use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
 use crate::{DevArgs, Platform, ui};
@@ -431,9 +431,8 @@ fn ios_simulator(device: Option<&str>) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    let listing = std::process::Command::new("xcrun")
-        .args(["xctrace", "list", "devices"])
-        .output()
+    // xctrace is slower than simctl: it also looks for devices on the network.
+    let listing = output_within(Command::new("xcrun").args(["xctrace", "list", "devices"]), Duration::from_secs(30))
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default();
     let connected = connected_ios_devices(&listing);
@@ -720,7 +719,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
     stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
     for remove in reverse(&endpoints, true) {
-        let _ = remove.command(&project).output();
+        let _ = output_within(&mut remove.command(&project), QUERY_LIMIT);
     }
     code
 }
@@ -1051,7 +1050,7 @@ fn boot_simulator(args: &mut DevArgs) -> Result<()> {
     };
     ui::step(format!("Starting the {} simulator...", simulator.name));
     if !args.dry_run {
-        let _ = std::process::Command::new("xcrun").args(["simctl", "boot", &simulator.id]).output();
+        let _ = output_within(Command::new("xcrun").args(["simctl", "boot", &simulator.id]), Duration::from_secs(120));
         let _ = std::process::Command::new("open").args(["-a", "Simulator"]).output();
     }
     args.device = Some(simulator.name.clone());
@@ -1231,11 +1230,7 @@ fn supervise(
             let tx = tx.clone();
             let (name, color) = (process.name, process.color);
             std::thread::spawn(move || {
-                for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                    if tx.send(Event::Line(name, color, line)).is_err() {
-                        break;
-                    }
-                }
+                read_lines(stream, |line| tx.send(Event::Line(name, color, line)).is_ok());
             });
         }
         children.push((process.name, child));

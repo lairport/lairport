@@ -4,7 +4,6 @@
 
 use miette::{Result, miette};
 use serde_json::{Value, json};
-use ureq::Agent;
 
 use crate::commands::login;
 use crate::ui;
@@ -28,7 +27,7 @@ pub fn status() -> Result<u8> {
     };
     ui::data("token_from", source);
 
-    let agent: Agent = Agent::config_builder().http_status_as_error(false).build().into();
+    let agent = crate::http::agent();
     let mut response =
         agent.get(format!("{url}/v1/me")).header("Authorization", &format!("Bearer {token}")).call().map_err(
             |error| {

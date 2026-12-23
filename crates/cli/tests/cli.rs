@@ -1556,6 +1556,52 @@ esac
 
 #[cfg(unix)]
 #[test]
+fn a_stuck_adb_does_not_hang_devices() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = tempfile::tempdir().unwrap();
+    let tools = app.path().join("sdk/platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let adb = tools.join("adb");
+    std::fs::write(&adb, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    cli(app.path())
+        .arg("devices")
+        .env("ANDROID_HOME", app.path().join("sdk"))
+        .timeout(std::time::Duration::from_secs(15))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("desktop"))
+        .stderr(
+            predicate::str::contains(format!("adb is not answering. Run `{} kill-server`", adb.display())).count(1),
+        );
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_shows_the_lines_after_one_that_is_not_utf8() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    package["scripts"]["dev:server"] = "sleep 20".into();
+    // The shell ignores the --host and --port that dev adds.
+    package["scripts"]["dev:vite"] = "sh -c 'sleep 20' vite".into();
+    package["scripts"]["dev:queue"] = r"printf 'caf\351\nafter\n'; sleep 1".into();
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    cli(root)
+        .args(["dev", "--host", "127.0.0.1", "--port", "18081"])
+        .env("APP_KEY", "base64:test")
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .stderr(predicate::str::contains("│ caf\u{fffd}\n"))
+        .stderr(predicate::str::contains("│ after\n"));
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_android_asks_which_device_when_several_are_connected() {
     use std::os::unix::fs::PermissionsExt;
 

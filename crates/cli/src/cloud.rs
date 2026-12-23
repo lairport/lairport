@@ -56,12 +56,7 @@ impl Cloud {
             .unwrap_or(Value::Null);
         let url = crate::commands::login::api_url(&saved)?;
         let token = crate::paid::token().ok_or_else(|| not_signed_in("you are not signed in to Lairport Cloud"))?;
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .build()
-            .new_agent();
-        Ok(Self { url, token, agent })
+        Ok(Self { url, token, agent: crate::http::agent() })
     }
 
     fn auth(&self) -> String {

@@ -7,6 +7,7 @@ mod artifact;
 mod cloud;
 pub mod commands;
 mod desktop;
+mod http;
 mod native;
 mod paid;
 mod play;
