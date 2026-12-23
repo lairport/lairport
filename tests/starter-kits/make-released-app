@@ -26,8 +26,10 @@ if [[ -z "$version" ]]; then
     }
 fi
 
-accepts="$(curl -fsSL https://index.crates.io/la/ir/lairport-laravel | jq -rn --arg version "$version" \
-    'first(inputs | select(.vers == $version and (.yanked | not)) | .deps[] | select(.name == "laravel-rust" or .package == "laravel-rust") | .req)')"
+# Not piped: jq stops at the first match, and curl then fails with the rest unwritten.
+index="$(curl -fsSL https://index.crates.io/la/ir/lairport-laravel)"
+accepts="$(jq -rn --arg version "$version" \
+    'first(inputs | select(.vers == $version and (.yanked | not)) | .deps[] | select(.name == "laravel-rust" or .package == "laravel-rust") | .req)' <<< "$index")"
 # The first laravel-rust that is too new: 0.5 for both `>=0.2, <0.5` and `^0.4`.
 case "$accepts" in
     *"<"*) too_new="${accepts##*<}" ;;

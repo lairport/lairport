@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`, then unassigned-jobs,
-# the step of retry-runners.yml, audit and the upload step of publish-npm.yml. Needs jq.
+# the step of retry-runners.yml, audit, the upload step of publish-npm.yml and how make-released-app
+# reads crates.io. Needs jq.
 #
 #   tests/release/check
 set -euo pipefail
@@ -371,5 +372,30 @@ for answer in 000 503; do
     says "::error::npm answered $answer"
 done
 
+# make-released-app, up to where it asks GitHub for the releases of laravel/rust. The index goes on
+# for longer than a pipe holds after the version it looks for.
+mkdir "$work/crates"
+cat > "$work/crates/curl" <<'CURL'
+#!/usr/bin/env bash
+echo '{"vers": "0.9.1", "yanked": false, "deps": [{"name": "laravel-rust", "req": ">=0.2, <0.4"}]}'
+for _ in {1..20000}; do echo '{"vers": "0.9.2", "yanked": true, "deps": []}'; done
+CURL
+printf '#!/bin/sh\necho "git $1" >&2\nexit 3\n' > "$work/crates/git"
+chmod +x "$work/crates/"*
+# released <exit code> <version>
+released() {
+    local want="$1" got=0
+    said="$(PATH="$work/crates:$PATH" "$here/../starter-kits/make-released-app" hybrid "$work/app" "$2" 2>&1)" || got=$?
+    if [[ "$got" == "$want" ]]; then echo "ok: $title"; else wrong "it exited $got, not $want"; fi
+}
+
+title="a released CLI early in the index"
+released 3 0.9.1
+says "git ls-remote"
+
+title="a released CLI that was yanked"
+released 1 0.9.2
+says "Lairport 0.9.2 is not on crates.io."
+
 ((failures == 0)) || { echo "$failures checks failed." >&2; exit 1; }
-echo "wait-for-checks, unassigned-jobs, the retry, audit and the npm upload pass their tests."
+echo "wait-for-checks, unassigned-jobs, the retry, audit, the npm upload and make-released-app pass their tests."
