@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::download::{is_kept, part};
+use crate::download::{is_kept, is_taken, part};
 use crate::folders::within;
 use crate::Rules;
 
@@ -32,7 +32,6 @@ struct Places {
 }
 
 impl Places {
-    /// Creates the folders too, since a folder that does not exist can't be resolved.
     fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
         let path = app.path();
         let find = || -> tauri::Result<Self> {
@@ -45,17 +44,15 @@ impl Places {
             let own = cfg!(mobile).then(|| downloads.clone()).into_iter().chain(files).collect();
             Ok(Self { downloads, own })
         };
-        let places = find().map_err(|error| format!("The app's folders could not be found: {error}"))?;
-
-        for folder in places.own.iter().chain([&places.downloads]) {
-            fs::create_dir_all(folder)
-                .map_err(|error| format!("The folder {} could not be created: {error}", folder.display()))?;
-        }
-
-        Ok(places)
+        find().map_err(|error| format!("The app's folders could not be found: {error}"))
     }
 
     fn upload(&self, path: &str) -> Result<PathBuf, String> {
+        // Not Downloads, which a desktop app may be unable to reach.
+        for folder in &self.own {
+            create(folder)?;
+        }
+
         let full = Path::new(path);
         let file = if full.is_absolute() {
             let name = full.file_name().and_then(|name| name.to_str()).unwrap_or_default();
@@ -71,6 +68,7 @@ impl Places {
 
     fn download(&self, name: &str, overwrite: bool) -> Result<PathBuf, String> {
         check_name(name)?;
+        create(&self.downloads)?;
         let path = self.downloads.join(name);
 
         if !overwrite {
@@ -87,17 +85,19 @@ impl Places {
             };
         }
 
-        // The user's own Downloads folder.
-        match claim(&path) {
-            Ok(()) => Ok(path),
-            // An earlier try took the name, and `resume` kept it for this one.
-            Err(_) if is_kept(&path) => Ok(path),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(format!(
-                "`{name}` already exists in Downloads, and the app can't replace it. Choose another name, or leave out `overwrite`."
-            )),
-            Err(error) => Err(format!("`{name}` could not be saved: {error}")),
+        // The user's own Downloads folder. An earlier try may have taken the name, and `resume` kept it.
+        if is_free(&path) || is_kept(&path) {
+            return Ok(path);
         }
+
+        Err(format!(
+            "`{name}` already exists in Downloads, and the app can't replace it. Choose another name, or leave out `overwrite`."
+        ))
     }
+}
+
+fn create(folder: &Path) -> Result<(), String> {
+    fs::create_dir_all(folder).map_err(|error| format!("The folder {} could not be created: {error}", folder.display()))
 }
 
 fn check_name(name: &str) -> Result<(), String> {
@@ -132,10 +132,14 @@ fn claim_free_name(folder: &Path, name: &str) -> IoResult<PathBuf> {
     }
 }
 
-/// Creates an empty file at `path`, which must be free, and so must the name the download uses
-/// until it is complete.
+/// Whether nothing has the name, nor the one the download uses until it is complete.
+fn is_free(path: &Path) -> bool {
+    path.symlink_metadata().is_err() && part(path).symlink_metadata().is_err()
+}
+
+/// Creates an empty file at `path`, which must be free.
 fn claim(path: &Path) -> IoResult<()> {
-    if part(path).symlink_metadata().is_ok() {
+    if !is_free(path) || is_taken(path) {
         return Err(Error::from(ErrorKind::AlreadyExists));
     }
 
@@ -259,9 +263,25 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_does_not_need_the_downloads_folder() {
+        let root = Folder::new();
+        let mut desktop = desktop(&root);
+        // A file in its place, so the folder can't be created.
+        desktop.downloads = root.join("Downloads");
+        fs::write(&desktop.downloads, "").unwrap();
+        fs::write(root.join("data/lairport-files/a.m4a"), "a").unwrap();
+
+        assert!(desktop.upload("a.m4a").is_ok());
+        assert!(desktop.download("a.pdf", false).unwrap_err().contains("could not be created"));
+        fs::remove_file(&desktop.downloads).unwrap();
+        assert!(desktop.download("a.pdf", false).is_ok());
+    }
+
+    #[test]
     fn a_name_kept_for_a_resumed_download_can_be_used_again() {
         let root = Folder::new();
         let file = desktop(&root).download("new.pdf", true).unwrap();
+        fs::write(&file, "").unwrap();
         fs::write(part(&file), "ne").unwrap();
         assert!(desktop(&root).download("new.pdf", true).is_err());
 

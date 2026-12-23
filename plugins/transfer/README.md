@@ -60,7 +60,7 @@ A transfer runs only while the app is open. Ask your user to keep the app open d
 
 `download` takes a file name, never a path, and answers the `path`, `name` and `size` of the file it saved. The file gets its name only once it is complete, so a download that fails leaves an older copy whole.
 
-A name that is taken gets a number, such as `invoice-42 (1).pdf`, so use the `name` in the answer. Pass `overwrite: true` to replace the file instead. That is the default on phones, where the folder is the app's own. On the desktop the folder is the user's, so `init()` refuses to replace a file there.
+A name can be up to 240 bytes long. A name that is taken gets a number, such as `invoice-42 (1).pdf`, so use the `name` in the answer. Pass `overwrite: true` to replace the file instead. That is the default on phones, where the folder is the app's own. On the desktop the folder is the user's, so `init()` refuses to replace a file there.
 
 Store the `name`, not the `path`: iOS can move the app's folder in an update. Downloads on iOS are left out of backups, so your app must be able to fetch them again.
 
@@ -74,7 +74,7 @@ await invoke('plugin:lairport-transfer|download', { id: 'tour', url, name: 'tour
 
 This needs a server that sends a strong `ETag` and accepts `Range` requests. With any other server, or when the file has changed, the download starts again. After a refusal, a full disk or `cancel`, nothing is kept.
 
-Until the download is complete, the unfinished file waits beside its final name as `.tour.mp4.part`. On phones the plugin deletes one that is older than 7 days when the app starts. On the desktop it stays until you download that name again.
+Until the download is complete, the unfinished file waits beside its final name as `.tour.mp4.part`. When the app is closed during a download that can't be resumed, the plugin deletes the unfinished file at the next start. One that can be resumed waits for your next call: up to 7 days on phones, and on the desktop until you download that name again.
 
 ### Upload
 
@@ -106,10 +106,10 @@ A call that fails rejects with `{ message, code }`:
 | `http` | The server refused. The error also has its `status` and `body`. |
 | `incomplete` | The server sent only part of the file. |
 | `network` | The server could not be reached, or the connection was lost. |
-| `notAllowed` | The app may not use that file, address, header, method or `id`. |
+| `notAllowed` | The app may not use that file, address, header, method or `id`, or could not create the file or its folder. The `message` says which. |
 | `timeout` | The server did not accept the connection in 30 seconds, sent or took nothing for 60 seconds, or did not answer within 5 minutes of the end of an upload. |
 
-A problem with the disk, such as no free space, has a `message` and no `code`.
+A problem with the disk during the transfer, such as no free space, has a `message` and no `code`.
 
 ## License
 

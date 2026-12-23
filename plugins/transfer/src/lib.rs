@@ -10,6 +10,7 @@ mod folders;
 mod progress;
 mod rules;
 mod running;
+mod started;
 mod upload;
 
 use std::collections::HashMap;
@@ -35,9 +36,10 @@ const ANSWER: Duration = Duration::from_secs(5 * 60);
 pub struct Rules<R: Runtime> {
     /// The file to upload, from a full path or a bare name.
     pub upload: fn(&AppHandle<R>, &str) -> Result<PathBuf, String>,
-    /// Where a download goes, from a name. `true` means replace a file of that name. Otherwise
-    /// create an empty file under a free name and return its path, so no other download takes it.
-    /// An empty file there is deleted when the download fails, unless `resume` keeps it for the next try.
+    /// Where a download goes, from a name. `true` means replace a file of that name: return its
+    /// path and create nothing. Otherwise create an empty file under a free name and return its
+    /// path, so no other download takes it. That file is deleted when the download fails, unless
+    /// `resume` keeps it for the next try.
     pub download: fn(&AppHandle<R>, &str, bool) -> Result<PathBuf, String>,
     /// Called with the final path once a download is complete. A refusal deletes the file.
     pub saved: fn(&AppHandle<R>, &Path) -> Result<(), String>,
@@ -58,6 +60,11 @@ pub fn with_rules<R: Runtime>(rules: Rules<R>) -> TauriPlugin<R> {
             app.manage(rules);
             app.manage(running::Running::default());
 
+            // Before the page can download, so that it gets the same names again.
+            if let Some(folder) = started::folder(app) {
+                started::clean_up(&folder);
+            }
+
             // On the desktop, downloads go to a folder of the user's, which is not ours to search.
             if cfg!(mobile) {
                 let app = app.clone();
@@ -77,7 +84,7 @@ pub fn with_rules<R: Runtime>(rules: Rules<R>) -> TauriPlugin<R> {
 #[derive(Debug, Serialize)]
 struct TransferError {
     message: String,
-    /// `cancelled`, `http`, `incomplete`, `network`, `notAllowed` or `timeout`. A full disk, say, has none.
+    /// `cancelled`, `http`, `incomplete`, `network`, `notAllowed` or `timeout`. A disk that fails during the transfer has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
     /// The server's status and answer, for `http`.
@@ -187,7 +194,8 @@ mod tests {
 
     use tauri::async_runtime::block_on;
     use tauri::ipc::Channel;
-    use tauri::test::mock_app;
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
+    use tauri::App;
 
     use super::*;
 
@@ -216,6 +224,14 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// An app whose data folder is `data` in `folder`.
+    fn app(folder: &Path) -> App<MockRuntime> {
+        let mut context = mock_context(noop_assets());
+        // Tauri joins this to the system's folder, and a full path replaces it.
+        context.config_mut().identifier = folder.join("data").to_str().unwrap().to_owned();
+        mock_builder().build(context).unwrap()
     }
 
     /// The head of a request, in lowercase, and its body.
@@ -292,7 +308,7 @@ mod tests {
     #[test]
     fn the_commands_follow_the_rules_of_the_app() {
         std::fs::create_dir_all(app_folder()).unwrap();
-        let _folder = Folder(app_folder());
+        let folder = Folder(app_folder());
         std::fs::write(app_folder().join("a.txt"), "hello").unwrap();
         let rules = Rules {
             upload: |_, name| match name {
@@ -306,7 +322,7 @@ mod tests {
                 std::fs::copy(path, app_folder().join("saved")).map(drop).map_err(|error| error.to_string())
             },
         };
-        let app = mock_app();
+        let app = app(&folder);
         app.handle().plugin(with_rules(rules)).unwrap();
         let upload = |url: &str, path: &str| {
             let (app, channel) = (app.handle().clone(), Channel::new(|_| Ok(())));
@@ -345,7 +361,7 @@ mod tests {
     fn a_cancelled_transfer_rejects_and_leaves_nothing() {
         std::fs::create_dir_all(cancel_folder()).unwrap();
         let folder = Folder(cancel_folder());
-        let app = mock_app();
+        let app = app(&folder.join("app"));
         let rules = Rules {
             upload: |_, name| Ok(cancel_folder().join(name)),
             download: |_, name, _| Ok(cancel_folder().join(name)),
@@ -369,7 +385,9 @@ mod tests {
             download::download(handle, id(), url, "b.txt".to_owned(), None, Some(false), Some(true), cancel());
         assert_eq!(block_on(download).unwrap_err().code, Some("cancelled"));
         served.join().unwrap();
-        assert_eq!(std::fs::read_dir(&*folder).unwrap().count(), 0);
+        // Only the app's data folder.
+        assert_eq!(std::fs::read_dir(&*folder).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(folder.join("app/data/lairport-transfer")).unwrap().count(), 0);
 
         std::fs::write(folder.join("a.txt"), "hello").unwrap();
         let (url, served) = serve(vec![""], stall);
@@ -378,5 +396,85 @@ mod tests {
         assert_eq!(block_on(upload).unwrap_err().code, Some("cancelled"));
         served.join().unwrap();
         assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"hello");
+    }
+
+    /// The folder of the app below.
+    fn closed_folder() -> PathBuf {
+        std::env::temp_dir().join(format!("lairport-transfer-closed-{}", std::process::id()))
+    }
+
+    #[test]
+    fn an_app_closed_during_a_download_leaves_nothing_after_the_next_start() {
+        std::fs::create_dir_all(closed_folder()).unwrap();
+        let folder = Folder(closed_folder());
+        let notes = folder.join("data/lairport-transfer");
+        let rules = || Rules {
+            upload: |_, name| Ok(closed_folder().join(name)),
+            download: |_, name, _| {
+                let path = closed_folder().join(name);
+                std::fs::File::create_new(&path).map(|_| path).map_err(|error| error.to_string())
+            },
+            saved: |_, _| Ok(()),
+        };
+        let first = app(&folder);
+        first.handle().plugin(with_rules(rules())).unwrap();
+
+        // Copies what is on the disk while the download runs, which is what a killed app leaves.
+        let copied = folder.join("copied");
+        let copy = copied.clone();
+        let on_progress = Channel::new(move |_| {
+            let (notes, target) = (closed_folder().join("data/lairport-transfer"), closed_folder().join("report.pdf"));
+            std::fs::create_dir_all(&copy)?;
+            std::fs::copy(notes.join("0.json"), copy.join("0.json"))?;
+            // A second copy of the app starts, and must leave the running download alone.
+            started::clean_up(&notes);
+            assert!(target.exists() && download::part(&target).exists());
+            Ok(())
+        });
+        let (url, served) = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nnew"], |_| ());
+        let (handle, name) = (first.handle().clone(), "report.pdf".to_owned());
+        let result = block_on(download::download(handle, None, url, name, None, Some(false), None, on_progress));
+        assert_eq!(result.unwrap_err().code, Some("incomplete"));
+        served.join().unwrap();
+        assert!(!folder.join("report.pdf").exists());
+        assert_eq!(std::fs::read_dir(&notes).unwrap().count(), 0);
+
+        let left = |record: bool| {
+            std::fs::copy(copied.join("0.json"), notes.join("0.json")).unwrap();
+            std::fs::write(folder.join("report.pdf"), "").unwrap();
+            std::fs::write(folder.join(".report.pdf.part"), "new").unwrap();
+            if record {
+                std::fs::write(folder.join(".report.pdf.part.json"), "{}").unwrap();
+            }
+            app(&folder).handle().plugin(with_rules(rules())).unwrap();
+            assert_eq!(std::fs::read_dir(&notes).unwrap().count(), 0);
+            [folder.join("report.pdf").exists(), folder.join(".report.pdf.part").exists()]
+        };
+        assert_eq!(left(false), [false, false]);
+        // `resume` can go on with this one.
+        assert_eq!(left(true), [true, true]);
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_part_is_refused_first() {
+        let folder = Folder::new();
+        let app = app(&folder);
+        let refuse = || Rules {
+            upload: |_, _| Err(String::new()),
+            download: |_, _, _| Err("The rules ran.".to_owned()),
+            saved: |_, _| Ok(()),
+        };
+        app.handle().plugin(with_rules(refuse())).unwrap();
+        let download = |name: String| {
+            let (app, url, channel) = (app.handle().clone(), "https://acme.com".to_owned(), Channel::new(|_| Ok(())));
+            block_on(download::download(app, None, url, name, None, None, None, channel)).unwrap_err()
+        };
+
+        let error = download(format!("{}.pdf", "\u{8acb}".repeat(80)));
+        assert_eq!(error.code, Some("notAllowed"));
+        assert!(error.message.contains("is too long"), "{}", error.message);
+        assert_eq!(download("a".repeat(240)).message, "The rules ran.");
+        // The longest name still has room for its number and part.
+        std::fs::write(folder.join(format!(".{} (9999).part", "a".repeat(240))), "").unwrap();
     }
 }

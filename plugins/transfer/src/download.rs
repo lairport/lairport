@@ -16,13 +16,18 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::progress::{Progress, Reporter};
 use crate::running::Running;
+use crate::started::{self, Started};
 use crate::{on_disk, request, send, Rules, TransferError, IDLE};
 
 /// How long a part waits for the page to go on with it.
 pub const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The files that downloads are writing now, and the records of those that may go on later.
-static TAKEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// The longest name in bytes. Most disks take 255, and a part's name and a number need the rest.
+const LONGEST: usize = 240;
+
+/// The files that downloads are writing now, and the records of those that may go on later. In
+/// lowercase, since `Report.pdf` and `report.pdf` are one file on Android, macOS and Windows.
+static TAKEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// A finished download. `name` may differ from the one the page asked for.
 #[derive(Debug, Serialize)]
@@ -53,13 +58,21 @@ pub async fn download<R: Runtime>(
     // On phones the folder is the app's own. On the desktop it is the user's.
     let overwrite = overwrite.unwrap_or(cfg!(mobile));
     let resume = resume.unwrap_or(false);
+    if name.len() > LONGEST {
+        return Err(TransferError::not_allowed(format!(
+            "The name `{name}` is too long. Use a shorter one, of at most {LONGEST} bytes."
+        )));
+    }
 
     let handle = app.clone();
     let (file, size) = transfer
         .run(async {
             let mut file = on_disk(move || {
                 let target = download(&handle, &name, overwrite).map_err(TransferError::not_allowed)?;
-                Unfinished::new(target, Wanted { name, url, overwrite, resume })
+                let mut file = Unfinished::new(target, Wanted { name, url, overwrite, resume })?;
+                file.started =
+                    started::folder(&handle).and_then(|folder| Started::new(&folder, &file.target.0, file.claimed));
+                Ok(file)
             })
             .await?;
             let progress = |progress| {
@@ -103,21 +116,46 @@ pub fn delete_old_parts(folder: &Path, age: Duration) {
 
         if let Some(target) = hidden.strip_suffix(".part") {
             if let Some(target) = Taken::new(folder.join(target)).filter(|_| !target.is_empty()) {
-                discard(&target.0);
+                discard(&target.0, is_claimed(&target.0));
             }
-        } else if hidden.ends_with(".part.json") {
-            if let Some(record) = Taken::new(path) {
-                let _ = fs::remove_file(&record.0);
+        } else if let Some(target) = hidden.strip_suffix(".part.json") {
+            let Some(record) = Taken::new(path) else { continue };
+            // The part itself may come later in this loop, and only the record says whose the empty file is.
+            match Taken::new(folder.join(target)).filter(|target| is_claimed(&target.0)) {
+                Some(target) => discard(&target.0, true),
+                None => drop(fs::remove_file(&record.0)),
             }
         }
     }
 }
 
-/// Deletes the part of `target` with its record, and the empty file that holds its name, but never an older copy.
-fn discard(target: &Path) {
+/// Deletes what a closed app left of a download to `target`, unless `resume` can go on with it.
+pub fn delete_left(target: &Path, claimed: bool) {
+    if !record(target).is_file() {
+        discard(target, claimed);
+    }
+}
+
+/// Whether another download is writing `target` now.
+pub fn is_taken(target: &Path) -> bool {
+    TAKEN.lock().unwrap_or_else(PoisonError::into_inner).contains(&key(target))
+}
+
+fn key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+/// Whether an earlier download that `resume` kept made the empty file at `target`.
+fn is_claimed(target: &Path) -> bool {
+    Record::read(&record(target)).is_some_and(|record| record.claimed && record.name == name(target))
+}
+
+/// Deletes the part of `target` with its record. With `claimed`, also the empty file that holds the
+/// name. Without it, an empty file there is an older copy.
+fn discard(target: &Path, claimed: bool) {
     let _ = fs::remove_file(part(target));
     let _ = fs::remove_file(record(target));
-    if is_empty(target) {
+    if claimed && is_empty(target) {
         let _ = fs::remove_file(target);
     }
 }
@@ -157,13 +195,13 @@ struct Taken(PathBuf);
 
 impl Taken {
     fn new(path: PathBuf) -> Option<Self> {
-        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).insert(path.clone()).then(|| Self(path))
+        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).insert(key(&path)).then(|| Self(path))
     }
 }
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).remove(&key(&self.0));
     }
 }
 
@@ -182,6 +220,8 @@ struct Record {
     etag: String,
     /// The name the download took, such as `report (1).pdf` when the page asked for `report.pdf`.
     name: String,
+    /// Whether the empty file of that name is the download's own, and not an older copy.
+    claimed: bool,
 }
 
 impl Record {
@@ -197,6 +237,8 @@ impl Record {
 #[derive(Debug)]
 struct Unfinished {
     target: Taken,
+    /// Whether the empty file at `target` only holds the name.
+    claimed: bool,
     part: PathBuf,
     url: String,
     /// The record under the name the page asked for, which is how the next call finds the part.
@@ -205,12 +247,17 @@ struct Unfinished {
     /// The version that the part is of. `None` when the part can't be gone on with.
     etag: Option<String>,
     keep: bool,
+    started: Option<Started>,
 }
 
 impl Unfinished {
     /// Starts a download to `target`, or goes on with the part that an earlier one left.
     fn new(target: PathBuf, wanted: Wanted) -> Result<Self, TransferError> {
         let Wanted { name: asked, url, overwrite, resume } = wanted;
+        // Without `overwrite` the rules made the file. On the desktop other programs use the folder,
+        // so a free name is held there too.
+        let made = !overwrite || !cfg!(mobile) && fs::File::create_new(&target).is_ok();
+        let claimed = made || is_claimed(&target);
         let record_path = record(&target.with_file_name(name(Path::new(&asked))));
         let taken = Taken::new(record_path.clone());
 
@@ -222,34 +269,58 @@ impl Unfinished {
                 let is_same = earlier.url == url
                     // A download under the kept name itself may have replaced the part.
                     && Record::read(&record(&kept.0)).as_ref() == Some(&earlier)
-                    && (!elsewhere || !overwrite && (is_empty(&kept.0) || fs::File::create_new(&kept.0).is_ok()));
+                    && (!elsewhere
+                        || !overwrite
+                            && (earlier.claimed && is_empty(&kept.0) || fs::File::create_new(&kept.0).is_ok()));
 
                 if resume && is_same {
                     if elsewhere && is_empty(&target) {
                         let _ = fs::remove_file(&target);
                     }
                     let part = part(&kept.0);
-                    return Ok(Self { target: kept, part, url, record: taken, etag: Some(earlier.etag), keep: false });
+                    return Ok(Self {
+                        target: kept,
+                        claimed,
+                        part,
+                        url,
+                        record: taken,
+                        etag: Some(earlier.etag),
+                        keep: false,
+                        started: None,
+                    });
                 }
                 if elsewhere {
-                    discard(&kept.0);
+                    discard(&kept.0, earlier.claimed);
                 }
                 let _ = fs::remove_file(&record_path);
             }
         }
 
         let Some(target) = Taken::new(target.clone()) else {
+            // The running download may be to the same name in other letter case.
+            if made && is_empty(&target) {
+                let _ = fs::remove_file(&target);
+            }
             return Err(TransferError::not_allowed(format!(
                 "`{}` is already being downloaded. Wait until it has finished, or use another name.",
                 name(&target)
             )));
         };
         let part = part(&target.0);
-        // Left by an app that was closed during a download.
+        // Left by an app that was closed while it replaced an older copy.
         let _ = fs::remove_file(&part);
         let _ = fs::remove_file(record(&target.0));
 
-        Ok(Self { target, part, url, record: taken.filter(|_| resume), etag: None, keep: false })
+        Ok(Self {
+            target,
+            claimed,
+            part,
+            url,
+            record: taken.filter(|_| resume),
+            etag: None,
+            keep: false,
+            started: None,
+        })
     }
 
     /// Writes what the server sends to the part, and gives the size of the whole file.
@@ -346,7 +417,8 @@ impl Unfinished {
 
         let records = [asked.0.clone(), record(&self.target.0)];
         if let Some(etag) = &self.etag {
-            let record = Record { url: self.url.clone(), etag: etag.clone(), name: name(&self.target.0) };
+            let (url, name) = (self.url.clone(), name(&self.target.0));
+            let record = Record { url, etag: etag.clone(), name, claimed: self.claimed };
             let json = serde_json::to_vec(&record).unwrap_or_default();
             for path in &records {
                 if tokio::fs::write(path, &json).await.is_err() {
@@ -393,7 +465,7 @@ impl Drop for Unfinished {
     fn drop(&mut self) {
         if !self.keep {
             self.forget();
-            discard(&self.target.0);
+            discard(&self.target.0, self.claimed);
         }
     }
 }
@@ -504,12 +576,34 @@ mod tests {
     fn a_failed_download_gives_its_name_back() {
         let folder = Folder::new();
         let target = folder.join("report.pdf");
-        fs::write(&target, "").unwrap();
+        const EXPIRED: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 8\r\n\r\nExpired.";
 
-        let error = fetch("HTTP/1.1 403 Forbidden\r\nContent-Length: 8\r\n\r\nExpired.", &target).0.unwrap_err();
-
+        let error = fetch(EXPIRED, &target).0.unwrap_err();
         assert_eq!((error.code, error.status, error.body.as_deref()), (Some("http"), Some(403), Some("Expired.")));
         assert!(files(&folder).is_empty());
+
+        // The empty file that the rules make without `overwrite`.
+        fs::write(&target, "").unwrap();
+        let (url, _served) = server(EXPIRED);
+        assert!(save(&target, Wanted { overwrite: false, ..wanted(&target, &url, false) }, IDLE).0.is_err());
+        assert!(files(&folder).is_empty());
+    }
+
+    #[test]
+    fn an_older_empty_file_is_not_deleted() {
+        let folder = Folder::new();
+        let target = folder.join("empty.txt");
+        fs::write(&target, "").unwrap();
+
+        // With `resume`, the second call finds what the first one kept.
+        let answers = vec![HALF, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"];
+        assert!(resume(&target, answers, 2).0.is_err());
+        assert_eq!(files(&folder), ["empty.txt"]);
+
+        let (url, _served) = serve(vec![HALF], |_| ());
+        assert!(save(&target, wanted(&target, &url, true), IDLE).0.is_err());
+        delete_old_parts(&folder, Duration::ZERO);
+        assert_eq!(files(&folder), ["empty.txt"]);
     }
 
     #[test]
@@ -562,6 +656,13 @@ mod tests {
         let first = start().unwrap();
 
         assert!(start().unwrap_err().message.contains("already being downloaded"));
+        // One file on a disk that ignores case, and never two parts.
+        let other = folder.join("Report.PDF");
+        for overwrite in [false, true] {
+            let wanted = Wanted { overwrite, ..wanted(&other, "https://acme.com", false) };
+            assert!(Unfinished::new(other.clone(), wanted).unwrap_err().message.contains("already being downloaded"));
+        }
+        assert_eq!(files(&folder), ["report.pdf"]);
         drop(first);
         assert!(start().is_ok());
     }
@@ -692,7 +793,13 @@ mod tests {
 
         // The kept name was downloaded to under its own name, which replaced the part.
         let record = |url: &str| {
-            serde_json::to_vec(&Record { url: url.into(), etag: "\"1\"".into(), name: "b (1).pdf".into() }).unwrap()
+            serde_json::to_vec(&Record {
+                url: url.into(),
+                etag: "\"1\"".into(),
+                name: "b (1).pdf".into(),
+                claimed: true,
+            })
+            .unwrap()
         };
         fs::write(folder.join(".b.pdf.part.json"), record("https://acme.com/1")).unwrap();
         fs::write(folder.join(".b (1).pdf.part.json"), record("https://acme.com/2")).unwrap();
@@ -708,6 +815,8 @@ mod tests {
         for name in [".a.pdf.part", ".a.pdf.part.json", ".b.pdf.part", ".busy.pdf.part", "c.part", "kept.pdf"] {
             fs::write(folder.join(name), "abc").unwrap();
         }
+        let record = Record { url: String::new(), etag: String::new(), name: "a.pdf".to_owned(), claimed: true };
+        fs::write(folder.join(".a.pdf.part.json"), serde_json::to_vec(&record).unwrap()).unwrap();
         fs::write(folder.join("a.pdf"), "").unwrap();
         fs::write(folder.join("b.pdf"), "an older copy").unwrap();
         fs::write(folder.join("empty.txt"), "").unwrap();
