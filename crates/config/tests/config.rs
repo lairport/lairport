@@ -531,6 +531,11 @@ fn a_url_with_credentials_is_refused() {
         "http://meir:s3cret@acme.com",
         "https://meir:s3cret@acme.com:99999",
         "https:meir:s3cret@acme.com",
+        // A password with a character that ends the server's part of a URL.
+        "https://meir:s3cret/x@acme.com",
+        "https://meir:s3cret#x@acme.com",
+        "https://meir:s3cret?x@acme.com",
+        "https://meir:/s3cret@acme.com",
     ] {
         refused(&MINIMAL.replace("https://acme.com", url), None, "server.url");
         refused(&format!("{MINIMAL}\n[dev]\nurl = \"{url}\"\n"), None, "dev.url");
@@ -547,6 +552,34 @@ fn a_url_with_credentials_is_refused() {
     // An `@` in the path is no user name.
     let error = errors(&MINIMAL.replace("https://acme.com", "https://acme.com/@meir"));
     assert_eq!(error.issues()[0].message(), "`server.url` must be the app's origin, without a path");
+    assert_eq!(error.issues()[0].help_text(), Some("set `url = \"https://acme.com\"` and `start_path = \"/@meir\"`"));
+
+    // `12` may be a port or the start of a password, so the message says neither.
+    for (url, message) in [
+        ("https://meir:12/s3cret@acme.com", "must be"),
+        ("https://acme.com:8443/@meir", "must be"),
+        ("https://[::1]:8443/@meir", "must be"),
+        ("http://meir:12/s3cret@acme.com", "must"),
+        ("https://:12/s3cret@acme.com", "is not a URL"),
+        ("meir:12/s3cret@acme.com", "must"),
+    ] {
+        let sources = [
+            ("server.url", MINIMAL.replace("https://acme.com", url)),
+            ("dev.url", format!("{MINIMAL}\n[dev]\nurl = \"{url}\"\n")),
+            (
+                "server.next_url",
+                MINIMAL.replace("https://acme.com\"", &format!("https://acme.com\"\nnext_url = \"{url}\"")),
+            ),
+        ];
+        for (key, source) in sources {
+            let error = errors(&source);
+            let issue = &error.issues()[0];
+            assert_eq!((error.issues().len(), issue.path().as_str()), (1, key), "{url}");
+            assert!(issue.message().starts_with(&format!("`{key}` {message}")), "{}", issue.message());
+            let text = format!("{} {}", issue.message(), issue.help_text().unwrap());
+            assert!(!text.contains("meir") && !text.contains("12") && !text.contains("s3cret"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -6413,6 +6446,8 @@ fn translations_reach_the_native_text() {
         // Neither a page's own text nor an empty one.
         assert!(!table.contains("Only in a page") && !language("es").contains("Close"), "{table}");
     }
+    // iOS mirrors the app for the language it chose, so the text takes the same one.
+    assert!(ios.contains("Bundle.main.preferredLocalizations.first") && !ios.contains("Locale.preferredLanguages"));
     assert!(ios.contains("lairportText(link.title)") && ios.contains("lairportText(tab.title)"));
     assert!(android.contains("lairportText(link.title)") && android.contains("lairportText(tab.title)"));
 

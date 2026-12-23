@@ -220,11 +220,27 @@ fn covers(allowed: &str, host: &str) -> bool {
 }
 
 /// Whether `url` names a user or a password. It reads the text, because a URL with another mistake
-/// may not parse, and that error would repeat the password.
+/// may not parse, and that error would repeat the password. A password may hold a `/`, `?` or `#`,
+/// which ends the server's part: then what follows the `:` is no port, and an `@` comes later.
 fn has_credentials(url: &str) -> bool {
     let after_scheme = url.split_once(':').map_or(url, |(_, rest)| rest);
-    let server = after_scheme.trim_start_matches(['/', '\\']).split(['/', '\\', '?', '#']).next();
-    server.is_some_and(|server| server.contains('@'))
+    let server = after_scheme.trim_start_matches(['/', '\\']).split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    // An IPv6 address has colons of its own, in brackets.
+    let after_address = server.rsplit(']').next().unwrap_or_default();
+    let no_port = after_address.split_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_err());
+    server.contains('@') || (no_port && url.contains('@'))
+}
+
+/// Whether `url` may still hold a password when [`has_credentials`] can't tell, as in
+/// `https://meir:12/cret@acme.com`, where `12` may be a port. No message may repeat such a URL.
+fn may_have_credentials(url: &str) -> bool {
+    let after_scheme = url.split_once(':').and_then(|(_, rest)| rest.strip_prefix("//")).unwrap_or(url);
+    after_scheme.rsplit_once('@').is_some_and(|(before, _)| before.contains(':'))
+}
+
+/// `url`, or `key` in its place when the URL may hold a password.
+fn shown<'a>(key: &'a str, url: &'a str) -> &'a str {
+    if may_have_credentials(url) { key } else { url }
 }
 
 fn refuse_credentials(key: &str, invalid: &mut Report<'_>) {
@@ -338,18 +354,22 @@ pub(crate) fn validate(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
         );
     }
     if let Some(text) = &dev.url {
-        let fix = |url: &Url| format!("set `url = \"{}\"` under [dev]", url.origin().ascii_serialization());
+        let shown = shown("dev.url", text);
+        let fix = |url: &Url| match may_have_credentials(text) {
+            true => "use the bare origin, such as `https://dev.acme.com`".into(),
+            false => format!("set `url = \"{}\"` under [dev]", url.origin().ascii_serialization()),
+        };
         match Url::parse(text) {
             _ if has_credentials(text) => refuse_credentials("dev.url", &mut invalid),
             Err(error) => invalid(
                 path("dev.url"),
-                format!("`{text}` is not a URL: {error}"),
+                format!("`{shown}` is not a URL: {error}"),
                 "invalid URL",
                 Some("use your tunnel's public address, such as `https://dev.acme.com`".into()),
             ),
             Ok(url) if url.scheme() != "https" || is_local(&url) => invalid(
                 path("dev.url"),
-                format!("`{text}` must be a public https address"),
+                format!("`{shown}` must be a public https address"),
                 "not a public https address",
                 Some("use the address your tunnel gives this machine, such as `https://dev.acme.com`".into()),
             ),
@@ -907,11 +927,12 @@ fn check_version(version: &str, at: KeyPath, invalid: &mut Report<'_>) {
 
 fn validate_server(config: &Config, invalid: &mut Report<'_>) {
     let server = &config.server;
+    let shown_url = shown("server.url", &server.url);
     match Url::parse(&server.url) {
         _ if has_credentials(&server.url) => refuse_credentials("server.url", invalid),
         Err(error) => invalid(
             path("server.url"),
-            format!("`{}` is not a URL: {error}", server.url),
+            format!("`{shown_url}` is not a URL: {error}"),
             "invalid URL",
             Some("use the full URL of your production app, such as `https://acme.com`".into()),
         ),
@@ -922,17 +943,20 @@ fn validate_server(config: &Config, invalid: &mut Report<'_>) {
                 } else {
                     "use an https URL".to_owned()
                 };
-                invalid(path("server.url"), format!("`{}` must use https", server.url), "not https", Some(help));
+                invalid(path("server.url"), format!("`{shown_url}` must use https"), "not https", Some(help));
             } else if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
                 invalid(
                     path("server.url"),
                     "`server.url` must be the app's origin, without a path".into(),
                     "has a path",
-                    Some(format!(
-                        "set `url = \"{}\"` and `start_path = \"{}\"`",
-                        url.origin().ascii_serialization(),
-                        &url[url::Position::BeforePath..]
-                    )),
+                    Some(match may_have_credentials(&server.url) {
+                        true => "use the bare origin, such as `https://acme.com`".into(),
+                        false => format!(
+                            "set `url = \"{}\"` and `start_path = \"{}\"`",
+                            url.origin().ascii_serialization(),
+                            &url[url::Position::BeforePath..]
+                        ),
+                    }),
                 );
             }
         }
@@ -940,17 +964,18 @@ fn validate_server(config: &Config, invalid: &mut Report<'_>) {
 
     if let Some(text) = &server.next_url {
         let at = path("server.next_url");
+        let shown = shown("server.next_url", text);
         match Url::parse(text) {
             _ if has_credentials(text) => refuse_credentials("server.next_url", invalid),
             Err(error) => invalid(
                 at,
-                format!("`{text}` is not a URL: {error}"),
+                format!("`{shown}` is not a URL: {error}"),
                 "invalid URL",
                 Some("use the full address, such as `https://acme.io`".into()),
             ),
             Ok(url) if url.scheme() != "https" => invalid(
                 at,
-                format!("`{text}` must use https"),
+                format!("`{shown}` must use https"),
                 "not https",
                 Some("use an https URL, such as `https://acme.io`".into()),
             ),
@@ -958,7 +983,10 @@ fn validate_server(config: &Config, invalid: &mut Report<'_>) {
                 at,
                 "`server.next_url` must be an origin, without a path".into(),
                 "has a path",
-                Some(format!("set `next_url = \"{}\"`", url.origin().ascii_serialization())),
+                Some(match may_have_credentials(text) {
+                    true => "use the bare origin, such as `https://acme.io`".into(),
+                    false => format!("set `next_url = \"{}\"`", url.origin().ascii_serialization()),
+                }),
             ),
             Ok(url) if Url::parse(&server.url).is_ok_and(|now| now.origin() == url.origin()) => invalid(
                 at,

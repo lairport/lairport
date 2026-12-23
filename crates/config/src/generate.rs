@@ -385,17 +385,18 @@ struct LairportTab {
 /// English text, from the app's `lang/*.json`.
 private let lairportTranslations: [String: [String: String]] = TRANSLATIONS
 
-/// The translations for the phone's language: the exact one, then the same without its script, such
-/// as `zh-cn` for `zh-hans-cn`, then ever shorter ones.
+/// The translations for the language that iOS chose from the app's, so that the text agrees with
+/// iOS's own controls and the layout's direction: the exact one, then the same without its script,
+/// such as `zh-cn` for `zh-hans-cn`, then ever shorter ones.
 private let lairportTexts: [String: String] = {
-    let tag = (Locale.preferredLanguages.first ?? "en").lowercased()
+    let tag = (Bundle.main.preferredLocalizations.first ?? "en").lowercased()
     let parts = tag.components(separatedBy: "-")
     let shorter = parts.indices.reversed().map { parts[...$0].joined(separator: "-") }
     let tags = [tag, "\(parts[0])-\(parts[parts.count - 1])"] + shorter
     return tags.compactMap { lairportTranslations[$0] }.first ?? [:]
 }()
 
-/// `text`, which is English, in the phone's language when the app has it.
+/// `text`, which is English, in the language iOS chose when the app has it.
 func lairportText(_ text: String) -> String { lairportTexts[text] ?? text }
 
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
