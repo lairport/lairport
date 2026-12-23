@@ -4327,9 +4327,12 @@ dependencies {{
             source.push_str("    let builder = builder.plugin(deep_links());\n");
         }
         source.push_str("    builder\n}\n");
-        if self.enabled_plugins().iter().any(|plugin| plugin.guard.is_some()) {
-            source.push_str(GUARDED_RS);
-        }
+        let guarded: Vec<(&str, &[Os])> = self
+            .enabled_plugins()
+            .iter()
+            .filter_map(|plugin| Some((plugin.guard?, self.platforms_of(plugin))))
+            .collect();
+        source.push_str(&guards_rs(&guarded, &self.network.hosts));
         let hosts: Vec<String> = std::iter::once(self.server_host())
             .chain(self.server.allowed_hosts.iter().cloned())
             .map(|host| format!("{host:?}"))
@@ -4408,8 +4411,9 @@ fn register_line(plugin: &crate::Plugin, only: &str) -> String {
 }
 
 /// The wrapper in `src/plugins.rs` around each plugin with a [`crate::Plugin::guard`].
-/// It forwards every method of `tauri::plugin::Plugin` but `initialization_script_2`, whose return
-/// type Tauri doesn't export, so a guarded plugin's script always runs in the main frame only.
+/// It forwards every method of `tauri::plugin::Plugin` but the two for a script that runs in pages.
+/// Of the guarded plugins only `shell` has one. It sends links that open a new window to `shell`'s own
+/// `open`, which pages may not call, so they would do nothing. `opener`, in every app, opens them.
 const GUARDED_RS: &str = r#"
 use guarded::guarded;
 
@@ -4441,10 +4445,6 @@ mod guarded {
 
         fn initialize(&mut self, app: &AppHandle<R>, config: Value) -> Result<(), Box<dyn Error>> {
             self.0.initialize(app, config)
-        }
-
-        fn initialization_script(&self) -> Option<String> {
-            self.0.initialization_script()
         }
 
         fn window_created(&mut self, window: Window<R>) {
@@ -4853,25 +4853,177 @@ STORE_RULES
         body: &tauri::ipc::InvokeBody,
         _headers: &tauri::http::HeaderMap,
     ) -> Answer<()> {
+        let tauri::ipc::InvokeBody::Json(arguments) = body else {
+            return Err("This plugin takes no raw bytes from a page.".to_owned());
+        };
         if !matches!(command, "load" | "get_store") {
             return Ok(());
         }
-        let path = match body {
-            tauri::ipc::InvokeBody::Json(arguments) => arguments["path"].as_str(),
-            tauri::ipc::InvokeBody::Raw(_) => None,
-        };
-        store_file(path.unwrap_or_default())
+        store_file(arguments["path"].as_str().unwrap_or_default())
     }
 "#;
 
 /// The rules of `mod app_files` in `src/plugins.rs`, with their tests, which the app doesn't get.
 const APP_FILES: &str = include_str!("app_files.rs");
 
+/// The guards in `mod guards` of `src/plugins.rs`, by plugin: what each does with a page's call. The
+/// checks they use are in [`GUARDS`].
+const GUARD_BODIES: [(&str, &str); 8] = [
+    (
+        "fs",
+        r#"let arguments = match body {
+            tauri::ipc::InvokeBody::Json(arguments) => Some(arguments),
+            tauri::ipc::InvokeBody::Raw(_) => None,
+        };
+        check_files(arguments, headers.get("path").map(|path| path.as_bytes()))"#,
+    ),
+    (
+        "global-shortcut",
+        r#"let arguments = arguments(body)?;
+        if command != "register" {
+            return Ok(());
+        }
+        check_shortcuts(&arguments["shortcuts"])"#,
+    ),
+    (
+        "http",
+        r#"if command != "fetch" {
+            return Ok(());
+        }
+        let options = headers.get("client-config").map(|options| options.as_bytes());
+        let page = webview.url().ok();
+        check_request(options.unwrap_or_default(), page.as_ref(), NETWORK_HOSTS)"#,
+    ),
+    (
+        "shell",
+        r#"let arguments = arguments(body)?;
+        if !matches!(command, "execute" | "spawn") {
+            return Ok(());
+        }
+        check_options(&arguments["options"])"#,
+    ),
+    ("sql", "check_query(command, arguments(body)?)"),
+    (
+        "stronghold",
+        r#"use tauri::Manager as _;
+        let path = arguments(body)?["snapshotPath"].as_str().unwrap_or_default();
+        let folder = webview.path().app_local_data_dir();
+        check_vault(path, &folder.map_err(|error| error.to_string())?)"#,
+    ),
+    ("updater", "check_update(arguments(body)?)"),
+    (
+        "websocket",
+        r#"let arguments = arguments(body)?;
+        if command != "connect" {
+            return Ok(());
+        }
+        let address = arguments["url"].as_str().unwrap_or_default();
+        check_socket(address, webview.url().ok().as_ref(), NETWORK_HOSTS)"#,
+    ),
+];
+
+/// What the guards check, with its tests, which the app doesn't get.
+const GUARDS: &str = include_str!("guards.rs");
+
+const NETWORK_HOSTS_RS: &str = r#"
+    /// `network.hosts`: the servers that pages reach besides their own.
+    const NETWORK_HOSTS: &[&str] = &[HOSTS];
+"#;
+
+const ARGUMENTS_RS: &str = r#"
+    /// The arguments of a call. Only `fs` and `http` take raw bytes instead.
+    fn arguments(body: &tauri::ipc::InvokeBody) -> Result<&Value, String> {
+        let tauri::ipc::InvokeBody::Json(arguments) = body else {
+            return Err("This plugin takes no raw bytes from a page.".to_owned());
+        };
+        Ok(arguments)
+    }
+"#;
+
+/// The wrapper for the plugins of `guarded`, and `mod guards` with those of its guards that they name,
+/// such as `guards::fs`. Each comes with the systems the app has its plugin on.
+fn guards_rs(guarded: &[(&str, &[Os])], hosts: &[String]) -> String {
+    if guarded.is_empty() {
+        return String::new();
+    }
+    let systems: Vec<Os> = guarded.iter().flat_map(|(_, systems)| systems.iter().copied()).collect();
+    let only = cfg_attribute(&systems).map(|cfg| cfg + "\n").unwrap_or_default();
+    let mut wrapper = GUARDED_RS.to_owned();
+    for item in ["use guarded", "mod guarded"] {
+        wrapper = wrapper.replacen(&format!("\n{item}"), &format!("\n{only}{item}"), 1);
+    }
+
+    let has = |plugin: &str| guarded.iter().any(|(guard, _)| *guard == format!("guards::{}", plugin.replace('-', "_")));
+    let mut code = String::new();
+    for (plugin, body) in GUARD_BODIES.iter().filter(|(plugin, _)| has(plugin)) {
+        let name = plugin.replace('-', "_");
+        let argument = |name: &str| if body.contains(name) { name.to_owned() } else { format!("_{name}") };
+        code.push_str(&format!(
+            "
+    pub fn {name}<R: Runtime>(
+        {}: &tauri::Webview<R>,
+        {}: &str,
+        {}: &tauri::ipc::InvokeBody,
+        {}: &tauri::http::HeaderMap,
+    ) -> Answer {{
+        {body}
+    }}
+",
+            argument("webview"),
+            argument("command"),
+            argument("body"),
+            argument("headers"),
+        ));
+    }
+    if code.is_empty() {
+        return wrapper;
+    }
+    if code.contains("arguments(body)?") {
+        code.push_str(ARGUMENTS_RS);
+    }
+    let rules = GUARDS.split("\n#[cfg(test)]\n").next().unwrap_or(GUARDS);
+    for part in rules.split("\n// For ").skip(1) {
+        let (plugins, rules) = part.split_once('\n').unwrap_or_default();
+        if plugins.split(", ").any(has) {
+            code.push('\n');
+            code.push_str(&indented(rules.trim_end()));
+        }
+    }
+
+    let types = if code.contains("Url::parse") { "{Runtime, Url}" } else { "Runtime" };
+    let hosts: Vec<String> = hosts.iter().map(|host| format!("{host:?}")).collect();
+    let hosts = if code.contains("NETWORK_HOSTS") {
+        NETWORK_HOSTS_RS.replacen("HOSTS]", &(hosts.join(", ") + "]"), 1)
+    } else {
+        String::new()
+    };
+    // A phone builds the guards of the desktop's plugins too, and calls none of them.
+    let on_phones = |systems: &[Os]| PHONES.iter().all(|os| systems.contains(os));
+    let unused = if only.is_empty() && guarded.iter().any(|(_, systems)| !on_phones(systems)) {
+        "#[cfg_attr(mobile, allow(dead_code))]\n"
+    } else {
+        ""
+    };
+    format!(
+        "{wrapper}
+/// What pages may ask of plugins that have no limits of their own, or limits with a gap.
+{only}{unused}mod guards {{
+    use serde_json::Value;
+    use tauri::{types};
+
+    type Answer = Result<(), String>;
+{hosts}{code}}}
+"
+    )
+}
+
+/// `code` for a module, four spaces in.
+fn indented(code: &str) -> String {
+    code.lines().map(|line| if line.is_empty() { "\n".to_owned() } else { format!("    {line}\n") }).collect()
+}
+
 /// [`FILES_RS`] with the rules in it, and the checks of the `plugins` that are guarded by them.
 fn files_rs(plugins: &[&crate::Plugin]) -> String {
-    let indented = |rules: &str| -> String {
-        rules.lines().map(|line| if line.is_empty() { "\n".to_owned() } else { format!("    {line}\n") }).collect()
-    };
     let rules = APP_FILES.split("\n#[cfg(test)]\n").next().unwrap_or(APP_FILES);
     let guards: String = plugins
         .iter()
@@ -5467,6 +5619,69 @@ mod tests {
     fn the_wrapper_is_already_formatted() {
         for width in [100, 120] {
             assert_eq!(rustfmt(GUARDED_RS.trim_start(), width), GUARDED_RS.trim_start(), "at max_width = {width}");
+        }
+    }
+
+    fn guards(plugins: &[(&str, &[Os])]) -> String {
+        let hosts = ["api.acme.com".to_owned(), "*.acme.dev:8443".to_owned()];
+        guards_rs(plugins, &hosts)
+    }
+
+    #[test]
+    fn an_app_gets_only_the_guards_its_plugins_use() {
+        use crate::{DESKTOPS, EVERYWHERE};
+        let checks = [
+            ("guards::fs", "check_files"),
+            ("guards::global_shortcut", "check_shortcuts"),
+            ("guards::http", "check_request"),
+            ("guards::shell", "check_options"),
+            ("guards::sql", "check_query"),
+            ("guards::stronghold", "check_vault"),
+            ("guards::updater", "check_update"),
+            ("guards::websocket", "check_socket"),
+        ];
+        assert_eq!(checks.len(), GUARD_BODIES.len());
+        for (guard, own) in checks {
+            let source = guards(&[(guard, EVERYWHERE)]);
+            let name = guard.strip_prefix("guards::").unwrap();
+            assert!(source.contains(&format!("    pub fn {name}<R: Runtime>(")), "{source}");
+            for (_, check) in checks {
+                assert_eq!(source.contains(&format!("    fn {check}(")), check == own, "{guard}: {check}");
+            }
+            let network = matches!(name, "http" | "websocket");
+            assert_eq!(source.contains(r#"&["api.acme.com", "*.acme.dev:8443"];"#), network, "{guard}");
+            assert_eq!(source.contains("fn arguments("), !matches!(name, "fs" | "http"), "{guard}");
+            assert!(!source.contains("// For ") && !source.contains("cfg"), "{source}");
+        }
+
+        let own = guards(&[("app_files::store", EVERYWHERE)]);
+        assert!(own.contains("mod guarded {") && !own.contains("mod guards {"));
+
+        let desktop = guards(&[("guards::shell", DESKTOPS)]);
+        assert_eq!(desktop.matches("#[cfg(desktop)]\n").count(), 3, "{desktop}");
+        let both = guards(&[("guards::shell", DESKTOPS), ("guards::sql", EVERYWHERE)]);
+        assert!(both.contains("#[cfg_attr(mobile, allow(dead_code))]\nmod guards {"), "{both}");
+        assert!(!both.contains("#[cfg(desktop)]"));
+    }
+
+    /// Only `shell` has a script, which would take over the links that `opener` opens.
+    #[test]
+    fn a_guarded_plugin_runs_no_script_in_pages() {
+        assert!(!GUARDED_RS.contains("initialization_script"));
+    }
+
+    #[test]
+    fn the_guards_are_already_formatted() {
+        let every: Vec<String> =
+            GUARD_BODIES.iter().map(|(plugin, _)| format!("guards::{}", plugin.replace('-', "_"))).collect();
+        let every: Vec<(&str, &[Os])> = every.iter().map(|guard| (guard.as_str(), crate::EVERYWHERE)).collect();
+        for plugins in every.chunks(1).chain([&every[..]]) {
+            let source = guards(plugins);
+            for width in [100, 120] {
+                let formatted = rustfmt(source.trim_start(), width);
+                let moved = source.trim_start().lines().zip(formatted.lines()).find(|(ours, theirs)| ours != theirs);
+                assert_eq!(moved, None, "{plugins:?} at max_width = {width}");
+            }
         }
     }
 

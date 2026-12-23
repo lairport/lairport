@@ -1868,7 +1868,7 @@ fn core_permissions_match_the_adapter() {
 #[test]
 fn an_app_without_a_guarded_plugin_has_no_wrapper() {
     let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
-    for unused in ["Guarded", "GUARDS", "fn transfer", "fn upload", "fn full_path", "fn store"] {
+    for unused in ["Guarded", "GUARDS", "mod guards", "fn transfer", "fn upload", "fn full_path", "fn store"] {
         assert!(!plugins.contains(unused), "{unused}");
     }
 }

@@ -17,13 +17,16 @@
 //! assert_eq!(config.app.version, "1.0.0");
 //! ```
 
-// The rules of the app's own files plugin, which `generate` copies into every app. They are compiled
-// here only for their tests, and formatted as in the app.
+// The rules of the app's own files plugin and of the guards on other plugins, which `generate` copies
+// into apps. They are compiled here only for their tests, and formatted as in the app.
 #[cfg(test)]
 #[rustfmt::skip]
 mod app_files;
 mod diagnostic;
 mod generate;
+#[cfg(test)]
+#[rustfmt::skip]
+mod guards;
 mod icons;
 mod json_schema;
 mod parse;
