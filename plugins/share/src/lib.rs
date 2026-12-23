@@ -48,14 +48,29 @@ fn file_name(name: &str) -> String {
     }
 }
 
+/// Why the sheet did not open, for the page to show. Tauri has codes of its own for a screen that is
+/// already open, and for one that is gone.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn refused(code: Option<&str>, message: Option<String>) -> String {
+    match code {
+        Some("RESULT_PENDING") => {
+            "Another screen is already open over the app, such as the photo picker. Try again once your user closes it."
+                .to_owned()
+        }
+        Some("ORIGIN_UNAVAILABLE") => "The app's screen closed while the share sheet was open.".to_owned(),
+        _ => message.unwrap_or_else(|| "The share sheet failed.".to_owned()),
+    }
+}
+
 #[cfg(mobile)]
 mod phone {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use base64::Engine;
     use serde::{Deserialize, Serialize};
+    use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
-    use tauri::{AppHandle, Manager, Runtime};
+    use tauri::{Manager, Runtime, Webview};
 
     /// The folder in the app's cache that shared files are written to.
     pub const FOLDER: &str = "lairport-share";
@@ -104,9 +119,14 @@ mod phone {
     }
 
     /// Opens the share sheet, resolving whether the user shared.
+    ///
+    /// The call names its webview, so Tauri refuses it while another plugin's screen is open. A call
+    /// without one would take that screen's result, and the other call would never settle.
+    ///
+    /// Upstream: https://github.com/tauri-apps/tauri/issues/16122. Remove when Tauri 3 has only contextual calls.
     #[tauri::command]
-    pub async fn share<R: Runtime>(app: AppHandle<R>, share: Share) -> Result<Shared, String> {
-        let folder = app
+    pub async fn share<R: Runtime>(webview: Webview<R>, share: Share) -> Result<Shared, String> {
+        let folder = webview
             .path()
             .app_cache_dir()
             .map_err(|error| error.to_string())?
@@ -135,21 +155,33 @@ mod phone {
         .await
         .map_err(|error| error.to_string())??;
 
-        let native = app.state::<Native<R>>();
+        let native = webview.state::<Native<R>>();
         native
             .0
-            .run_mobile_plugin_async(
+            .run_mobile_plugin_with_webview_async(
+                &webview,
                 "share",
                 NativeShare { title: share.title, text: share.text, url: share.url, files: written },
             )
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| match error {
+                PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
+                other => other.to_string(),
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::{file_name, refused};
+
+    #[test]
+    fn says_in_plain_words_why_tauri_refused() {
+        let busy = refused(Some("RESULT_PENDING"), Some("another request is pending".to_owned()));
+        assert!(busy.starts_with("Another screen is already open"), "{busy}");
+        assert!(refused(Some("ORIGIN_UNAVAILABLE"), None).contains("closed"));
+        assert_eq!(refused(Some("unavailable"), Some("No.".to_owned())), "No.");
+    }
 
     #[test]
     fn keeps_the_name_the_receiving_app_shows() {

@@ -24,7 +24,7 @@ Read the [Camera and Photos](https://docs.lairport.app/camera/) guide.
 
 ## In Any Tauri App
 
-The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
 cargo add lairport-camera@0.1.0-alpha.3
@@ -99,6 +99,28 @@ const photos = await pick({
 
 When none of them can be read, `pick` throws `unreadable`.
 
+### When Android Closes Your App
+
+The camera is another app on Android, and a phone that is low on memory may close yours while your user takes the photo. When they come back, your page loads again, and the call that opened the camera is gone. Call `restored` when the page loads to get the photo or video:
+
+```js
+import { restored } from '@lairport/plugin-camera';
+
+const photo = await restored();
+
+if (photo) {
+    form.photo = photo;
+}
+```
+
+It gives the last photo or video once, with the options you passed to `takePhoto`, and `null` otherwise. On iOS it always gives `null`, as the camera opens inside your app. Your form's other fields are gone too, so keep a draft of them if they matter.
+
+If your app has Android backups on, leave out the plugin's record of the open camera, as it means nothing on another phone. Add this to your backup rules, inside `cloud-backup` and `device-transfer`:
+
+```xml
+<exclude domain="sharedpref" path="lairport_camera.xml" />
+```
+
 ### Permissions and Errors
 
 `takePhoto` and `recordVideo` ask for the camera the first time. They resolve `null` only when the user cancels. When the plugin refuses, it throws a `CameraError` whose `code` says why:
@@ -117,7 +139,8 @@ try {
 
 | Code | Why |
 | --- | --- |
-| `busy` | The camera or the picker is already open. |
+| `busy` | The camera, the picker or another plugin's screen is already open. |
+| `closed` | The app's screen closed while the camera or the picker was open. |
 | `invalidOption` | An option is out of range, such as `quality: 2`, or `save` got no file. |
 | `noReason` | The app gives no reason for the camera, the microphone or the photo library. |
 | `permissionDenied` | The user doesn't allow the camera, or saving to the photo library. |

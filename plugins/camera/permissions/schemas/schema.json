@@ -367,6 +367,18 @@
           "markdownDescription": "Denies the request_permissions command without any pre-configured scope."
         },
         {
+          "description": "Enables the restored command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restored",
+          "markdownDescription": "Enables the restored command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restored command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restored",
+          "markdownDescription": "Denies the restored command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save",
@@ -391,10 +403,10 @@
           "markdownDescription": "Denies the take_photo command without any pre-configured scope."
         },
         {
-          "description": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`",
+          "description": "Take photos and videos, pick them from the photo library, get back one the camera took while the app was closed, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-restored`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`"
+          "markdownDescription": "Take photos and videos, pick them from the photo library, get back one the camera took while the app was closed, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-restored`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`"
         }
       ]
     }

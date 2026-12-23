@@ -19,6 +19,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type CameraErrorCode =
     | 'busy'
+    | 'closed'
     | 'invalidOption'
     | 'noReason'
     | 'permissionDenied'
@@ -29,7 +30,8 @@ export type CameraErrorCode =
 /**
  * The camera, the picker, or the photo library refused. `code` says why: `permissionDenied` when
  * the user doesn't allow it, `noReason` when the app gives no reason for it, `busy` while the
- * camera or the picker is already open, `invalidOption` for an option out of range, `unavailable`
+ * camera, the picker or another plugin's screen is already open, `closed` when the app's screen
+ * closed behind it, `invalidOption` for an option out of range, `unavailable`
  * when the phone has no camera or can't open it, `unreadable` for a photo or video that can't be
  * read, and `unsupported` when `save` gets a file that is neither.
  */
@@ -205,6 +207,15 @@ export async function recordVideo(options: VideoOptions & AsPath): Promise<Media
 export async function recordVideo(options?: VideoOptions & AsFile): Promise<File | null>;
 export async function recordVideo(options = {}): Promise<File | MediaFile | null> {
     return (await media('record_video', options))[0] ?? null;
+}
+
+/**
+ * The photo or video the camera took while the app was closed, or `null` when there is none.
+ * Android can end your app while the camera is open, so call this when your page loads. It gives
+ * each one once, with the options you opened the camera with. Always `null` on iOS.
+ */
+export async function restored(): Promise<File | null> {
+    return ((await media('restored', {}))[0] as File | undefined) ?? null;
 }
 
 /** Lets the user pick one photo or video from the library, or resolves `null` when they cancel. */

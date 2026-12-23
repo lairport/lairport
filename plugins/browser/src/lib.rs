@@ -39,6 +39,25 @@ fn refusal(code: &str, message: String) -> Value {
     json!({ "message": message, "code": code })
 }
 
+/// The native code's refusal, with its code. One it didn't foresee has none, and counts as
+/// unavailable. Tauri has codes of its own for a screen that is already open, and for one that is gone.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn refused(code: Option<&str>, message: Option<String>) -> Value {
+    match code {
+        Some("RESULT_PENDING") => refusal(
+            "busy",
+            "Another screen is already open over the app, such as an in-app browser page. Try again once your user closes it.".to_owned(),
+        ),
+        Some("ORIGIN_UNAVAILABLE") => {
+            refusal("closed", "The app's screen closed while the in-app browser was open.".to_owned())
+        }
+        _ => refusal(
+            code.unwrap_or("unavailable"),
+            message.unwrap_or_else(|| "The in-app browser failed.".to_owned()),
+        ),
+    }
+}
+
 /// Checks `url` is a web page the browser can show. Other schemes, such as `javascript:` or
 /// `file:`, would run in or read from the app rather than show a page.
 #[cfg_attr(not(mobile), allow(dead_code))]
@@ -60,9 +79,7 @@ mod phone {
     use serde_json::Value;
     use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
-    use tauri::{AppHandle, Manager, Runtime};
-
-    use super::refusal;
+    use tauri::{Manager, Runtime, Webview};
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
@@ -75,33 +92,44 @@ mod phone {
     struct Closed {}
 
     /// Opens `url` over the app, resolving once the user closes it.
+    ///
+    /// The call names its webview, so Tauri refuses it while another plugin's screen is open. A call
+    /// without one would take that screen's result, and the other call would never settle.
+    ///
+    /// Upstream: https://github.com/tauri-apps/tauri/issues/16122. Remove when Tauri 3 has only contextual calls.
     #[tauri::command]
-    pub async fn open<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), Value> {
+    pub async fn open<R: Runtime>(webview: Webview<R>, url: String) -> Result<(), Value> {
         let url = super::web_page(&url)?;
-        app.state::<Native<R>>()
+        webview
+            .state::<Native<R>>()
             .0
-            .run_mobile_plugin_async::<Closed>("open", Open { url })
+            .run_mobile_plugin_with_webview_async::<Closed>(&webview, "open", Open { url })
             .await
             .map(|_| ())
-            .map_err(refused)
+            .map_err(rejected)
     }
 
-    /// The native code's refusal, with its code. One it didn't foresee has none, and counts as unavailable.
-    fn refused(error: PluginInvokeError) -> Value {
-        let (code, message) = match error {
-            PluginInvokeError::InvokeRejected(refused) => (refused.code, refused.message),
-            other => (None, Some(format!("The in-app browser failed: {other}"))),
-        };
-        refusal(
-            code.as_deref().unwrap_or("unavailable"),
-            message.unwrap_or_else(|| "The in-app browser failed.".to_owned()),
-        )
+    fn rejected(error: PluginInvokeError) -> Value {
+        match error {
+            PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
+            other => super::refused(None, Some(format!("The in-app browser failed: {other}"))),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::web_page;
+    use super::{refused, web_page};
+
+    #[test]
+    fn gives_tauri_s_own_refusals_a_code_the_page_knows() {
+        let busy = refused(Some("RESULT_PENDING"), Some("another request is pending".to_owned()));
+        assert_eq!(busy["code"], "busy");
+        assert!(busy["message"].as_str().unwrap().starts_with("Another screen is already open"), "{busy}");
+        assert_eq!(refused(Some("ORIGIN_UNAVAILABLE"), None)["code"], "closed");
+        assert_eq!(refused(Some("notAllowed"), Some("No.".to_owned()))["message"], "No.");
+        assert_eq!(refused(None, None)["code"], "unavailable");
+    }
 
     #[test]
     fn opens_web_pages() {

@@ -54,8 +54,10 @@ class CameraPlugin: Plugin {
 
   /// The open camera or picker's call. Only touched on the main thread.
   private var pending: Pending?
+  private weak var webview: WKWebView?
 
   public override func load(webview: WKWebView) {
+    self.webview = webview
     media.clear()
   }
 
@@ -206,22 +208,29 @@ class CameraPlugin: Plugin {
     }
   }
 
-  /// Presents over whatever is on screen, such as a dialog, unless the camera or picker is open.
+  /// Presents the camera or picker, unless one is open.
   private func present(_ controller: UIViewController, for call: Pending) {
     guard pending == nil else {
       call.invoke.reject("The camera or photo picker is already open.", code: "busy")
       return
     }
-    var presenter = manager.viewController
-    while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
-      presenter = presented
-    }
-    guard let presenter = presenter else {
+    guard let presenter = self.presenter(for: call.invoke) else {
       call.invoke.reject("The app has no screen to open the camera on.", code: "unavailable")
       return
     }
     pending = call
     presenter.present(controller, animated: true)
+  }
+
+  /// The controller to present from, over whatever is on screen, such as a dialog. A call that names
+  /// its webview gets that webview's screen or none, never another one.
+  private func presenter(for invoke: Invoke) -> UIViewController? {
+    if invoke.isContextual { return invoke.presentingViewController() }
+    var presenter = manager.viewController ?? webview?.window?.rootViewController
+    while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+      presenter = presented
+    }
+    return presenter
   }
 
   /// Saves each item off the main thread, one at a time, and answers the pending call with the

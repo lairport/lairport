@@ -4,7 +4,8 @@
 # one, a HEIC photo, and one with a location, which exiv2 then looks for in the upload. The third
 # passes bad options, allows the camera, takes a photo in the camera app, cancels it, and records a
 # video that the app uploads by its path. Then picks two photos, one, and one to save by its path in the system photo picker, cancels the picker,
-# saves a photo and a video to the photo library, and finds them there. Takes a screenshot at each
+# saves a photo and a video to the photo library, and finds them there. The last two runs end the app,
+# and then only its screen, behind the camera, and restore the photo. Takes a screenshot at each
 # screen into out/, and exits non-zero unless every check passes. It removes the photos it pushed and
 # saved when it ends, pass or fail. With tests/visual in the tree, `results.mjs` then compares
 # done.png with its reference for the public screenshot runs.
@@ -41,6 +42,7 @@ clean_library() {
 # was, the check app uninstalled, the port forward removed, and the server stopped.
 finish() {
     demo exit || true
+    adb shell settings put global always_finish_activities 0 > /dev/null 2>&1 || true
     adb shell settings put global sysui_demo_allowed "${demo_allowed:-0}" > /dev/null 2>&1 || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     clean_library
@@ -227,6 +229,11 @@ tap_at() {
 # screenshots. The page limits a video to 2 seconds, after which the camera app stops by itself.
 capture() {
     wait_for_step "$1"
+    use_camera "$1" "$2"
+}
+
+# Works the camera app that is open or about to be, until the page reports step $1's result.
+use_camera() {
     # The permission prompt, unless an earlier run allowed the camera, then the camera app's shutter.
     # The camera app's first launch may ask about saving locations first, and the first video about
     # the microphone.
@@ -393,6 +400,40 @@ grep -q '_display_name=check-saved.png, relative_path=Pictures/Camera Check/, is
     && echo "PASS the photo is in the library" || echo "FAIL the photo is in the library" >> "$log"
 grep -q '_display_name=video.mp4, relative_path=Movies/Camera Check/, is_pending=0' "$out/library.txt" \
     && echo "PASS the video is in the library" || echo "FAIL the video is in the library" >> "$log"
+
+adb shell am force-stop "$app"
+
+# Run 4: Android ends the app while the camera is in front of it, as when memory runs low.
+adb shell pm grant "$app" "$permission"
+echo '{ "lose": "killed app" }' > "$here/page/expect.json"
+launch
+wait_for_step 'lose the page to a killed app'
+wait_away camera
+echo '{ "restore": "killed app" }' > "$here/page/expect.json"
+for _ in $(seq 1 10); do
+    adb shell am kill "$app"
+    sleep 1
+    [[ -z "$(adb shell pidof "$app")" ]] && break
+done
+if [[ -n "$(adb shell pidof "$app")" ]]; then
+    echo "FAIL Android did not end the app behind the camera" >> "$log"
+else
+    use_camera 'restore the photo of a killed app' killed
+fi
+adb shell am force-stop "$app"
+
+# Run 5: Android ends each screen as soon as the user leaves it, but not the app.
+adb shell settings put global always_finish_activities 1
+echo '{ "lose": "finished screen" }' > "$here/page/expect.json"
+launch
+wait_for_step 'lose the page to a finished screen'
+echo '{ "restore": "finished screen", "again": true }' > "$here/page/expect.json"
+wait_away camera
+use_camera 'restore the photo of a finished screen' finished
+wait_for_step 'open the camera again'
+wait_away 'camera again'
+screenshot camera-again
+adb shell settings put global always_finish_activities 0
 
 cat "$log"
 grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

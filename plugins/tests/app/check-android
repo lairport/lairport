@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the packages check page on a running Android emulator or phone: the keyboard, then the
-# browser, the share sheet, and the photo picker, each of which it closes with Back once open.
+# browser, the share sheet, and the photo picker, each of which it closes with Back once open. Then
+# the picker and the share sheet at once, of which one opens, and the picker again.
 # Screenshots each into out/, and exits non-zero unless every check passes.
 #
 #   plugins/tests/app/check-android out/packages.apk
@@ -44,7 +45,7 @@ wait_for() {
 }
 
 # Each of these opens something over the app; once it is up, Back closes it.
-for opened in browser share camera; do
+for opened in browser share camera both after; do
     wait_for "step $opened"
     sleep 4
     adb exec-out screencap -p > "$out/$opened.png"

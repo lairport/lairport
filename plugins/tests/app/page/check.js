@@ -50,5 +50,17 @@ await step('camera', async () => {
     return [Array.isArray(files) && files.length === 0, `picked ${files.length}`];
 });
 
+// Only one can have the screen. The other is refused, and neither is left waiting.
+await step('both', async () => {
+    const calls = await Promise.allSettled([pick(), share({ text: 'hello' })]);
+    const refused = calls.filter(({ status }) => status === 'rejected').map(({ reason }) => String(reason?.message ?? reason));
+    return [refused.length === 1 && refused[0].startsWith('Another screen is already open'), refused.join(' ')];
+});
+
+await step('after', async () => {
+    const files = await pick();
+    return [files.length === 0, `picked ${files.length}`];
+});
+
 document.getElementById('step').textContent = 'Done';
 await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);

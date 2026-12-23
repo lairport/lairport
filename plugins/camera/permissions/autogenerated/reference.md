@@ -1,12 +1,13 @@
 ## Default Permission
 
-Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.
+Take photos and videos, pick them from the photo library, get back one the camera took while the app was closed, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.
 
 #### This default permission set includes the following:
 
 - `allow-take-photo`
 - `allow-record-video`
 - `allow-pick`
+- `allow-restored`
 - `allow-read`
 - `allow-keep`
 - `allow-save`
@@ -174,6 +175,32 @@ Enables the request_permissions command without any pre-configured scope.
 <td>
 
 Denies the request_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:allow-restored`
+
+</td>
+<td>
+
+Enables the restored command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:deny-restored`
+
+</td>
+<td>
+
+Denies the restored command without any pre-configured scope.
 
 </td>
 </tr>

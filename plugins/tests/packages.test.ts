@@ -112,6 +112,18 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { camera: 'front', failures: true } });
     });
 
+    it('gives back the photo the camera took while the app was closed', async () => {
+        const saved = [[{ id: '1', name: 'photo.jpg', type: 'image/jpeg' }], []];
+        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:camera|restored' ? saved.shift() : [104, 105]));
+
+        const photo = await camera.restored();
+
+        expect(photo).toBeInstanceOf(File);
+        expect(photo).toMatchObject({ name: 'photo.jpg', size: 2 });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|read', { id: '1' });
+        expect(await camera.restored()).toBeNull();
+    });
+
     it("turns the camera's refusals into a CameraError with their code", async () => {
         core.invoke.mockRejectedValue({ message: "The camera isn't allowed.", code: 'permissionDenied' });
 
@@ -261,8 +273,7 @@ describe('the error types list the codes the native code gives', () => {
 
     it('gives each native refusal a code', () => {
         for (const [file, source] of Object.entries(sources).filter(([file]) => !file.endsWith('.rs'))) {
-            // `fail` in Kotlin passes on the code it is given.
-            const refusals = source.replace(/fun fail\([^}]+}/, '').match(/\b(reject|fail)\(/g) ?? [];
+            const refusals = source.match(/\breject\(/g) ?? [];
             expect(all(source, /\bcode[:=\s]+"(\w+)"/g), file).toHaveLength(refusals.length);
         }
     });

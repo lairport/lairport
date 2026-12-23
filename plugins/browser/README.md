@@ -21,7 +21,7 @@ Read the [In-App Browser](https://docs.lairport.app/in-app-browser/) guide.
 
 ## In Any Tauri App
 
-The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
 cargo add lairport-browser@0.1.0-alpha.2
@@ -46,7 +46,8 @@ When the plugin refuses, `open` throws a `BrowserError` whose `code` says why:
 
 | Code | Why |
 | --- | --- |
-| `busy` | A page is already open. |
+| `busy` | A page, or another plugin's screen, is already open. |
+| `closed` | The app's screen closed while the page was open. |
 | `notAllowed` | The address isn't an `http` or `https` page. |
 | `unavailable` | The in-app browser can't open. |
 

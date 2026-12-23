@@ -132,6 +132,37 @@ if (expected.photos) {
     await new Promise(() => {});
 }
 
+// Android ends the app, or only its screen, while the camera is open. The page loads again after
+// the photo, and by then the script has changed `lose` to `restore`.
+if (expected.lose) {
+    const name = `lose the page to a ${expected.lose}`;
+    document.getElementById('step').textContent = name;
+    await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`);
+    await native.invoke('plugin:camera|take_photo', { options: { maxSize: 800 } }).catch(() => {});
+    // Only a page that outlived its screen gets here.
+    location.reload();
+    await new Promise(() => {});
+}
+
+if (expected.restore) {
+    await step(`restore the photo of a ${expected.restore}`, async () => {
+        let photos = [];
+        for (let tries = 0; tries < 60 && photos.length === 0; tries++) {
+            photos = await native.invoke('plugin:camera|restored');
+            if (photos.length === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        if (photos.length !== 1) return [false, `restored ${photos.length}`];
+        const again = await native.invoke('plugin:camera|restored');
+        const bytes = new Uint8Array(await native.invoke('plugin:camera|read', { id: photos[0].id }));
+        const size = await show(new File([bytes], photos[0].name, { type: photos[0].type }), false);
+        const longest = Math.max(...size.split('x').map(Number));
+        return [longest > 0 && longest <= 800 && again.length === 0, `${photos[0].name} ${size}, then ${again.length}`];
+    });
+    // The script waits for the camera, which opens only when the lost call left nothing busy.
+    if (expected.again) await step('open the camera again', async () => [true, JSON.stringify(await native.invoke('plugin:camera|take_photo', { options: {} }))]);
+    await new Promise(() => {});
+}
+
 await step('runs in the app', async () => [native.isNative() && ['android', 'ios'].includes(native.platform()), native.platform()]);
 
 if (android) {

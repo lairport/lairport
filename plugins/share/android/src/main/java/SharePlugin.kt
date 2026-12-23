@@ -44,10 +44,6 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var chosen = false
 
-    /** Whether the sheet is open. Tauri keeps one result callback for the plugin. */
-    @Volatile
-    private var busy = false
-
     private val action get() = activity.packageName + ".lairport.share.CHOSEN"
 
     private val receiver = object : BroadcastReceiver() {
@@ -58,10 +54,6 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun share(invoke: Invoke) {
-        if (busy) {
-            invoke.reject("The share sheet is already open.")
-            return
-        }
         val args = invoke.parseArgs(ShareArgs::class.java)
         val uris = args.files.map {
             FileProvider.getUriForFile(activity, activity.packageName + ".lairport.share", File(it.path))
@@ -89,10 +81,11 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
         // FLAG_MUTABLE lets the chooser add the chosen app to the broadcast.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val callback = PendingIntent.getBroadcast(activity, 0, Intent(action).setPackage(activity.packageName), flags)
+        // Tauri may have rejected the last call without a word to this plugin, so its receiver may still be here.
+        finish()
         ContextCompat.registerReceiver(activity.applicationContext, receiver, android.content.IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         chosen = false
-        busy = true
         try {
             startActivityForResult(invoke, Intent.createChooser(intent, args.title, callback.intentSender), "closed")
         } catch (error: Exception) {
@@ -115,7 +108,6 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun finish() {
-        busy = false
         try {
             activity.applicationContext.unregisterReceiver(receiver)
         } catch (_: IllegalArgumentException) {

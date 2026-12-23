@@ -11,6 +11,11 @@ struct OpenArgs: Decodable {
 class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
   /// The open page's call, resolved when the user closes it. Only touched on the main thread.
   private var pending: Invoke?
+  private weak var webview: WKWebView?
+
+  public override func load(webview: WKWebView) {
+    self.webview = webview
+  }
 
   @objc func open(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(OpenArgs.self)
@@ -24,11 +29,7 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
         invoke.reject("The in-app browser is already open.", code: "busy")
         return
       }
-      var presenter = self.manager.viewController
-      while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
-        presenter = presented
-      }
-      guard let presenter = presenter else {
+      guard let presenter = self.presenter(for: invoke) else {
         invoke.reject("The app has no screen to open the in-app browser on.", code: "unavailable")
         return
       }
@@ -39,6 +40,17 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
       self.pending = invoke
       presenter.present(page, animated: true)
     }
+  }
+
+  /// The controller to present from, over whatever is on screen, such as a dialog. A call that names
+  /// its webview gets that webview's screen or none, never another one.
+  private func presenter(for invoke: Invoke) -> UIViewController? {
+    if invoke.isContextual { return invoke.presentingViewController() }
+    var presenter = manager.viewController ?? webview?.window?.rootViewController
+    while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+      presenter = presented
+    }
+    return presenter
   }
 
   func safariViewControllerDidFinish(_ controller: SFSafariViewController) {

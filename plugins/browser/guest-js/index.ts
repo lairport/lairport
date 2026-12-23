@@ -14,11 +14,12 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
-export type BrowserErrorCode = 'busy' | 'notAllowed' | 'unavailable';
+export type BrowserErrorCode = 'busy' | 'closed' | 'notAllowed' | 'unavailable';
 
 /**
- * The in-app browser refused. `code` says why: `busy` while a page is already open, `notAllowed`
- * for an address that isn't an http or https page, and `unavailable` when it can't open.
+ * The in-app browser refused. `code` says why: `busy` while a page, or another plugin's
+ * screen, is already open, `closed` when the app's screen closed behind the page, `notAllowed` for
+ * an address that isn't an http or https page, and `unavailable` when it can't open.
  */
 export class BrowserError extends Error {
     constructor(

@@ -18,6 +18,11 @@ struct ShareArgs: Decodable {
 class SharePlugin: Plugin {
   /// Whether the sheet is open. Only touched on the main thread.
   private var open = false
+  private weak var webview: WKWebView?
+
+  public override func load(webview: WKWebView) {
+    self.webview = webview
+  }
 
   @objc func share(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ShareArgs.self)
@@ -28,15 +33,11 @@ class SharePlugin: Plugin {
 
     DispatchQueue.main.async {
       guard !self.open else {
-        invoke.reject("The share sheet is already open.")
+        invoke.reject("The share sheet is already open.", code: "busy")
         return
       }
-      var presenter = self.manager.viewController
-      while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
-        presenter = presented
-      }
-      guard let presenter = presenter else {
-        invoke.reject("The app has no screen to open the share sheet on.")
+      guard let presenter = self.presenter(for: invoke) else {
+        invoke.reject("The app has no screen to open the share sheet on.", code: "unavailable")
         return
       }
 
@@ -58,6 +59,17 @@ class SharePlugin: Plugin {
       self.open = true
       presenter.present(sheet, animated: true)
     }
+  }
+
+  /// The controller to present from, over whatever is on screen, such as a dialog. A call that names
+  /// its webview gets that webview's screen or none, never another one.
+  private func presenter(for invoke: Invoke) -> UIViewController? {
+    if invoke.isContextual { return invoke.presentingViewController() }
+    var presenter = manager.viewController ?? webview?.window?.rootViewController
+    while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+      presenter = presented
+    }
+    return presenter
   }
 }
 

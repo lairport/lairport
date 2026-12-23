@@ -37,6 +37,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             phone::take_photo,
             phone::record_video,
             phone::pick,
+            phone::restored,
+            phone::request_permissions,
             phone::read,
             phone::keep,
             phone::save
@@ -50,6 +52,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             let native = api.register_ios_plugin(init_plugin_camera)?;
             app.manage(phone::Native(native));
             app.manage(phone::Waiting::default());
+            app.manage(phone::Open::default());
 
             // Files an earlier launch was saving to the library when the app closed.
             if let Ok(cache) = app.path().app_cache_dir() {
@@ -67,6 +70,26 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 #[cfg(any(mobile, test))]
 fn refusal(code: &str, message: impl Into<String>) -> Value {
     json!({ "message": message.into(), "code": code })
+}
+
+/// The native code's refusal, with its code. One it didn't foresee has none, and counts as
+/// unavailable. Tauri has codes of its own for a screen that is already open, and for one that is gone.
+#[cfg(any(mobile, test))]
+fn refused(code: Option<&str>, message: Option<String>) -> Value {
+    match code {
+        Some("RESULT_PENDING") => refusal(
+            "busy",
+            "Another screen is already open over the app, such as the share sheet. Try again once your user closes it.",
+        ),
+        Some("ORIGIN_UNAVAILABLE") => refusal(
+            "closed",
+            "The app's screen closed while the camera or photo picker was open. When the app opens again, restored() gives the photo or video the camera took.",
+        ),
+        _ => refusal(
+            code.unwrap_or("unavailable"),
+            message.unwrap_or_else(|| "The camera or photo picker failed.".to_owned()),
+        ),
+    }
 }
 
 /// A photo or video the native code could not save, and why.
@@ -211,17 +234,25 @@ mod phone {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;
 
+    use serde::de::DeserializeOwned;
     use serde::{Deserialize, Serialize};
     use serde_json::{json, Value};
+    use tauri::async_runtime::Mutex as AsyncMutex;
     use tauri::ipc::Response;
     use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
-    use tauri::{AppHandle, Manager, Runtime, State};
+    use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
     use super::options::{self, PhotoOptions, PickOptions, VideoOptions};
     use super::{refusal, Failed};
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
+
+    /// Held while a permission prompt, the camera or the picker is open, and let go when the call
+    /// settles. Tauri keeps one permission callback for the app, so a second prompt would leave the
+    /// first call waiting forever.
+    #[derive(Default)]
+    pub struct Open(AsyncMutex<()>);
 
     /// The folder in the app's cache that a file from the page waits in while it is saved to the library.
     pub const SAVING: &str = "lairport-camera-saving";
@@ -280,18 +311,36 @@ mod phone {
     }
 
     #[tauri::command]
-    pub async fn take_photo<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
-        run(&app, "takePhoto", PhotoOptions::read(&options), options::failures(&options)).await
+    pub async fn take_photo<R: Runtime>(webview: Webview<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&webview, "takePhoto", PhotoOptions::read(&options), options::failures(&options)).await
     }
 
     #[tauri::command]
-    pub async fn record_video<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
-        run(&app, "recordVideo", VideoOptions::read(&options), options::failures(&options)).await
+    pub async fn record_video<R: Runtime>(webview: Webview<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&webview, "recordVideo", VideoOptions::read(&options), options::failures(&options)).await
     }
 
     #[tauri::command]
-    pub async fn pick<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
-        run(&app, "pick", PickOptions::read(&options), options::failures(&options)).await
+    pub async fn pick<R: Runtime>(webview: Webview<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&webview, "pick", PickOptions::read(&options), options::failures(&options)).await
+    }
+
+    /// The photo or video the camera took while Android ended the app behind it, once, and nothing
+    /// otherwise. iOS shows the camera inside the app, so there is never one there.
+    #[tauri::command]
+    pub async fn restored<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Value>, Value> {
+        // An open call gives its own photo.
+        if cfg!(target_os = "ios") || app.state::<Open>().0.try_lock().is_err() {
+            return Ok(Vec::new());
+        }
+        let saved = app.state::<Native<R>>().0.run_mobile_plugin_async("restored", ()).await.map_err(rejected)?;
+        list(&app, saved, false)
+    }
+
+    /// Asks for the camera without opening it.
+    #[tauri::command]
+    pub async fn request_permissions<R: Runtime>(webview: Webview<R>) -> Result<Value, Value> {
+        open(&webview, "requestPermissions", ()).await
     }
 
     /// The bytes of a file `take_photo`, `record_video`, or `pick` saved. Each file is read once,
@@ -377,18 +426,20 @@ mod phone {
         name: String,
     }
 
-    /// What the native code answers once the library has the photo or video.
+    /// What the native code answers once the library has the photo or video. Without an `id`, the
+    /// user has to allow it first, on Android 9 and earlier.
     #[derive(Deserialize)]
     struct Added {
-        id: String,
+        id: Option<String>,
     }
 
     /// Saves a photo or video to the photo library, resolving where it went.
     #[tauri::command]
-    pub async fn save<R: Runtime>(app: AppHandle<R>, file: ToSave) -> Result<InLibrary, Value> {
+    pub async fn save<R: Runtime>(webview: Webview<R>, file: ToSave) -> Result<InLibrary, Value> {
+        let app = webview.app_handle();
         let next = app.state::<Waiting>().next.fetch_add(1, Ordering::Relaxed);
         let saving = app.path().app_cache_dir().map_err(unavailable)?.join(SAVING);
-        let folders = own_folders(&app);
+        let folders = own_folders(app);
 
         let (path, name, mime_type, temporary) =
             tauri::async_runtime::spawn_blocking(move || match (file.data, file.path) {
@@ -417,25 +468,33 @@ mod phone {
             .await
             .map_err(unavailable)??;
 
-        let native = app.state::<Native<R>>();
-        let added: Result<Added, _> = native
-            .0
-            .run_mobile_plugin_async("save", NativeSave { path: path.clone(), name: name.clone(), mime_type })
-            .await;
+        let added = add(&webview, &NativeSave { path: path.clone(), name: name.clone(), mime_type }).await;
         if temporary {
             let _ = std::fs::remove_file(&path);
         }
-        let Added { id } = added.map_err(refused)?;
-        Ok(InLibrary { id, name })
+        Ok(InLibrary { id: added?, name })
     }
 
-    /// The native code's refusal, with its code. One it didn't foresee has none, and counts as unavailable.
-    fn refused(error: PluginInvokeError) -> Value {
+    /// Adds the file to the library, giving its id there. This runs off the phone's UI thread, as a
+    /// call that names its webview would not, and names one only to ask for permission.
+    async fn add<R: Runtime>(webview: &Webview<R>, file: &NativeSave) -> Result<String, Value> {
+        let native = webview.state::<Native<R>>();
+        let mut added: Added = native.0.run_mobile_plugin_async("save", file).await.map_err(rejected)?;
+        if added.id.is_none() {
+            // Waits for a prompt that is already open, such as another save's, rather than refuse.
+            let open = webview.state::<Open>();
+            let asking = open.0.lock().await;
+            let _: Value =
+                native.0.run_mobile_plugin_with_webview_async(webview, "allowSaving", ()).await.map_err(rejected)?;
+            drop(asking);
+            added = native.0.run_mobile_plugin_async("save", file).await.map_err(rejected)?;
+        }
+        added.id.ok_or_else(|| unavailable("the photo library gave no id"))
+    }
+
+    fn rejected(error: PluginInvokeError) -> Value {
         match error {
-            PluginInvokeError::InvokeRejected(refused) => refusal(
-                refused.code.as_deref().unwrap_or("unavailable"),
-                refused.message.unwrap_or_else(|| "The camera or photo picker failed.".to_owned()),
-            ),
+            PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
             other => unavailable(other),
         }
     }
@@ -444,19 +503,41 @@ mod phone {
         refusal("unavailable", format!("The camera or photo picker failed: {error}"))
     }
 
-    /// Opens the camera or the picker with the options the page gave, unless one is wrong. Answers a
-    /// `Picked` for each file, then an entry with an `error` for each that failed, when the page
-    /// asked for `failures`. The native code logs those either way.
+    /// Runs a command that opens something over the app, unless this plugin has something open.
+    ///
+    /// The call names its webview, so Tauri refuses it while another plugin's screen is open. A call
+    /// without one would take that screen's result, and the other call would never settle.
+    ///
+    /// Upstream: https://github.com/tauri-apps/tauri/issues/16122. Remove when Tauri 3 has only contextual calls.
+    async fn open<R: Runtime, T: DeserializeOwned>(
+        webview: &Webview<R>,
+        command: &str,
+        options: impl Serialize,
+    ) -> Result<T, Value> {
+        let open = webview.state::<Open>();
+        let Ok(_open) = open.0.try_lock() else {
+            return Err(refusal("busy", "The camera or photo picker is already open."));
+        };
+        let native = webview.state::<Native<R>>();
+        native.0.run_mobile_plugin_with_webview_async(webview, command, options).await.map_err(rejected)
+    }
+
+    /// Opens the camera or the picker with the options the page gave, unless one is wrong, and
+    /// answers what the user took or picked. The native code logs those that failed either way.
     async fn run<R: Runtime>(
-        app: &AppHandle<R>,
+        webview: &Webview<R>,
         command: &str,
         options: Result<impl Serialize, String>,
         failures: Result<bool, String>,
     ) -> Result<Vec<Value>, Value> {
         let invalid = |message| refusal("invalidOption", message);
         let (options, failures) = (options.map_err(invalid)?, failures.map_err(invalid)?);
-        let native = app.state::<Native<R>>();
-        let saved: Saved = native.0.run_mobile_plugin_async(command, options).await.map_err(refused)?;
+        list(webview.app_handle(), open(webview, command, options).await?, failures)
+    }
+
+    /// A `Picked` for each file, then an entry with an `error` for each that failed, when the page
+    /// asked for `failures`.
+    fn list<R: Runtime>(app: &AppHandle<R>, saved: Saved, failures: bool) -> Result<Vec<Value>, Value> {
         let failed = super::failures(saved.files.len(), &saved.failed)?;
         let waiting = app.state::<Waiting>();
         let mut files = waiting.files.lock().unwrap();
@@ -479,7 +560,7 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use super::{clear, failures, file_to_save, library_name, library_type, move_to, Failed};
+    use super::{clear, failures, file_to_save, library_name, library_type, move_to, refused, Failed};
 
     /// A temporary folder, deleted when the test ends.
     struct Folder(PathBuf);
@@ -529,6 +610,18 @@ mod tests {
         assert_eq!(failures(0, &failed), Err(json!({ "message": first, "code": "unreadable" })));
         // The user cancelled.
         assert_eq!(failures(0, &[]), Ok(vec![]));
+    }
+
+    #[test]
+    fn gives_tauri_s_own_refusals_a_code_the_page_knows() {
+        let busy = refused(Some("RESULT_PENDING"), Some("another request is pending".to_owned()));
+        assert_eq!(busy["code"], "busy");
+        assert!(busy["message"].as_str().unwrap().starts_with("Another screen is already open"), "{busy}");
+        let closed = refused(Some("ORIGIN_UNAVAILABLE"), None);
+        assert_eq!(closed["code"], "closed");
+        assert!(closed["message"].as_str().unwrap().contains("restored()"), "{closed}");
+        assert_eq!(refused(Some("noReason"), Some("No.".to_owned())), json!({ "message": "No.", "code": "noReason" }));
+        assert_eq!(refused(None, None)["code"], "unavailable");
     }
 
     #[test]

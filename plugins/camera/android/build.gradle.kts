@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":tauri-android"))
     // The photo picker, and the FileProvider the camera app saves into.
     implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.appcompat:appcompat:1.6.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

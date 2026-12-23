@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -15,6 +16,7 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.PermissionState
@@ -31,6 +33,7 @@ import app.tauri.plugin.Plugin
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 private const val NO_CAMERA_REASON =
     "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
@@ -80,43 +83,51 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     private val folder: File get() = File(activity.cacheDir, "lairport-camera").apply { mkdirs() }
     private val worker = Executors.newSingleThreadExecutor()
 
-    /** Where the camera app is saving the photo or video it was opened for. */
-    private var capture: File? = null
-
-    /**
-     * Whether the camera or the picker is open. Tauri keeps one result callback for the plugin,
-     * so a second call while one is open would leave the first waiting forever.
-     */
-    @Volatile
-    private var busy = false
+    /** The last call that opened a permission prompt, the camera or the picker. Rust lets one open at a time. */
+    private var pending: Invoke? = null
 
     override fun load(webView: WebView) {
-        // Files the page never read, from an earlier launch.
-        worker.execute { folder.listFiles()?.forEach { it.delete() } }
+        // Files the page never read, from an earlier launch. The camera's last one waits for `restored`.
+        val waiting = remembered()?.file
+        worker.execute { folder.listFiles()?.forEach { if (it != waiting) it.delete() } }
     }
 
-    @Command
-    fun takePhoto(invoke: Invoke) {
-        if (start(invoke)) guarded(invoke) { withCamera(invoke, "photoAllowed") }
-    }
-
-    @Command
-    fun recordVideo(invoke: Invoke) {
-        if (start(invoke)) guarded(invoke) { withCamera(invoke, "videoAllowed") }
-    }
-
-    @Command
-    fun pick(invoke: Invoke) {
-        if (start(invoke)) guarded(invoke) {
-            val args = invoke.parseArgs(PickArgs::class.java)
-            val request = PickVisualMediaRequest.Builder().setMediaType(mediaType(args.type)).build()
-            val intent = if (several(args)) {
-                picker(args.limit).createIntent(activity, request)
-            } else {
-                PickVisualMedia().createIntent(activity, request)
-            }
-            startActivityForResult(invoke, intent, "picked")
+    /**
+     * Answers the open call when the app's screen closes for good, as nothing else answers one with
+     * a permission prompt open. Tauri ignores a second answer. When Android only makes the screen
+     * again, the prompt's answer still arrives, and `restored` finds what the camera took.
+     */
+    override fun onDestroy(activity: AppCompatActivity) {
+        val call = pending ?: return
+        if (activity.isFinishing && call.activity === activity) {
+            pending = null
+            call.reject("The app's screen closed before the camera or photo picker answered.", code = "closed")
         }
+    }
+
+    @Command
+    fun takePhoto(invoke: Invoke) = guarded(invoke) {
+        pending = invoke
+        withCamera(invoke, "photoAllowed")
+    }
+
+    @Command
+    fun recordVideo(invoke: Invoke) = guarded(invoke) {
+        pending = invoke
+        withCamera(invoke, "videoAllowed")
+    }
+
+    @Command
+    fun pick(invoke: Invoke) = guarded(invoke) {
+        pending = invoke
+        val args = invoke.parseArgs(PickArgs::class.java)
+        val request = PickVisualMediaRequest.Builder().setMediaType(mediaType(args.type)).build()
+        val intent = if (several(args)) {
+            picker(args.limit).createIntent(activity, request)
+        } else {
+            PickVisualMedia().createIntent(activity, request)
+        }
+        startActivityForResult(invoke, intent, "picked")
     }
 
     /** Whether the user allows the camera. Tauri's own answer would also hold `storage`. */
@@ -129,18 +140,15 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /**
-     * Asks for the camera without opening it. Tauri keeps one permission callback, so a second
-     * prompt while one is on screen would leave the first call waiting forever.
-     */
+    /** Asks for the camera without opening it. */
     @Command
-    override fun requestPermissions(invoke: Invoke) {
-        if (start(invoke)) guarded(invoke) { withCamera(invoke, "cameraAnswered") }
+    override fun requestPermissions(invoke: Invoke) = guarded(invoke) {
+        pending = invoke
+        withCamera(invoke, "cameraAnswered")
     }
 
     @PermissionCallback
     fun cameraAnswered(invoke: Invoke) {
-        busy = false
         invoke.resolve(cameraPermission())
     }
 
@@ -155,9 +163,10 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * Adds a photo or video to the photo library: Pictures or Movies, in a folder named after the
-     * app. Android 10 and later need no permission; earlier versions ask for storage first, which
-     * the app declares with `[permissions] save_photos`. Declared here, in the plugin's manifest,
-     * Gradle would also give every app READ_EXTERNAL_STORAGE on every version.
+     * app. Android 10 and later need no permission. Earlier versions need storage, which the app
+     * declares with `[permissions] save_photos`. Declared here, in the plugin's manifest, Gradle
+     * would also give every app READ_EXTERNAL_STORAGE on every version. Until the user allows it,
+     * this answers no `id`, and Rust calls `allowSaving` first.
      */
     @Command
     fun save(invoke: Invoke) {
@@ -169,6 +178,17 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
                 code = "noReason"
             )
         } else {
+            invoke.resolve(JSObject())
+        }
+    }
+
+    /** Asks for storage, so `save` can add to the photo library on Android 9 and earlier. */
+    @Command
+    fun allowSaving(invoke: Invoke) = guarded(invoke) {
+        pending = invoke
+        if (getPermissionState("storage") == PermissionState.GRANTED) {
+            storageAllowed(invoke)
+        } else {
             requestPermissionForAlias("storage", invoke, "storageAllowed")
         }
     }
@@ -176,7 +196,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     @PermissionCallback
     fun storageAllowed(invoke: Invoke) {
         if (getPermissionState("storage") == PermissionState.GRANTED) {
-            saveToLibrary(invoke)
+            invoke.resolve(JSObject())
         } else {
             invoke.reject(
                 "The photo library isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
@@ -222,14 +242,30 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @ActivityCallback
-    fun photoTaken(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
-        val args = invoke.parseArgs(PhotoArgs::class.java)
-        captured(invoke, result) { Media.savePhoto(it, args.maxSize, args.quality, args.keepLocation) }
+    fun captured(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
+        val capture = remembered()
+        forget()
+        if (capture == null || result.resultCode != Activity.RESULT_OK || capture.file.length() == 0L) {
+            capture?.file?.delete()
+            done(invoke, emptyList(), emptyList())
+            return@guarded
+        }
+        save(invoke, capture)
     }
 
-    @ActivityCallback
-    fun videoRecorded(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
-        captured(invoke, result) { Media.saveVideo(it) }
+    /**
+     * The photo or video the camera took while the app was ended behind it, once. While its file is
+     * empty, the camera may still be open, so it isn't forgotten yet.
+     */
+    @Command
+    fun restored(invoke: Invoke) = guarded(invoke) {
+        val capture = remembered()
+        if (capture == null || capture.file.length() == 0L) {
+            done(invoke, emptyList(), emptyList())
+            return@guarded
+        }
+        forget()
+        save(invoke, capture)
     }
 
     /**
@@ -240,7 +276,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
      */
     private fun withCamera(invoke: Invoke, callback: String) {
         if (!isPermissionDeclared("camera")) {
-            fail(invoke, NO_CAMERA_REASON, code = "noReason")
+            invoke.reject(NO_CAMERA_REASON, code = "noReason")
         } else if (getPermissionState("camera") == PermissionState.GRANTED) {
             when (callback) {
                 "photoAllowed" -> photoAllowed(invoke)
@@ -256,8 +292,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         if (getPermissionState("camera") == PermissionState.GRANTED) {
             open()
         } else {
-            fail(
-                invoke,
+            invoke.reject(
                 "The camera isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
                 code = "permissionDenied"
             )
@@ -266,24 +301,27 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun openCamera(invoke: Invoke, video: Boolean) = guarded(invoke) {
         val camera: String?
+        val capture: Capture
         val intent = if (video) {
             val args = invoke.parseArgs(VideoArgs::class.java)
             camera = args.camera
+            capture = Capture(File(folder, "${UUID.randomUUID()}.mp4"), video = true)
             Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
                 args.maxDuration?.let { putExtra(MediaStore.EXTRA_DURATION_LIMIT, it) }
             }
         } else {
-            camera = invoke.parseArgs(PhotoArgs::class.java).camera
+            val args = invoke.parseArgs(PhotoArgs::class.java)
+            camera = args.camera
+            capture = Capture(File(folder, "${UUID.randomUUID()}.jpg"), video = false, args.maxSize, args.quality, args.keepLocation)
             Intent(MediaStore.ACTION_IMAGE_CAPTURE)
         }
 
         if (intent.resolveActivity(activity.packageManager) == null) {
-            fail(invoke, "This device has no camera app.", code = "unavailable")
+            invoke.reject("This device has no camera app.", code = "unavailable")
             return@guarded
         }
 
-        val file = File(folder, UUID.randomUUID().toString() + if (video) ".mp4" else ".jpg")
-        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".lairport.camera", file)
+        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".lairport.camera", capture.file)
         intent.putExtra(MediaStore.EXTRA_OUTPUT, uri)
         intent.clipData = ClipData.newRawUri("", uri)
         intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -294,55 +332,43 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             intent.putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
         }
 
-        capture = file
+        remember(capture)
         try {
-            startActivityForResult(invoke, intent, if (video) "videoRecorded" else "photoTaken")
+            startActivityForResult(invoke, intent, "captured")
         } catch (error: Exception) {
-            capture = null
-            fail(invoke, "The camera could not open: ${error.message}", code = "unavailable")
+            forget()
+            invoke.reject("The camera could not open: ${error.message}", code = "unavailable")
         }
-    }
-
-    private fun captured(invoke: Invoke, result: ActivityResult, keep: (File) -> Media.Saved) {
-        val file = capture
-        capture = null
-        if (file == null || result.resultCode != Activity.RESULT_OK || !file.exists() || file.length() == 0L) {
-            file?.delete()
-            done(invoke, emptyList(), emptyList())
-            return
-        }
-        save(invoke, listOf(file), { if (it.extension == "mp4") "video.mp4" else "photo.jpg" }, keep)
-    }
-
-    /** Marks the camera or picker open, or rejects the call when one already is. */
-    private fun start(invoke: Invoke): Boolean {
-        if (busy) {
-            invoke.reject("The camera or photo picker is already open.", code = "busy")
-            return false
-        }
-        busy = true
-        return true
-    }
-
-    private fun done(invoke: Invoke, files: List<JSObject>, failed: List<JSObject>) {
-        busy = false
-        invoke.resolve(JSObject().put("files", JSArray(files)).put("failed", JSArray(failed)))
-    }
-
-    private fun fail(invoke: Invoke, message: String, code: String) {
-        busy = false
-        invoke.reject(message, code)
     }
 
     /**
-     * Runs `body`, and rejects the call when it throws, as an error that got out would leave the
-     * camera busy until the app restarts.
+     * Writes down what the camera app was opened for, as Android may end this app behind it. An app
+     * put in the background has this on disk before Android can end it.
+     */
+    private fun remember(capture: Capture) = record.edit().putString("capture", capture.toJson()).apply()
+
+    private fun remembered(): Capture? = record.getString("capture", null)?.let { Capture.of(it) }
+
+    private fun forget() = record.edit().remove("capture").apply()
+
+    private val record get() = activity.getSharedPreferences("lairport_camera", Context.MODE_PRIVATE)
+
+    private fun save(invoke: Invoke, capture: Capture) =
+        save(invoke, listOf(capture), { if (it.video) "video.mp4" else "photo.jpg" }) { it.save() }
+
+    private fun done(invoke: Invoke, files: List<JSObject>, failed: List<JSObject>) {
+        invoke.resolve(JSObject().put("files", JSArray(files)).put("failed", JSArray(failed)))
+    }
+
+    /**
+     * Runs `body`, and rejects the call when it throws, as an error that got out of a callback
+     * would leave the call open, and the camera busy, until the app restarts.
      */
     private inline fun guarded(invoke: Invoke, body: () -> Unit) {
         try {
             body()
         } catch (error: Throwable) {
-            fail(invoke, "The camera or photo picker failed: ${error.message ?: error}", code = "unavailable")
+            invoke.reject("The camera or photo picker failed: ${error.message ?: error}", code = "unavailable")
         }
     }
 
@@ -384,6 +410,37 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         "video" -> PickVisualMedia.VideoOnly
         "any" -> PickVisualMedia.ImageAndVideo
         else -> PickVisualMedia.ImageOnly
+    }
+}
+
+/** The photo or video the camera app was opened for: where it goes, and how the page wants it. */
+class Capture(
+    val file: File,
+    val video: Boolean,
+    private val maxSize: Int? = null,
+    private val quality: Double? = null,
+    private val keepLocation: Boolean = false,
+) {
+    fun save(): Media.Saved = if (video) Media.saveVideo(file) else Media.savePhoto(file, maxSize, quality, keepLocation)
+
+    fun toJson(): String = JSONObject()
+        .put("path", file.path)
+        .put("kind", if (video) "video" else "photo")
+        .put("maxSize", maxSize)
+        .put("quality", quality)
+        .put("keepLocation", keepLocation)
+        .toString()
+
+    companion object {
+        fun of(json: String): Capture = JSONObject(json).run {
+            Capture(
+                File(getString("path")),
+                video = getString("kind") == "video",
+                maxSize = if (has("maxSize")) getInt("maxSize") else null,
+                quality = if (has("quality")) getDouble("quality") else null,
+                keepLocation = getBoolean("keepLocation"),
+            )
+        }
     }
 }
 
