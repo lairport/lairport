@@ -1443,7 +1443,9 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     // A swipe that closes a page's own sheet, a modal <dialog>, reloaded the page beneath (Moto, Dec 2026).
     assert!(android.contains("dialogOnPage || webView.canScrollVertically(-1)"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
-    assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
+    assert!(
+        android.contains("backdrop?.setImageDrawable(null)\n        webView?.post {\n            paint(newConfig)\n")
+    );
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
     assert!(
         android.contains(r#"Rule(listOfNotNull<Regex>(pattern("^/login\$")), null, false, null, null),"#),
@@ -5517,4 +5519,92 @@ fn a_page_puts_its_own_buttons_in_the_header() {
     assert!(!without.user_agent_marker("ios").contains("actions"));
     assert!(without.android_plugin().contains("private val icons = mapOf<String, Int>(\n    )"));
     assert_eq!(without.android_tab_icons().len(), 2);
+}
+
+/// iPhone pages kept one text size, whatever the phone's settings said.
+#[test]
+fn page_text_follows_the_phones_text_size() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    let load = between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n");
+    let first = load.find("        scaleText()\n").unwrap();
+    assert!(first < load.find("name: UIContentSizeCategory.didChangeNotification").unwrap(), "{load}");
+    let scale = between(&ios, "    @objc private func scaleText() {", "\n    }\n");
+    assert!(scale.contains("UIFontMetrics(forTextStyle: .body).scaledValue(for: 16"), "{scale}");
+    assert!(scale.contains("min(max(scaled, 0.8), 2)"), "{scale}");
+    assert!(scale.contains(r"setProperty('-webkit-text-size-adjust', '\(percent)%')"), "{scale}");
+    assert!(scale.contains(r"setProperty('--lairport-text-scale', '\(Double(percent) / 100)')"), "{scale}");
+    assert!(scale.contains("webview.evaluateJavaScript(script)"), "{scale}");
+    assert!(scale.contains("injectionTime: .atDocumentStart"), "{scale}");
+
+    // Android's WebView scales the text itself, so the page only learns by how much.
+    let android = config.android_plugin();
+    let load = between(&android, "    override fun load(webView: WebView) {", "\n    }\n");
+    assert!(load.contains("scaleText(activity.resources.configuration)"), "{load}");
+    let changed = between(&android, "    override fun onConfigurationChanged(", "\n    }\n");
+    assert!(changed.contains("scaleText(newConfig)"), "{changed}");
+    let scale = between(&android, "    private fun scaleText(", "\n    }\n");
+    assert!(scale.contains("setProperty('--lairport-text-scale', '${configuration.fontScale}')"), "{scale}");
+    // The last size's script goes, so it can't undo this one.
+    assert!(scale.find("textScale?.remove()").unwrap() < scale.find("addDocumentStartJavaScript(").unwrap(), "{scale}");
+    // It belongs to the old WebView, which is gone with its activity.
+    assert!(between(&android, "    fun reattach(", "\n    }\n").contains("textScale = null"));
+}
+
+/// TalkBack walked from a sheet into the tab bar and the page behind it.
+#[test]
+fn an_android_sheet_keeps_talkback_inside() {
+    let android = Config::parse(FULL, "lairport.toml").unwrap().android_plugin();
+    let present = between(&android, "    private fun present(", "\n    }\n");
+    let hides = "column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS";
+    assert!(present.contains(hides), "{present}");
+    let scrim = between(present, "val scrim = ", "\n        }\n");
+    assert!(scrim.contains("importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO\n"), "{scrim}");
+    // TalkBack says the title as the sheet appears, so the sheet has it by then.
+    assert!(
+        present.find("titleSheet(webView.title").unwrap() < present.find("parent.addView(sheet").unwrap(),
+        "{present}"
+    );
+    let slid = between(present, "card.animate().translationY(0f)", "}.start()");
+    assert!(
+        slid.contains("close?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS"),
+        "{slid}"
+    );
+
+    let title = between(&android, "    private fun titleSheet(", "\n    }\n");
+    assert!(title.contains("sheetBar?.title = title"), "{title}");
+    assert!(title.contains("ViewCompat.setAccessibilityPaneTitle(it, title)"), "{title}");
+    assert!(
+        between(&android, "    fun title(invoke: Invoke) {", "\n    }\n").contains("titleSheet(args.title.orEmpty())")
+    );
+
+    // The header, tabs, and page come back, but a page under a native screen stays hidden.
+    let close = between(&android, "    private fun closeSheet() {", "\n    }\n");
+    assert!(close.contains("column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO"), "{close}");
+    assert!(!close.contains("webView.importantForAccessibility"), "{close}");
+    assert!(close.contains("this.sheet == null && it.alpha > 0f"), "{close}");
+}
+
+/// Screen readers and tests on a phone find the app's own controls by these names.
+#[test]
+fn every_control_the_app_draws_has_a_name() {
+    let toml = FULL.replace("[server]", "[header]\n\n[server]");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(ios.contains(r#"headerItem.leftBarButtonItem?.accessibilityLabel = "Back""#));
+    assert!(ios.contains(r#"content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close""#));
+    let items = between(&ios, "    private func barItems(", "\n    }\n");
+    assert!(items.contains("button.accessibilityLabel = item.label"), "{items}");
+    assert!(items.contains(r#"button.accessibilityLabel = "Menu""#), "{items}");
+    assert!(ios.contains("UITabBarItem(title: tab.title,"));
+
+    let android = config.android_plugin();
+    assert!(android.contains(r#"header.navigationContentDescription = if (back) "Back" else null"#));
+    assert!(android.contains(r#"navigationContentDescription = "Close""#));
+    assert!(android.contains("menu.add(Menu.NONE, index, index, tab.title)"));
+    assert!(android.contains("menu.add(PAGE_GROUP, Menu.NONE, 0, item.label)"));
+    let rows = between(&android, "    fun actionSheet(invoke: Invoke) {", "\n    }\n");
+    assert!(rows.contains("ViewCompat.setAccessibilityDelegate(this, buttonRole)"), "{rows}");
+    let role = between(&android, "    private val buttonRole = ", "\n    }\n");
+    assert!(role.contains("info.className = android.widget.Button::class.java.name"), "{role}");
 }

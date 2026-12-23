@@ -773,6 +773,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         // The start page is on its way with the text in tauri.ios.conf.json, which is the same for
         // every device. From here on, the server hears this one's.
         webview.customUserAgent = userAgent
+        scaleText()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(scaleText), name: UIContentSizeCategory.didChangeNotification, object: nil)
         // The window exists once the WebView is in it, on the next turn of the main loop.
         DispatchQueue.main.async { self.applyTheme() }
 
@@ -833,6 +836,26 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
             : "Mozilla/5.0 (iPhone; CPU iPhone OS \(version) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
         return "\(system) MARKER"
+    }
+
+    // The text size from the phone's settings, which WebKit leaves out of web pages. It grows the
+    // text and not the layout, as on Android. The page's styles get it as `--lairport-text-scale`.
+    @objc private func scaleText() {
+        guard let webview = webview else { return }
+        let size = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: size) / 16
+        let percent = Int((min(max(scaled, 0.8), 2) * 100).rounded())
+        let script = """
+            (style => {
+                style.setProperty('-webkit-text-size-adjust', '\(percent)%');
+                style.setProperty('--lairport-text-scale', '\(Double(percent) / 100)');
+            })(document.documentElement.style)
+            """
+        // The page on screen, and each later one before it draws. WebKit can't take one script back,
+        // so the scripts of earlier sizes still run, before this one.
+        webview.evaluateJavaScript(script)
+        webview.configuration.userContentController.addUserScript(
+            WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
 
     // The header sits above the page and the tab bar under it. The header hides on pages whose
@@ -1227,6 +1250,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         headerItem.leftBarButtonItem = canGoBack
             ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
             : nil
+        // Without it, VoiceOver says the name of the picture.
+        headerItem.leftBarButtonItem?.accessibilityLabel = "Back"
     }
 
     // `<NativeHeader>`: the page's own buttons and menu items. The page sends them again after each
@@ -1276,9 +1301,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         // Two sections, with a line between them.
         let all: [UIMenuElement] = rest.isEmpty ? menu : [UIMenu(options: .displayInline, children: rest)] + menu
         if !all.isEmpty {
-            items.insert(UIBarButtonItem(
-                title: "Menu", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil,
-                menu: UIMenu(children: all)), at: 0)
+            let button = UIBarButtonItem(
+                title: "Menu", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil, menu: UIMenu(children: all))
+            button.accessibilityLabel = "Menu"
+            items.insert(button, at: 0)
         }
         return items
     }
@@ -2046,6 +2072,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         content.title = webview.title
         content.navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(closeSheet))
+        content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close"
         webview.removeFromSuperview()
         webview.translatesAutoresizingMaskIntoConstraints = true
         webview.frame = content.view.bounds
@@ -2503,6 +2530,7 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.ClientCertRequest
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
@@ -2523,9 +2551,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -2872,6 +2902,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         screenShown = false
         pageButtons = null
         keptAwake = false
+        textScale = null
         screens = SCREENS
         load(webView)
     }
@@ -2880,6 +2911,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         this.webView = webView
         dropUnsafeBridge(webView)
+        scaleText(activity.resources.configuration)
         pageQueue.execute { runCatching { dropOldPages() } }
         // Added after Tauri's own, so it handles Back first.
         val owner = activity as AppCompatActivity
@@ -3236,7 +3268,23 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     override fun onConfigurationChanged(newConfig: Configuration) {
         // A picture taken in the other orientation would stretch, so the backdrop keeps its color.
         backdrop?.setImageDrawable(null)
-        webView?.post { paint(newConfig) }
+        webView?.post {
+            paint(newConfig)
+            scaleText(newConfig)
+        }
+    }
+
+    // The text size from the phone's settings, which the WebView already gives the page's text. The
+    // page's styles get it as `--lairport-text-scale`: the page on screen, and each later one before
+    // it draws.
+    private var textScale: androidx.webkit.ScriptHandler? = null
+    private fun scaleText(configuration: Configuration) {
+        val webView = webView ?: return
+        val script = "document.documentElement.style.setProperty('--lairport-text-scale', '${configuration.fontScale}')"
+        webView.evaluateJavascript(script, null)
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        textScale?.remove()
+        textScale = WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
     }
 
     // The strips behind the status and navigation bars, the header, and the tab bar match the
@@ -4047,7 +4095,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // one page, which can be another one in the sheet.
     private fun present(webView: WebView, path: String) {
         if (sheet != null) {
-            webView.title?.let { sheetBar?.title = it }
+            webView.title?.let { titleSheet(it) }
             return
         }
         val column = column ?: return
@@ -4064,7 +4112,6 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         column.addView(backdrop, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bar = MaterialToolbar(activity).apply {
-            title = webView.title
             navigationIcon = androidx.core.content.ContextCompat.getDrawable(activity, androidx.appcompat.R.drawable.abc_ic_clear_material)?.mutate()
             navigationContentDescription = "Close"
             setNavigationOnClickListener { closeToPage() }
@@ -4078,6 +4125,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
         val scrim = View(activity).apply {
             setBackgroundColor(Color.argb(0x66, 0, 0, 0))
+            // The Close button does the same, and has a name.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setOnClickListener { closeToPage() }
         }
         val sheet = FrameLayout(activity).apply {
@@ -4086,16 +4135,29 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 topMargin = (24 * activity.resources.displayMetrics.density).toInt()
             })
         }
-        parent.addView(sheet, parent.indexOfChild(column) + 1, ViewGroup.LayoutParams(column.layoutParams))
         this.sheet = sheet
         this.sheetCard = card
         this.sheetBar = bar
         this.backdrop = backdrop
+        titleSheet(webView.title.orEmpty())
+        // TalkBack stays in the sheet, not in the header, tabs, and page it covers.
+        column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        parent.addView(sheet, parent.indexOfChild(column) + 1, ViewGroup.LayoutParams(column.layoutParams))
         paintSheet()
         scrim.alpha = 0f
         scrim.animate().alpha(1f).setDuration(250).start()
         card.translationY = parent.height.toFloat()
-        card.animate().translationY(0f).setDuration(250).start()
+        card.animate().translationY(0f).setDuration(250).withEndAction {
+            // The bar's own buttons are in a view of their own, so its only image button is Close.
+            val close = (0 until bar.childCount).map { bar.getChildAt(it) }.firstOrNull { it is android.widget.ImageButton }
+            if (this.sheet === sheet) close?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }.start()
+    }
+
+    // The sheet's title, which TalkBack also says as the sheet opens.
+    private fun titleSheet(title: String) {
+        sheetBar?.title = title
+        sheetCard?.let { ViewCompat.setAccessibilityPaneTitle(it, title) }
     }
 
     // Goes back past every page the sheet showed, to the last one before it that isn't a sheet's.
@@ -4134,9 +4196,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val index = column.indexOfChild(backdrop)
         column.removeView(backdrop)
         column.addView(refresh, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // The page itself stays hidden from TalkBack while a native screen covers it.
+        column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         sheet.getChildAt(0).animate().alpha(0f).setDuration(200).start()
         card.animate().translationY(card.height.toFloat()).setDuration(200).withEndAction {
             (sheet.parent as? ViewGroup)?.removeView(sheet)
+            // A page that a native screen covers, or is about to, is transparent.
+            webView?.takeIf { this.sheet == null && it.alpha > 0f }
+                ?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
         }.start()
     }
 
@@ -4337,7 +4404,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     @Command
     fun title(invoke: Invoke) {
         val args = invoke.parseArgs(TitleArgs::class.java)
-        activity.runOnUiThread { (sheetBar ?: header)?.title = args.title.orEmpty() }
+        activity.runOnUiThread { if (sheet != null) titleSheet(args.title.orEmpty()) else header?.title = args.title.orEmpty() }
         invoke.resolve()
     }
 
@@ -4395,6 +4462,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }.show()
     }
 
+    // Tells TalkBack that a line of text is a button.
+    private val buttonRole = object : AccessibilityDelegateCompat() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = android.widget.Button::class.java.name
+        }
+    }
+
     // `native.dialog.actionSheet`: a bottom sheet of choices. Resolves the chosen one's index, or
     // null when the user taps outside it, swipes it away, or presses Back.
     @Command
@@ -4433,6 +4508,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                         chosen = index
                         dialog.dismiss()
                     }
+                    ViewCompat.setAccessibilityDelegate(this, buttonRole)
                 })
             }
             dialog.setContentView(list)
