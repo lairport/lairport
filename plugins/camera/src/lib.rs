@@ -162,10 +162,24 @@ fn library_name(name: &str, mime: &str) -> String {
     format!("{stem}.{extension}")
 }
 
-/// The type of the photo or video named `name` that starts with `start`. Any other file is refused.
+/// The extensions of sound files.
 #[cfg(any(mobile, test))]
-fn library_type(name: &str, start: &[u8]) -> Result<&'static str, Value> {
-    kind::of(start).ok_or_else(|| {
+const SOUNDS: &[&str] = &["m4a", "m4b", "aac", "mp3", "weba", "ogg", "wav"];
+
+/// Whether a file's name has the extension of a sound file.
+#[cfg(any(mobile, test))]
+fn named_as_sound(name: &str) -> bool {
+    let extension = last_part(name).rsplit_once('.').map_or("", |(_, extension)| extension);
+    SOUNDS.contains(&extension.to_ascii_lowercase().as_str())
+}
+
+/// The type of the photo or video named `name` that starts with `start`. Any other file is refused.
+/// A recording of sound can start as an MP4 or WebM video does, so one the page or its name calls
+/// `sound` is refused too.
+#[cfg(any(mobile, test))]
+fn library_type(name: &str, sound: bool, start: &[u8]) -> Result<&'static str, Value> {
+    let sound = sound || named_as_sound(name);
+    kind::of(start).filter(|mime| !(sound && mime.starts_with("video/"))).ok_or_else(|| {
         let what = match last_part(name) {
             "" => "this file".to_owned(),
             last => format!("\"{last}\""),
@@ -194,7 +208,8 @@ fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf
     std::fs::File::open(&file)
         .and_then(|file| file.take(kind::START as u64).read_to_end(&mut start))
         .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
-    let mime = library_type(name, &start)?;
+    // The page may give a name of its own, so the file's own name counts too.
+    let mime = library_type(name, named_as_sound(&file.to_string_lossy()), &start)?;
     Ok((file, mime))
 }
 
@@ -383,7 +398,8 @@ mod phone {
     }
 
     /// The app's own folders, whose files a page may save by path: the documents folder,
-    /// `lairport-files` in the data and cache folders, and the microphone plugin's recordings.
+    /// `lairport-files` in the data and cache folders, and `lairport-microphone`, where older
+    /// versions of the microphone plugin recorded.
     /// One the phone doesn't have, such as when its storage is not mounted, is left out.
     fn own_folders<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
         let path = app.path();
@@ -405,6 +421,9 @@ mod phone {
     pub struct ToSave {
         #[serde(default)]
         name: String,
+        /// The type the page gives a `File` or `Blob`, which only tells sound from video.
+        #[serde(default, rename = "type")]
+        mime_type: String,
         /// The file's bytes, in base64, as Android's WebView can't send raw bytes.
         data: Option<String>,
         path: Option<PathBuf>,
@@ -448,7 +467,7 @@ mod phone {
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(&data)
                         .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
-                    let mime_type = super::library_type(&file.name, &bytes)?;
+                    let mime_type = super::library_type(&file.name, file.mime_type.starts_with("audio/"), &bytes)?;
                     let name = super::library_name(&file.name, mime_type);
                     let path = saving.join(format!("{next}.{}", name.rsplit('.').next().unwrap_or_default()));
                     std::fs::create_dir_all(&saving)
@@ -645,8 +664,33 @@ mod tests {
     fn refuses_what_the_photo_library_does_not_take() {
         for (name, bytes, what) in [("report.pdf", &b"%PDF-1.4"[..], "\"report.pdf\""), ("", b"", "this file")] {
             let message = format!("Only photos and videos can be saved to the photo library, and {what} is neither.");
-            assert_eq!(library_type(name, bytes), Err(json!({ "message": message, "code": "unsupported" })));
+            assert_eq!(library_type(name, false, bytes), Err(json!({ "message": message, "code": "unsupported" })));
         }
+    }
+
+    /// The first bytes of an MP4 file, which are the same for sound and for video.
+    const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0isommp42";
+    const WEBM: &[u8] = b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\x82\x84webm";
+
+    #[test]
+    fn refuses_sound_that_starts_as_a_video_does() {
+        // A Blob from MediaRecorder has a type and no name.
+        assert_eq!(library_type("", true, WEBM).unwrap_err()["code"], "unsupported");
+        assert_eq!(library_type("", true, MP4).unwrap_err()["code"], "unsupported");
+        assert_eq!(library_type("voice.M4A", false, MP4).unwrap_err()["code"], "unsupported");
+        assert_eq!(library_type("", false, WEBM), Ok("video/webm"));
+        assert_eq!(library_type("tour.mp4", false, MP4), Ok("video/mp4"));
+        // Only a video can be sound by mistake.
+        assert_eq!(library_type("cover.mp3", true, PHOTO), Ok("image/jpeg"));
+    }
+
+    #[test]
+    fn refuses_a_recording_by_its_path_whatever_name_the_page_gives() {
+        let root = Folder::new();
+        let recording = root.write("documents/voice.m4a", MP4);
+        assert_eq!(root.save(&recording).unwrap_err()["code"], "unsupported");
+        let renamed = file_to_save(&recording, "tour.mp4", &[root.0.join("documents")]);
+        assert_eq!(renamed.unwrap_err()["code"], "unsupported");
     }
 
     #[test]

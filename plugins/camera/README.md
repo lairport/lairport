@@ -57,19 +57,19 @@ import { recordVideo, save } from '@lairport/plugin-camera';
 const video = await recordVideo({ as: 'path' });
 
 if (video) {
-    await save(video.path);
+    await save(video);
 }
 ```
 
-The file is in the app's cache, in `lairport-files/camera`, until the app next starts. Upload it or save it before then.
+The file is in the app's cache, in `lairport-files/camera`, until the app next starts. Upload it or save it before then. `save(video)` keeps the video's `name` in the photo library, and `save` also takes the path of a file by itself.
 
 `save` takes a path only in these folders of your app, and refuses any other:
 
 - The documents folder.
 - `lairport-files` in the data folder and in the cache folder.
-- `lairport-microphone`, where the [microphone plugin](https://docs.lairport.app/microphone/) keeps recordings: in the cache folder on Android and the temporary folder on iOS.
+- `lairport-microphone`, where older versions of the microphone plugin recorded: in the cache folder on Android, and the temporary folder on iOS.
 
-`save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos.
+`save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos. A sound recording can start with the same bytes as a video, so `save` also refuses a video whose type is `audio/*` or whose name ends as a sound file's does, such as `.m4a`.
 
 ### Size, Format and Location
 
@@ -113,7 +113,7 @@ if (photo) {
 }
 ```
 
-It gives the last photo or video once, with the options you passed to `takePhoto`, and `null` otherwise. On iOS it always gives `null`, as the camera opens inside your app. Your form's other fields are gone too, so keep a draft of them if they matter.
+It gives the last photo or video once, with the options you passed to `takePhoto`, and `null` otherwise. Only `as` is not remembered, so if you record videos, call `restored({ as: 'path' })` to keep the video out of memory. On iOS it always gives `null`, as the camera opens inside your app. Your form's other fields are gone too, so keep a draft of them if they matter.
 
 If your app has Android backups on, leave out the plugin's record of the open camera, as it means nothing on another phone. Add this to your backup rules, inside `cloud-backup` and `device-transfer`:
 

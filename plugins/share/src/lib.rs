@@ -175,7 +175,8 @@ mod phone {
     }
 
     /// The folders whose files a page may share are the documents folder, `lairport-files` in the
-    /// data and cache folders, and the microphone plugin's recordings.
+    /// data and cache folders, and `lairport-microphone`, where older versions of the microphone
+    /// plugin recorded.
     fn places<R: Runtime>(app: &AppHandle<R>) -> Result<Places, Value> {
         let path = app.path();
         let cache = path.app_cache_dir().map_err(unavailable)?;

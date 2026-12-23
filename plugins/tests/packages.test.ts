@@ -103,6 +103,8 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(await camera.takePhoto({ as: 'path' })).toEqual(kept);
         expect(await camera.pickOne({ as: 'path' })).toEqual(kept);
         expect(await camera.pick({ as: 'path' })).toEqual([kept]);
+        const restored: camera.MediaFile | null = await camera.restored({ as: 'path' });
+        expect(restored).toEqual(kept);
         expect(core.invoke).not.toHaveBeenCalledWith('plugin:lairport-camera|read', expect.anything());
     });
 
@@ -114,6 +116,11 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         await camera.save('/data/files/tour.mp4');
         expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-camera|save', { file: { path: '/data/files/tour.mp4' } });
+
+        // The kept file's name on disk is not its own.
+        const path = '/data/cache/lairport-files/camera/1-a.mp4';
+        await camera.save({ path, name: 'tour.mp4', type: 'video/mp4', size: 9 });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-camera|save', { file: { path, name: 'tour.mp4' } });
     });
 
     it('resolves null when the user cancels the camera', async () => {

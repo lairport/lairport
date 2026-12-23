@@ -50,7 +50,7 @@ Share a file that is already on the phone by its path, however large it is. Pass
 await share({ files: ['report.pdf', { path: video.path, name: 'Tour.mp4' }] });
 ```
 
-The file must be in one of the app's own folders: the documents folder, `lairport-files` in the app's data or cache folder, or the recordings of `lairport-microphone`.
+The file must be in one of the app's own folders: the documents folder, `lairport-files` in the app's data or cache folder, or `lairport-microphone`, where older versions of the microphone plugin recorded.
 
 The other app gets a copy from your app's cache. The copy goes a minute after your user cancels. Otherwise it stays for at least a day, and goes the next time the app starts.
 

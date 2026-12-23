@@ -212,10 +212,13 @@ export async function recordVideo(options = {}): Promise<File | MediaFile | null
 /**
  * The photo or video the camera took while the app was closed, or `null` when there is none.
  * Android can end your app while the camera is open, so call this when your page loads. It gives
- * each one once, with the options you opened the camera with. Always `null` on iOS.
+ * each one once, with the options you opened the camera with, except `as`: pass `as: 'path'` here
+ * too, as a `File` holds a whole video in memory. Always `null` on iOS.
  */
-export async function restored(): Promise<File | null> {
-    return ((await media('restored', {}))[0] as File | undefined) ?? null;
+export async function restored(options: AsPath): Promise<MediaFile | null>;
+export async function restored(options?: AsFile): Promise<File | null>;
+export async function restored(options = {}): Promise<File | MediaFile | null> {
+    return (await media('restored', options))[0] ?? null;
 }
 
 /** Lets the user pick one photo or video from the library, or resolves `null` when they cancel. */
@@ -252,15 +255,23 @@ async function base64(file: Blob): Promise<string> {
 }
 
 /**
- * Saves a photo or video, a `File`, a `Blob`, or the path of a file in the app's own folders, to
- * the photo library. Its type comes from its first bytes, whatever its name says. Resolves where
- * it went.
+ * Saves a photo or video to the photo library: a `File`, a `Blob`, a `MediaFile`, which keeps its
+ * `name`, or the path of a file in the app's own folders. Its type comes from its first bytes, and
+ * a sound file is refused. Resolves where it went.
  */
-export async function save(file: Blob | string): Promise<SavedToGallery> {
-    const args =
-        typeof file === 'string'
-            ? { path: file }
-            : { name: file instanceof File ? file.name : '', type: file.type, data: await base64(file) };
+export async function save(file: Blob | MediaFile | string): Promise<SavedToGallery> {
+    return call('save', { file: await toSave(file) });
+}
 
-    return call('save', { file: args });
+/** What the plugin needs to save a file: its path, or its bytes. */
+async function toSave(file: Blob | MediaFile | string): Promise<Record<string, string>> {
+    if (typeof file === 'string') {
+        return { path: file };
+    }
+
+    if (file instanceof Blob) {
+        return { name: file instanceof File ? file.name : '', type: file.type, data: await base64(file) };
+    }
+
+    return { path: file.path, name: file.name };
 }
