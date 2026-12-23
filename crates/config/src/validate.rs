@@ -496,6 +496,15 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         }
     }
 
+    if config.plugins.persisted_scope && !config.plugins.fs {
+        invalid(
+            path("plugins").key("persisted-scope"),
+            "`persisted-scope` needs `fs`".into(),
+            "needs another plugin",
+            Some("add `fs = true` under [plugins]".into()),
+        );
+    }
+
     validate_tabs(config, &mut invalid);
     validate_menu(config, &mut invalid);
     validate_oauth(config, &mut invalid);
@@ -1071,9 +1080,13 @@ pub(crate) fn whole_argument(pattern: &str) -> String {
     format!("(?:{pattern})")
 }
 
+/// The desktop app's argument for a link of `deep_links.schemes`. `@lairport/core` knows this name.
+pub(crate) const DEEP_LINK_ARGUMENT: &str = "deep-link";
+
 fn validate_cli(config: &Config, invalid: &mut Report<'_>) {
     // The app stops at launch when two options share a name, also with its own `--help` and `--version`.
-    let mut names = HashSet::from(["help", "version"]);
+    // `native.cli.matches()` leaves out `deep-link`, the argument for a link that opens the app.
+    let mut names = HashSet::from(["help", "version", DEEP_LINK_ARGUMENT]);
     let mut shorts = HashSet::from(["h", "V"]);
     for (index, arg) in config.cli.args.iter().enumerate() {
         let at = path("cli.args").index(index);
@@ -1087,11 +1100,16 @@ fn validate_cli(config: &Config, invalid: &mut Report<'_>) {
                 ),
             );
         } else if !names.insert(&arg.name) {
+            let help = if arg.name == DEEP_LINK_ARGUMENT {
+                "choose another name; Lairport uses this one for the link that opens the app"
+            } else {
+                "choose another name; every app has `--help` and `--version`"
+            };
             invalid(
                 at.clone().key("name"),
                 format!("`--{}` is already an option", arg.name),
                 "duplicate name",
-                Some("choose another name; every app has `--help` and `--version`".into()),
+                Some(help.into()),
             );
         }
         let Some(short) = &arg.short else { continue };
@@ -1114,6 +1132,15 @@ fn validate_cli(config: &Config, invalid: &mut Report<'_>) {
 }
 
 fn validate_updater(config: &Config, invalid: &mut Report<'_>) {
+    let key = config.updater.public_key.as_deref().unwrap_or_default();
+    if config.plugins.updater && key.trim().is_empty() {
+        invalid(
+            path("plugins").key("updater"),
+            "the `updater` plugin needs `updater.public_key`".into(),
+            "no key to check updates with",
+            Some("run `lairport install updater`".into()),
+        );
+    }
     let Some(text) = &config.updater.url else { return };
     match Url::parse(text) {
         Err(error) => invalid(

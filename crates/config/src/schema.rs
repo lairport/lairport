@@ -494,6 +494,10 @@ pub struct Permissions {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub struct Plugins {
+    /// Opens the desktop app when the user signs in to their computer, for `native.autostart`. It
+    /// stays off until your page turns it on, so ask the user first. Alpha.
+    #[serde(default)]
+    pub autostart: bool,
     /// QR and barcode scanning. Needs `permissions.camera`.
     #[serde(default)]
     pub barcode_scanner: bool,
@@ -515,6 +519,10 @@ pub struct Plugins {
     /// to it needs `permissions.save_photos`. Alpha.
     #[serde(default)]
     pub camera: bool,
+    /// The options the desktop app was opened with, such as `--open /receipts`, for `native.cli`.
+    /// Name them under `[[cli.args]]`. Alpha.
+    #[serde(default)]
+    pub cli: bool,
     /// Read and write the clipboard.
     #[serde(default)]
     pub clipboard_manager: bool,
@@ -529,16 +537,32 @@ pub struct Plugins {
     /// The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.
     #[serde(default)]
     pub dialog: bool,
+    /// Reading and writing files in the app's own folder, for `native.files`, and on phones in its
+    /// documents folder. On the desktop, also the files the user picks with `native.dialog`. Alpha.
+    #[serde(default)]
+    pub fs: bool,
     /// The device's location. Needs `permissions.location`.
     #[serde(default)]
     pub geolocation: bool,
+    /// Keyboard shortcuts that work while another app is in front, on the desktop, for
+    /// `native.shortcuts`. Each needs Ctrl, Alt, Cmd, or Super, unless it is a function or media
+    /// key. Alpha.
+    #[serde(default)]
+    pub global_shortcut: bool,
     /// Vibration and haptic feedback.
     #[serde(default)]
     pub haptics: bool,
+    /// Requests that the app sends itself, so the browser's cross-origin rules don't apply, for
+    /// `native.http`. Pages reach their own server and `network.hosts`. Alpha.
+    #[serde(default)]
+    pub http: bool,
     /// The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding
     /// it, and the bar above it on iOS. Alpha.
     #[serde(default)]
     pub keyboard: bool,
+    /// A log file on the device for what your pages and the app report, for `native.log`. Alpha.
+    #[serde(default)]
+    pub log: bool,
     /// Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for
     /// `native.media`, with play, pause, and seek on the lock screen and in the notification.
     /// Adds the `audio` background mode to the iOS app. Needs no permission. Alpha.
@@ -549,6 +573,10 @@ pub struct Plugins {
     /// Alpha.
     #[serde(default)]
     pub microphone: bool,
+    /// Reading and writing NFC tags on phones, for `native.nfc`. Needs `permissions.nfc`, and on iOS
+    /// the NFC Tag Reading capability on your App ID. Alpha.
+    #[serde(default)]
+    pub nfc: bool,
     /// Local notifications your page shows at once, with `native.notifications`. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
@@ -574,11 +602,22 @@ pub struct Plugins {
     /// app has it, so you needn't set it.
     #[serde(default)]
     pub os: bool,
+    /// Keeps the files the user picked open to `fs` after the desktop app restarts. Needs `fs`.
+    /// Alpha.
+    #[serde(default)]
+    pub persisted_scope: bool,
+    /// Moving the desktop app's window to a corner, an edge, or the center of the screen, for
+    /// `native.window`. Alpha.
+    #[serde(default)]
+    pub positioner: bool,
     /// Hides the app in the app switcher, and on Android in screenshots, and locks it after time
     /// away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.
     /// Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub privacy_screen: bool,
+    /// Quitting and restarting the desktop app, for `native.process`. Alpha.
+    #[serde(default)]
+    pub process: bool,
     /// The store's own review prompt, for `native.review`: Google Play's in-app review on
     /// Android and StoreKit's on iOS. Needs no permission. Alpha.
     #[serde(default)]
@@ -591,6 +630,14 @@ pub struct Plugins {
     /// `native.share` still shares text and links. Alpha.
     #[serde(default)]
     pub share: bool,
+    /// Running the programs named under `[shell.commands]` on the user's computer, for
+    /// `native.shell`. Every script on your pages can run them. Desktop only. Alpha.
+    #[serde(default)]
+    pub shell: bool,
+    /// Local SQLite databases that aren't encrypted, for `native.sql`. For migrations and
+    /// transactions, see the paid `sqlite`. Alpha.
+    #[serde(default)]
+    pub sql: bool,
     /// A local SQLite database with migrations, for `native.db`. It goes with the app's backups.
     /// A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
@@ -598,10 +645,23 @@ pub struct Plugins {
     /// A persistent key-value store.
     #[serde(default)]
     pub store: bool,
+    /// Encrypted files of small values, for `native.vault`. Your page supplies the password, so a
+    /// vault protects a lost or copied disk, but not against a script on your pages. Alpha.
+    #[serde(default)]
+    pub stronghold: bool,
     /// Downloads into the app's own folder and uploads with progress, for `native.files`, through
     /// Tauri's upload plugin. Alpha.
     #[serde(default)]
     pub transfer: bool,
+    /// Updates the desktop app from your own server, for `native.updates`. Needs
+    /// `updater.public_key`, which `lairport install updater` writes. Phones update through their
+    /// stores. Alpha.
+    #[serde(default)]
+    pub updater: bool,
+    /// WebSocket connections that the app opens itself, so a page can send headers, for
+    /// `native.websocket`. Pages reach their own server and `network.hosts`. Alpha.
+    #[serde(default)]
+    pub websocket: bool,
     /// Plugins without a key of their own: a community plugin, or one you wrote in Swift and
     /// Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call
     /// it with `native.invoke('plugin:hello|greet')`. Every script on your pages may use the

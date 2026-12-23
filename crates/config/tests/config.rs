@@ -1901,19 +1901,26 @@ fn every_plugin_that_takes_a_path_is_guarded() {
     let limited =
         ["browser", "camera", "dialog", "media", "microphone", "oauth", "offline", "opener", "share", "sqlite"];
     let takes_none = [
+        "autostart",
         "barcode-scanner",
         "biometric",
         "biometric-login",
+        "cli",
         "clipboard-manager",
         "deep-link",
         "device",
         "geolocation",
         "haptics",
         "keyboard",
+        "log",
+        "nfc",
         "notification",
         "push-notifications",
         "os",
+        "persisted-scope",
+        "positioner",
         "privacy-screen",
+        "process",
         "review",
         "secure-storage",
     ];
@@ -1944,18 +1951,33 @@ fn only_the_tauri_teams_plugins_count_as_theirs_and_have_a_tested_floor() {
     assert_eq!(
         tauri,
         [
+            ("tauri-plugin-autostart", "2.7"),
             ("tauri-plugin-barcode-scanner", "2.5.3"),
             ("tauri-plugin-biometric", "2.5"),
+            ("tauri-plugin-cli", "2.5"),
             ("tauri-plugin-clipboard-manager", "2.5"),
             ("tauri-plugin-deep-link", "2.6.3"),
             ("tauri-plugin-dialog", "2.9"),
+            ("tauri-plugin-fs", "2.8"),
             ("tauri-plugin-geolocation", "2.5"),
+            ("tauri-plugin-global-shortcut", "2.4.1"),
             ("tauri-plugin-haptics", "2.4.2"),
+            ("tauri-plugin-http", "2.10"),
+            ("tauri-plugin-log", "2.10"),
+            ("tauri-plugin-nfc", "2.4.2"),
             ("tauri-plugin-notification", "2.8.1"),
             ("tauri-plugin-opener", "2.7.3"),
             ("tauri-plugin-os", "2.4"),
+            ("tauri-plugin-persisted-scope", "2.5"),
+            ("tauri-plugin-positioner", "2.4"),
+            ("tauri-plugin-process", "2.4"),
+            ("tauri-plugin-shell", "2.6"),
+            ("tauri-plugin-sql", "2.7"),
             ("tauri-plugin-store", "2.5.1"),
+            ("tauri-plugin-stronghold", "2.4"),
             ("tauri-plugin-upload", "2.5"),
+            ("tauri-plugin-updater", "2.14"),
+            ("tauri-plugin-websocket", "2.5.1"),
         ]
     );
     for plugin in PLUGINS.iter().filter(|plugin| plugin.maintainer == Maintainer::Lairport) {
@@ -1987,14 +2009,17 @@ fn push_takes_the_phones_from_the_notification_plugin() {
 
 #[test]
 fn plugins_without_a_useful_default_permission_set_grant_each_command() {
-    // Upstream, `haptics:default` and `geolocation:default` don't exist and
-    // `clipboard-manager:default` is empty, so granting them allows nothing.
+    // Upstream, `haptics:default` and `geolocation:default` don't exist, and those of
+    // `clipboard-manager` and `global-shortcut` are empty, so granting them allows nothing.
     for plugin in lairport_config::PLUGINS {
-        assert!(!plugin.permissions.is_empty(), "{} grants nothing", plugin.key);
+        // It only listens to `fs`, and has no commands.
+        let silent = plugin.key == "persisted-scope";
+        assert_eq!(plugin.permissions.is_empty(), silent, "{} grants nothing", plugin.key);
         for (scoped, _) in plugin.scopes {
             assert!(plugin.permissions.contains(scoped), "{} limits {scoped}, which it doesn't grant", plugin.key);
         }
-        for empty in ["haptics:default", "geolocation:default", "clipboard-manager:default"] {
+        for empty in ["haptics:default", "geolocation:default", "clipboard-manager:default", "global-shortcut:default"]
+        {
             assert!(!plugin.permissions.contains(&empty), "{} grants {empty}, which allows nothing", plugin.key);
         }
     }
@@ -2610,25 +2635,13 @@ fn push_shows_background_notifications_with_the_small_icon_on_the_default_channe
 #[test]
 fn tauri_config_only_configures_plugins_that_take_settings() {
     // A plugin built without a config type refuses any settings, and the app stops at launch.
-    let plugins: String = lairport_config::PLUGINS
-        .iter()
-        .filter(|plugin| plugin.key != "opener")
-        .map(|plugin| format!("{} = true\n", plugin.key))
-        .collect();
-    let source = format!(
-        "{MINIMAL}\n[plugins]\n{plugins}\n[permissions]\n{}\n[deep_links]\nhosts = [\"acme.com\"]\nschemes = [\"acme\"]\n",
-        ["camera", "microphone", "photos", "save_photos", "location", "contacts", "biometrics"]
-            .map(|key| format!("{key} = \"Acme uses it.\"\n"))
-            .concat()
-            + "notifications = true\n"
-    );
-    let config = Config::parse(&source, "lairport.toml").unwrap();
+    let config = Config::parse(&every_plugin(), "lairport.toml").unwrap();
 
     let configured: Vec<String> = config.tauri_config()["plugins"]
         .as_object()
         .map(|plugins| plugins.keys().cloned().collect())
         .unwrap_or_default();
-    assert_eq!(configured, ["deep-link"]);
+    assert_eq!(configured, ["cli", "http", "updater", "deep-link"]);
 }
 
 /// Apps run `cargo fmt --check` beside `lairport sync --check`, so the Rust that `sync` writes
@@ -2637,7 +2650,7 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 fn generated_rust_is_already_formatted() {
     let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
     let custom = format!("{MINIMAL}\n{CUSTOM}");
-    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom];
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom, every_plugin()];
     for app in apps {
         let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);
@@ -3331,8 +3344,8 @@ fn the_ios_privacy_manifest_declares_every_required_reason() {
 }
 
 #[test]
-fn sqlite_and_offline_add_disk_space_once() {
-    for plugins in ["sqlite = true", "offline = true", "sqlite = true\noffline = true"] {
+fn each_sqlite_plugin_adds_disk_space_once() {
+    for plugins in ["sqlite = true", "offline = true", "sql = true", "sqlite = true\noffline = true\nsql = true"] {
         let (_, apis) = privacy_manifest(&format!("{MINIMAL}[plugins]\n{plugins}\n"));
         let disk: Vec<_> = apis.iter().filter(|(category, _)| category == "DiskSpace").collect();
         assert_eq!(disk, [&("DiskSpace".to_owned(), vec!["E174.1".to_owned()])], "{plugins}");
@@ -3455,6 +3468,353 @@ fn ios_privacy_and_entitlements_are_checked() {
         assert_eq!((&*found[0].0, &*found[0].2, found[0].3.as_deref()), (path, message, Some(help)));
         assert_eq!(found[0].1, Some(8), "{path} points at its own line");
     }
+}
+
+/// An app with every key of `[plugins]` on, and what each needs.
+fn every_plugin() -> String {
+    let plugins: String = PLUGINS.iter().map(|plugin| format!("{} = true\n", plugin.key)).collect();
+    let reasons: String =
+        ["camera", "microphone", "photos", "save_photos", "location", "contacts", "biometrics", "nfc"]
+            .map(|key| format!("{key} = \"Acme uses it.\"\n"))
+            .concat();
+    let tables = indoc! {r#"
+        [deep_links]
+        hosts = ["acme.com"]
+        schemes = ["acme"]
+
+        [network]
+        hosts = ["API.acme.com", "*.acme.dev:8443"]
+
+        [shell.commands.convert]
+        program = "ffmpeg"
+        args = ["-i", { pattern = "[a-z]+\\.mov|-" }]
+
+        [shell.commands.version]
+        program = "ffmpeg"
+
+        [[cli.args]]
+        name = "open"
+        short = "o"
+        takes_value = true
+        description = "The page to open."
+
+        [[cli.args]]
+        name = "verbose"
+
+        [updater]
+        public_key = "dW50cnVzdGVk"
+    "#};
+    format!("{MINIMAL}\n[plugins]\n{plugins}\n[permissions]\n{reasons}notifications = true\n\n{tables}")
+}
+
+/// Tauri's own plugins, as https://tauri.app/plugin lists them.
+#[test]
+fn every_official_plugin_is_covered() {
+    const OFFICIAL: [&str; 30] = [
+        "autostart",
+        "barcode-scanner",
+        "biometric",
+        "cli",
+        "clipboard-manager",
+        "deep-link",
+        "dialog",
+        "fs",
+        "geolocation",
+        "global-shortcut",
+        "haptics",
+        "http",
+        "localhost",
+        "log",
+        "nfc",
+        "notification",
+        "opener",
+        "os",
+        "persisted-scope",
+        "positioner",
+        "process",
+        "shell",
+        "single-instance",
+        "sql",
+        "store",
+        "stronghold",
+        "updater",
+        "upload",
+        "websocket",
+        "window-state",
+    ];
+    const IN_EVERY_DESKTOP_APP: [&str; 1] = ["single-instance"];
+    const SKIPPED: [(&str, &str); 2] = [
+        ("localhost", "it serves the pages bundled in an app, and a Lairport app bundles none"),
+        ("window-state", "it belongs in every desktop app, without a key, and isn't there yet"),
+    ];
+
+    let plugins_rs = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    for name in OFFICIAL {
+        let crate_name = format!("tauri-plugin-{name}");
+        let has_key = PLUGINS.iter().any(|plugin| plugin.crate_name == crate_name);
+        let always = IN_EVERY_DESKTOP_APP.contains(&name);
+        let skipped = SKIPPED.iter().any(|(skipped, _)| *skipped == name);
+        assert_eq!([has_key, always, skipped].iter().filter(|&&is| is).count(), 1, "{name}");
+        if !has_key {
+            assert_eq!(plugins_rs.contains(&format!("{}::", crate_name.replace('-', "_"))), always, "{name}");
+        }
+    }
+}
+
+/// The permissions that `every_plugin` gets on each system, with what each allows.
+#[test]
+fn every_plugin_on_each_system() {
+    let config = Config::parse(&every_plugin(), "lairport.toml").unwrap();
+    let files = config.generated_files(&[]);
+    let granted = |os: &str| -> Vec<serde_json::Value> {
+        files
+            .iter()
+            .filter(|file| file.path.starts_with("capabilities/"))
+            .map(|file| serde_json::from_str::<serde_json::Value>(&file.contents).unwrap())
+            .filter(|capability| capability["platforms"].as_array().unwrap().contains(&json!(os)))
+            .flat_map(|capability| capability["permissions"].as_array().unwrap().clone())
+            .filter(|permission| {
+                let name = permission.as_str().unwrap_or_default();
+                !name.starts_with("core:") && !name.starts_with("lairport") && name != "allow-app-commands"
+            })
+            .collect()
+    };
+    let http = json!({ "identifier": "http:default", "allow": [
+        { "url": "https://acme.com:*" },
+        { "url": "https://api.acme.com" },
+        { "url": "https://*.acme.dev:8443" },
+    ] });
+    let files_in = |folders: &[&str]| -> Vec<serde_json::Value> {
+        let allow: Vec<_> = folders.iter().map(|path| json!({ "path": path })).collect();
+        ["read-file", "read-text-file", "write-file", "write-text-file", "exists", "mkdir"]
+            .map(|command| json!({ "identifier": format!("fs:allow-{command}"), "allow": allow }))
+            .into_iter()
+            .chain([json!("fs:deny-default")])
+            .collect()
+    };
+    let names = |names: &[&str]| -> Vec<serde_json::Value> { names.iter().map(|name| json!(name)).collect() };
+    let sql = ["sql:default", "sql:allow-execute"];
+    let stronghold = [
+        "stronghold:allow-initialize",
+        "stronghold:allow-load-client",
+        "stronghold:allow-create-client",
+        "stronghold:allow-get-store-record",
+        "stronghold:allow-save-store-record",
+        "stronghold:allow-remove-store-record",
+        "stronghold:allow-save",
+    ];
+
+    let phone = [
+        names(&[
+            "barcode-scanner:default",
+            "biometric:default",
+            "biometric-login:default",
+            "browser:default",
+            "camera:default",
+            "clipboard-manager:allow-read-text",
+            "clipboard-manager:allow-write-text",
+            "deep-link:default",
+            "device:default",
+            "dialog:default",
+        ]),
+        files_in(&["$APPDATA/lairport-files/**", "$DOCUMENT/**"]),
+        names(&[
+            "geolocation:allow-check-permissions",
+            "geolocation:allow-request-permissions",
+            "geolocation:allow-get-current-position",
+            "geolocation:allow-watch-position",
+            "geolocation:allow-clear-watch",
+            "haptics:allow-impact-feedback",
+            "haptics:allow-notification-feedback",
+            "haptics:allow-selection-feedback",
+            "haptics:allow-vibrate",
+        ]),
+        vec![http.clone()],
+        names(&[
+            "keyboard:default",
+            "log:default",
+            "media:default",
+            "microphone:default",
+            "nfc:default",
+            "nfc:allow-write",
+            "notifications:default",
+            "oauth:default",
+            "offline:default",
+            "opener:allow-open-url",
+            "opener:allow-default-urls",
+            "os:default",
+            "privacy-screen:default",
+            "review:default",
+            "secure-storage:default",
+            "share:default",
+        ]),
+        names(&sql),
+        names(&["sqlite:default", "store:default"]),
+        names(&stronghold),
+        names(&["upload:default", "websocket:default"]),
+    ]
+    .concat();
+    let desktop = [
+        names(&[
+            "autostart:default",
+            "cli:default",
+            "clipboard-manager:allow-read-text",
+            "clipboard-manager:allow-write-text",
+            "deep-link:default",
+            "dialog:default",
+        ]),
+        files_in(&["$APPDATA/lairport-files/**"]),
+        names(&[
+            "global-shortcut:allow-register",
+            "global-shortcut:allow-unregister",
+            "global-shortcut:allow-is-registered",
+        ]),
+        vec![http],
+        names(&[
+            "log:default",
+            "notification:default",
+            "opener:allow-open-url",
+            "opener:allow-default-urls",
+            "os:default",
+            "positioner:allow-move-window",
+            "process:default",
+        ]),
+        vec![json!({ "identifier": "shell:allow-execute", "allow": [
+            // A group, because the plugin adds only `^` and `$`.
+            { "name": "convert", "cmd": "ffmpeg", "args": ["-i", { "validator": "(?:[a-z]+\\.mov|-)" }] },
+            { "name": "version", "cmd": "ffmpeg", "args": [] },
+        ] })],
+        names(&sql),
+        names(&["store:default"]),
+        names(&stronghold),
+        names(&["upload:default", "updater:allow-check", "updater:allow-download-and-install", "websocket:default"]),
+    ]
+    .concat();
+    assert_eq!(granted("iOS"), phone);
+    assert_eq!(granted("android"), phone);
+    assert_eq!(granted("linux"), desktop);
+    assert_eq!(granted("windows"), desktop);
+    assert_eq!(granted("macOS"), [desktop, names(&["biometric:default"])].concat());
+
+    let plugins = config.plugins_rs();
+    let at = |code: &str| plugins.find(code).unwrap_or_else(|| panic!("{code} is not in {plugins}"));
+    assert!(at("tauri_plugin_fs::init()") < at("builder.plugin(tauri_plugin_persisted_scope::init())"));
+    at("    let plugin = tauri_plugin_stronghold::Builder::new(vaults::key).build();\n");
+    at("        vaults::prepare(_app)?;\n        Ok(())\n");
+    at("    let builder = builder.plugin(tauri_plugin_log::Builder::new().filter(logged).build());\n");
+    at("fn logged(line: &tauri_plugin_log::log::Metadata) -> bool {\n");
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    for unused in ["vaults", "VAULTS", "fn logged"] {
+        assert!(!plain.contains(unused), "{unused}");
+    }
+}
+
+/// While you develop, the page comes over http from this computer, and Preview opens any server.
+#[test]
+fn http_reaches_the_server_the_page_comes_from() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nhttp = true\n"), "lairport.toml").unwrap();
+    let allowed = |url: &str| {
+        let capability = config.capabilities("dev", &[url.to_owned()], &[Os::Android]).remove(0);
+        let permissions = capability["permissions"].as_array().unwrap().clone();
+        permissions.into_iter().find(|permission| permission["identifier"] == "http:default").unwrap()["allow"].clone()
+    };
+    assert_eq!(
+        allowed("http://192.168.1.20:8000/*"),
+        json!([{ "url": "http://192.168.1.20:*" }, { "url": "https://192.168.1.20:*" }])
+    );
+    assert_eq!(allowed("https://*:*/*"), json!([{ "url": "https://*:*/*" }]));
+}
+
+#[test]
+fn cli_and_updater_get_their_settings() {
+    let config = Config::parse(&every_plugin(), "lairport.toml").unwrap();
+    let plugins = &config.tauri_config()["plugins"];
+    assert_eq!(plugins["http"], json!({ "scopeRedirects": true }));
+    assert_eq!(
+        plugins["cli"],
+        json!({ "args": [
+            { "name": "open", "takesValue": true, "short": "o", "description": "The page to open." },
+            { "name": "verbose", "takesValue": false },
+            { "name": "deep-link", "index": 1, "takesValue": true, "description": "The link that opens the app." },
+        ] })
+    );
+    let url = "https://acme.com/updates/{{target}}-{{arch}}.json";
+    assert_eq!(config.updater_url(), url);
+    assert_eq!(
+        plugins["updater"],
+        json!({ "endpoints": [url], "pubkey": "dW50cnVzdGVk", "requireSignedVersion": true })
+    );
+    // A phone build would ask for the key too, so only the desktop's files have it.
+    assert_eq!(config.tauri_config()["bundle"].get("createUpdaterArtifacts"), None);
+    for os in ["macos", "windows", "linux"] {
+        assert_eq!(config.desktop_tauri_config(os)["bundle"], json!({ "createUpdaterArtifacts": true }), "{os}");
+    }
+
+    // The plugin stops the app at launch without a table, so it gets one with no options in it.
+    let bare = Config::parse(&format!("{MINIMAL}\n[plugins]\ncli = true\n"), "lairport.toml").unwrap();
+    assert_eq!(bare.tauri_config()["plugins"], json!({ "cli": { "args": [] } }));
+    assert_eq!(bare.desktop_tauri_config("linux").get("bundle"), None);
+    let own = "\n[plugins]\nupdater = true\n[updater]\npublic_key = \"k\"\nurl = \"https://acme.dev/u.json\"\n";
+    let own = Config::parse(&format!("{MINIMAL}{own}"), "lairport.toml").unwrap();
+    assert_eq!(own.tauri_config()["plugins"]["updater"]["endpoints"], json!(["https://acme.dev/u.json"]));
+}
+
+#[test]
+fn a_plugin_says_what_else_it_needs() {
+    for (tables, path, line, message, help) in [
+        (
+            "[plugins]\npersisted-scope = true",
+            "plugins.persisted-scope",
+            9,
+            "`persisted-scope` needs `fs`",
+            "add `fs = true` under [plugins]",
+        ),
+        (
+            "[plugins]\nupdater = true",
+            "plugins.updater",
+            9,
+            "the `updater` plugin needs `updater.public_key`",
+            "run `lairport install updater`",
+        ),
+        (
+            "[updater]\npublic_key = \" \"\n[plugins]\nupdater = true",
+            "plugins.updater",
+            11,
+            "the `updater` plugin needs `updater.public_key`",
+            "run `lairport install updater`",
+        ),
+        (
+            "[plugins]\nnfc = true",
+            "plugins.nfc",
+            9,
+            "the `nfc` plugin needs `permissions.nfc`",
+            "add `nfc = \"Why the app uses this.\"` under [permissions]",
+        ),
+        (
+            "[[cli.args]]\nname = \"deep-link\"",
+            "cli.args[0].name",
+            9,
+            "`--deep-link` is already an option",
+            "choose another name; Lairport uses this one for the link that opens the app",
+        ),
+    ] {
+        assert_eq!(only_problem(tables), (path.into(), line, message.into(), help.into()));
+    }
+    let both = format!("{MINIMAL}\n[plugins]\nfs = true\npersisted-scope = true\n");
+    assert!(Config::parse(&both, "lairport.toml").is_ok());
+}
+
+#[test]
+fn nfc_brings_its_entitlement() {
+    const FORMATS: &str = "com.apple.developer.nfc.readersession.formats";
+    let entitlements = |own: &str| {
+        let nfc = "[permissions]\nnfc = \"Read tags.\"\n\n[plugins]\nnfc = true\n";
+        Config::parse(&format!("{MINIMAL}\n{nfc}{own}"), "lairport.toml").unwrap().ios_entitlements()
+    };
+    assert_eq!(json!(entitlements("")), json!({ FORMATS: ["TAG"] }));
+    let own = |formats: &str| entitlements(&format!("\n[ios.entitlements]\n\"{FORMATS}\" = {formats}\n"));
+    assert_eq!(own(r#"["TAG"]"#)[FORMATS], json!(["TAG"]));
+    assert_eq!(own(r#"["PACE"]"#)[FORMATS], json!(["PACE", "TAG"]));
 }
 
 /// An app with one screen of its own on each phone.

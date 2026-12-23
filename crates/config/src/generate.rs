@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::plugins::cfg_attribute;
-use crate::validate::{ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, PURPOSE_PREFIX};
-use crate::{Config, DESKTOPS, Os, PHONES, Plugin, Scope};
+use crate::validate::{ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, DEEP_LINK_ARGUMENT, PURPOSE_PREFIX, whole_argument};
+use crate::{Config, DESKTOPS, Os, PHONES, Plugin, Scope, ShellArg};
 
 /// A file `lairport sync` writes, relative to `apps/native`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2969,11 +2969,54 @@ impl Config {
     }
 
     /// `tauri.<os>.conf.json`, which Tauri merges into `tauri.conf.json` on that system: the
-    /// window with the desktop app's user agent.
+    /// window with the desktop app's user agent, and the files the `updater` plugin needs.
     pub fn desktop_tauri_config(&self, os: &str) -> Value {
         let mut window = self.main_window();
         window["userAgent"] = json!(self.desktop_user_agent(os));
-        json!({ "app": { "windows": [window] } })
+        let mut config = json!({ "app": { "windows": [window] } });
+        if self.plugins.updater {
+            // Only here: a phone build has no such files, and would ask for the key that signs them.
+            config["bundle"] = json!({ "createUpdaterArtifacts": true });
+        }
+        config
+    }
+
+    /// The address the desktop app asks for its newest version, with `{{target}}` and `{{arch}}` for
+    /// the app to fill in: `updater.url`, or `/updates` on `server.url`.
+    pub fn updater_url(&self) -> String {
+        self.updater.url.clone().unwrap_or_else(|| {
+            format!("{}/updates/{{{{target}}}}-{{{{arch}}}}.json", self.server.url.trim_end_matches('/'))
+        })
+    }
+
+    /// The settings of the `cli` plugin, which stops the app at launch when it gets none.
+    fn cli_settings(&self) -> Value {
+        let mut args: Vec<Value> = self
+            .cli
+            .args
+            .iter()
+            .map(|arg| {
+                let mut settings = json!({ "name": arg.name, "takesValue": arg.takes_value });
+                if let Some(short) = &arg.short {
+                    settings["short"] = json!(short);
+                }
+                if let Some(description) = &arg.description {
+                    settings["description"] = json!(description);
+                }
+                settings
+            })
+            .collect();
+        if !self.deep_links.schemes.is_empty() {
+            // Windows and Linux open the app with the link as an argument, and the plugin refuses one
+            // it doesn't know. It can't hide one from `--help` either, so this says what it is.
+            args.push(json!({
+                "name": DEEP_LINK_ARGUMENT,
+                "index": 1,
+                "takesValue": true,
+                "description": "The link that opens the app.",
+            }));
+        }
+        json!({ "args": args })
     }
 
     /// `tauri.conf.json`. The app loads the live server, so `frontendDist` is `server.url`;
@@ -3033,6 +3076,21 @@ impl Config {
         for (name, plugin) in self.custom_plugins().filter(|(_, plugin)| !plugin.config.is_empty()) {
             config["plugins"][name] = json!(plugin.config);
         }
+        if self.plugins.cli {
+            config["plugins"]["cli"] = self.cli_settings();
+        }
+        if self.plugins.http {
+            // Without it, a server that pages may reach can send them on to one that they may not.
+            config["plugins"]["http"] = json!({ "scopeRedirects": true });
+        }
+        if self.plugins.updater {
+            config["plugins"]["updater"] = json!({
+                "endpoints": [self.updater_url()],
+                "pubkey": self.updater.public_key,
+                // Without it, an old version signed with the same key passes for a new one.
+                "requireSignedVersion": true,
+            });
+        }
         if !self.deep_links.is_empty() {
             let schemes = (!self.deep_links.schemes.is_empty())
                 .then(|| json!({ "scheme": self.deep_links.schemes, "appLink": false }));
@@ -3061,7 +3119,7 @@ impl Config {
         let (shared, partial): (Vec<_>, Vec<_>) = self
             .enabled_plugins()
             .into_iter()
-            .map(|plugin| (self.platforms_of(plugin), plugin_permissions(plugin, urls)))
+            .map(|plugin| (self.platforms_of(plugin), self.plugin_permissions(plugin, urls, systems)))
             .chain(custom)
             .partition(|(platforms, _)| systems.iter().all(|os| platforms.contains(os)));
         // No `"local": false`: Tauri counts the window's start URL, the server, as local on
@@ -3098,6 +3156,64 @@ impl Config {
             }
         }
         capabilities
+    }
+
+    /// The permissions of `plugin` as a capability for `systems` lists them: a name, or a name with
+    /// what it allows.
+    fn plugin_permissions(&self, plugin: &Plugin, urls: &[String], systems: &[Os]) -> Vec<Value> {
+        plugin
+            .permissions
+            .iter()
+            .map(|permission| {
+                let Some((_, scope)) = plugin.scopes.iter().find(|(name, _)| name == permission) else {
+                    return json!(permission);
+                };
+                let allow = match scope {
+                    Scope::Servers => self.reachable_servers(urls),
+                    Scope::Files => {
+                        let mut folders = vec![json!({ "path": "$APPDATA/lairport-files/**" })];
+                        if systems.iter().all(|os| PHONES.contains(os)) {
+                            folders.push(json!({ "path": "$DOCUMENT/**" }));
+                        }
+                        folders
+                    }
+                    Scope::Commands => self.shell_commands(),
+                };
+                json!({ "identifier": permission, "allow": allow })
+            })
+            .collect()
+    }
+
+    /// The servers a page may send requests to: its own, one of `urls`, on any port, and
+    /// `network.hosts`. The guard also looks at which page asks.
+    fn reachable_servers(&self, urls: &[String]) -> Vec<Value> {
+        let own = urls.iter().flat_map(|pattern| match Url::parse(pattern) {
+            Ok(url) => {
+                let schemes: &[&str] = if url.scheme() == "http" { &["http", "https"] } else { &["https"] };
+                let host = url.host_str().unwrap_or_default();
+                schemes.iter().map(|scheme| format!("{scheme}://{host}:*")).collect()
+            }
+            // `Url` can't parse the patterns for any server.
+            Err(_) => vec![pattern.clone()],
+        });
+        let listed = self.network.hosts.iter().map(|host| format!("https://{}", host.to_ascii_lowercase()));
+        own.chain(listed).map(|url| json!({ "url": url })).collect()
+    }
+
+    /// `[shell.commands]` as the `shell` plugin takes it.
+    fn shell_commands(&self) -> Vec<Value> {
+        let argument = |arg: &ShellArg| match arg {
+            ShellArg::Fixed(text) => json!(text),
+            ShellArg::Pattern { pattern } => json!({ "validator": whole_argument(pattern) }),
+        };
+        self.shell
+            .commands
+            .iter()
+            .map(|(name, command)| {
+                let args: Vec<Value> = command.args.iter().map(argument).collect();
+                json!({ "name": name, "cmd": command.program, "args": args })
+            })
+            .collect()
     }
 
     /// The capabilities in `apps/native/capabilities`, each named as its file: `mobile`, `desktop`,
@@ -3267,10 +3383,17 @@ impl Config {
         plist_file("dev", &json!({ "NSAppTransportSecurity": security, "NSLocalNetworkUsageDescription": reason }))
     }
 
-    /// Every entitlement the iOS app needs: `[ios.entitlements]`, push notifications, and the
-    /// `deep_links.hosts` whose links open the app.
+    /// Every entitlement the iOS app needs: `[ios.entitlements]`, those of its plugins, push
+    /// notifications, and the `deep_links.hosts` whose links open the app.
     pub fn ios_entitlements(&self) -> BTreeMap<String, Value> {
         let mut entitlements = self.ios.entitlements.clone();
+        for (key, values) in self.enabled_plugins().iter().flat_map(|plugin| plugin.entitlements) {
+            if let Some(list) = list_in(&mut entitlements, key) {
+                let missing: Vec<Value> =
+                    values.iter().map(|value| json!(value)).filter(|value| !list.contains(value)).collect();
+                list.extend(missing);
+            }
+        }
         if self.push_notifications() {
             // Xcode turns it into `production` when it signs a build for the App Store.
             entitlements.insert("aps-environment".into(), json!("development"));
@@ -4364,8 +4487,18 @@ dependencies {{
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
                 .replace("PREVIEW_PLACEHOLDER", if self.picks_server() { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
+                .replace(
+                    "        VAULTS\n",
+                    if self.plugins.stronghold { "        vaults::prepare(_app)?;\n" } else { "" },
+                )
                 .replace("    HEADER_TITLES\n", HEADER_TITLES),
         );
+        if self.plugins.log {
+            source.push_str(LOGGED_RS);
+        }
+        if self.plugins.stronghold {
+            source.push_str(VAULTS_RS);
+        }
         source.push_str(OFFLINE_RS);
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
@@ -4380,22 +4513,6 @@ dependencies {{
         }
         source
     }
-}
-
-/// The permissions of `plugin` as a capability lists them: a name, or a name with what it allows.
-fn plugin_permissions(plugin: &Plugin, urls: &[String]) -> Vec<Value> {
-    let scope = |permission: &str| plugin.scopes.iter().find(|(name, _)| *name == permission).map(|(_, scope)| scope);
-    plugin
-        .permissions
-        .iter()
-        .map(|permission| match scope(permission) {
-            None => json!(permission),
-            Some(Scope::Servers) => {
-                let allow: Vec<Value> = urls.iter().map(|url| json!({ "url": url })).collect();
-                json!({ "identifier": permission, "allow": allow })
-            }
-        })
-        .collect()
 }
 
 /// The lines in `src/plugins.rs` that register `plugin`, behind its guard if it has one, each after
@@ -4871,11 +4988,15 @@ const APP_FILES: &str = include_str!("app_files.rs");
 const GUARD_BODIES: [(&str, &str); 8] = [
     (
         "fs",
-        r#"let arguments = match body {
+        r#"use tauri::Manager as _;
+        let arguments = match body {
             tauri::ipc::InvokeBody::Json(arguments) => Some(arguments),
             tauri::ipc::InvokeBody::Raw(_) => None,
         };
-        check_files(arguments, headers.get("path").map(|path| path.as_bytes()))"#,
+        check_files(arguments, headers.get("path").map(|path| path.as_bytes()))?;
+        // The folder of bare names. Pages may write in it, and can't make it themselves.
+        let data = webview.path().app_data_dir().map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(data.join("lairport-files")).map_err(|error| error.to_string())"#,
     ),
     (
         "global-shortcut",
@@ -5039,6 +5160,47 @@ fn files_rs(plugins: &[&crate::Plugin]) -> String {
         .collect();
     FILES_RS.replacen("APP_FILES\n", &indented(rules), 1).replacen("GUARDS\n", &guards, 1)
 }
+
+/// What the `log` plugin writes down, in `src/plugins.rs`.
+const LOGGED_RS: &str = r#"
+/// Everything a page logs, and the app's own lines from `info` up. Below that, the crates in the app
+/// write each SQL statement and request, which would fill the file and may hold private data.
+fn logged(line: &tauri_plugin_log::log::Metadata) -> bool {
+    use tauri_plugin_log::{WEBVIEW_TARGET, log::Level};
+    line.level() <= Level::Info || line.target().starts_with(WEBVIEW_TARGET)
+}
+"#;
+
+/// The key of a vault in `src/plugins.rs`, for the `stronghold` plugin.
+const VAULTS_RS: &str = r#"
+/// Turns the password of a vault into its key.
+mod vaults {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    use tauri::{AppHandle, Manager as _, Runtime};
+    use tauri_plugin_stronghold::kdf::KeyDerivation;
+
+    /// The file with the salt of every vault. Without it, no vault opens again.
+    static SALT: Mutex<PathBuf> = Mutex::new(PathBuf::new());
+
+    /// Finds the folder of the vaults and their salt, before a page can open one.
+    pub fn prepare<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+        let folder = app.path().app_local_data_dir()?;
+        let _ = std::fs::create_dir_all(&folder);
+        *SALT.lock().unwrap_or_else(PoisonError::into_inner) = folder.join("salt.txt");
+        Ok(())
+    }
+
+    /// Makes one key at a time, or two first vaults could each write a salt. When the salt can't be
+    /// read or written, `argon2` panics, and the page would wait forever. No key is an error instead.
+    pub fn key(password: &str) -> Vec<u8> {
+        let salt = SALT.lock().unwrap_or_else(PoisonError::into_inner);
+        let salt: &Path = &salt;
+        std::panic::catch_unwind(|| KeyDerivation::argon2(password, salt)).unwrap_or_default()
+    }
+}
+"#;
 
 /// The offline page in `src/plugins.rs`.
 const OFFLINE_RS: &str = r#"
@@ -5316,6 +5478,7 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         _api.register_android_plugin("PACKAGE", "LairportPlugin")?;
         #[cfg(target_os = "ios")]
         _api.register_ios_plugin(init_plugin_lairport)?;
+        VAULTS
         Ok(())
     });
     let list = |items: &[&str]| serde_json::Value::from(items.to_vec()).to_string();
@@ -5599,20 +5762,6 @@ fn optional(value: Option<bool>, none: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// None of the plugins has a scope yet, so this gives one to a plugin that doesn't need it.
-    #[test]
-    fn a_scope_lists_the_servers_a_permission_reaches() {
-        let opener = crate::PLUGINS.iter().find(|plugin| plugin.key == "opener").unwrap();
-        let scoped = Plugin { scopes: &[("opener:allow-open-url", Scope::Servers)], ..*opener };
-        assert_eq!(
-            plugin_permissions(&scoped, &["https://acme.com/*".to_owned()]),
-            [
-                json!({ "identifier": "opener:allow-open-url", "allow": [{ "url": "https://acme.com/*" }] }),
-                json!("opener:allow-default-urls"),
-            ]
-        );
-    }
 
     /// At either width of `generated_rust_is_already_formatted`.
     #[test]

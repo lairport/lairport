@@ -83,8 +83,12 @@ pub enum Stage {
 /// What a permission's scope allows, which sync fills in from `lairport.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// The servers whose pages may call native code.
+    /// The hosts of the servers whose pages may call native code, on any port, and `network.hosts`.
     Servers,
+    /// The `lairport-files` folder in the app's data, and on phones the documents folder.
+    Files,
+    /// The programs under `[shell.commands]`.
+    Commands,
 }
 
 /// A plugin that `lairport.toml` can enable.
@@ -102,7 +106,7 @@ pub struct Plugin {
     pub permissions: &'static [&'static str],
     /// Those of `permissions` that Tauri limits to a scope, such as the servers a page may reach.
     pub scopes: &'static [(&'static str, Scope)],
-    /// The npm package of the plugin's JavaScript API.
+    /// The npm package of the plugin's JavaScript API, or nothing for a plugin that has none.
     pub npm: &'static str,
     /// The `[permissions]` key the plugin needs, if any.
     pub requires: Option<&'static str>,
@@ -132,6 +136,9 @@ pub struct Plugin {
     /// such as `("DiskSpace", "E174.1")`. The app's privacy manifest declares them, because the
     /// plugins link statically and cannot carry a manifest of their own.
     pub required_reasons: &'static [(&'static str, &'static str)],
+    /// The entitlements the plugin adds to the iOS app, each a list, as a key and its values. The App
+    /// ID needs the matching capability.
+    pub entitlements: &'static [(&'static str, &'static [&'static str])],
     /// The check in the generated `src/plugins.rs` that every call from a page passes first, for a
     /// plugin whose own permissions don't limit the paths or servers a page can name.
     pub guard: Option<&'static str>,
@@ -179,8 +186,22 @@ const fn plugin(
         version,
         features: &[],
         required_reasons: &[],
+        entitlements: &[],
         guard: None,
     }
+}
+
+/// One of the Tauri team's plugins that Lairport hasn't tested on every system yet. Its JavaScript
+/// API is in `@lairport/core`.
+const fn alpha(
+    key: &'static str,
+    crate_name: &'static str,
+    version: &'static str,
+    init: &'static str,
+    permissions: &'static [&'static str],
+    platforms: &'static [Os],
+) -> Plugin {
+    Plugin { stage: Stage::Alpha, ..plugin(key, crate_name, version, init, permissions, "@lairport/core", platforms) }
 }
 
 /// One of Lairport's free, phone-only plugins, MIT or Apache-2.0, from crates.io. Its JavaScript
@@ -221,6 +242,15 @@ const fn paid(
 
 /// Every plugin, in `[plugins]` key order.
 pub const PLUGINS: &[Plugin] = &[
+    // Pages use `native.autostart`.
+    alpha(
+        "autostart",
+        "tauri-plugin-autostart",
+        "2.7",
+        "tauri_plugin_autostart::Builder::new().build()",
+        &["autostart:default"],
+        DESKTOPS,
+    ),
     Plugin {
         requires: Some("camera"),
         ..plugin(
@@ -262,6 +292,8 @@ pub const PLUGINS: &[Plugin] = &[
     // `[permissions] camera` is checked when a photo is taken, and `save_photos` when one is saved
     // on iOS.
     free("camera", "lairport-camera", "=0.1.0-alpha.3", "lairport_camera::init()", &["camera:default"]),
+    // Pages use `native.cli`. The options come from `[[cli.args]]`.
+    alpha("cli", "tauri-plugin-cli", "2.5", "tauri_plugin_cli::init()", &["cli:default"], DESKTOPS),
     plugin(
         "clipboard-manager",
         "tauri-plugin-clipboard-manager",
@@ -291,6 +323,35 @@ pub const PLUGINS: &[Plugin] = &[
         "@tauri-apps/plugin-dialog",
         EVERYWHERE,
     ),
+    // Pages use `native.files`. `fs:default` would open the whole data folder, which on Android has the
+    // WebView's cookies.
+    Plugin {
+        scopes: &[
+            ("fs:allow-read-file", Scope::Files),
+            ("fs:allow-read-text-file", Scope::Files),
+            ("fs:allow-write-file", Scope::Files),
+            ("fs:allow-write-text-file", Scope::Files),
+            ("fs:allow-exists", Scope::Files),
+            ("fs:allow-mkdir", Scope::Files),
+        ],
+        guard: Some("guards::fs"),
+        ..alpha(
+            "fs",
+            "tauri-plugin-fs",
+            "2.8",
+            "tauri_plugin_fs::init()",
+            &[
+                "fs:allow-read-file",
+                "fs:allow-read-text-file",
+                "fs:allow-write-file",
+                "fs:allow-write-text-file",
+                "fs:allow-exists",
+                "fs:allow-mkdir",
+                "fs:deny-default",
+            ],
+            EVERYWHERE,
+        )
+    },
     Plugin {
         requires: Some("location"),
         ..plugin(
@@ -309,6 +370,22 @@ pub const PLUGINS: &[Plugin] = &[
             PHONES,
         )
     },
+    // Pages use `native.shortcuts`. `global-shortcut:default` is empty.
+    Plugin {
+        guard: Some("guards::global_shortcut"),
+        ..alpha(
+            "global-shortcut",
+            "tauri-plugin-global-shortcut",
+            "2.4.1",
+            "tauri_plugin_global_shortcut::Builder::new().build()",
+            &[
+                "global-shortcut:allow-register",
+                "global-shortcut:allow-unregister",
+                "global-shortcut:allow-is-registered",
+            ],
+            DESKTOPS,
+        )
+    },
     plugin(
         "haptics",
         "tauri-plugin-haptics",
@@ -323,8 +400,23 @@ pub const PLUGINS: &[Plugin] = &[
         "@tauri-apps/plugin-haptics",
         PHONES,
     ),
+    // Pages use `native.http`.
+    Plugin {
+        scopes: &[("http:default", Scope::Servers)],
+        guard: Some("guards::http"),
+        ..alpha("http", "tauri-plugin-http", "2.10", "tauri_plugin_http::init()", &["http:default"], EVERYWHERE)
+    },
     // Pages use `native.keyboard`.
     free("keyboard", "lairport-keyboard", "=0.1.0-alpha.3", "lairport_keyboard::init()", &["keyboard:default"]),
+    // Pages use `native.log`.
+    alpha(
+        "log",
+        "tauri-plugin-log",
+        "2.10",
+        "tauri_plugin_log::Builder::new().filter(logged).build()",
+        &["log:default"],
+        EVERYWHERE,
+    ),
     // Pages use `native.media`. iOS keeps it playing in the background through
     // `UIBackgroundModes`, which `info_plist` adds.
     free("media", "lairport-media", "=0.1.0-alpha.1", "lairport_media::init()", &["media:default"]),
@@ -338,6 +430,19 @@ pub const PLUGINS: &[Plugin] = &[
             "=0.1.0-alpha.1",
             "lairport_microphone::init()",
             &["microphone:default"],
+        )
+    },
+    // Pages use `native.nfc`. `TAG` also reads NDEF tags, and App Store Connect refuses `NDEF` itself.
+    Plugin {
+        requires: Some("nfc"),
+        entitlements: &[("com.apple.developer.nfc.readersession.formats", &["TAG"])],
+        ..alpha(
+            "nfc",
+            "tauri-plugin-nfc",
+            "2.4.2",
+            "tauri_plugin_nfc::init()",
+            &["nfc:default", "nfc:allow-write"],
+            PHONES,
         )
     },
     Plugin {
@@ -401,6 +506,27 @@ pub const PLUGINS: &[Plugin] = &[
         "@tauri-apps/plugin-os",
         EVERYWHERE,
     ),
+    // It keeps the scope of `fs`, so it has to come after it. Pages call nothing.
+    Plugin {
+        npm: "",
+        ..alpha(
+            "persisted-scope",
+            "tauri-plugin-persisted-scope",
+            "2.5",
+            "tauri_plugin_persisted_scope::init()",
+            &[],
+            DESKTOPS,
+        )
+    },
+    // Pages use `native.window`.
+    alpha(
+        "positioner",
+        "tauri-plugin-positioner",
+        "2.4",
+        "tauri_plugin_positioner::init()",
+        &["positioner:allow-move-window"],
+        DESKTOPS,
+    ),
     // The lock asks for Face ID, which needs NSFaceIDUsageDescription.
     Plugin {
         requires: Some("biometrics"),
@@ -413,6 +539,8 @@ pub const PLUGINS: &[Plugin] = &[
             &[],
         )
     },
+    // Pages use `native.process`.
+    alpha("process", "tauri-plugin-process", "2.4", "tauri_plugin_process::init()", &["process:default"], DESKTOPS),
     // Pages use `native.review`.
     free("review", "lairport-review", "=0.1.0-alpha.1", "lairport_review::init()", &["review:default"]),
     Plugin {
@@ -427,6 +555,26 @@ pub const PLUGINS: &[Plugin] = &[
     },
     // Pages use `native.share`.
     free("share", "lairport-share", "=0.1.0-alpha.2", "lairport_share::init()", &["share:default"]),
+    // Pages use `native.shell`. On phones the plugin has only `open`, which `opener` replaces.
+    Plugin {
+        scopes: &[("shell:allow-execute", Scope::Commands)],
+        guard: Some("guards::shell"),
+        ..alpha("shell", "tauri-plugin-shell", "2.6", "tauri_plugin_shell::init()", &["shell:allow-execute"], DESKTOPS)
+    },
+    // Pages use `native.sql`. The drivers for MySQL and Postgres would put a password in the page.
+    Plugin {
+        features: &["sqlite"],
+        required_reasons: SQLITE_REASONS,
+        guard: Some("guards::sql"),
+        ..alpha(
+            "sql",
+            "tauri-plugin-sql",
+            "2.7",
+            "tauri_plugin_sql::Builder::new().build()",
+            &["sql:default", "sql:allow-execute"],
+            EVERYWHERE,
+        )
+    },
     Plugin {
         stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
@@ -444,6 +592,26 @@ pub const PLUGINS: &[Plugin] = &[
             EVERYWHERE,
         )
     },
+    // Pages use `native.vault`.
+    Plugin {
+        guard: Some("guards::stronghold"),
+        ..alpha(
+            "stronghold",
+            "tauri-plugin-stronghold",
+            "2.4",
+            "tauri_plugin_stronghold::Builder::new(vaults::key).build()",
+            &[
+                "stronghold:allow-initialize",
+                "stronghold:allow-load-client",
+                "stronghold:allow-create-client",
+                "stronghold:allow-get-store-record",
+                "stronghold:allow-save-store-record",
+                "stronghold:allow-remove-store-record",
+                "stronghold:allow-save",
+            ],
+            EVERYWHERE,
+        )
+    },
     // Tauri's upload plugin, which also downloads. Pages use `native.files`.
     Plugin {
         stage: Stage::Alpha,
@@ -455,6 +623,30 @@ pub const PLUGINS: &[Plugin] = &[
             "tauri_plugin_upload::init()",
             &["upload:default"],
             "@lairport/core",
+            EVERYWHERE,
+        )
+    },
+    // Pages use `native.updates`.
+    Plugin {
+        guard: Some("guards::updater"),
+        ..alpha(
+            "updater",
+            "tauri-plugin-updater",
+            "2.14",
+            "tauri_plugin_updater::Builder::new().build()",
+            &["updater:allow-check", "updater:allow-download-and-install"],
+            DESKTOPS,
+        )
+    },
+    // Pages use `native.websocket`.
+    Plugin {
+        guard: Some("guards::websocket"),
+        ..alpha(
+            "websocket",
+            "tauri-plugin-websocket",
+            "2.5.1",
+            "tauri_plugin_websocket::init()",
+            &["websocket:default"],
             EVERYWHERE,
         )
     },
@@ -490,6 +682,21 @@ impl Plugins {
             "share" => self.share,
             "sqlite" => self.sqlite,
             "transfer" => self.transfer,
+            "autostart" => self.autostart,
+            "cli" => self.cli,
+            "fs" => self.fs,
+            "global-shortcut" => self.global_shortcut,
+            "http" => self.http,
+            "log" => self.log,
+            "nfc" => self.nfc,
+            "persisted-scope" => self.persisted_scope,
+            "positioner" => self.positioner,
+            "process" => self.process,
+            "shell" => self.shell,
+            "sql" => self.sql,
+            "stronghold" => self.stronghold,
+            "updater" => self.updater,
+            "websocket" => self.websocket,
             _ => false,
         }
     }

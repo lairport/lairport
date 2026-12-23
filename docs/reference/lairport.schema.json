@@ -69,33 +69,48 @@
       "$ref": "#/$defs/Plugins",
       "description": "Plugins to install, such as `haptics = true`.",
       "default": {
+        "autostart": false,
         "barcode-scanner": false,
         "biometric": false,
         "biometric-login": false,
         "browser": false,
         "camera": false,
+        "cli": false,
         "clipboard-manager": false,
         "deep-link": false,
         "device": false,
         "dialog": false,
+        "fs": false,
         "geolocation": false,
+        "global-shortcut": false,
         "haptics": false,
+        "http": false,
         "keyboard": false,
+        "log": false,
         "media": false,
         "microphone": false,
+        "nfc": false,
         "notification": false,
         "push-notifications": false,
         "offline": false,
         "oauth": false,
         "opener": false,
         "os": false,
+        "persisted-scope": false,
+        "positioner": false,
         "privacy-screen": false,
+        "process": false,
         "review": false,
         "secure-storage": false,
         "share": false,
+        "shell": false,
+        "sql": false,
         "sqlite": false,
         "store": false,
-        "transfer": false
+        "stronghold": false,
+        "transfer": false,
+        "updater": false,
+        "websocket": false
       }
     },
     "network": {
@@ -729,6 +744,11 @@
     "Plugins": {
       "type": "object",
       "properties": {
+        "autostart": {
+          "type": "boolean",
+          "description": "Opens the desktop app when the user signs in to their computer, for `native.autostart`. It\nstays off until your page turns it on, so ask the user first. Alpha.",
+          "default": false
+        },
         "barcode-scanner": {
           "type": "boolean",
           "description": "QR and barcode scanning. Needs `permissions.camera`.",
@@ -754,6 +774,11 @@
           "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. Picking from the photo library needs no permission, and saving\nto it needs `permissions.save_photos`. Alpha.",
           "default": false
         },
+        "cli": {
+          "type": "boolean",
+          "description": "The options the desktop app was opened with, such as `--open /receipts`, for `native.cli`.\nName them under `[[cli.args]]`. Alpha.",
+          "default": false
+        },
         "clipboard-manager": {
           "type": "boolean",
           "description": "Read and write the clipboard.",
@@ -774,9 +799,19 @@
           "description": "The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it.",
           "default": false
         },
+        "fs": {
+          "type": "boolean",
+          "description": "Reading and writing files in the app's own folder, for `native.files`, and on phones in its\ndocuments folder. On the desktop, also the files the user picks with `native.dialog`. Alpha.",
+          "default": false
+        },
         "geolocation": {
           "type": "boolean",
           "description": "The device's location. Needs `permissions.location`.",
+          "default": false
+        },
+        "global-shortcut": {
+          "type": "boolean",
+          "description": "Keyboard shortcuts that work while another app is in front, on the desktop, for\n`native.shortcuts`. Each needs Ctrl, Alt, Cmd, or Super, unless it is a function or media\nkey. Alpha.",
           "default": false
         },
         "haptics": {
@@ -784,9 +819,19 @@
           "description": "Vibration and haptic feedback.",
           "default": false
         },
+        "http": {
+          "type": "boolean",
+          "description": "Requests that the app sends itself, so the browser's cross-origin rules don't apply, for\n`native.http`. Pages reach their own server and `network.hosts`. Alpha.",
+          "default": false
+        },
         "keyboard": {
           "type": "boolean",
           "description": "The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
+          "default": false
+        },
+        "log": {
+          "type": "boolean",
+          "description": "A log file on the device for what your pages and the app report, for `native.log`. Alpha.",
           "default": false
         },
         "media": {
@@ -797,6 +842,11 @@
         "microphone": {
           "type": "boolean",
           "description": "Microphone recording for `native.microphone`: start, pause, resume, and stop, with the\nsound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.\nAlpha.",
+          "default": false
+        },
+        "nfc": {
+          "type": "boolean",
+          "description": "Reading and writing NFC tags on phones, for `native.nfc`. Needs `permissions.nfc`, and on iOS\nthe NFC Tag Reading capability on your App ID. Alpha.",
           "default": false
         },
         "notification": {
@@ -829,9 +879,24 @@
           "description": "The operating system's version and architecture, and the user's locale, for `native.os`. Every\napp has it, so you needn't set it.",
           "default": false
         },
+        "persisted-scope": {
+          "type": "boolean",
+          "description": "Keeps the files the user picked open to `fs` after the desktop app restarts. Needs `fs`.\nAlpha.",
+          "default": false
+        },
+        "positioner": {
+          "type": "boolean",
+          "description": "Moving the desktop app's window to a corner, an edge, or the center of the screen, for\n`native.window`. Alpha.",
+          "default": false
+        },
         "privacy-screen": {
           "type": "boolean",
           "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.\nNeeds `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "process": {
+          "type": "boolean",
+          "description": "Quitting and restarting the desktop app, for `native.process`. Alpha.",
           "default": false
         },
         "review": {
@@ -849,6 +914,16 @@
           "description": "The system share sheet for text, links, and files, for `native.share`. Without it,\n`native.share` still shares text and links. Alpha.",
           "default": false
         },
+        "shell": {
+          "type": "boolean",
+          "description": "Running the programs named under `[shell.commands]` on the user's computer, for\n`native.shell`. Every script on your pages can run them. Desktop only. Alpha.",
+          "default": false
+        },
+        "sql": {
+          "type": "boolean",
+          "description": "Local SQLite databases that aren't encrypted, for `native.sql`. For migrations and\ntransactions, see the paid `sqlite`. Alpha.",
+          "default": false
+        },
         "sqlite": {
           "type": "boolean",
           "description": "A local SQLite database with migrations, for `native.db`. It goes with the app's backups.\nA paid plugin, from the `lairport` Cargo registry.",
@@ -859,9 +934,24 @@
           "description": "A persistent key-value store.",
           "default": false
         },
+        "stronghold": {
+          "type": "boolean",
+          "description": "Encrypted files of small values, for `native.vault`. Your page supplies the password, so a\nvault protects a lost or copied disk, but not against a script on your pages. Alpha.",
+          "default": false
+        },
         "transfer": {
           "type": "boolean",
           "description": "Downloads into the app's own folder and uploads with progress, for `native.files`, through\nTauri's upload plugin. Alpha.",
+          "default": false
+        },
+        "updater": {
+          "type": "boolean",
+          "description": "Updates the desktop app from your own server, for `native.updates`. Needs\n`updater.public_key`, which `lairport install updater` writes. Phones update through their\nstores. Alpha.",
+          "default": false
+        },
+        "websocket": {
+          "type": "boolean",
+          "description": "WebSocket connections that the app opens itself, so a page can send headers, for\n`native.websocket`. Pages reach their own server and `network.hosts`. Alpha.",
           "default": false
         },
         "custom": {
@@ -1741,33 +1831,48 @@
           "$ref": "#/$defs/Plugins",
           "description": "Plugins to install, such as `haptics = true`.",
           "default": {
+            "autostart": false,
             "barcode-scanner": false,
             "biometric": false,
             "biometric-login": false,
             "browser": false,
             "camera": false,
+            "cli": false,
             "clipboard-manager": false,
             "deep-link": false,
             "device": false,
             "dialog": false,
+            "fs": false,
             "geolocation": false,
+            "global-shortcut": false,
             "haptics": false,
+            "http": false,
             "keyboard": false,
+            "log": false,
             "media": false,
             "microphone": false,
+            "nfc": false,
             "notification": false,
             "push-notifications": false,
             "offline": false,
             "oauth": false,
             "opener": false,
             "os": false,
+            "persisted-scope": false,
+            "positioner": false,
             "privacy-screen": false,
+            "process": false,
             "review": false,
             "secure-storage": false,
             "share": false,
+            "shell": false,
+            "sql": false,
             "sqlite": false,
             "store": false,
-            "transfer": false
+            "stronghold": false,
+            "transfer": false,
+            "updater": false,
+            "websocket": false
           }
         },
         "network": {
