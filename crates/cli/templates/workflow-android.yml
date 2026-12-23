@@ -114,7 +114,10 @@ jobs:
                   LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
               run: cd apps/native && cargo fetch
 
+            # Add the variables that [android.meta_data] in lairport.toml uses. A run without the
+            # secret, such as a fork's, builds with the placeholder.
             - name: Build the app
               env:
                   CARGO_NET_OFFLINE: 'true'
+                  # GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY || 'placeholder' }}
               run: lairport build ${{ matrix.build }}
