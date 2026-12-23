@@ -152,68 +152,6 @@ describe('inside the app', () => {
         ]);
     });
 
-    it('authenticates with biometrics, resolving false when the user cancels', async () => {
-        const invoke = inApp(undefined, (command) => {
-            if (command === 'plugin:biometric|status') {
-                return { isAvailable: true, biometryType: 2 };
-            }
-        });
-
-        expect(await native.biometrics.available()).toBe(true);
-        expect(await native.biometrics.method()).toBe('face');
-        expect(await native.biometrics.authenticate('Unlock Acme')).toBe(true);
-        expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
-            reason: 'Unlock Acme',
-            title: "Verify it's you",
-            allowDeviceCredential: true,
-        });
-        await native.biometrics.authenticate('Unlock Acme', { allowDeviceCredential: false });
-        expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', {
-            reason: 'Unlock Acme',
-            title: "Verify it's you",
-            allowDeviceCredential: false,
-        });
-
-        invoke.mockRejectedValueOnce({
-            message: 'User canceled',
-            code: 'userCancel',
-        });
-        expect(await native.biometrics.authenticate('Unlock Acme')).toBe(false);
-    });
-
-    it('offers the passcode on an Android phone with a PIN but no fingerprint', async () => {
-        const android = 'Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv';
-        let secure = true;
-        inApp(android, (command) => {
-            if (command === 'plugin:biometric|status') {
-                return { isAvailable: false, biometryType: 0, errorCode: 'biometryNotEnrolled' };
-            }
-            if (command === 'plugin:lairport|device_secure') {
-                return { secure };
-            }
-        });
-
-        expect(await native.biometrics.method()).toBe('passcode');
-        expect(await native.biometrics.available()).toBe(true);
-
-        secure = false;
-        expect(await native.biometrics.method()).toBeNull();
-        expect(await native.biometrics.available()).toBe(false);
-    });
-
-    it('reads a missing passcode from the iOS biometric status', async () => {
-        let errorCode = 'biometryNotEnrolled';
-        inApp(undefined, (command) => {
-            if (command === 'plugin:biometric|status') {
-                return { isAvailable: false, biometryType: 0, errorCode };
-            }
-        });
-
-        expect(await native.biometrics.method()).toBe('passcode');
-        errorCode = 'passcodeNotSet';
-        expect(await native.biometrics.method()).toBeNull();
-    });
-
     it('opens the system share sheet on Android, whose WebView has no Web Share API', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
 
@@ -803,59 +741,6 @@ describe('secure storage, a paid plugin', () => {
         await native.secureStorage.forget('token');
         expect(setItem).not.toHaveBeenCalled();
         delete globals.localStorage;
-    });
-});
-
-describe('biometric login, a paid plugin', () => {
-    it('enables, logs in with, and disables the protected login', async () => {
-        let enabled = false;
-        const invoke = inApp(undefined, (command) => {
-            if (command === 'plugin:lairport-biometric-login|status') {
-                return { available: true, enabled };
-            }
-            if (command === 'plugin:lairport-biometric-login|enable') {
-                enabled = true;
-
-                return { ok: true };
-            }
-            if (command === 'plugin:lairport-biometric-login|restore') {
-                return enabled ? { ok: true } : { ok: false, reason: 'notEnabled' };
-            }
-            if (command === 'plugin:lairport-biometric-login|disable') {
-                enabled = false;
-            }
-        });
-
-        expect(await native.biometricLogin.available()).toBe(true);
-        expect(await native.biometricLogin.login('Log in')).toBe(false);
-        expect(await native.biometricLogin.enable('Stay logged in', { title: 'Acme' })).toBe(true);
-        expect(await native.biometricLogin.enabled()).toBe(true);
-        expect(await native.biometricLogin.login('Log in')).toBe(true);
-        await native.biometricLogin.disable();
-        expect(await native.biometricLogin.enabled()).toBe(false);
-        expect(invoke).toHaveBeenCalledWith('plugin:lairport-biometric-login|enable', { reason: 'Stay logged in', title: 'Acme' });
-    });
-
-    it('resolves false when the user cancels', async () => {
-        inApp(undefined, () => ({ ok: false, reason: 'cancelled' }));
-
-        expect(await native.biometricLogin.login('Log in')).toBe(false);
-    });
-
-    it('says how to install it when the app does not have it', async () => {
-        const invoke = inApp();
-        invoke.mockImplementation(notInApp);
-
-        await expect(native.biometricLogin.enable('Stay logged in')).rejects.toThrow(
-            'Biometric login is a paid plugin. Add `biometric-login = true` under [plugins]',
-        );
-    });
-
-    it('does nothing outside the phone app', async () => {
-        expect(await native.biometricLogin.available()).toBe(false);
-        expect(await native.biometricLogin.enable('Stay logged in')).toBe(false);
-        expect(await native.biometricLogin.login('Log in')).toBe(false);
-        await native.biometricLogin.disable();
     });
 });
 

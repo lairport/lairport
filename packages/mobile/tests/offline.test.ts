@@ -874,6 +874,16 @@ describe.each([
             await settle();
             expect(urls(fetch)).toEqual(['/of-2']);
         });
+
+        it('does not wait after a biometric login that the server rejects', async () => {
+            const { outbox, fetch } = offlineApp(async (url) => new Response('{}', { status: url.endsWith('/dashboard') ? 401 : 200 }));
+            outbox.push(row('b_32', '/of-2'));
+            fakeRouter().opens(as(2));
+            expect(await native.biometricLogin.login('Log in', { verify: '/dashboard' })).toBe(false);
+
+            expect(await native.offline.sync()).toMatchObject({ pending: 0 });
+            expect(urls(fetch)).toContain('/of-2');
+        });
     });
 
     describe('when requests go out again', () => {

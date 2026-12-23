@@ -204,6 +204,7 @@ const METHODS: Record<string, Method> = {
     'biometrics.method': { plugin: 'biometric', command: 'plugin:lairport|device_secure' },
     'biometrics.available': { plugin: 'biometric' },
     'biometrics.authenticate': { plugin: 'biometric' },
+    'biometrics.verify': { plugin: 'biometric' },
     'browser.open': { plugin: 'browser' },
     'deepLink.onOpen': { plugin: 'deep-link' },
     'device.installId': { plugin: 'device' },
@@ -270,8 +271,11 @@ const METHODS: Record<string, Method> = {
     'secureStorage.forget': { plugin: 'secure-storage' },
     'biometricLogin.available': { plugin: 'biometric-login' },
     'biometricLogin.enabled': { plugin: 'biometric-login' },
+    'biometricLogin.account': { plugin: 'biometric-login' },
     'biometricLogin.enable': { plugin: 'biometric-login' },
+    'biometricLogin.enableResult': { plugin: 'biometric-login' },
     'biometricLogin.login': { plugin: 'biometric-login' },
+    'biometricLogin.loginResult': { plugin: 'biometric-login' },
     'biometricLogin.disable': { plugin: 'biometric-login' },
     'privacyScreen.enable': { plugin: 'privacy-screen' },
     'privacyScreen.disable': { plugin: 'privacy-screen' },
@@ -686,6 +690,27 @@ const haptics = {
 /** How `native.biometrics.authenticate` checks it's the user. */
 export type VerificationMethod = 'face' | 'fingerprint' | 'iris' | 'passcode';
 
+/**
+ * Why `native.biometrics.verify` could not confirm it's the user: they `cancelled`, too many
+ * failed tries brought a `lockout`, the check is `unavailable` on this device, or it `failed`.
+ */
+export type VerificationFailure = 'cancelled' | 'lockout' | 'unavailable' | 'failed';
+
+/** What `native.biometrics.verify` answers. */
+export type VerificationResult = { verified: true } | { verified: false; reason: VerificationFailure };
+
+/** What the codes of `tauri-plugin-biometric` mean, on iOS and Android. Any other code is `failed`. */
+const VERIFICATION_FAILURES: Record<string, VerificationFailure> = {
+    userCancel: 'cancelled',
+    systemCancel: 'cancelled',
+    appCancel: 'cancelled',
+    userFallback: 'cancelled',
+    biometryLockout: 'lockout',
+    biometryNotAvailable: 'unavailable',
+    biometryNotEnrolled: 'unavailable',
+    passcodeNotSet: 'unavailable',
+};
+
 interface BiometricStatus {
     isAvailable: boolean;
     biometryType?: number;
@@ -723,14 +748,31 @@ const biometrics = {
     /**
      * Asks the user to confirm it's them, with biometrics or else the phone's passcode. Resolves
      * `true` once they do, and `false` when they cancel, fail, or the device can't check,
-     * including in a browser. Pass `allowDeviceCredential: false` to accept biometrics only.
+     * including in a browser. Call `verify()` to tell which. Pass `allowDeviceCredential: false`
+     * to accept biometrics only. Throws `UnsupportedError` in an app without the plugin.
      *
      * The answer goes to your page, and your server can't check it. Use it to guard the screen, not
      * as access control: a route that needs proof must ask for a password or a passkey itself.
      */
     async authenticate(reason: string, options: AuthenticateOptions = {}): Promise<boolean> {
+        return (await biometrics.verify(reason, options)).verified;
+    },
+
+    /**
+     * Asks as `authenticate` does, and says why when it could not confirm it's the user. A browser
+     * and the desktop app answer `unavailable`.
+     *
+     * ```ts
+     * const check = await native.biometrics.verify('Unlock your wallet');
+     *
+     * if (!check.verified && check.reason === 'lockout') {
+     *     // Too many tries. Ask for the password.
+     * }
+     * ```
+     */
+    async verify(reason: string, options: AuthenticateOptions = {}): Promise<VerificationResult> {
         if (!phone()) {
-            return false;
+            return { verified: false, reason: 'unavailable' };
         }
 
         try {
@@ -742,9 +784,13 @@ const biometrics = {
                 ...options,
             });
 
-            return true;
-        } catch {
-            return false;
+            return { verified: true };
+        } catch (error) {
+            if (!(error instanceof NativeError) || unreachable(error)) {
+                throw error;
+            }
+
+            return { verified: false, reason: VERIFICATION_FAILURES[error.code] ?? 'failed' };
         }
     },
 };
@@ -2154,11 +2200,69 @@ const secureStorage = {
 export interface BiometricLoginOptions {
     /** The prompt's title on Android. Defaults to "Verify it's you". */
     title?: string;
+    /** For `enable`: whose login this is, such as an email address. `account()` answers it. */
+    account?: string;
+    /**
+     * For `login`: a page of your app that needs a login, such as `'/dashboard'`. `login` fetches
+     * it to check that your server still accepts the login, and forgets the login on a `401`.
+     */
+    verify?: string;
 }
 
-interface BiometricLoginResult {
+/**
+ * Why a biometric login did not go through: the user `cancelled`, no login is protected on this
+ * phone (`notEnabled`), it has no biometrics enrolled (`notAvailable`), too many tries failed
+ * (`lockedOut`), your server no longer accepts the login (`rejected`), or anything else (`failed`).
+ */
+export type BiometricLoginReason = 'cancelled' | 'notEnabled' | 'notAvailable' | 'lockedOut' | 'rejected' | 'failed';
+
+/** What `enableResult` and `loginResult` of `native.biometricLogin` answer. */
+export interface BiometricLoginResult {
     ok: boolean;
-    reason?: string;
+    /** Why it did not go through. */
+    reason?: BiometricLoginReason;
+    /** The phone's own text about it, in the user's language, when it gives one. */
+    message?: string;
+}
+
+/** The reasons the plugin sends. Before 0.2, it sent the phone's text in place of the others. */
+const PLUGIN_REASONS: readonly string[] = ['cancelled', 'notEnabled', 'notAvailable', 'lockedOut', 'failed'];
+
+/** Asks the plugin to `enable` or `restore` the login. */
+async function askBiometricLogin(command: string, args: Record<string, unknown>): Promise<BiometricLoginResult> {
+    if (!phone()) {
+        return { ok: false, reason: 'notAvailable' };
+    }
+
+    const result = await callPaid<{ ok: boolean; reason?: string; message?: string }>('Biometric login', command, args);
+
+    if (result?.ok) {
+        return { ok: true };
+    }
+
+    const known = PLUGIN_REASONS.includes(result?.reason ?? '');
+    const message = result?.message ?? (known ? undefined : result?.reason);
+
+    return {
+        ok: false,
+        reason: known ? (result?.reason as BiometricLoginReason) : 'failed',
+        ...(message ? { message } : {}),
+    };
+}
+
+/** Whether the server answers `page` with a `401`. Without an answer, the login may still be good. */
+async function rejectsLogin(page: string): Promise<boolean> {
+    try {
+        const response = await fetchAnswer(
+            absolute(page),
+            { credentials: 'same-origin', headers: { Accept: 'application/json' }, redirect: 'manual', cache: 'no-store' },
+            true,
+        );
+
+        return response.status === 401;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -2169,13 +2273,14 @@ interface BiometricLoginResult {
  *
  * ```ts
  * // On the login page:
- * if (await native.biometricLogin.login('Log in to Acme')) {
+ * if (await native.biometricLogin.login('Log in to Acme', { verify: '/dashboard' })) {
  *     router.visit('/dashboard');
  * }
  * ```
  *
  * A paid plugin: enable it with `biometric-login = true` under [plugins]. Outside the phone app
- * every method resolves `false` and nothing is stored.
+ * nothing is stored: `account()` resolves `null`, `enableResult()` and `loginResult()` give the
+ * reason `notAvailable`, and the others resolve `false`.
  */
 const biometricLogin = {
     /**
@@ -2192,30 +2297,54 @@ const biometricLogin = {
         return (await callPaid<{ enabled: boolean }>('Biometric login', 'plugin:biometric-login|status'))?.enabled ?? false;
     },
 
+    /** The `account` given to `enable`, to show whose login it is, or `null` when there is none. */
+    async account(): Promise<string | null> {
+        return (await callPaid<{ account?: string }>('Biometric login', 'plugin:biometric-login|status'))?.account ?? null;
+    },
+
     /**
      * Protects the current login with biometrics, once the user confirms. Call it after a login
-     * with remember me. Resolves `false` when they cancel or the phone has no biometrics.
+     * with remember me. Resolves `false` when they cancel or the phone has no biometrics. Pass
+     * `account` to say whose login it is.
      */
     async enable(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
-        const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|enable', { reason, ...options });
+        return (await biometricLogin.enableResult(reason, options)).ok;
+    },
 
-        return result?.ok ?? false;
+    /** Does what `enable` does, and says why when it did not go through. */
+    async enableResult(reason: string, { title, account }: BiometricLoginOptions = {}): Promise<BiometricLoginResult> {
+        return askBiometricLogin('plugin:biometric-login|enable', { reason, title, account });
     },
 
     /**
      * Logs the user back in once they confirm with biometrics. Resolves `true` when the next
      * request will be logged in, and `false` when they cancel or biometric login is not enabled.
+     *
+     * Logging out on another device can end this login too, and the phone can't know. Pass
+     * `verify` with a page that needs a login to check it with your server: on a `401` the login
+     * is forgotten and this resolves `false`. Without an answer, such as offline, it is kept.
      */
     async login(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
+        return (await biometricLogin.loginResult(reason, options)).ok;
+    },
+
+    /** Does what `login` does, and says why when it did not go through. */
+    async loginResult(reason: string, { title, verify }: BiometricLoginOptions = {}): Promise<BiometricLoginResult> {
         loginsRunning++;
 
         try {
-            const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|restore', { reason, ...options });
-            const ok = result?.ok ?? false;
-            // The next request logs in, and only the page it brings says who that is.
-            awaitingUser ||= ok;
+            const result = await askBiometricLogin('plugin:biometric-login|restore', { reason, title });
 
-            return ok;
+            if (result.ok && verify !== undefined && (await rejectsLogin(verify))) {
+                await biometricLogin.disable();
+
+                return { ok: false, reason: 'rejected' };
+            }
+
+            // The next request logs in, and only the page it brings says who that is.
+            awaitingUser ||= result.ok;
+
+            return result;
         } finally {
             loginsRunning--;
             resumeSync();

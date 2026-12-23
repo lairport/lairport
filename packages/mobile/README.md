@@ -56,6 +56,7 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.biometrics.method()` | `'face'`, `'fingerprint'`, `'iris'`, or `'passcode'`, or `null` when there is none. Needs `biometric = true`. | `null` |
 | `native.biometrics.available()` | Whether `authenticate` can check it's the user. Needs `biometric = true`. | `false` |
 | `native.biometrics.authenticate(reason, options?)` | `true` once the user confirms, `false` if they cancel. Your server can't check the answer. Needs `biometric = true` and `permissions.biometrics`. | `false` |
+| `native.biometrics.verify(reason, options?)` | Asks the same, and answers `{ verified: true }`, or `{ verified: false, reason }` with `'cancelled'`, `'lockout'`, `'unavailable'`, or `'failed'`. Needs `biometric = true` and `permissions.biometrics`. | The reason `'unavailable'`. |
 | `native.notifications.requestPermission()`, `.granted()`, `.send(title, options?)` | Local notifications. Needs `permissions.notifications`, and `push-notifications = true` on phones. | Web notifications. |
 | `native.push.register()`, `.unregister()`, `.onTap(callback)`, `.onReceive(callback)` | Push notifications. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and nothing. |
 | `native.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept between launches. Needs `store = true`. | `localStorage`. |
@@ -70,7 +71,9 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.share(data)` | The system share sheet. | The browser's share sheet, or `false`. |
 | `native.invoke(command, args?)` | Calls your own Tauri command in `apps/native/src/lib.rs`. | Throws. |
 | `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Every script on your pages can read them. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |
-| `native.biometricLogin.available()`, `.enabled()`, `.enable(reason)`, `.login(reason)`, `.disable()` | Log in behind biometrics. Paid: needs `biometric-login = true` and `permissions.biometrics`. | `false` |
+| `native.biometricLogin.available()`, `.enabled()`, `.enable(reason, options?)`, `.login(reason, options?)`, `.disable()` | Log in behind biometrics. `login` with `{ verify: '/dashboard' }` checks the login with your server, and forgets it on a `401`. Paid: needs `biometric-login = true` and `permissions.biometrics`. | `false` |
+| `native.biometricLogin.enableResult(reason, options?)`, `.loginResult(reason, options?)` | The same as `enable` and `login`, answering `{ ok, reason, message }`. The reason is `'cancelled'`, `'notEnabled'`, `'notAvailable'`, `'lockedOut'`, `'rejected'`, or `'failed'`. | The reason `'notAvailable'`. |
+| `native.biometricLogin.account()` | The `account` you gave `enable`, such as an email address, to show whose login it is. | `null` |
 | `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
 | `native.oauth.redirectUri(options?)`, `.signIn(provider)`, `.refresh(provider, refreshToken)` | Sign in with an OAuth provider. Your server must verify the ID token. `{ https: true }` gives an https address to come back to, and needs `deep_links.hosts`. Paid: needs `oauth = true` and `deep_links.schemes`. | `null` |
 | `native.oauth.pendingResult()` | The tokens of a sign-in that finished after Android restarted the app, once, or `null`. Call it when your login page mounts. Paid: needs `oauth = true`. | `null` |
