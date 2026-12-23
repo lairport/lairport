@@ -448,16 +448,18 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     // Read before the build, which can take long enough for another commit.
     let commit = crate::cloud::commit(&project.root)["sha"].as_str().map(str::to_owned);
     let started = SystemTime::now();
+    let log = format!("build-{}", args.platform.tauri());
     if args.platform == Platform::Android {
         // Each Android plugin's build copies Tauri's Android library into its own folder, and with
         // several targets those copies can race and lose a file. A second run passes.
         build.run_retrying(
             &project,
+            &log,
             "failed to copy tauri-api to the plugin project",
             "A plugin's build lost a file while copying Tauri's Android library, which happens now and then. Building once more...",
         )?;
     } else {
-        build.run(&project)?;
+        build.run_logged(&project, &log)?;
     }
 
     let outputs = match native::gen_dir(args.platform) {

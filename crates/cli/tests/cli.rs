@@ -1946,6 +1946,38 @@ fn dev_shows_the_lines_after_one_that_is_not_utf8() {
 
 #[cfg(unix)]
 #[test]
+fn a_failed_dev_process_is_an_error_with_its_last_lines_and_log() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    package["scripts"]["dev:server"] = "sleep 20".into();
+    package["scripts"]["dev:vite"] = "sh -c 'sleep 20' vite".into();
+    package["scripts"]["dev:queue"] = "echo 'error: no queue table'; exit 3".into();
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    let output = cli(root)
+        .args(["dev", "--host", "127.0.0.1", "--port", "18086", "--json"])
+        .env("APP_KEY", "base64:test")
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("dev::process_failed"))
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["error"]["code"], "dev::process_failed");
+    assert_eq!(report["error"]["message"], "queue stopped (exit status: 3)");
+    assert_eq!(report["error_lines"][0], "error: no queue table", "{report:#}");
+    assert_eq!(report["log"], "target/lairport/logs/dev-queue.log");
+    let log = |name: &str| std::fs::read_to_string(root.join(format!("target/lairport/logs/dev-{name}.log"))).unwrap();
+    assert!(log("queue").contains("\nerror: no queue table\n"), "{}", log("queue"));
+    assert!(log("server").starts_with("$ SERVER_HOST=127.0.0.1 ") && log("vite").contains("dev:vite"));
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_android_asks_which_device_when_several_are_connected() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -3092,7 +3124,9 @@ fn a_profile_build_leaves_the_tracked_files_as_they_were() {
     build(&["--profile", "staging"])
         .failure()
         .stderr(predicate::str::contains("process::failed"))
+        .stderr(predicate::str::contains("The full output is in target/lairport/logs/build-android.log"))
         .stderr(predicate::str::contains(PUT_BACK));
+    assert!(root.join("target/lairport/logs/build-android.log").exists());
     assert_eq!(git_status(root), "");
     cli(root).args(["sync", "--check"]).assert().success();
 }

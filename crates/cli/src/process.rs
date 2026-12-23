@@ -2,13 +2,16 @@
 
 use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write as _};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
 use owo_colors::AnsiColors;
 
 use crate::project::Project;
+
+mod failure;
+pub use failure::Log;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
@@ -72,28 +75,35 @@ impl Process {
 
     /// Runs the process in the foreground with its output shown, failing if it fails.
     pub fn run(&self, project: &Project) -> Result<()> {
-        let (status, output) = self.start(project, Show::Directly)?;
+        let (status, output) = self.start(project, Show::Directly, None)?;
         self.check(status, &output)
     }
 
-    /// Runs the process like `run`, and once more when it fails with `flake` in its output: a
+    /// Runs the process like `run`, with its output also in `target/lairport/logs/<log>.log`. When
+    /// it fails, the error has the known cause, if there is one, and names the log.
+    pub fn run_logged(&self, project: &Project, log: &str) -> Result<()> {
+        let log = Mutex::new(Log::start(project, log, self));
+        let (status, _) = self.start(project, Show::Copied, Some(&log))?;
+        self.check_logged(status, &log)
+    }
+
+    /// Runs the process like `run_logged`, and once more when it fails with `flake` in its output: a
     /// known failure that happens now and then and passes when run again. `why` is said first.
-    pub fn run_retrying(&self, project: &Project, flake: &str, why: &str) -> Result<()> {
-        if self.quiet {
-            return self.run(project);
-        }
-        let (status, output) = self.start(project, Show::Copied)?;
+    pub fn run_retrying(&self, project: &Project, log: &str, flake: &str, why: &str) -> Result<()> {
+        let log = Mutex::new(Log::start(project, log, self));
+        let (mut status, output) = self.start(project, Show::Copied, Some(&log))?;
         if !status.success() && String::from_utf8_lossy(&output).contains(flake) {
             crate::ui::warn(why);
-            return self.run(project);
+            lock(&log).command(self);
+            (status, _) = self.start(project, Show::Copied, Some(&log))?;
         }
-        self.check(status, &[])
+        self.check_logged(status, &log)
     }
 
     /// Runs the process with all its output shown on stderr as it arrives, and returns how it ended
     /// and that output: stdout, then stderr. For a program whose exit status doesn't tell enough.
     pub fn run_captured(&self, project: &Project) -> Result<(ExitStatus, String)> {
-        let (status, output) = self.start(project, Show::OnStderr)?;
+        let (status, output) = self.start(project, Show::OnStderr, None)?;
         Ok((status, String::from_utf8_lossy(&output).into_owned()))
     }
 
@@ -111,8 +121,21 @@ impl Process {
         ))
     }
 
-    /// One run, to its end. The output is empty when the process wrote it to the terminal itself.
-    fn start(&self, project: &Project, show: Show) -> Result<(ExitStatus, Vec<u8>)> {
+    /// Fails unless `status` is a success, with the cause and the error lines found in `log`.
+    fn check_logged(&self, status: ExitStatus, log: &Mutex<Log>) -> Result<()> {
+        if status.success() {
+            return Ok(());
+        }
+        let (cause, help) = lock(log).failure();
+        Err(match cause {
+            Some(cause) => miette!(code = cause.code, help = help, "{}", cause.message),
+            None => miette!(code = "process::failed", help = help, "`{}` failed ({status})", self.display()),
+        })
+    }
+
+    /// One run, to its end, with a copied output also in `log`. The output is empty when the
+    /// process wrote it to the terminal itself.
+    fn start(&self, project: &Project, show: Show, log: Option<&Mutex<Log>>) -> Result<(ExitStatus, Vec<u8>)> {
         crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
         let copied = show != Show::Directly;
         let mut command = self.command(project);
@@ -166,8 +189,8 @@ impl Process {
             let (stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
             let to_stdout = show == Show::Copied && !crate::ui::json();
             std::thread::scope(|scope| {
-                let stdout = scope.spawn(move || echo(stdout, to_stdout));
-                let stderr = scope.spawn(move || echo(stderr, false));
+                let stdout = scope.spawn(move || echo(stdout, to_stdout, log));
+                let stderr = scope.spawn(move || echo(stderr, false, log));
                 let status = child.wait()?;
                 let output = [stdout, stderr].map(|copy| copy.join().unwrap_or_default()).concat();
                 Ok((status, output))
@@ -195,13 +218,30 @@ enum Show {
     OnStderr,
 }
 
-/// Copies `from` to this process's stdout or stderr as it arrives, and returns all of it.
-fn echo(mut from: impl Read, to_stdout: bool) -> Vec<u8> {
+/// The log, also after a thread that wrote to it has panicked.
+fn lock(log: &Mutex<Log>) -> std::sync::MutexGuard<'_, Log> {
+    log.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Copies `from` to this process's stdout or stderr as it arrives, and each full line to `log`,
+/// and returns all of it.
+fn echo(mut from: impl Read, to_stdout: bool, log: Option<&Mutex<Log>>) -> Vec<u8> {
     let mut buffer = [0u8; 8192];
     let mut all = Vec::new();
+    let mut logged = 0;
+    let add = |line: &[u8]| {
+        if let Some(log) = log {
+            lock(log).line(&String::from_utf8_lossy(line));
+        }
+    };
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) | Err(_) => return all,
+            Ok(0) | Err(_) => {
+                if logged < all.len() {
+                    add(&all[logged..]);
+                }
+                return all;
+            }
             Ok(read) => &buffer[..read],
         };
         if to_stdout {
@@ -211,6 +251,10 @@ fn echo(mut from: impl Read, to_stdout: bool) -> Vec<u8> {
             let _ = std::io::stderr().lock().write_all(read);
         }
         all.extend_from_slice(read);
+        while let Some(end) = all[logged..].iter().position(|byte| *byte == b'\n') {
+            add(&all[logged..logged + end]);
+            logged += end + 1;
+        }
     }
 }
 
@@ -351,12 +395,60 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let retried = flaky(&format!("Caused by: {flake}"));
-        assert!(retried.run_retrying(&project(&dir), flake, "Again.").is_ok(), "the second run passes");
+        assert!(retried.run_retrying(&project(&dir), "test", flake, "Again.").is_ok(), "the second run passes");
 
         let dir = tempfile::tempdir().unwrap();
         let other = flaky("linker `cc` not found");
-        assert!(other.run_retrying(&project(&dir), flake, "Again.").is_err(), "no second run");
+        assert!(other.run_retrying(&project(&dir), "test", flake, "Again.").is_err(), "no second run");
         assert!(dir.path().join("ran").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_saves_its_log_and_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        std::fs::write(
+            dir.path().join(".env"),
+            "DB_PASSWORD=correct-horse\nDATABASE_URL=postgres://me:battery@db/app\n",
+        )
+        .unwrap();
+        let script = r#"printf '\033[31merror: no way in with correct-horse\033[0m\n'; echo "$UPLOAD_TOKEN battery" >&2; exit 3"#;
+        let mut process = Process::new("test", "sh", &["-c", script], "");
+        process.env = vec![("UPLOAD_TOKEN".into(), "pin".into()), ("MODE".into(), "fast".into())];
+
+        let error = process.run_logged(&project, "build-test").unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "process::failed");
+        let help = error.help().unwrap().to_string();
+        assert!(help.ends_with("The full output is in target/lairport/logs/build-test.log"), "{help}");
+
+        let log = std::fs::read_to_string(dir.path().join("target/lairport/logs/build-test.log")).unwrap();
+        assert!(log.starts_with("$ UPLOAD_TOKEN='***' MODE=fast sh -c "), "{log}");
+        assert!(log.contains("\nerror: no way in with ***\n"), "no colors and no password: {log:?}");
+        assert!(!log.contains("correct-horse") && !log.contains("battery"), "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_known_cause_replaces_the_exit_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let script = "echo 'error: failed to write file x: No space left on device (os error 28)' >&2; exit 1";
+        let error = Process::new("test", "sh", &["-c", script], "").run_logged(&project, "build-test").unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "build::disk_full");
+        assert_eq!(error.to_string(), "there is no space left on the disk");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_build_that_cannot_write_its_log_still_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        std::fs::write(dir.path().join("target"), "a file, not a folder").unwrap();
+        let sh = |script: &str| Process::new("test", "sh", &["-c", script], "").run_logged(&project, "build-test");
+        assert!(sh("exit 0").is_ok());
+        let help = sh("exit 1").unwrap_err().help().unwrap().to_string();
+        assert!(!help.contains(".log"), "{help}");
     }
 
     #[cfg(unix)]

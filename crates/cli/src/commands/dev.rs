@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::android::{self, Device};
 use crate::commands::{devices, sync};
 use crate::http::agent_waiting;
-use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
+use crate::process::{Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
 use crate::tunnel::Tunnel;
@@ -1623,7 +1623,8 @@ impl Drop for Children {
 
 /// Runs every process with prefixed output, calls `ready` once the server accepts connections
 /// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one
-/// process or the tunnel exits, or Ctrl+C is pressed, stops the rest.
+/// process or the tunnel exits, or Ctrl+C is pressed, stops the rest. Each process's whole output
+/// also goes to `target/lairport/logs/dev-<name>.log`.
 fn supervise(
     project: &Project,
     marker: &DevMarker,
@@ -1647,6 +1648,7 @@ fn supervise(
         let _ = ctrlc_tx.send(Event::Interrupted);
     })?;
     let mut children = Children::default();
+    let mut logs: HashMap<&str, Log> = HashMap::new();
     let width = processes.iter().map(|p| p.name.len()).max().unwrap_or(0);
 
     for process in processes {
@@ -1678,6 +1680,7 @@ fn supervise(
                 read_lines(stream, |line| tx.send(Event::Line(name, color, line)).is_ok());
             });
         }
+        logs.insert(process.name, Log::start(project, &format!("dev-{}", process.name), &process));
         children.0.push((process.name, child));
         // Each child leads its own process group, so a later dev can stop what this one leaves.
         let groups = tunnel.map(|tunnel| tunnel.group).into_iter().chain(children.0.iter().map(|(_, c)| c.id()));
@@ -1688,6 +1691,16 @@ fn supervise(
         ready.take().expect("not yet called")();
     }
 
+    let mut show = |name, color, line: String| -> Result<()> {
+        if let Some(log) = logs.get_mut(name) {
+            log.line(&line);
+        }
+        if hear(name, &line)? {
+            let prefix = format!("{name:>width$} │");
+            ui::err_line(format_args!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color))));
+        }
+        Ok(())
+    };
     let mut code = 0;
     let mut last_exit_check = std::time::Instant::now();
     loop {
@@ -1707,14 +1720,7 @@ fn supervise(
             }
         }
         match rx.recv_timeout(std::time::Duration::from_millis(250)) {
-            Ok(Event::Line(name, color, line)) => match hear(name, &line) {
-                Ok(true) => {
-                    let prefix = format!("{name:>width$} │");
-                    ui::err_line(format_args!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color))));
-                }
-                Ok(false) => {}
-                Err(report) => return Err(report),
-            },
+            Ok(Event::Line(name, color, line)) => show(name, color, line)?,
             Ok(Event::Interrupted) => {
                 ui::err_line("");
                 ui::info("Stopping...");
@@ -1740,13 +1746,25 @@ fn supervise(
             if let Some((name, status)) =
                 children.0.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
             {
-                if !status.success() {
-                    ui::warn(format!("{name} exited with {status}. Stopping the others..."));
-                    code = 1;
-                } else {
+                if status.success() {
                     ui::info(format!("{name} exited. Stopping the others..."));
+                    break;
                 }
-                break;
+                // Its last lines, which say why, can still be on their way.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                while std::time::Instant::now() < deadline
+                    && let Ok(Event::Line(name, color, line)) = rx.recv_timeout(std::time::Duration::from_millis(100))
+                {
+                    show(name, color, line)?;
+                }
+                ui::warn(format!("{name} exited with {status}. Stopping the others..."));
+                let (cause, help) = logs[name].failure();
+                return Err(match cause {
+                    Some(cause) => {
+                        miette!(code = "dev::process_failed", help = help, "{name} stopped: {}", cause.message)
+                    }
+                    None => miette!(code = "dev::process_failed", help = help, "{name} stopped ({status})"),
+                });
             }
         }
     }
