@@ -124,7 +124,34 @@ describe('a feature the app lacks', () => {
 
         const error = await rejection(native.db.select('SELECT 1'));
         expect(error).toMatchObject({ code: 'unsupported', feature: 'sqlite', cause: 'plugin sqlite not found' });
-        expect(error.message).toContain('SQLite is a paid plugin.');
+        expect(error.message).toBe(
+            'SQLite is a paid plugin. Add `sqlite = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.',
+        );
+    });
+
+    it('says to add or upgrade a paid plugin when the app does not list its plugins', async () => {
+        inApp(android, (command) => {
+            throw `Command ${command} not allowed by ACL`;
+        });
+
+        const error = await rejection(native.db.wipe());
+        expect(error).toMatchObject({ code: 'unsupported', feature: 'sqlite', plugin: 'sqlite' });
+        expect(error.message).toBe(
+            'SQLite is a paid plugin. Add `sqlite = true` under [plugins] in lairport.toml and run `lairport sync`. If it is already there, this app may have an older version of it, so run `lairport upgrade`. Then release a new build.',
+        );
+    });
+
+    it('says to upgrade a paid plugin that the app lists', async () => {
+        inApp(android, (command) => {
+            throw `Command ${command} not allowed by ACL`;
+        });
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { plugins: ['sqlite'] };
+
+        const error = await rejection(native.db.wipe());
+        expect(error).toMatchObject({ code: 'unsupported', feature: 'sqlite' });
+        expect(error.message).toBe(
+            'This app has an older version of `sqlite`, without what this page calls. Run `lairport upgrade`, and release a new build.',
+        );
     });
 
     it('reaches the page from calls that resolve null for a refusal by the user', async () => {

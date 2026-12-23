@@ -11,6 +11,7 @@ const browser = { native: { is_app: false } };
 let page: { props: Record<string, unknown> };
 let router: { visit: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn>; on(event: string, listener: Listener): void };
 let listeners: Record<string, Listener[]>;
+let windowListeners: Record<string, Array<(event: object) => void>>;
 let invoke: ReturnType<typeof inApp>;
 
 type Listener = (event: { detail: Record<string, unknown> }) => void;
@@ -30,6 +31,11 @@ const tap = (id: string) => (globals.window as { __lairportHeaderAction(id: stri
 function navigate(url: string) {
     (globals.window as { location: URL }).location = new URL(url, 'https://acme.com');
     listeners.navigate.forEach((listener) => listener({ detail: { page: { url, props: page.props } } }));
+}
+
+/** Shows the page, as WebKit does after a load, or with `persisted` when it takes the page back from its cache. */
+function showPage(persisted: boolean) {
+    windowListeners.pageshow.forEach((listener) => listener({ persisted }));
 }
 
 /** The part of a browser's document that React needs to render a text. */
@@ -118,6 +124,7 @@ beforeEach(() => {
     vi.resetModules();
     page = { props: drawn };
     listeners = {};
+    windowListeners = {};
     router = {
         visit: vi.fn(),
         reload: vi.fn(),
@@ -126,7 +133,7 @@ beforeEach(() => {
     invoke = inApp(android);
     Object.assign(globals.window as object, {
         location: new URL('https://acme.com/notes/1'),
-        addEventListener: () => {},
+        addEventListener: (event: string, listener: (event: object) => void) => void (windowListeners[event] ??= []).push(listener),
         // React asks whether the focus is in a frame.
         HTMLIFrameElement: class {},
         __LAIRPORT__: { platform: 'android', debug: true },
@@ -239,6 +246,27 @@ describe.each([
 
         expect(sent()).toHaveLength(count + 1);
         expect(last()).toEqual({ url: 'https://acme.com/notes/1?tab=history', actions, menu: [] });
+    });
+
+    it('sends its items again when WebKit takes the page back from its cache', async () => {
+        const { render } = await open();
+        await render({ actions: [{ label: 'Save' }] });
+        const before = last();
+        const count = sent().length;
+
+        showPage(false);
+        expect(sent()).toHaveLength(count);
+
+        showPage(true);
+        expect(sent()).toHaveLength(count + 1);
+        expect(last()).toEqual(before);
+    });
+
+    it('sends nothing for a page without items that comes back from the cache', async () => {
+        await open();
+        showPage(true);
+
+        expect(sent()).toEqual([]);
     });
 
     it('lets the last of two win, and warns once', async () => {

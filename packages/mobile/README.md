@@ -71,11 +71,11 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.forgetPages()` | Deletes the pages kept on the phone by `save_offline = true` under `[[rules]]`, for pages that don't share `auth.user`. | Nothing. |
 | `native.share(data)` | The system share sheet. Throws without text, a `url`, or files. | The browser's share sheet, or `false`. |
 | `native.invoke(command, args?)` | Calls your own Tauri command in `apps/native/src/lib.rs`. | Throws. |
-| `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Every script on your pages can read them. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |
+| `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Every script on your pages can read them. On Android, `get` and `put` can reject with the code `keystore_unavailable`; the secret is kept, so try again. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |
 | `native.biometricLogin.available()`, `.enabled()`, `.enable(reason, options?)`, `.login(reason, options?)`, `.disable()` | Log in behind biometrics. `login` with `{ verify: '/dashboard' }` checks the login with your server, and forgets it on a `401`. Paid: needs `biometric-login = true` and `permissions.biometrics`. | `false` |
 | `native.biometricLogin.enableResult(reason, options?)`, `.loginResult(reason, options?)` | The same as `enable` and `login`, answering `{ ok, reason, message }`. The reason is `'cancelled'`, `'notEnabled'`, `'notAvailable'`, `'lockedOut'`, `'rejected'`, or `'failed'`. | The reason `'notAvailable'`. |
 | `native.biometricLogin.account()` | The `account` you gave `enable`, such as an email address, to show whose login it is. | `null` |
-| `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
+| `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. A lock also hides it in the app switcher, and needs a PIN or passcode on the phone. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
 | `native.oauth.redirectUri(options?)`, `.signIn(provider)`, `.refresh(provider, refreshToken)` | Sign in with an OAuth provider. Your server must verify the ID token. `{ https: true }` gives an https address to come back to, and needs `deep_links.hosts`. Paid: needs `oauth = true` and `deep_links.schemes`. | `null` |
 | `native.oauth.pendingResult()` | The tokens of a sign-in that finished after Android restarted the app, once, or `null`. Call it when your login page mounts. Paid: needs `oauth = true`. | `null` |
 | `native.oauth.signOut(options)` | Revokes the refresh token, opens the provider's logout page, or both. `false` when the user closes the sheet. Paid: needs `oauth = true` and `deep_links.schemes`. | `false` |
@@ -102,6 +102,14 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.shortcuts.register(shortcut, callback)` | Calls `callback` when the user presses a shortcut such as `'CommandOrControl+Shift+K'`, also while another app is in front. Resolves a function that removes it. Throws on phones. Needs `global-shortcut = true`. | Throws. |
 | `native.offline.post()`, `.put()`, `.patch()`, `.delete()`, `.queued()`, `.sync()`, `.onSync(callback)`, `.retry(id)`, `.forget(id)`, `.clear()` | JSON requests that wait on the phone when they can't be sent, and go out by themselves later, as the user who made them. Paid: needs `offline = true`. | Sent right away, never queued. |
 | `native.offline.as(user)` | Sets whose requests are queued and sent, for pages that don't share `auth.user`: the user's ID, or `null` for nobody. | Nothing. |
+
+The desktop app also sends the window event `lairport:download` when a download of the page ends. `path` is `null` when it failed:
+
+```ts
+window.addEventListener('lairport:download', (event) => {
+    const { url, path, success } = event.detail;
+});
+```
 
 The [JavaScript Adapter](https://docs.lairport.app/js-adapter/) guide gives each call's full signature, what it does in every place it runs, and the setting or paid plugin it needs.
 

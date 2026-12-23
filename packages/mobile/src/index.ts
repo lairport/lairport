@@ -24,6 +24,8 @@ export interface NativeProp {
     is_app: boolean;
     platform?: Exclude<Platform, 'web'> | null;
     version?: string | null;
+    /** The Lairport version that built the app, from 0.14 on. */
+    lairport_version?: string | null;
     /** The chrome the installed app draws natively on this page, from apps that report it. */
     chrome?: Partial<NativeChrome> | null;
 }
@@ -100,6 +102,22 @@ export interface HeaderItems {
     actions?: HeaderItem[];
     /** The items of the header's menu, above those of [[menu]] in lairport.toml. */
     menu?: HeaderItem[];
+}
+
+/** A download that ended in the desktop app, as the window event `lairport:download` gives it in `detail`. */
+export interface DesktopDownload {
+    /** The address it came from. */
+    url: string;
+    /** Where the file is on this computer, or `null` when the download failed. */
+    path: string | null;
+    success: boolean;
+}
+
+declare global {
+    interface WindowEventMap {
+        /** A download of the page ended. Only the desktop app sends it. */
+        'lairport:download': CustomEvent<DesktopDownload>;
+    }
 }
 
 const DESKTOPS: readonly Platform[] = ['macos', 'windows', 'linux'];
@@ -2357,16 +2375,20 @@ function openTapped(tapped: PushPayload): void {
     }
 }
 
-/** Calls a paid plugin's command, saying how to install the plugin when the app lacks it. */
+/** Calls a paid plugin's command, saying how to install or upgrade the plugin when the app lacks it. */
 async function callPaid<T>(name: string, command: string, args?: Record<string, unknown>): Promise<T | undefined> {
     try {
         return await callPhone<T>(command, args);
     } catch (error) {
         if (error instanceof UnsupportedError && !pluginInstalled(error.feature, error.cause)) {
             const plugin = error.feature;
+            const add = `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in lairport.toml`;
 
+            // An app from before 0.14 doesn't list its plugins, so there it may have an old version of this one.
             throw new UnsupportedError(
-                `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in lairport.toml and the \`lairport\` registry to .cargo/config.toml, then run \`lairport sync\` and rebuild the app.`,
+                appDetails()?.plugins
+                    ? `${add}, then run \`lairport sync\` and rebuild the app.`
+                    : `${add} and run \`lairport sync\`. If it is already there, this app may have an older version of it, so run \`lairport upgrade\`. Then release a new build.`,
                 plugin,
                 plugin,
                 error.cause,
@@ -2384,6 +2406,9 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
  *
  * Every script on your pages can read these values, without asking the user, and so can a script
  * someone injects. Keep long-lived tokens, such as refresh tokens, on your server.
+ *
+ * On Android, `get` and `put` can reject with the code `keystore_unavailable`, when the Keystore
+ * fails for a moment. The stored secret is kept, so try again, and don't treat the user as signed out.
  *
  * A paid plugin: enable it with `secure-storage = true` under [plugins]. A browser and the
  * desktop app have nowhere safe to keep them, so there `get` returns the fallback and `put`
@@ -2537,12 +2562,18 @@ const biometricLogin = {
      * Protects the current login with biometrics, once the user confirms. Call it after a login
      * with remember me. Resolves `false` when they cancel or the phone has no biometrics. Pass
      * `account` to say whose login it is.
+     *
+     * Rejects with the code `cookie_remains` when the phone could not take the remember cookie out
+     * of the WebView. The login is then not stored.
      */
     async enable(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
         return (await biometricLogin.enableResult(reason, options)).ok;
     },
 
-    /** Does what `enable` does, and says why when it did not go through. */
+    /**
+     * Does what `enable` does, and says why when it did not go through. Rejects with the code
+     * `cookie_remains` as `enable` does.
+     */
     async enableResult(reason: string, { title, account }: BiometricLoginOptions = {}): Promise<BiometricLoginResult> {
         return askBiometricLogin('plugin:biometric-login|enable', { reason, title, account });
     },
@@ -2590,7 +2621,10 @@ const biometricLogin = {
 
 /** What the privacy screen is doing on this phone. */
 export interface PrivacyScreenState {
-    /** Whether the app is hidden in the app switcher, and on Android in screenshots. */
+    /**
+     * Whether `enable()` is on, which hides the app in the app switcher, and on Android in
+     * screenshots. It can be `false` while a lock hides the app too.
+     */
     enabled: boolean;
     /** Seconds away before the app locks, or `0` when it never locks. */
     lockAfter: number;
@@ -2607,6 +2641,10 @@ export interface PrivacyScreenState {
  * it after that long untouched while it stays open: the app stays covered until the user unlocks
  * it with Face ID, a fingerprint, or the phone's passcode. The settings stay on until you change
  * them, so call them once, such as after login.
+ *
+ * Either lock also hides the app in the app switcher, and on Android in screenshots, without
+ * `enable()`. A locked app stays locked after a force quit, and turning both locks off doesn't
+ * unlock it. A lock needs a PIN or passcode on the phone, and without one the app opens unasked.
  *
  * ```ts
  * await native.privacyScreen.enable();
@@ -2626,7 +2664,7 @@ const privacyScreen = {
         await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: true });
     },
 
-    /** Shows the app in the app switcher again. */
+    /** Shows the app in the app switcher again, unless a lock is on. */
     async disable(): Promise<void> {
         await callPaid('Privacy screen', 'plugin:privacy-screen|configure', { enabled: false });
     },
@@ -2810,6 +2848,9 @@ const oauth = {
      * it logs anyone in. A token that is only decoded lets anyone log in as anyone. Make the nonce
      * on the server, keep it in the session until a sign-in uses it, and pass it from the page's
      * props as `params: { nonce }`. A nonce that the page makes itself proves nothing.
+     *
+     * Rejects with the code `invalid_redirect` when `redirectUri` doesn't open this app, and
+     * `https_redirect_unsupported` for an https one on iOS before 17.4.
      */
     async signIn(provider: OAuthProvider): Promise<OAuthTokens | null> {
         const redirectUri = await redirectFor(provider);
@@ -2831,7 +2872,8 @@ const oauth = {
      * The tokens of a sign-in that finished after Android restarted the app, once, and `null` when
      * there is none. Android can close the app while the user is in the browser, and the page that
      * called `signIn` is then gone. Call this when your login page mounts, and send the tokens to
-     * your server as after `signIn`. Rejects once if that sign-in failed. Always `null` on iOS.
+     * your server as after `signIn`. Rejects once if that sign-in failed, with the codes of
+     * `signIn`. Always `null` on iOS.
      */
     async pendingResult(): Promise<OAuthTokens | null> {
         const result = await orElse(
@@ -2846,6 +2888,11 @@ const oauth = {
      * Signs out at the provider: revokes `refreshToken` at `revocationUrl`, then opens the logout
      * page at `endSessionUrl`. Pass either one or both. Resolves `true` once done, and `false` when
      * the user closes the sheet, or outside the phone app. A token revoked before that stays revoked.
+     *
+     * Rejects when the token could not be revoked, and the logout page then doesn't open. The code
+     * is the provider's own, or `revocation_failed` when it gives none. The code is `missing_url`
+     * without an `endSessionUrl` or a `revocationUrl` with its `refreshToken`, and
+     * `invalid_redirect` or `https_redirect_unsupported` as in `signIn`.
      *
      * This doesn't log the user out of your own app, so post to your logout route too. On a shared
      * phone, also sign in with `params: { prompt: 'login' }`, so the provider asks for the password.
@@ -5028,7 +5075,8 @@ export type MediaErrorCode = 'notAllowed' | 'notPlaying' | 'unavailable' | 'unsu
 /**
  * The player refused. `code` says why: `notAllowed` for an address it won't play, such as plain
  * http:// to another server, or before the user has tapped the page in a browser; `notPlaying`
- * when nothing is playing or paused; and `unavailable` while a phone call holds the audio.
+ * when nothing is playing or paused; and `unavailable` while a phone call holds the audio, and on
+ * iOS also during a recording with `native.microphone`, running or paused.
  */
 export class MediaError extends NativeError {
     declare readonly code: MediaErrorCode;
@@ -5628,8 +5676,11 @@ let sentHeaderItems = NO_HEADER_ITEMS;
 let sentHeaderUrl: string | undefined;
 let lastHeaderItemId = 0;
 
-/** Sends the app the last header's items when they or the URL changed. The app shows them only at the URL they came with. */
-function sendHeaderItems(): void {
+/**
+ * Sends the app the last header's items when they or the URL changed, or with `again` when the app
+ * may have dropped them. The app shows them only at the URL they came with.
+ */
+function sendHeaderItems(again = false): void {
     const { actions = [], menu = [], ids = new Map<string, string>() } = headers.at(-1) ?? {};
     const labels = new Map<string, number>();
     headerItems = new Map();
@@ -5648,7 +5699,7 @@ function sendHeaderItems(): void {
     const items = { actions: actions.map(described), menu: menu.map(described) };
     const json = JSON.stringify(items);
 
-    if (json === sentHeaderItems && (json === NO_HEADER_ITEMS || window.location.href === sentHeaderUrl)) {
+    if (json === sentHeaderItems && (json === NO_HEADER_ITEMS || (!again && window.location.href === sentHeaderUrl))) {
         return;
     }
 
@@ -6020,6 +6071,13 @@ export function connectRouter(router: InertiaRouter): void {
     });
     // `router.replace()` changes the page without the server, and fires only this.
     router.on('clientVisit', () => sendHeaderItems());
+    // The app dropped the buttons when it left the page, and Inertia says nothing when WebKit takes
+    // the page back from its cache.
+    window.addEventListener?.('pageshow', (event) => {
+        if (event.persisted) {
+            sendHeaderItems(true);
+        }
+    });
     // The forms that no page object has answered yet. Older Inertia versions don't name the visit.
     const unanswered = new Set<string | undefined>();
     const answered = (visitId?: string) => (visitId === undefined ? unanswered.clear() : unanswered.delete(visitId));

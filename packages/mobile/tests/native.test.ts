@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MediaError, MicrophoneError, native, NativeError, nativeChrome } from '../src/index';
+import { type DesktopDownload, MediaError, MicrophoneError, native, NativeError, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 import { fakePage, globals, inApp, notInApp } from './helpers';
@@ -679,7 +679,7 @@ describe('secure storage, a paid plugin', () => {
         invoke.mockImplementation(notInApp);
 
         await expect(native.secureStorage.get('token')).rejects.toThrow(
-            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in lairport.toml and the `lairport` registry to .cargo/config.toml, then run `lairport sync` and rebuild the app.',
+            'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in lairport.toml and run `lairport sync`.',
         );
     });
 
@@ -697,6 +697,21 @@ describe('secure storage, a paid plugin', () => {
 });
 
 describe('inside the desktop app', () => {
+    it('types the event of a download that ended', () => {
+        const window = new EventTarget() as Window & typeof globalThis;
+        const paths: Array<string | null> = [];
+        window.addEventListener('lairport:download', (event) => paths.push(event.detail.path));
+
+        const url = 'https://acme.com/invoices/7.pdf';
+        const ended: DesktopDownload[] = [
+            { url, path: '/home/ada/Downloads/7.pdf', success: true },
+            { url, path: null, success: false },
+        ];
+        ended.forEach((detail) => window.dispatchEvent(new CustomEvent('lairport:download', { detail })));
+
+        expect(paths).toEqual(['/home/ada/Downloads/7.pdf', null]);
+    });
+
     /** Runs the page in the desktop app, which names its platform, recording every native call. */
     function onDesktop(platform: string, reply?: (command: string) => unknown) {
         const invoke = inApp('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15', reply);
