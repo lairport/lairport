@@ -4085,8 +4085,9 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
     let mut package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     for script in ["dev:server", "dev:queue", "dev:vite"] {
-        package["scripts"][script] = "true".into();
+        package["scripts"][script] = "sh -c 'sleep 300' stub".into();
     }
+    package["scripts"]["dev:server"] = "cp target/mobile-build/lairport-dev-web.pid dev.json".into();
     std::fs::write(root.join("package.json"), package.to_string()).unwrap();
     cli(root)
         .args(["dev", "--host", "127.0.0.1", "--port", "18080"])
@@ -4096,6 +4097,9 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
         .stderr(predicate::str::contains("Stopped the processes an earlier lairport dev left running."));
     assert!(!group_alive(), "the orphaned group was stopped");
     assert!(!marker.exists());
+    let run = std::fs::read_to_string(root.join("dev.json")).unwrap();
+    let run: serde_json::Value = serde_json::from_str(&run).unwrap();
+    assert_eq!(run["ports"], serde_json::json!([18080, 5173]), "the marker names the ports dev serves on");
 }
 
 /// The process groups in the marker of `lairport dev`.
@@ -4534,7 +4538,7 @@ fn port_in_use_by_another_dev_of_this_app_says_how_to_run_both() {
     init(root);
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other.local_addr().unwrap().port().to_string();
-    let (_marker, lock) = dev_marker(root, "android", 4321, &[]);
+    let (marker, lock) = dev_marker(root, "android", 4321, &[]);
     fs4::FileExt::lock(&lock).unwrap();
     let dev = |args: &[&str]| {
         cli(root)
@@ -4545,11 +4549,22 @@ fn port_in_use_by_another_dev_of_this_app_says_how_to_run_both() {
             .assert()
             .code(1)
             .stderr(predicate::str::contains("dev::port_in_use"))
-            .stderr(predicate::str::contains("lairport dev (process 4321) already runs this app."))
     };
+    // That dev runs with --no-server, so stopping it would not free the port.
     dev(&["desktop"])
+        .stderr(predicate::str::contains("or choose another port with --port"))
+        .stderr(predicate::str::contains("already runs this app").not());
+
+    let mut run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    run["ports"] = serde_json::json!([other.local_addr().unwrap().port(), 5173]);
+    std::fs::write(&marker, run.to_string()).unwrap();
+    let running = "lairport dev (process 4321) already runs this app.";
+    dev(&["desktop"])
+        .stderr(predicate::str::contains(running))
         .stderr(predicate::str::contains("Stop it and run `lairport dev android desktop`, or add --no-server"));
-    dev(&[]).stderr(predicate::str::contains("Stop it, or add --no-server to use its server"));
+    dev(&[])
+        .stderr(predicate::str::contains(running))
+        .stderr(predicate::str::contains("Stop it, or add --no-server to use its server"));
 }
 
 #[cfg(unix)]

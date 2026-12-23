@@ -59,6 +59,9 @@ struct DevRun {
     pid: u32,
     started: Option<String>,
     groups: Vec<ProcessGroup>,
+    /// The ports its servers listen on. None with `--no-server`.
+    #[serde(default)]
+    ports: Vec<u16>,
 }
 
 /// A process group that `dev` started, by the process that leads it.
@@ -69,6 +72,14 @@ struct ProcessGroup {
 }
 
 impl DevMarker {
+    /// Adds the ports this `dev` serves on, so another `dev` that finds one taken can say by whom.
+    pub fn serve(&mut self, ports: Vec<u16>) {
+        self.run.ports = ports;
+        for (path, _) in &self.held {
+            let _ = self.run.write(path);
+        }
+    }
+
     /// Adds the process groups `dev` started, so a later `dev` can stop them if this one is killed.
     /// Each platform's marker has them all: its app needs the one server.
     pub fn record(&self, groups: &[u32]) {
@@ -635,7 +646,7 @@ impl Project {
         let dir = self.path(DEV_MARKER_DIR);
         std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
         let pid = std::process::id();
-        let run = DevRun { boot: boot(), pid, started: started(pid), groups: Vec::new() };
+        let run = DevRun { boot: boot(), pid, started: started(pid), groups: Vec::new(), ports: Vec::new() };
         // Filled one by one, so an error drops the marker, which frees the platforms before it.
         let mut marker = DevMarker { run, held: Vec::new() };
         for platform in platforms {
@@ -683,6 +694,12 @@ impl Project {
         // `dev` was killed without stopping its processes, such as with `kill -9`.
         let groups: Vec<u32> = run.groups.iter().filter(|group| group.runs()).map(|group| group.id).collect();
         if groups.is_empty() { DevState::Stopped } else { DevState::Orphaned(groups) }
+    }
+
+    /// The process of the running `dev` for `platform` that serves on `port`.
+    pub fn dev_serving(&self, platform: &str, port: u16) -> Option<u32> {
+        let DevState::Running(pid) = self.dev_state(platform) else { return None };
+        DevRun::read(&self.dev_marker(platform)).filter(|run| run.ports.contains(&port)).map(|_| pid)
     }
 
     fn dev_marker(&self, platform: &str) -> PathBuf {
@@ -1142,12 +1159,16 @@ mod tests {
     fn dev_for_several_platforms_marks_each() {
         let dir = tempfile::tempdir().unwrap();
         let project = Project { root: dir.path().to_path_buf(), package_name: "acme".into() };
-        let marker = project.mark_dev_running(&["android", "desktop"]).unwrap();
+        let mut marker = project.mark_dev_running(&["android", "desktop"]).unwrap();
+        assert_eq!(project.dev_serving("android", 8000), None);
+        marker.serve(vec![8000]);
         marker.record(&[std::process::id()]);
         for platform in ["android", "desktop"] {
             assert_eq!(project.dev_state(platform), DevState::Running(std::process::id()));
             let groups = DevRun::read(&project.dev_marker(platform)).unwrap().groups;
             assert_eq!(groups.len(), 1, "{platform} names the process groups");
+            assert_eq!(project.dev_serving(platform, 8000), Some(std::process::id()));
+            assert_eq!(project.dev_serving(platform, 5173), None);
         }
         drop(marker);
         for platform in ["android", "desktop"] {

@@ -59,7 +59,7 @@ pub const VITE_DENY: [&str; 14] = [
     "*.rs",
     "Cargo.{toml,lock}",
     "lairport.toml",
-    "*.{sqlite,sqlite3,db}",
+    "*.{sqlite,sqlite3,db}{,-wal,-shm,-journal}",
     "*.{jks,keystore,p8,mobileprovision}",
     "google-services.json",
     "GoogleService-Info.plist",
@@ -822,8 +822,9 @@ fn ignore_native_in_vite(text: &str, dir: &str) -> Option<String> {
         if list.contains(dir) {
             out.push_str(list);
         } else {
-            // Keep the list's style: one line or several, with or without a trailing comma.
-            let items = list.trim_end();
+            // Keep the list's style: one line or several, with or without a trailing comma. A
+            // comment after the last item stays after the new one.
+            let items = &list[..code[open + 1..close].trim_end().len()];
             let space = &list[items.len()..];
             let entry = match items.chars().last() {
                 None => glob.clone(),
@@ -884,8 +885,10 @@ pub fn deny_project_files_in_vite(text: &str) -> Option<String> {
             added.push_str(rest);
         }
     } else {
-        let options = rest.trim().trim_end_matches(',');
-        added.push_str(&format!("\n{indent}{step}{options},\n{indent}"));
+        // Without the comments, which may come after the last comma.
+        let options = code[open + 1..close].trim();
+        let comma = if options.is_empty() || options.ends_with(',') { "" } else { "," };
+        added.push_str(&format!("\n{indent}{step}{}{comma}\n{indent}", rest.trim()));
     }
     if text.contains("\r\n") {
         added = added.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -951,10 +954,12 @@ fn properties(code: &str, name: &str, range: Range<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// The brackets around the value of the property at `at`, when it opens with `bracket`.
+/// The brackets around the value of the property at `at`, when it opens with `bracket`. `None` for
+/// a shorthand, whose value is elsewhere.
 fn value_brackets(code: &str, at: usize, bracket: char) -> Option<(usize, usize)> {
-    let colon = at + code[at..].find(':')?;
-    let open = code.len() - code[colon + 1..].trim_start().len();
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '\'' | '"');
+    let value = code[at..].trim_start_matches(name).trim_start().strip_prefix(':')?;
+    let open = code.len() - value.trim_start().len();
     let close = code[open..].starts_with(bracket).then(|| source::closing(code, open, JS_QUOTES))??;
     Some((open, close))
 }
@@ -1261,6 +1266,14 @@ mod tests {
         assert!(empty.ends_with("      ],\n    },\n  },\n})"), "{empty}");
         let comment = deny_project_files_in_vite("defineConfig({\n  server: { // LAN\n    port: 1,\n  },\n})").unwrap();
         assert!(comment.ends_with("    },\n    // LAN\n    port: 1,\n  },\n})"), "{comment}");
+        for (server, expected) in [
+            ("{ host: true, /* LAN */ }", "    host: true, /* LAN */\n"),
+            ("{ host: true /* LAN */ }", "    host: true /* LAN */,\n"),
+            ("{ /* none */ }", "    /* none */\n"),
+        ] {
+            let updated = deny_project_files_in_vite(&format!("defineConfig({{\n  server: {server},\n}})")).unwrap();
+            assert!(updated.ends_with(&format!("      ],\n    }},\n{expected}  }},\n}})")), "{updated}");
+        }
         let windows = deny_project_files_in_vite(&config.replace('\n', "\r\n")).unwrap();
         assert_eq!(windows, updated.replace('\n', "\r\n"));
 
@@ -1270,6 +1283,17 @@ mod tests {
         {
             assert!(deny_project_files_in_vite(&format!("defineConfig({{ {other} }})")).is_some(), "{other}");
         }
+    }
+
+    #[test]
+    fn vite_denies_the_same_files_as_the_starter_kit() {
+        let kit = concat!(env!("CARGO_MANIFEST_DIR"), "/../../starter-kit/vite.config.ts");
+        let kit = std::fs::read_to_string(kit).unwrap();
+        let (_, list) = kit.split_once("deny: [").unwrap();
+        let (list, _) = list.split_once(']').unwrap();
+        let globs: Vec<&str> =
+            list.lines().filter_map(|line| line.trim().strip_prefix('\'')?.strip_suffix("',")).collect();
+        assert_eq!(globs, VITE_DENY);
     }
 
     #[test]
@@ -1285,6 +1309,7 @@ mod tests {
             let config = format!("defineConfig({{ server: {{ fs: {{ deny: [{deny}] }} }} }})");
             assert_eq!(vite_denies_rust(&config), expected, "{deny}");
         }
+        assert!(!vite_denies_rust("defineConfig({ server, build: { fs: { deny: ['*.rs'] } } })"));
         // Files the watcher skips are still served.
         assert!(!vite_denies_rust("defineConfig({ server: { watch: { ignored: ['**/*.rs'] } } })"));
     }
@@ -1295,7 +1320,9 @@ mod tests {
             "",
             "export default defineConfig({ plugins: [] })",
             "export default defineConfig({ server })",
+            "export default defineConfig({ server, build: { sourcemap: true } })",
             "export default defineConfig({ server: options })",
+            "export default defineConfig({ server: options, build: {} })",
             "// server: {}\nexport default defineConfig({})",
             "export default defineConfig({ test: { server: { deps: {} } } })",
             "export default defineConfig({ plugins: [tool({ server: {} })] })",
@@ -1315,5 +1342,14 @@ mod tests {
         assert_eq!(updated.matches("'**/apps/native/**'").count(), 3, "{updated}");
         assert!(updated.contains("fmt: { ignorePatterns: ['**/*.md', '**/apps/native/**'] }"), "{updated}");
         assert_eq!(ignore_native_in_vite(&updated, "apps/native"), None);
+
+        for (list, expected) in [
+            ("['a', /* b */]", "['a', '**/apps/native/**', /* b */]"),
+            ("[\n  'a', // b\n]", "[\n  'a', '**/apps/native/**', // b\n]"),
+            ("[/* none */]", "['**/apps/native/**'/* none */]"),
+        ] {
+            let updated = ignore_native_in_vite(&format!("ignored: {list}"), "apps/native").unwrap();
+            assert_eq!(updated, format!("ignored: {expected}"));
+        }
     }
 }

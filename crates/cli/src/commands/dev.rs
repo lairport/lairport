@@ -660,12 +660,9 @@ fn server_port(env: &std::collections::HashMap<String, String>, config: &Config,
 /// lets another program listen on `0.0.0.0`.
 const LOCALHOST: [IpAddr; 2] = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
 
-/// What to do about a `lairport dev` that already serves this app, for another platform.
-fn beside(project: &Project, platforms: &[Platform]) -> Option<String> {
-    let running = |platform: &str| match project.dev_state(platform) {
-        DevState::Running(pid) => Some(pid),
-        _ => None,
-    };
+/// What to do about a `lairport dev` that already serves this app on `port`, for another platform.
+fn beside(project: &Project, platforms: &[Platform], port: u16) -> Option<String> {
+    let running = |platform: &str| project.dev_serving(platform, port);
     let all = [Platform::Ios, Platform::Android, Platform::Desktop];
     let (others, pids): (Vec<Platform>, Vec<u32>) = all
         .into_iter()
@@ -688,7 +685,7 @@ fn beside(project: &Project, platforms: &[Platform]) -> Option<String> {
 }
 
 /// Fails when a program answers on `port` at one of `addresses`, or `0.0.0.0` can't have it. The
-/// help is `beside`, when this app's own `dev` is likely to have the port.
+/// help is `beside`, when another `dev` of this app has the port.
 fn ensure_free(port: u16, addresses: &[IpAddr], what: &str, flag: &str, beside: Option<&str>) -> Result<()> {
     let answers = |address: &IpAddr| {
         TcpStream::connect_timeout(&SocketAddr::new(*address, port), Duration::from_millis(200)).is_ok()
@@ -746,11 +743,12 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     } else {
         project.require_current_cli()?;
         stop_orphans(&project);
-        let marker = project.mark_dev_running(if names.is_empty() { &["web"] } else { &names })?;
+        let mut marker = project.mark_dev_running(if names.is_empty() { &["web"] } else { &names })?;
         if !args.no_server {
-            let beside = beside(&project, &args.platforms);
+            let beside = |port| beside(&project, &args.platforms, port);
             let port = server_port(&project.env(), &config, &args)?;
-            ensure_free(port, &LOCALHOST, "Laravel Rust server", "--port", beside.as_deref())?;
+            ensure_free(port, &LOCALHOST, "Laravel Rust server", "--port", beside(port).as_deref())?;
+            let mut ports = vec![port];
             if args.tunnel.is_none() && own.is_none() {
                 // Another project's Vite on `::1` only gets a warning, below.
                 ensure_free(
@@ -758,9 +756,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
                     &LOCALHOST[..1],
                     "Vite dev server",
                     &format!("dev.vite_port in {}", project.config_file()),
-                    beside.as_deref(),
+                    beside(config.dev.vite_port).as_deref(),
                 )?;
+                ports.push(config.dev.vite_port);
             }
+            marker.serve(ports);
         }
         Some(marker)
     };
