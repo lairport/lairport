@@ -493,7 +493,11 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     };
     eprintln!();
     let number = args.build_number.unwrap_or(config.app.build);
-    ui::success(format!("Built {} {} (build {number}) for {}.", config.app.name, config.app.version, built_for(&args)));
+    let system = built_for(&args);
+    ui::success(match args.platform {
+        Platform::Desktop => format!("Built the desktop app for {system}."),
+        _ => format!("Built {} {} (build {number}) for {system}.", config.app.name, config.app.version),
+    });
     ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
@@ -543,6 +547,15 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             ))
         );
     }
+    if for_one_kind_of_mac(&system) {
+        eprintln!(
+            "  {}",
+            ui::dim("To cover both kinds of Mac, run `lairport build desktop -- --target universal-apple-darwin`.")
+        );
+    }
+    if let Some(warning) = replaced_server(&project, &config, &args) {
+        ui::warn(warning);
+    }
     Ok(0)
 }
 
@@ -561,16 +574,57 @@ fn is_debug(args: &BuildArgs) -> bool {
     args.debug || passes(args, "--debug") || passes(args, "-d")
 }
 
-/// The system the build is for: the `--target` passed on to Tauri, such as `x86_64-pc-windows-msvc`
-/// for Windows installers built elsewhere, or else the platform.
-fn built_for(args: &BuildArgs) -> &'static str {
-    let target = args.tauri_args.windows(2).find(|pair| pair[0] == "--target" || pair[0] == "-t").map(|pair| &pair[1]);
-    match target {
-        Some(target) if args.platform == Platform::Desktop && target.contains("windows") => "Windows",
-        Some(target) if args.platform == Platform::Desktop && target.contains("apple") => "macOS",
-        Some(target) if args.platform == Platform::Desktop && target.contains("linux") => "Linux",
-        _ => args.platform.name(),
+/// The Rust target passed on to Tauri, such as `x86_64-pc-windows-msvc` for Windows installers
+/// built elsewhere.
+fn tauri_target(args: &BuildArgs) -> Option<&str> {
+    args.tauri_args.iter().enumerate().find_map(|(index, arg)| match arg.as_str() {
+        "--target" | "-t" => args.tauri_args.get(index + 1).map(String::as_str),
+        arg => arg.strip_prefix("--target="),
+    })
+}
+
+/// What the build runs on: the phone's platform, or the desktop system and chip, such as
+/// `macOS (Apple silicon)`, from the target passed on to Tauri or else this computer.
+fn built_for(args: &BuildArgs) -> String {
+    if args.platform != Platform::Desktop {
+        return args.platform.name().to_owned();
     }
+    let target = tauri_target(args);
+    let system = match target {
+        Some(target) if target.contains("windows") => "Windows",
+        Some(target) if target.contains("apple") => "macOS",
+        Some(target) if target.contains("linux") => "Linux",
+        _ => args.platform.name(),
+    };
+    let chip = target.map_or(std::env::consts::ARCH, |target| target.split('-').next().unwrap_or(target));
+    let chip = match (system, chip) {
+        ("macOS", "aarch64") => "Apple silicon",
+        ("macOS", "x86_64") => "Intel",
+        (_, "aarch64") => "ARM64",
+        (_, "x86_64") => "x64",
+        (_, other) => other,
+    };
+    format!("{system} ({chip})")
+}
+
+/// Whether a build for `system`, as `built_for` names it, leaves out the other kind of Mac.
+fn for_one_kind_of_mac(system: &str) -> bool {
+    ["macOS (Apple silicon)", "macOS (Intel)"].contains(&system)
+}
+
+/// The warning after a desktop build whose app has the name of the server's binary, and so took
+/// its place in the Cargo target directory. With a target, Cargo keeps the app in its own folder.
+fn replaced_server(project: &Project, config: &Config, args: &BuildArgs) -> Option<String> {
+    let name = config.binary_name();
+    if args.platform != Platform::Desktop || tauri_target(args).is_some() || name != project.package_name {
+        return None;
+    }
+    let app = bundle_dir(project, args).with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let build = if is_debug(args) { "cargo build" } else { "cargo build --release" };
+    Some(format!(
+        "{} is now the desktop app. Run `{build}` before you copy the server from there.",
+        ui::relative(&app, &project.root)
+    ))
 }
 
 /// The installers and app bundles `tauri build` writes for each desktop: `.deb`, `.rpm`, and
@@ -583,10 +637,10 @@ const DESKTOP_BUNDLES: [&str; 7] = ["deb", "rpm", "AppImage", "app", "dmg", "msi
 /// as `x86_64-pc-windows-msvc` for Windows installers built elsewhere.
 fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
     let mut dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| project.path("target"));
-    if let Some(pair) = args.tauri_args.windows(2).find(|pair| pair[0] == "--target" || pair[0] == "-t") {
-        dir.push(&pair[1]);
+    if let Some(target) = tauri_target(args) {
+        dir.push(target);
     }
-    dir.join(if args.debug { "debug" } else { "release" }).join("bundle")
+    dir.join(if is_debug(args) { "debug" } else { "release" }).join("bundle")
 }
 
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
@@ -709,7 +763,77 @@ fn local_url_help(project: &Project, platform: Platform) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::newest;
+    use clap::Parser;
+    use lairport_config::Config;
+
+    use super::{built_for, for_one_kind_of_mac, newest, replaced_server};
+    use crate::project::Project;
+    use crate::{BuildArgs, Cli, Command};
+
+    fn build(args: &str) -> BuildArgs {
+        match Cli::parse_from(format!("lairport build {args}").split(' ')).command {
+            Command::Build(args) => args,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_desktop_build_names_the_computers_it_runs_on() {
+        let here = built_for(&build("desktop"));
+        let chip = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+            (true, true) => "Apple silicon",
+            (true, false) => "Intel",
+            (false, true) => "ARM64",
+            (false, false) => "x64",
+        };
+        assert_eq!(here, format!("{} ({chip})", crate::Platform::Desktop.name()));
+        for (target, system) in [
+            ("--target universal-apple-darwin", "macOS (universal)"),
+            ("--target aarch64-apple-darwin", "macOS (Apple silicon)"),
+            ("-t x86_64-apple-darwin", "macOS (Intel)"),
+            ("--target x86_64-pc-windows-msvc", "Windows (x64)"),
+            ("--target=aarch64-pc-windows-msvc", "Windows (ARM64)"),
+            ("--target x86_64-unknown-linux-gnu", "Linux (x64)"),
+            ("--target aarch64-unknown-linux-gnu", "Linux (ARM64)"),
+        ] {
+            assert_eq!(built_for(&build(&format!("desktop -- {target}"))), system);
+        }
+        assert_eq!(built_for(&build("android -- --target aarch64")), "Android");
+    }
+
+    #[test]
+    fn only_a_build_for_one_kind_of_mac_points_to_the_universal_target() {
+        assert!(for_one_kind_of_mac("macOS (Apple silicon)"));
+        assert!(for_one_kind_of_mac("macOS (Intel)"));
+        assert!(!for_one_kind_of_mac("macOS (universal)"));
+        assert!(!for_one_kind_of_mac("Linux (x64)"));
+    }
+
+    #[test]
+    fn a_desktop_app_with_the_servers_name_warns_that_it_replaced_the_server() {
+        let mut config = Config::parse(
+            "[app]\nname = \"Receipts\"\nid = \"com.acme.receipts\"\n\n[server]\nurl = \"https://acme.com\"\n",
+            "lairport.toml",
+        )
+        .unwrap();
+        let project = Project { root: "/work/receipts".into(), package_name: "receipts".into() };
+        let warning = |config: &Config, args: &str| replaced_server(&project, config, &build(args));
+
+        let exe = std::env::consts::EXE_SUFFIX;
+        let release = warning(&config, "desktop").unwrap();
+        assert!(release.contains(&format!("release/receipts{exe} is now the desktop app. ")), "{release}");
+        assert!(release.contains("Run `cargo build --release` before you copy the server"), "{release}");
+        for debug in ["desktop --debug", "desktop -- --debug"] {
+            let debug = warning(&config, debug).unwrap();
+            assert!(debug.contains(&format!("debug/receipts{exe} is now the desktop app. ")), "{debug}");
+            assert!(debug.contains("Run `cargo build` before"), "{debug}");
+        }
+        assert_eq!(warning(&config, "desktop -- --target x86_64-pc-windows-msvc"), None);
+        assert_eq!(warning(&config, "android"), None);
+
+        config.app.name = "Acme Receipts".into();
+        assert_eq!(warning(&config, "desktop"), None);
+    }
 
     #[test]
     fn the_newest_release_build_is_found_in_a_project_whose_path_says_debug() {
