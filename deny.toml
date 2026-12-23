@@ -1,0 +1,8 @@
+# What `cargo deny check advisories` accepts. tests/release/audit runs it.
+[advisories]
+# Also crates that only our dependencies use, such as those behind Tauri.
+unmaintained = "all"
+unsound = "all"
+# Update the crate instead whenever a fixed version exists. An ignore needs its ID and a reason:
+# { id = "RUSTSEC-0000-0000", reason = "Tauri needs this version, and nothing calls the broken function." },
+ignore = []

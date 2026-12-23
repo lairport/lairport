@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Checks the dependencies in lock files for known security problems: Cargo.lock with cargo-deny and
+# the root's deny.toml, package-lock.json with `npm audit`. It builds and installs nothing.
+#
+#   tests/release/audit                 # everything Lairport publishes
+#   tests/release/audit <folder>...     # other folders, from the repository's root
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+root="$PWD"
+folders=("$@")
+((${#folders[@]})) || folders=(. crates/cli-compat plugins packages/mobile)
+
+if ! command -v cargo-deny > /dev/null; then
+    echo "The audit needs cargo-deny. Install it: cargo install cargo-deny --locked" >&2
+    exit 2
+fi
+
+failed=()
+for folder in "${folders[@]}"; do
+    if [[ ! -f "$folder/Cargo.lock" && ! -f "$folder/package-lock.json" ]]; then
+        echo "$folder has no Cargo.lock or package-lock.json. Name a folder that has one, from the repository's root." >&2
+        exit 2
+    fi
+    # In the folder itself, because Cargo reads the registries in .cargo/config.toml from there.
+    if [[ -f "$folder/Cargo.lock" ]]; then
+        echo "Checking $folder/Cargo.lock..."
+        (cd "$folder" && cargo deny --locked --config "$root/deny.toml" check advisories) || failed+=("$folder/Cargo.lock")
+    fi
+    if [[ -f "$folder/package-lock.json" ]]; then
+        echo "Checking $folder/package-lock.json..."
+        (cd "$folder" && npm audit --package-lock-only --audit-level=high) || failed+=("$folder/package-lock.json")
+    fi
+done
+
+if ((${#failed[@]})); then
+    echo "The audit failed for: ${failed[*]}. Update the dependency it names, or give deny.toml an ignore with a reason." >&2
+    exit 1
+fi
+echo "No known security problems in: ${folders[*]}."

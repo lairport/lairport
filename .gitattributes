@@ -1,0 +1,12 @@
+# The same line endings on every system, so that tests and generated files match on Windows too.
+* text=auto eol=lf
+
+*.ico binary
+*.jar binary
+*.jks binary
+*.jpg binary
+*.mp4 binary
+*.png binary
+*.ttf binary
+*.webp binary
+*.woff2 binary

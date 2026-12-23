@@ -1,0 +1,52 @@
+# Checks the dependencies of everything Lairport publishes for known security problems
+# (tests/release/audit). It runs daily, because a new advisory can name a version that was fine
+# yesterday.
+#
+# A scheduled failure opens an issue, unless one is already open. Update the dependency, or give
+# deny.toml an ignore with a reason.
+name: Audit
+
+on:
+  push:
+    branches: [dev]
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: Dependencies
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deny
+        run: |
+          name=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl -fsSL -o "$RUNNER_TEMP/cargo-deny.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$name.tar.gz"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - run: tests/release/audit
+
+      - name: Open an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "The dependency audit fails"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="The daily check of Lairport's dependencies for known security problems failed: $RUN"
+          number="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number')"
+          [[ -n "$number" ]] || gh issue create --title "$TITLE" --body "$body"

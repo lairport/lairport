@@ -1,0 +1,64 @@
+# Reruns a red run whose jobs never got a runner. GitHub gives up on a job after 15 minutes
+# without one, which happens to macOS jobs when its runners are busy. Three quick reruns did not
+# save the 0.13.1 release, so this waits 20 minutes before each one, up to the sixth attempt.
+#
+# A run that a newer push or a person stopped ends as cancelled, not as failed, and stays stopped.
+name: Retry runners
+
+on:
+  workflow_run:
+    workflows: [Tests, Starter kits, Plugins]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: Retry
+    if: >-
+      github.repository == 'lairport/lairport' && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      # A pull request can name its branch anything, so the script reads it from here.
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+    steps:
+      # The default branch, never the code of the run.
+      - uses: actions/checkout@v7
+
+      - name: Rerun the failed jobs when one had no runner
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          code=0
+          names="$(tests/release/unassigned-jobs < "$RUNNER_TEMP/jobs.json")" || code=$?
+          if ((code == 1)); then
+            echo "Every job had a runner."
+            exit
+          fi
+          ((code == 0)) || exit "$code"
+          echo "No runner took: ${names//$'\n'/, }. Waiting 20 minutes..."
+          sleep 1200
+
+          if [[ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .run_attempt)" != "$ATTEMPT" ]]; then
+            echo "Someone already reran it."
+            exit
+          fi
+          # The runs of one pull request cancel each other, so an old one must not stop the newest.
+          if [[ "$EVENT" == pull_request ]]; then
+            newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" \
+              -f event=pull_request -f branch="$BRANCH" -F per_page=1 --jq '.workflow_runs[0].id')"
+            if [[ "$newest" != "$RUN" ]]; then
+              echo "The pull request has a newer run."
+              exit
+            fi
+          fi
+          gh run rerun "$RUN" --failed

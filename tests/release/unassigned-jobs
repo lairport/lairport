@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Names the jobs of a workflow run that never got a runner. GitHub gives up on a job after 15
+# minutes without one, and marks it cancelled with runner ID 0. Reads the answer of GitHub's
+# "list jobs for a workflow run" on stdin. Needs jq.
+#
+#   gh api repos/lairport/lairport/actions/runs/<run>/jobs | tests/release/unassigned-jobs
+#
+# Exits 0 when there is such a job, 1 when there is none, and 2 when it can't read the answer.
+set -euo pipefail
+
+# A skipped job has no runner ID at all.
+names="$(jq -ers '[.[].jobs[]] | if length == 0 then error("the answer has no jobs") else . end
+    | map(select(.runner_id == 0) | .name) | join("\n")')" || exit 2
+[[ -n "$names" ]] || exit 1
+echo "$names"

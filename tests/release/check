@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`. Needs jq.
+# Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`, then unassigned-jobs
+# and audit. Needs jq.
 #
 #   tests/release/check
 set -euo pipefail
@@ -228,5 +229,60 @@ scenario "no workflow named"
 expect 2 a671d99b
 says "Usage: tests/release/wait-for-checks"
 
-((failures == 0)) || { echo "$failures checks of wait-for-checks failed." >&2; exit 1; }
-echo "wait-for-checks passes its tests."
+# unassigned <exit code> ["<name>=<conclusion>=<runner ID or null>"]... runs unassigned-jobs.
+unassigned() {
+    local want="$1" got=0
+    shift
+    said="$(printf '%s\n' "$@" | jq -Rn '{jobs: [inputs | split("=")
+        | {name: .[0], conclusion: .[1], runner_id: (.[2] | fromjson)}]}' | "$here/unassigned-jobs" 2>&1)" || got=$?
+    if [[ "$got" == "$want" ]]; then echo "ok: $title"; else wrong "it exited $got, not $want"; fi
+}
+
+title="a job without a runner"
+unassigned 0 "hybrid · macOS desktop=cancelled=0" "Gallery=success=1000002236" "hybrid · Android cloud build=skipped=null"
+[[ "$said" == "hybrid · macOS desktop" ]] || wrong "it didn't name only the job without a runner"
+
+title="a real failure"
+unassigned 1 "Rust · Linux=failure=1000002225" "Rust · macOS=success=1000002249" "hybrid · Android cloud build=skipped=null"
+
+title="a job without a runner beside a real failure"
+unassigned 0 "shadcn · Android emulator=failure=1000001534" "hybrid · iOS simulator=cancelled=0"
+
+title="an answer without jobs"
+got=0
+said="$("$here/unassigned-jobs" <<< '{"message": "Server Error"}' 2>&1)" || got=$?
+((got == 2)) || wrong "unassigned-jobs exited $got, not 2"
+
+# The audit's own tools, which find a problem wherever $BAD names the folder.
+for tool in cargo npm; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "$CALLS"\n[[ "$PWD" != */"$BAD" ]]\n' "$tool" > "$work/bin/$tool"
+    chmod +x "$work/bin/$tool"
+done
+ln -s /bin/true "$work/bin/cargo-deny"
+export CALLS="$work/calls" BAD=none
+
+# audits <exit code> <folder>... runs audit.
+audits() {
+    local want="$1" got=0
+    shift
+    said="$("$here/audit" "$@" 2>&1)" || got=$?
+    if [[ "$got" == "$want" ]]; then echo "ok: $title"; else wrong "it exited $got, not $want"; fi
+}
+
+title="the audit of everything"
+audits 0
+says "No known security problems in: . crates/cli-compat plugins packages/mobile."
+[[ "$(grep -c '^cargo deny --locked' "$CALLS")" == 3 && "$(grep -c '^npm audit' "$CALLS")" == 2 ]] \
+    || wrong "it didn't check three Cargo.lock and two package-lock.json files"
+
+title="the audit goes on after a problem"
+BAD=plugins audits 1 plugins packages/mobile
+says "Checking packages/mobile/package-lock.json..."
+says "The audit failed for: plugins/Cargo.lock plugins/package-lock.json."
+
+title="the audit of a folder without a lock file"
+audits 2 docs
+says "docs has no Cargo.lock or package-lock.json."
+
+((failures == 0)) || { echo "$failures checks failed." >&2; exit 1; }
+echo "wait-for-checks, unassigned-jobs and audit pass their tests."
