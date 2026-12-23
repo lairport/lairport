@@ -9,6 +9,7 @@ use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::InstallArgs;
+use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
 use crate::project::Project;
@@ -24,6 +25,8 @@ pub enum Feature {
     Header,
     /// Your own copy of the offline page, at resources/native/offline.html, to edit.
     OfflinePage,
+    /// SwiftUI and Compose screens for the pages you choose, drawn from the same props.
+    NativeScreens,
     /// Push notifications through Firebase and APNs, with `native.push`.
     PushNotifications,
     /// Local notifications scheduled on the device, with `native.notifications`.
@@ -97,7 +100,7 @@ impl Feature {
     /// The heading `install` lists the feature under.
     fn group(self) -> &'static str {
         match self {
-            Feature::Tabs | Feature::Header | Feature::OfflinePage => "Navigation",
+            Feature::Tabs | Feature::Header | Feature::OfflinePage | Feature::NativeScreens => "Navigation",
             Feature::PushNotifications | Feature::Notification => "Notifications",
             Feature::Camera | Feature::BarcodeScanner | Feature::Microphone => "Camera and microphone",
             Feature::Biometric => "Sign-in",
@@ -234,6 +237,15 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                     created.push(own_offline_page.clone());
                 }
             }
+            Feature::NativeScreens => {
+                for (path, contents) in starter_kit::screen_registries() {
+                    let path = format!("{}/{path}", project.native_dir_name());
+                    if !project.path(&path).exists() {
+                        files.push((path.clone(), contents));
+                        created.push(path);
+                    }
+                }
+            }
             _ => changes.extend(add_plugin(&mut document, &name, feature.permissions())),
         }
         if feature == Feature::Oauth {
@@ -313,6 +325,12 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             Feature::OfflinePage => ui::success(format!(
                 "Copied the offline page to {own_offline_page}. Edit it there; `sync` bundles it in the app."
             )),
+            Feature::NativeScreens => {
+                ui::success(format!("Added {}.", installed.files.join(" and ")));
+                ui::info(format!(
+                    "Register a screen in each for a page's Inertia component, such as `\"Receipts/Show\"`, then add a rule to {config_file}:\n\n    [[rules]]\n    patterns = [\"^/receipts/[^/]+$\"]\n    presentation = \"native\"\n"
+                ));
+            }
             _ => ui::success(format!("Added `{name} = true` to [plugins] in {config_file}.")),
         }
         for change in installed.changes.iter().filter(|change| change.starts_with("[deep_links]")) {

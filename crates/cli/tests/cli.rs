@@ -2295,6 +2295,25 @@ route.get("/settings/password", passwords::edit);
         .stderr(predicate::str::contains("already has offline-page"));
     assert_eq!(std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap(), "<p>Ours</p>");
 
+    // Native screens: the two registries, empty, which the app compiles once they exist. No page
+    // opens natively until the developer adds a rule.
+    let before = mobile();
+    cli(root)
+        .args(["install", "native-screens"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("presentation = \"native\""));
+    let swift = std::fs::read_to_string(root.join("apps/native/ios/Screens/Screens.swift")).unwrap();
+    let kotlin = std::fs::read_to_string(root.join("apps/native/android/screens/Screens.kt")).unwrap();
+    for kit in ["Dashboard", "Login", "Register", "Profile", "Password", "Appearance"] {
+        assert!(!swift.contains(&format!("{kit}Screen")) && !kotlin.contains(&format!("{kit}Screen")), "{kit}");
+    }
+    assert!(swift.contains("default: return nil") && kotlin.contains("interface NativeNavigator"), "{swift}{kotlin}");
+    assert_eq!(mobile(), before, "it adds no rule");
+    let host = std::fs::read_to_string(root.join("apps/native/ios/LairportScreens.swift")).unwrap();
+    assert!(host.contains("final class LairportScreens"), "{host}");
+    cli(root).args(["sync", "--check"]).assert().success();
+
     cli(root)
         .args(["install", "push-notifications"])
         .assert()
@@ -3282,27 +3301,25 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     // The native kit adds its SwiftUI and Compose screens, and opens their pages natively.
     let native = laravel_app();
     std::fs::create_dir_all(native.path().join("resources/js/pages")).unwrap();
-    // It is coming soon, so init refuses it until the app can open native screens.
-    cli(native.path())
-        .args(["init", "--yes", "--no-install", "--starter-kit=native"])
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains("native starter kit is coming soon"));
-    cli(native.path())
-        .env("LAIRPORT_PREVIEW_NATIVE_KIT", "1")
-        .args(["init", "--yes", "--no-install", "--starter-kit=native"])
-        .assert()
-        .success();
-    for screen in ["apps/native/ios/Screens/LoginScreen.swift", "apps/native/android/screens/LoginScreen.kt"] {
+    cli(native.path()).args(["init", "--yes", "--no-install", "--starter-kit=native"]).assert().success();
+    for screen in ["apps/native/ios/Screens/ProfileScreen.swift", "apps/native/android/screens/ProfileScreen.kt"] {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }
     let mobile = std::fs::read_to_string(native.path().join("lairport.toml")).unwrap();
-    // The last matching rule decides everything, so login's native rule, after the guest rule,
-    // keeps the header off.
-    let guest = mobile.find("\"^/login\", \"^/register\"").unwrap();
-    let login = "[[rules]]\npatterns = [\"^/login$\"]\npresentation = \"native\"\nheader = false\n";
+    // The last matching rule decides everything, so the native rule for the guest pages, after
+    // the guest rule, keeps the header off.
+    let guest = mobile.find("\"^/login\", \"^/register\", ").unwrap();
+    let login = "[[rules]]\npatterns = [\"^/login$\", \"^/register$\"]\npresentation = \"native\"\nheader = false\n";
     assert!(mobile.find(login).is_some_and(|at| at > guest), "{mobile}");
-    assert!(mobile.contains("[[rules]]\npatterns = [\"^/dashboard$\"]\npresentation = \"native\"\n\n"), "{mobile}");
+    let signed_in = "[[rules]]\npatterns = [\"^/dashboard$\", \"^/settings/(profile|password|appearance)$\"]\npresentation = \"native\"\n\n";
+    assert!(mobile.contains(signed_in), "{mobile}");
+    // The iOS app compiles the screens with their host; the hybrid app above has neither.
+    let host = std::fs::read_to_string(native.path().join("apps/native/ios/LairportScreens.swift")).unwrap();
+    assert!(host.contains("final class LairportScreens: ScreenHost"), "{host}");
+    let plugin = std::fs::read_to_string(native.path().join("apps/native/ios/LairportPlugin.swift")).unwrap();
+    assert!(plugin.contains("private let screens: ScreenHost? = LairportScreens()"));
+    let hybrid = std::fs::read_to_string(root.join("apps/native/ios/LairportPlugin.swift")).unwrap();
+    assert!(hybrid.contains("private let screens: ScreenHost? = nil"));
     cli(native.path()).args(["sync", "--check"]).assert().success();
 
     // An app with pages of its own keeps them, and gets nothing.

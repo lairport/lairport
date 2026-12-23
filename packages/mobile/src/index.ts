@@ -3349,26 +3349,78 @@ const offline = {
     },
 };
 
-/** The parts of Inertia's router that the app's tab bar and sheets use. */
+/** A native screen's form, as JSON. */
+type FormValue = string | number | boolean | null | FormValue[] | { [key: string]: FormValue };
+
+/** How a native screen sends its form, as its route takes it, such as `patch` for an update. */
+type FormMethod = 'post' | 'put' | 'patch' | 'delete';
+
+/** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
 interface InertiaRouter {
-    visit(url: string): unknown;
+    visit(url: string, options?: { method?: FormMethod; data?: Record<string, FormValue> }): unknown;
+    reload(): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
+    on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
+    on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage }>) => void): unknown;
+}
+
+/** The parts of an Inertia page object the app reads. */
+interface InertiaPage {
+    url: string;
+    props: Record<string, unknown>;
+}
+
+interface RouterWindow {
+    __lairportVisit?: (url: string) => void;
+    __lairportPost?: (url: string, data: Record<string, FormValue>) => void;
+    __lairportReload?: () => void;
+    __lairportPage?: unknown;
 }
 
 /**
  * Connects the app to Inertia's router: its tab bar opens pages as Inertia visits, so a tab tap
  * keeps the page's layout and state the way a `<Link>` does, and a page that opens in a sheet
- * slides up over the page it leaves. `@lairport/core/react` and `@lairport/core/vue` call it;
- * without it, a tab tap loads the page in full.
+ * slides up over the page it leaves. A native screen gets each page object from here, and sends
+ * its visits and forms through the router, so the session, redirects, and validation errors work
+ * as they do for the page. `@lairport/core/react` and `@lairport/core/vue` call it; without it, a
+ * tab tap loads the page in full.
  */
 export function connectRouter(router: InertiaRouter): void {
     if (typeof window === 'undefined') {
         return;
     }
 
-    (window as unknown as { __lairportVisit?: (url: string) => void }).__lairportVisit = (url) => router.visit(url);
+    const shell = window as unknown as RouterWindow;
+    shell.__lairportVisit = (url) => router.visit(url);
+    // `_method` in a screen's form picks its method, such as `patch`, as in a Laravel form.
+    shell.__lairportPost = (url, { _method, ...data }) => {
+        const method = typeof _method === 'string' ? (_method.toLowerCase() as FormMethod) : 'post';
+        router.visit(url, { method, data });
+    };
+    // A native screen's pull to refresh asks for the page's props again, keeping its state.
+    shell.__lairportReload = () => router.reload();
     router.on('before', (event) => {
         void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
+    });
+    // `navigate` is each new page, `success` also a form that comes back to the same URL, and
+    // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
+    // page. The app reads the page object itself only for a native screen.
+    // A page whose shared `auth.user` is empty, such as after logging out, also has the app
+    // forget the native pages it kept for offline, which show the last user's data.
+    const changed = (page: InertiaPage) => {
+        shell.__lairportPage = page;
+        const auth = page.props.auth as { user?: unknown } | undefined;
+        const signedOut = typeof auth === 'object' && auth !== null && 'user' in auth && auth.user == null;
+        void callPhone('plugin:lairport|page', { signedOut });
+    };
+    router.on('navigate', (event) => changed(event.detail.page));
+    router.on('success', (event) => changed(event.detail.page));
+    router.on('error', (event) => {
+        const last = shell.__lairportPage as InertiaPage | undefined;
+        const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
+        if (page) {
+            changed(page);
+        }
     });
 }
 

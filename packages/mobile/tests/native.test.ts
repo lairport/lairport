@@ -2054,12 +2054,42 @@ describe('the Inertia router', () => {
             const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
             vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
             await import(entry);
+            const shell = globals.window as {
+                __lairportVisit: (url: string) => void;
+                __lairportPost: (url: string, data: Record<string, unknown>) => void;
+                __lairportPage?: unknown;
+            };
 
-            (globals.window as { __lairportVisit: (url: string) => void }).__lairportVisit('http://localhost/receipts?page=2');
+            shell.__lairportVisit('http://localhost/receipts?page=2');
             expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2');
 
             listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
             expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
+
+            // A native screen's form goes through the router, with the method its `_method` names,
+            // such as a profile's PATCH, and the page that comes back, even to the same URL with errors,
+            // is kept for the screen.
+            shell.__lairportPost('/login', { email: 'a@b.c' });
+            expect(visit).toHaveBeenCalledWith('/login', { method: 'post', data: { email: 'a@b.c' } });
+            shell.__lairportPost('/settings/profile', { _method: 'PATCH', name: 'Ada' });
+            expect(visit).toHaveBeenCalledWith('/settings/profile', { method: 'patch', data: { name: 'Ada' } });
+            const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
+            listeners.navigate({ detail: { page } });
+            expect(shell.__lairportPage).toBe(page);
+            expect(invoke).toHaveBeenCalledWith('plugin:lairport|page', { signedOut: false });
+            // A guest's page, as after logging out, has the app forget the pages it kept.
+            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: null } } } } });
+            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: true });
+            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: { name: 'Ada' } } } } } });
+            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: false });
+            listeners.navigate({ detail: { page } });
+            // Inertia 3 sends the page that came back with errors; Inertia 2 sends only the errors,
+            // which replace the last page's.
+            const failed = { ...page, props: { status: 'Welcome', errors: { email: 'Wrong' } } };
+            listeners.error({ detail: { errors: failed.props.errors, page: failed } });
+            expect(shell.__lairportPage).toBe(failed);
+            listeners.error({ detail: { errors: { password: 'Too short' } } });
+            expect(shell.__lairportPage).toEqual({ ...page, props: { status: 'Welcome', errors: { password: 'Too short' } } });
             vi.doUnmock(inertia);
         }
     });

@@ -16,9 +16,7 @@ use crate::tauri;
 pub enum StarterKit {
     /// shadcn's interface in a WebView, with the native tab bar in place of its sidebar.
     Hybrid,
-    /// The hybrid kit, plus SwiftUI and Compose screens for the dashboard and login. Hidden until
-    /// the app can open native screens; `LAIRPORT_PREVIEW_NATIVE_KIT=1` turns it on to work on it.
-    #[value(hide = true)]
+    /// The hybrid kit, with the dashboard and login as SwiftUI and Compose screens.
     Native,
 }
 
@@ -31,9 +29,11 @@ const KIT_BACKGROUND: (&str, &str) = ("#FFFFFF", "#0A0A0A");
 /// The kit's guest pages, which draw their own branding instead of the native header.
 const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
 
-/// The pages the native kit draws natively, with whether each keeps the native header. Rules
-/// aren't merged, the last match decides everything, so login's rule turns the header off again.
-const NATIVE_PAGES: &[(&str, bool)] = &[("^/dashboard$", true), ("^/login$", false)];
+/// The pages the native kit draws natively, with whether they keep the native header. Rules
+/// aren't merged, the last match decides everything, so the guest pages' rule turns the header
+/// off again.
+const NATIVE_PAGES: &[(&[&str], bool)] =
+    &[(&["^/dashboard$", "^/settings/(profile|password|appearance)$"], true), (&["^/login$", "^/register$"], false)];
 
 /// What the kit adds to the root view's `<html>` tag: `data-app` in the iOS and Android app.
 const APP_ATTRIBUTE: &str =
@@ -87,9 +87,9 @@ impl StarterKit {
         guest.insert("header", value(false));
         let mut rules = vec![guest];
         if self == StarterKit::Native {
-            for &(pattern, header) in NATIVE_PAGES {
+            for &(patterns, header) in NATIVE_PAGES {
                 let mut native = Table::new();
-                native.insert("patterns", value([pattern].into_iter().collect::<Array>()));
+                native.insert("patterns", value(patterns.iter().copied().collect::<Array>()));
                 native.insert("presentation", value("native"));
                 if !header {
                     native.insert("header", value(false));
@@ -121,13 +121,6 @@ impl StarterKit {
 
     /// Refuses unless the app is a new `laravel new --rust` app, whose pages the kit replaces.
     pub fn check(self, project: &Project) -> Result<()> {
-        if self == StarterKit::Native && std::env::var_os("LAIRPORT_PREVIEW_NATIVE_KIT").is_none() {
-            return Err(miette!(
-                code = "init::native_kit_coming_soon",
-                help = "use `--starter-kit=hybrid` for now; it has the same pages, with the native tab bar and header",
-                "the native starter kit is coming soon: apps can't open native screens yet"
-            ));
-        }
         let routes = std::fs::read_to_string(project.path("src/routes/web.rs")).unwrap_or_default();
         let pages: Vec<String> = std::fs::read_dir(project.path("resources/js/pages"))
             .map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
@@ -159,11 +152,17 @@ impl StarterKit {
         // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root
         // view sets it from the `native` prop, so a page rendered on the server has them too.
         let view_path = project.path("resources/views/app.html");
-        if let Ok(view) = std::fs::read_to_string(&view_path)
-            && !view.contains(" data-app")
-            && let Some(at) = view.find("<html").map(|at| at + "<html".len())
-        {
-            std::fs::write(&view_path, format!("{}{APP_ATTRIBUTE}{}", &view[..at], &view[at..])).into_diagnostic()?;
+        if let Ok(view) = std::fs::read_to_string(&view_path) {
+            let mut updated = view.clone();
+            if !updated.contains(" data-app")
+                && let Some(at) = updated.find("<html").map(|at| at + "<html".len())
+            {
+                updated.insert_str(at, APP_ATTRIBUTE);
+            }
+            updated = load_fonts_later(&updated);
+            if updated != view {
+                std::fs::write(&view_path, updated).into_diagnostic()?;
+            }
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)
@@ -175,11 +174,62 @@ impl StarterKit {
     }
 }
 
+/// `view` with its web font stylesheets loading without blocking the page, so a slow or captive
+/// network shows the page in the system font at once instead of a blank app for half a minute.
+/// The native kit's screens wait for the page, so they wait for the font too.
+fn load_fonts_later(view: &str) -> String {
+    let mut out = String::with_capacity(view.len());
+    let mut rest = view;
+    while let Some(start) = rest.find("<link") {
+        let Some(len) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + len];
+        out.push_str(&rest[..start]);
+        if tag.contains("fonts.bunny.net") && tag.contains(r#"rel="stylesheet""#) && !tag.contains("media=") {
+            let tag = tag.trim_end_matches('/').trim_end();
+            out.push_str(tag);
+            out.push_str(r#" media="print" onload="this.media='all'""#);
+        } else {
+            out.push_str(tag);
+        }
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The native kit's screen registries, `Screens.swift` and `Screens.kt` in `apps/native`, with no
+/// screens in them, for `lairport install native-screens`.
+pub fn screen_registries() -> [(&'static str, String); 2] {
+    ["ios/Screens/Screens.swift", "android/screens/Screens.kt"].map(|path| {
+        let kit = NATIVE.get_file(format!("apps/native/{path}")).and_then(|file| file.contents_utf8());
+        let kit = kit.expect("the native kit has both registries");
+        (path, kit.lines().filter(|line| !line.contains("Screen(props")).map(|line| format!("{line}\n")).collect())
+    })
+}
+
 fn collect(dir: &'static Dir<'static>, files: &mut Vec<(String, &'static [u8])>) {
     for file in dir.files() {
         files.push((file.path().to_string_lossy().replace('\\', "/"), file.contents()));
     }
     for dir in dir.dirs() {
         collect(dir, files);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_fonts_stop_blocking_the_page() {
+        let view = r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
+<link rel="stylesheet" href="/build/app.css">"#;
+        let updated = super::load_fonts_later(view);
+        assert_eq!(
+            updated,
+            r#"<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/build/app.css">"#
+        );
+        assert_eq!(super::load_fonts_later(&updated), updated, "a second run changes nothing");
     }
 }

@@ -142,6 +142,8 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     A native header with each page's title and a back button
   - `offline-page`:
     Your own copy of the offline page, at resources/native/offline.html, to edit
+  - `native-screens`:
+    SwiftUI and Compose screens for the pages you choose, drawn from the same props
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:
@@ -194,6 +196,8 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
   Possible values:
   - `hybrid`:
     shadcn's interface in a WebView, with the native tab bar in place of its sidebar
+  - `native`:
+    The hybrid kit, with the dashboard and login as SwiftUI and Compose screens
 
 
 
@@ -217,6 +221,8 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     A native header with each page's title and a back button
   - `offline-page`:
     Your own copy of the offline page, at resources/native/offline.html, to edit
+  - `native-screens`:
+    SwiftUI and Compose screens for the pages you choose, drawn from the same props
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:

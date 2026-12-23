@@ -131,7 +131,7 @@ Every screen falls into one of four levels. The further down the list you go, th
 | 1. One page, with small conditions | Your existing pages and layouts | The screen is the same on every platform, and you only hide a header or make a button larger on a phone. |
 | 2. One route, with a server-side branch | Your handlers and routes | A route should behave differently in the app, such as skipping a landing page, or existing only in the app. |
 | 3. Native shell settings and Rust commands | `lairport.toml`, `apps/native/src/lib.rs`, and `crates/shared` | The app needs a tab bar, a native header, local storage, or a device feature that `@lairport/core` doesn't provide. |
-| 4. Native SwiftUI and Compose screens | `apps/native/ios/Screens` and `apps/native/android/screens` | Not yet available. See the note below. |
+| 4. Native SwiftUI and Compose screens | `apps/native/ios/Screens` and `apps/native/android/screens` | A screen should feel fully native on a phone, such as a dashboard or a login form, and the web page stays for the browser. |
 
 Keep one page whenever the information on it is the same on every platform, such as a form, a list, or a settings page. Use `useNativeChrome()`, the `app:` variant, and the `@lairport/core` calls, which fall back to web APIs in a browser.
 
@@ -143,9 +143,37 @@ inertia::render(if request.is_native_app() { "Mobile/Feed" } else { "Feed" }, pr
 
 Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
 
-> **Caution**
->
-> The fourth level, SwiftUI and Compose screens, is not wired up. Setting `presentation = "native"` in a `[[rules]]` entry doesn't open a native screen, because the generated native code doesn't read the setting. The [status](/status/) page lists when it arrives. Until then, use the first three levels.
+## Native Screens
+
+A native screen draws a page with SwiftUI on iOS and Compose on Android, from the same props the web page gets. Your handler doesn't change, and you write no API for it:
+
+```rust
+inertia::render("Receipts/Show", props! { receipt })
+```
+
+Run `lairport install native-screens` once. It adds the two files that register your screens, `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`. Register each screen under the component name your handler renders:
+
+```swift
+case "Receipts/Show": return AnyView(ReceiptScreen(props: props, navigator: navigator))
+```
+
+```kotlin
+"Receipts/Show" to { props, navigator -> ReceiptScreen(props, navigator) },
+```
+
+Then open the page natively with a rule in `lairport.toml`:
+
+```toml
+[[rules]]
+patterns = ["^/receipts/[^/]+$"]
+presentation = "native"
+```
+
+The app still visits the page as an Inertia visit, so the session, redirects, shared props such as `auth.user`, and validation errors work as they do for the web page. The native header, the tab bar, and Back work the same way too. A screen reads its props, such as `props.text("receipt", "total")`, and moves on with its `navigator`: `visit("/receipts")` opens a page, `post("/receipts/42/archive", ["reason": "paid"])` sends a form the way an Inertia form does, with any errors arriving in `props["errors"]`; add `"_method": "patch"` to the data for a route that takes PATCH, PUT, or DELETE, as in a Laravel form. `back()` goes back, and `theme()` and `setTheme("dark")` read and change the app's Appearance setting, which the header, the tab bar, and the web pages follow. A pull on a screen that scrolls, such as a `List` or a column with `verticalScroll`, loads its props again, as it does for a web page; `pull_to_refresh = false` in the rule turns it off. A page with no screen registered opens as the web page, and so does every page in an app built before its screen existed, so keep the React or Vue page. Remove the rule and the page is a web page again, with no new build.
+
+A native page the user has already opened opens again while the server can't be reached, with the props it last had and a note that it's offline. Pages they never opened show the offline page. The app forgets these pages when a page arrives whose shared `auth.user` is empty, as after logging out, so the next person to open the app offline doesn't see the last user's data. Forms sent offline need the paid `offline` plugin.
+
+`lairport init --starter-kit=native` starts a new app with its login, register, dashboard, and profile, password, and appearance settings as native screens, and the rest of its pages on the web. Its screens show each thing a screen does: shared props, flash messages, validation errors, PATCH, PUT, and DELETE forms, a confirmation before deleting the account, fields that clear after a save, and a setting kept in the app.
 
 ## Next Steps
 

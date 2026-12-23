@@ -109,7 +109,7 @@ The `header` key decides whether a page shows the native header. It defaults to 
 
 The `large_title` key shows a page's title large, as the top page of an iOS app does. It defaults to `false`, and it has no effect on Android.
 
-The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it.
+The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it. Set it to `native` to show your own SwiftUI or Compose screen for the page, as [Native Screens](/one-repository/#native-screens) describes.
 
 Rules apply in order, the way CSS cascades: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. So you only write rules for the pages that differ, and a later rule changes only the keys it names. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
 

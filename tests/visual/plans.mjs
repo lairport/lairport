@@ -1,10 +1,12 @@
 // The screens each starter kit's check takes, in order. A step can switch the device to dark mode,
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
-// page must match `expect`. A step with `phone: true` runs only on the iOS and Android apps, and
-// one with `debug: true` only on debug builds, not the cloud's release APK. Against a deployed
-// server (`--upstream`), steps with `upstream: true` run too, SQL is skipped, and a `query` is
-// checked with its `page` instead: a prop on that page, such as the signed-in user's name.
+// page must match `expect`. On Android, `recreate: true` makes the app's activity again, and
+// `native` is text the step's native screen must show. A step with `phone: true` runs only on the
+// iOS and Android apps, and one with `debug: true` only on debug builds, not the cloud's release
+// APK. Against a deployed server (`--upstream`), steps with `upstream: true` run too, SQL is
+// skipped, and a `query` is checked with its `page` instead: a prop on that page, such as the
+// signed-in user's name.
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -90,6 +92,28 @@ export const plans = {
         { upstream: true, visit: '/login' },
         { upstream: true, fill: { email: user.email, password: user.password } },
         { upstream: true, visit: '/dashboard', expectPath: '/login', label: 'Deleting the account removes the user on the server' },
+    ],
+
+    // The hybrid kit's pages, with login, register, the dashboard, and the settings pages drawn as
+    // the kit's SwiftUI and Compose screens. The check drives the page under each screen, which
+    // still makes every visit, so the screenshots show what each screen drew from the page's props.
+    native: [
+        { visit: '/login', screen: 'login', label: 'Log in, a native screen', expect: '^/login$' },
+        { visit: '/register', screen: 'register', label: 'Register, a native screen without the header', expect: '^/register$' },
+        { fill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password } },
+        { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
+        { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
+        { visit: '/dashboard', screen: 'dashboard', label: "Dashboard, a native screen with the user's name from its props", expect: '^/dashboard$' },
+        { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', native: user.email },
+        { visit: '/settings/password', screen: 'password', label: 'Password settings, a native screen', expect: '^/settings/password$' },
+        { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', native: 'System' },
+        { dark: true },
+        { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
+        { dark: false },
+        // Android makes the activity again after a change such as a theme overlay. The plugin must
+        // move to the new activity, or no screen shows over the new WebView.
+        { recreate: true, visit: '/dashboard', native: user.name, label: 'The native dashboard shows again after Android makes the activity again' },
+        { secrets: true, label: 'No session or CSRF cookie in the device log' },
     ],
 
     // An open source app we did not write, as `lairport init` leaves it: tests/starter-kits/seed gives it

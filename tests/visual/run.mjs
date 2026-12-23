@@ -368,6 +368,30 @@ const platforms = {
         dark(on) {
             adb('shell', 'cmd', 'uimode', 'night', on ? 'yes' : 'no');
         },
+        // Android makes the activity again for a change the app doesn't take itself, such as a
+        // theme overlay turned on after boot. A display cutout overlay is one.
+        recreate(on) {
+            adb('shell', 'cmd', 'overlay', on ? 'enable' : 'disable', 'com.android.internal.display.cutout.emulation.corner');
+        },
+        // The text of the native screen, which a uiautomator dump lists under its ComposeView.
+        nativeText() {
+            adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
+            const ui = adb('shell', 'cat', '/sdcard/ui.xml').stdout ?? '';
+            const texts = [];
+            let depth = 0;
+            for (const [tag] of ui.matchAll(/<\/node>|<node [^>]*>/g)) {
+                if (tag === '</node>') {
+                    if (depth) depth--;
+                    continue;
+                }
+                if (depth || tag.includes('class="androidx.compose.ui.platform.ComposeView"')) {
+                    const text = /\btext="([^"]+)"/.exec(tag)?.[1];
+                    if (text) texts.push(text);
+                    if (!tag.endsWith('/>')) depth++;
+                }
+            }
+            return texts.join(' | ');
+        },
         screenshot() {
             // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
             // tap Wait until it's gone, so the screenshot shows the app.
@@ -401,6 +425,22 @@ const platforms = {
         },
         stop() {
             simctl('terminate', 'booted', appId);
+        },
+        // The text of the native screen: the app's accessibility tree, which leaves out the page
+        // under a screen, so it lists the screen's labels and field values and the native chrome.
+        nativeText() {
+            const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
+            const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
+            const described = run('axe', ['describe-ui', '--udid', udid], { allowFailure: true });
+            if (!described.stdout) log(`axe describe-ui: ${(described.stderr || described.error?.message || 'no output').trim()}`);
+            const ui = described.stdout || '[]';
+            const texts = [];
+            const walk = (node) => {
+                for (const text of [node.AXLabel, node.AXValue]) if (typeof text === 'string' && text) texts.push(text);
+                (node.children ?? []).forEach(walk);
+            };
+            [JSON.parse(ui)].flat().forEach(walk);
+            return texts.join(' | ');
         },
         link(url) {
             simctl('openurl', 'booted', url);
@@ -635,6 +675,15 @@ try {
             if (step.screen) await screen(step, landed);
             return;
         }
+        if (step.recreate) {
+            if (!device.recreate) return;
+            // On, then off again: each makes the activity again, and its new WebView loads a page.
+            for (const on of [true, false]) {
+                const after = reports.length;
+                device.recreate(on);
+                await nextReport(after, 60);
+            }
+        }
         if (step.secrets) {
             const text = device.logs?.() ?? '';
             const found = [...secrets].filter((value) => value.length >= 16 && text.includes(value));
@@ -663,6 +712,16 @@ try {
         // A page the app must reach after the last click, which must itself have worked.
         if (step.visit && step.expectPath) {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
+        }
+        if (step.native && device.nativeText) {
+            // Compose draws a moment after the page, and the simulator's accessibility tree can
+            // come back empty while it settles, so read it a few times before failing.
+            let text = '';
+            for (let tries = 0; tries < 5 && !text.includes(step.native); tries++) {
+                await sleep(1500);
+                text = device.nativeText();
+            }
+            check(step.label, text.includes(step.native), `${step.native} on the native screen`, text || 'no native screen');
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql && !upstreamUrl) {

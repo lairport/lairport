@@ -78,7 +78,6 @@ case "$kit" in
     hybrid | native)
         new_rust_app
         starter_kit=(--starter-kit="$kit")
-        export LAIRPORT_PREVIEW_NATIVE_KIT=1
         ;;
     *)
         echo "Unknown kit: $kit" >&2
