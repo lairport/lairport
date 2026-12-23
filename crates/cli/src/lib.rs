@@ -3,6 +3,7 @@
 
 mod android;
 mod app_store;
+mod artifact;
 mod cloud;
 pub mod commands;
 mod desktop;
@@ -103,12 +104,15 @@ pub enum Command {
     /// size from icon.source, applies lairport.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release
     /// builds load server.url, so it must be your production URL. `build desktop` writes this
     /// computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm,
-    /// .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
+    /// .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux. A copy of each phone build stays in
+    /// target/lairport/builds, where `lairport submit` finds it.
     Build(BuildArgs),
 
     /// Upload the latest release build to TestFlight or Google Play.
     ///
-    /// Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool
+    /// Uploads the newest store build of the profile, production by default, from
+    /// target/lairport/builds, where `build <platform> --release` keeps it with a record of its app
+    /// ID, server, version, and commit. It shows that record first. iOS uses Xcode's altool
     /// with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the
     /// Google Play Developer API with a service account key in ~/.lairport/google-play.json
     /// or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
@@ -887,7 +891,11 @@ pub struct SubmitArgs {
     #[arg(value_enum)]
     pub platform: Platform,
 
-    /// The .ipa or .aab to upload, instead of the newest release build.
+    /// The build profile to send, such as staging. Default: production.
+    #[arg(long, value_name = "NAME", conflicts_with = "build")]
+    pub profile: Option<String>,
+
+    /// The .ipa or .aab to upload, instead of the profile's newest store build.
     #[arg(long, value_name = "FILE", conflicts_with = "build")]
     pub path: Option<PathBuf>,
 

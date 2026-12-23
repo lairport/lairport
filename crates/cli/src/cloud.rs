@@ -221,7 +221,7 @@ pub fn build(
     }
 
     // An upload that was interrupted resumes when the app packs to the same bytes.
-    let digest = sha256(&tarball)?;
+    let digest = sha256(&tarball).into_diagnostic()?;
     let pending_file = dir.join("pending.json");
     let pending: Value = std::fs::read_to_string(&pending_file)
         .ok()
@@ -663,12 +663,13 @@ fn show_install_link(cloud: &Cloud, id: &str) {
     eprintln!("  {}", ui::dim(format!("The link works without signing in for {hours} hours: {url}")));
 }
 
-fn sha256(path: &Path) -> Result<String> {
-    let mut file = std::fs::File::open(path).into_diagnostic()?;
+/// The file's SHA-256, in hex.
+pub(crate) fn sha256(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];
     loop {
-        let read = file.read(&mut buffer).into_diagnostic()?;
+        let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
@@ -969,7 +970,7 @@ fn project_id(from_build: Option<&Value>, project: &Project) -> String {
 }
 
 /// The commit the app is checked out at, for the build's history. Null outside a Git checkout.
-fn commit(root: &Path) -> Value {
+pub(crate) fn commit(root: &Path) -> Value {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)

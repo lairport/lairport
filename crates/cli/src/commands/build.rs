@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use lairport_config::{ANDROID_SIGNING_ENV, Config};
 use miette::{IntoDiagnostic, Result, miette};
 
+use crate::artifact::{self, BuildRecord};
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
@@ -433,6 +434,8 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
              APPLE_SIGNING_IDENTITY to sign it with your Developer ID.",
         );
     }
+    // Read before the build, which can take long enough for another commit.
+    let commit = crate::cloud::commit(&project.root)["sha"].as_str().map(str::to_owned);
     let started = SystemTime::now();
     if args.platform == Platform::Android {
         // Each Android plugin's build copies Tauri's Android library into its own folder, and with
@@ -447,7 +450,21 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     }
 
     let outputs = match native::gen_dir(args.platform) {
-        Some(dir) => outputs(&project.native_dir().join(dir), started, &["app", "ipa", "apk", "aab"]),
+        Some(dir) => {
+            let dir = project.native_dir().join(dir);
+            let mut found = outputs(&dir, started, &["app", "ipa", "apk", "aab"]);
+            if args.platform == Platform::Android {
+                // Gradle leaves a file alone when nothing in it changed, so it is older than this build.
+                for (extension, other) in [("apk", "--aab"), ("aab", "--apk")] {
+                    let asked = |flag: &str| build.args.iter().any(|arg| arg == flag);
+                    let made = asked(&format!("--{extension}")) || !asked(other);
+                    if made && !found.iter().any(|path| path.extension().is_some_and(|ext| ext == extension)) {
+                        found.extend(newest(&dir.join("app/build/outputs"), extension, is_debug(&args)));
+                    }
+                }
+            }
+            found
+        }
         None => {
             let dir = bundle_dir(&project, &args);
             let mut found = outputs(&dir, started, &DESKTOP_BUNDLES);
@@ -465,6 +482,26 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
     for output in &outputs {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
+    }
+    let finished: Vec<&PathBuf> = outputs
+        .iter()
+        .filter(|output| output.extension().is_some_and(|ext| ["aab", "apk", "ipa"].iter().any(|kept| ext == *kept)))
+        .collect();
+    if args.platform.is_phone() && !finished.is_empty() {
+        let record = BuildRecord {
+            file: String::new(),
+            sha256: String::new(),
+            platform: args.platform.tauri().to_owned(),
+            app_id: config.app.id.clone(),
+            profile: args.profile.clone().unwrap_or_else(|| PRODUCTION.to_owned()),
+            server_url: config.server.url.clone(),
+            version: config.app.version.clone(),
+            build: number,
+            store: for_stores(&config, &args),
+            commit,
+        };
+        let kept = artifact::keep(&project, &finished, &record)?;
+        ui::info(format!("Kept a copy in {}, with a record of this build.", ui::relative(&kept, &project.root)));
     }
     if args.platform == Platform::Android
         && (args.apk || config.server.connect.is_some())
@@ -492,6 +529,21 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+/// Whether a store may get this build: it isn't a debug or development build, everyone can reach
+/// its server, and on iOS it is signed for the App Store.
+fn for_stores(config: &Config, args: &BuildArgs) -> bool {
+    let everyone_reaches_it = config.server.connect.is_none()
+        && !local_url(&config.server.url)
+        && !crate::tunnel::is_quick(&config.server_host());
+    let signed = args.platform != Platform::Ios || (args.release && !passes(args, "--no-sign"));
+    everyone_reaches_it && signed && !is_debug(args)
+}
+
+/// Whether this is a debug build, by Lairport's flag or one passed on to Tauri.
+fn is_debug(args: &BuildArgs) -> bool {
+    args.debug || passes(args, "--debug") || passes(args, "-d")
 }
 
 /// The system the build is for: the `--target` passed on to Tauri, such as `x86_64-pc-windows-msvc`
@@ -610,6 +662,15 @@ fn outputs(dir: &Path, since: SystemTime, extensions: &[&str]) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
+/// The newest debug or release build with this extension under `dir`.
+fn newest(dir: &Path, extension: &str, debug: bool) -> Option<PathBuf> {
+    // Only the build output's own folders say debug, such as `universalDebug`; the project may
+    // live anywhere, such as in ~/debug.
+    let says_debug =
+        |path: &Path| path.strip_prefix(dir).unwrap_or(path).to_string_lossy().to_lowercase().contains("debug");
+    outputs(dir, SystemTime::UNIX_EPOCH, &[extension]).into_iter().find(|path| says_debug(path) == debug)
+}
+
 /// The ways past `build::local_server_url`: a production URL, `dev` to try the app, or a debug
 /// build, which keeps the local URL.
 fn local_url_help(project: &Project, platform: Platform) -> String {
@@ -629,4 +690,22 @@ fn local_url_help(project: &Project, platform: Platform) -> String {
     }
     help.push('.');
     help
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest;
+
+    #[test]
+    fn the_newest_release_build_is_found_in_a_project_whose_path_says_debug() {
+        let home = tempfile::Builder::new().prefix("debug-tools").tempdir().unwrap();
+        let out = home.path().join("gen/android/app/build/outputs");
+        for build in ["universalRelease", "universalDebug"] {
+            std::fs::create_dir_all(out.join("bundle").join(build)).unwrap();
+            std::fs::write(out.join("bundle").join(build).join("app.aab"), "").unwrap();
+        }
+        assert_eq!(newest(&out, "aab", false), Some(out.join("bundle/universalRelease/app.aab")));
+        assert_eq!(newest(&out, "aab", true), Some(out.join("bundle/universalDebug/app.aab")));
+        assert_eq!(newest(&out, "apk", false), None);
+    }
 }

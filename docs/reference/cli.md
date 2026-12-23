@@ -344,7 +344,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 Build the app on this machine.
 
-Creates the Xcode or Gradle project in apps/native/gen if it is missing, generates every icon size from icon.source, applies lairport.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux.
+Creates the Xcode or Gradle project in apps/native/gen if it is missing, generates every icon size from icon.source, applies lairport.toml, then runs `tauri <platform> build` with the project's @tauri-apps/cli. Release builds load server.url, so it must be your production URL. `build desktop` writes this computer's installers: .dmg and .app on macOS, .msi and -setup.exe on Windows, and .deb, .rpm, .AppImage, and a PKGBUILD for Arch's `makepkg -si` on Linux. A copy of each phone build stays in target/lairport/builds, where `lairport submit` finds it.
 
 **Usage:** `lairport build [OPTIONS] <PLATFORM> [-- <TAURI_ARGS>...]`
 
@@ -394,7 +394,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 
 Upload the latest release build to TestFlight or Google Play.
 
-Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcode's altool with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the Google Play Developer API with a service account key in ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
+Uploads the newest store build of the profile, production by default, from target/lairport/builds, where `build <platform> --release` keeps it with a record of its app ID, server, version, and commit. It shows that record first. iOS uses Xcode's altool with an App Store Connect API key (APPLE_API_KEY and APPLE_API_ISSUER). Android uses the Google Play Developer API with a service account key in ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, and releases to release.play_track.
 
 **Usage:** `lairport submit [OPTIONS] <PLATFORM>`
 
@@ -411,7 +411,8 @@ Uploads the newest .ipa or .aab from `build <platform> --release`. iOS uses Xcod
 
 ###### **Options:**
 
-* `--path <FILE>` — The .ipa or .aab to upload, instead of the newest release build
+* `--profile <NAME>` — The build profile to send, such as staging. Default: production
+* `--path <FILE>` — The .ipa or .aab to upload, instead of the profile's newest store build
 * `--track <TRACK>` — Android only: the Google Play track, instead of release.play_track
 
   Possible values: `internal`, `alpha`, `beta`, `production`

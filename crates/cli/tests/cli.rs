@@ -1764,15 +1764,255 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
         .stderr(predicate::str::contains("build::local_server_url"));
 }
 
+/// A finished Android build as `lairport build android --release --build-number <number>` keeps it,
+/// with its record changed by `change`. Returns the bundle's path.
+fn kept_build(root: &Path, number: u32, bundle: &[u8], change: impl Fn(&mut serde_json::Value)) -> PathBuf {
+    use sha2::Digest as _;
+
+    let digest: String = sha2::Sha256::digest(bundle).iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut record = serde_json::json!({
+        "file": "app.aab", "sha256": digest, "platform": "android", "app_id": "com.acme.app",
+        "profile": "production", "server_url": "https://acme.com", "version": "1.0.0", "build": number,
+        "store": true, "commit": null,
+    });
+    change(&mut record);
+    let dir =
+        root.join("target/lairport/builds").join(record["profile"].as_str().unwrap()).join(format!("1.0.0-{number}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.aab"), bundle).unwrap();
+    std::fs::write(dir.join("lairport-build.json"), serde_json::json!([record]).to_string()).unwrap();
+    // Later calls make newer files, also where the file system's clock is coarse.
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(number.into());
+    std::fs::File::options().append(true).open(dir.join("app.aab")).unwrap().set_modified(time).unwrap();
+    dir.join("app.aab")
+}
+
+/// `lairport submit android --dry-run` with a service account key, which a dry run only reads.
+fn submit_dry_run(root: &Path, args: &[&str]) -> Command {
+    let key = root.join("google-play.json");
+    let account = serde_json::json!({ "client_email": "a@b.iam.gserviceaccount.com", "private_key": "key", "token_uri": "https://oauth2.googleapis.com/token" });
+    std::fs::write(&key, account.to_string()).unwrap();
+    let mut command = cli(root);
+    command.args(["submit", "android", "--dry-run"]).args(args).env("GOOGLE_APPLICATION_CREDENTIALS", key);
+    command
+}
+
+/// Adds a staging profile with its own app ID and server.
+fn add_staging_profile(root: &Path) {
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let staging = "[profiles.staging]\napp.id = \"com.acme.staging\"\nserver.url = \"https://staging.acme.com\"\n";
+    std::fs::write(path, format!("{config}\n{staging}")).unwrap();
+}
+
+fn staging(record: &mut serde_json::Value) {
+    record["app_id"] = "com.acme.staging".into();
+    record["profile"] = "staging".into();
+    record["server_url"] = "https://staging.acme.com".into();
+}
+
+#[test]
+fn submit_android_refuses_a_build_of_another_profile() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    let bundle = kept_build(root, 12, b"staging bundle", staging);
+
+    submit_dry_run(root, &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::no_build"))
+        .stderr(predicate::str::contains("there is no production store build for Android in target/lairport/builds"))
+        .stderr(predicate::str::contains("lairport build android --release"));
+    submit_dry_run(root, &["--path", bundle.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::bundle_mismatch"))
+        .stderr(predicate::str::contains("app.aab was built for `com.acme.staging`, but this app is `com.acme.app`"))
+        .stderr(predicate::str::contains("--profile staging"));
+
+    // A production build is picked, however much older it is.
+    kept_build(root, 11, b"production bundle", |_| {});
+    submit_dry_run(root, &[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("target/lairport/builds/production/1.0.0-11/app.aab"));
+}
+
+#[test]
+fn submit_with_that_profile_uploads_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    kept_build(root, 11, b"production bundle", |_| {});
+    kept_build(root, 12, b"staging bundle", |record| {
+        staging(record);
+        record["commit"] = "0a1b2c3d4e5f".into();
+    });
+    let git = |args: &[&str]| {
+        let run = std::process::Command::new("git")
+            .args(["-c", "user.name=Acme", "-c", "user.email=acme@example.com", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "--message", "First"]);
+
+    submit_dry_run(root, &["--profile", "staging"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "upload target/lairport/builds/staging/1.0.0-12/app.aab to the internal track of com.acme.staging",
+        ))
+        .stderr(predicate::str::contains("app ID com.acme.staging"))
+        .stderr(predicate::str::contains("profile staging"))
+        .stderr(predicate::str::contains("server https://staging.acme.com"))
+        .stderr(predicate::str::contains("version 1.0.0 (build 12)"))
+        .stderr(predicate::str::contains("commit 0a1b2c3d4e5f"))
+        .stderr(predicate::str::contains("This build is from commit 0a1b2c3, and your checkout is at"))
+        .stderr(predicate::str::contains("Your checkout has uncommitted changes"));
+}
+
+#[test]
+fn submit_refuses_a_changed_file() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bundle = kept_build(root, 7, b"signed bundle", |_| {});
+    std::fs::write(&bundle, b"another bundle").unwrap();
+    for args in [&[][..], &["--path", bundle.to_str().unwrap()]] {
+        submit_dry_run(root, args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("submit::bundle_mismatch"))
+            .stderr(predicate::str::contains("app.aab changed after it was built"));
+    }
+}
+
+#[test]
+fn submit_refuses_a_build_that_is_not_for_the_stores() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bundle = kept_build(root, 7, b"debug bundle", |record| record["store"] = false.into());
+    submit_dry_run(root, &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::not_a_store_build"))
+        .stderr(predicate::str::contains("build 7 is a debug build"));
+    submit_dry_run(root, &["--path", bundle.to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Build 7 is a debug build. You named it with --path"));
+
+    kept_build(root, 8, b"development bundle", |record| {
+        record["profile"] = "development".into();
+        record["store"] = false.into();
+    });
+    submit_dry_run(root, &["--profile", "development"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build 8 is a development build, which picks its server on the phone"))
+        .stderr(predicate::str::contains("run `lairport build android --release`"));
+}
+
+#[test]
+fn submit_path_without_a_record_warns() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bundle = root.join("app.aab");
+    std::fs::write(&bundle, b"signed elsewhere").unwrap();
+    submit_dry_run(root, &["--path", bundle.to_str().unwrap()]).assert().success().stderr(predicate::str::contains(
+        "Lairport has no record of this file, so it can't tell which server it loads.",
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_finished_android_build_is_kept_with_its_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    // A Tauri CLI that only writes the files Gradle would, and like Gradle leaves the bundle of an
+    // earlier build alone when nothing in it changed.
+    let bin = root.join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = r#"#!/bin/sh
+out=gen/android/app/build/outputs
+case "$*" in
+  "android init"*) mkdir -p gen/android/app/src/main/java/com/acme/app gen/android/app/src/main/java/com/acme/staging
+    touch gen/android/app/src/main/java/com/acme/app/MainActivity.kt gen/android/app/src/main/java/com/acme/staging/MainActivity.kt ;;
+  "android build --debug"*) mkdir -p $out/apk/universal/debug; echo debug > $out/apk/universal/debug/app-universal-debug.apk ;;
+  "android build"*) mkdir -p $out/bundle/universalRelease
+    [ -e $out/bundle/universalRelease/app-universal-release.aab ] || echo bundle > $out/bundle/universalRelease/app-universal-release.aab ;;
+esac
+"#;
+    std::fs::write(bin.join("tauri"), script).unwrap();
+    std::fs::set_permissions(bin.join("tauri"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sdk = root.join("sdk");
+    std::fs::create_dir_all(sdk.join("platform-tools")).unwrap();
+    let build = |args: &[&str]| {
+        cli(root).args(["build", "android"]).args(args).env("ANDROID_HOME", &sdk).assert().success();
+    };
+    let records = |dir: &str| -> serde_json::Value {
+        let path = root.join("target/lairport/builds").join(dir).join("lairport-build.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+
+    build(&["--aab"]);
+    let production = records("production/1.0.0-1");
+    assert_eq!(production[0]["file"], "app-universal-release.aab");
+    assert_eq!(production[0]["app_id"], "com.acme.app");
+    assert_eq!(production[0]["server_url"], "https://acme.com");
+    assert_eq!(production[0]["store"], true);
+    assert!(root.join("target/lairport/builds/production/1.0.0-1/app-universal-release.aab").exists());
+    assert!(
+        root.join("apps/native/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab")
+            .exists(),
+        "the original stays"
+    );
+
+    // A second file of the same version joins the first, and a debug build is not for the stores.
+    build(&["--debug", "--apk"]);
+    let both = records("production/1.0.0-1");
+    assert_eq!(both[0], production[0]);
+    assert_eq!(both[1]["file"], "app-universal-debug.apk");
+    assert_eq!(both[1]["store"], false);
+
+    build(&["--aab", "--profile", "staging", "--build-number", "5"]);
+    let staging = records("staging/1.0.0-5");
+    assert_eq!(staging[0]["profile"], "staging");
+    assert_eq!(staging[0]["app_id"], "com.acme.staging");
+    assert_eq!(staging[0]["build"], 5);
+
+    submit_dry_run(root, &[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("production/1.0.0-1/app-universal-release.aab to the internal track"));
+
+    // Without the kept copies, a build that Gradle has nothing to do for keeps its bundle again.
+    std::fs::remove_dir_all(root.join("target/lairport/builds")).unwrap();
+    build(&["--aab"]);
+    assert_eq!(records("production/1.0.0-1")[0]["sha256"], production[0]["sha256"]);
+}
+
 #[test]
 fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let app = laravel_app();
     let root = app.path();
     init(root);
     let home = root.join("home");
-    let bundles = root.join("apps/native/gen/android/app/build/outputs/bundle/universalRelease");
-    std::fs::create_dir_all(&bundles).unwrap();
-    std::fs::write(bundles.join("app-universal-release.aab"), b"signed bundle").unwrap();
+    kept_build(root, 6, b"older bundle", |_| {});
+    kept_build(root, 7, b"signed bundle", |_| {});
     let run = |server: &str| {
         let mut command = cli(root);
         crate::home(command.args(["submit", "android"]), &home).env("LAIRPORT_GOOGLE_API", server);

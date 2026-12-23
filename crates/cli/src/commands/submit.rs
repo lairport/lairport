@@ -2,15 +2,15 @@
 //! from this machine.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
+use crate::artifact::{self, BuildRecord};
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
-use crate::project::Project;
+use crate::project::{PRODUCTION, Project, local_url};
 use crate::{Platform, SubmitArgs, ui};
 
 /// release.play_track from lairport.toml, such as internal.
@@ -27,7 +27,7 @@ pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
 
 pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    let config = project.config()?;
+    let config = project.config_with(args.profile.as_deref())?;
     if args.release.is_set() && args.platform != Platform::Android {
         return Err(miette!(
             code = "submit::release_android_only",
@@ -47,9 +47,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
         return crate::cloud::submit_build(&config, number, &to, &release, args.dry_run);
     }
-    let (extension, outputs) = match args.platform {
-        Platform::Android => ("aab", "gen/android/app/build/outputs/bundle"),
-        Platform::Ios => ("ipa", "gen/apple/build"),
+    let extension = match args.platform {
+        Platform::Android => "aab",
+        Platform::Ios => "ipa",
         Platform::Desktop => {
             return Err(miette!(
                 code = "submit::desktop",
@@ -58,24 +58,51 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
         }
     };
-    let build = match &args.path {
-        Some(path) => std::path::absolute(path).unwrap_or_else(|_| path.clone()),
-        None => newest(&project.native_dir().join(outputs), extension).ok_or_else(|| {
-            miette!(
-                code = "submit::no_build",
-                help = format!(
-                    "run `lairport build {} --release` first, or pass --path with the .{extension} to upload",
-                    args.platform.tauri()
-                ),
-                "there is no release .{extension} in {}/{outputs}",
-                project.native_dir_name()
-            )
-        })?,
+    let profile = args.profile.as_deref().unwrap_or(PRODUCTION);
+    let (build, record) = match &args.path {
+        Some(path) => {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+            if !path.exists() {
+                return Err(miette!(
+                    code = "submit::no_build",
+                    help = "check the path, or leave --path out to send the newest store build",
+                    "{} does not exist",
+                    path.display()
+                ));
+            }
+            let record = BuildRecord::beside(&path);
+            (path, record)
+        }
+        None => {
+            let (path, record) = newest(&project, &config, profile, args.platform, extension)?;
+            (path, Some(record))
+        }
     };
-    if !build.exists() {
-        return Err(miette!(code = "submit::no_build", "{} does not exist", build.display()));
-    }
     let shown = ui::relative(&build, &project.root);
+    if let Some(record) = &record {
+        check(record, &build, &config, profile, args.platform)?;
+    }
+    let print_build = || {
+        eprintln!("  app ID {}", config.app.id);
+        if let Some(record) = &record {
+            eprintln!("  profile {}", record.profile);
+            eprintln!("  server {}", record.server_url);
+            eprintln!("  version {} (build {})", record.version, record.build);
+            if let Some(commit) = &record.commit {
+                eprintln!("  commit {commit}");
+            }
+        }
+    };
+    if let Some(record) = &record {
+        ui::data("bundle", record);
+        warn_about_commit(record, &project.root);
+        if !record.store {
+            let why = unfit_for_stores(record, &config);
+            ui::warn(format!("Build {} {why}. You named it with --path, so submit sends it anyway.", record.build));
+        }
+    } else {
+        ui::warn("Lairport has no record of this file, so it can't tell which server it loads.");
+    }
 
     match args.platform {
         Platform::Android => {
@@ -85,10 +112,13 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             if args.dry_run {
                 ui::heading("lairport submit android would:");
                 eprintln!("  upload {shown} to the {track} track of {} on Google Play", config.app.id);
+                print_build();
                 print_release(&release);
                 eprintln!("  signed in as {} from {}", account.client_email, key.display());
                 return Ok(0);
             }
+            ui::info(format!("Submitting {shown}."));
+            print_build();
             ui::step(format!("Signing in to Google Play as {}...", account.client_email));
             let play = Play::sign_in(&account)?;
             ui::step(format!("Uploading {shown} to the {track} track..."));
@@ -162,6 +192,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             if args.dry_run {
                 ui::heading("lairport submit ios would:");
                 eprintln!("  {}", altool.display());
+                print_build();
                 return Ok(0);
             }
             if !cfg!(target_os = "macos") {
@@ -171,6 +202,8 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                     "uploading to App Store Connect needs Xcode's altool, which only runs on macOS"
                 ));
             }
+            ui::info(format!("Submitting {shown}."));
+            print_build();
             // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
             ui::step(format!("Running {}...", ui::cyan(altool.display())));
             let output = altool
@@ -193,11 +226,108 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 "Uploaded {shown} to App Store Connect. It reaches TestFlight once Apple finishes processing it, usually within 30 minutes."
             ));
             if !config.release.testflight_groups.is_empty() {
-                add_to_testflight_groups(&key, &config)?;
+                let (version, number) = match &record {
+                    Some(record) => (record.version.as_str(), record.build),
+                    None => (config.app.version.as_str(), config.app.build),
+                };
+                add_to_testflight_groups(&key, &config, version, number)?;
             }
             Ok(0)
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
+    }
+}
+
+/// The profile's newest store build in `target/lairport/builds`.
+fn newest(
+    project: &Project,
+    config: &Config,
+    profile: &str,
+    platform: Platform,
+    extension: &str,
+) -> Result<(PathBuf, BuildRecord)> {
+    let mut builds = artifact::builds(project, profile, extension);
+    if let Some(at) = builds.iter().position(|(_, record)| record.store) {
+        return Ok(builds.swap_remove(at));
+    }
+    let Some((_, record)) = builds.first() else {
+        return Err(miette!(
+            code = "submit::no_build",
+            help = format!(
+                "run `{}` first, or pass --path with the .{extension} to upload",
+                build_command(platform, profile)
+            ),
+            "there is no {profile} store build for {} in {}",
+            platform.name(),
+            artifact::BUILDS_DIR
+        ));
+    };
+    // A development build never goes to a store, so build with the production server instead.
+    let profile = if config.server.connect.is_some() { PRODUCTION } else { profile };
+    Err(miette!(
+        code = "submit::not_a_store_build",
+        help = format!("run `{}`, then submit that build", build_command(platform, profile)),
+        "build {} {}",
+        record.build,
+        unfit_for_stores(record, config)
+    ))
+}
+
+/// Why no store may get the build, to follow its number.
+fn unfit_for_stores(record: &BuildRecord, config: &Config) -> String {
+    let url = &record.server_url;
+    if config.server.connect.is_some() {
+        "is a development build, which picks its server on the phone".into()
+    } else if local_url(url) {
+        format!("loads {url}, which only this machine or its own network can reach")
+    } else if crate::tunnel::is_quick(url) {
+        format!("loads {url}, a quick tunnel that stops working when `lairport dev` stops")
+    } else if record.platform == Platform::Ios.tauri() {
+        "is not signed for the App Store".into()
+    } else {
+        "is a debug build".into()
+    }
+}
+
+/// The command that makes the profile's store build.
+fn build_command(platform: Platform, profile: &str) -> String {
+    let command = format!("lairport build {} --release", platform.tauri());
+    if profile == PRODUCTION { command } else { format!("{command} --profile {profile}") }
+}
+
+/// Stops when the build is another app's or another profile's, or changed since it was built.
+fn check(record: &BuildRecord, build: &Path, config: &Config, profile: &str, platform: Platform) -> Result<()> {
+    let file = &record.file;
+    let problem = if record.app_id != config.app.id {
+        format!("{file} was built for `{}`, but this app is `{}`", record.app_id, config.app.id)
+    } else if record.profile != profile {
+        format!("{file} was built with the `{}` profile, not `{profile}`", record.profile)
+    } else if crate::cloud::sha256(build).into_diagnostic()? != record.sha256 {
+        format!("{file} changed after it was built")
+    } else {
+        return Ok(());
+    };
+    let again = format!("build again with `{}`", build_command(platform, profile));
+    let help =
+        if record.profile == profile { again } else { format!("pass `--profile {}`, or {again}", record.profile) };
+    Err(miette!(code = "submit::bundle_mismatch", help = help, "{problem}"))
+}
+
+/// Warns when the build may not hold the code that is checked out now.
+fn warn_about_commit(record: &BuildRecord, root: &Path) {
+    let Some(built) = &record.commit else { return };
+    let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
+    if let Some(head) = crate::cloud::commit(root)["sha"].as_str().filter(|head| head != built) {
+        ui::warn(format!(
+            "This build is from commit {}, and your checkout is at {}. Build again to send the newer code.",
+            short(built),
+            short(head)
+        ));
+    }
+    let status =
+        std::process::Command::new("git").args(["status", "--porcelain", "--", "."]).current_dir(root).output();
+    if status.is_ok_and(|out| !out.stdout.is_empty()) {
+        ui::warn("Your checkout has uncommitted changes, so this build may not match its commit.");
     }
 }
 
@@ -212,7 +342,7 @@ pub(crate) fn print_release(release: &Release) {
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.
-fn add_to_testflight_groups(key: &ApiKey, config: &Config) -> Result<()> {
+fn add_to_testflight_groups(key: &ApiKey, config: &Config, version: &str, number: u32) -> Result<()> {
     let groups = &config.release.testflight_groups;
     let store = AppStore::sign_in(key)?;
     let app = store.app_id(&config.app.id)?.ok_or_else(|| {
@@ -226,27 +356,25 @@ fn add_to_testflight_groups(key: &ApiKey, config: &Config) -> Result<()> {
     // Checked before waiting, so a misspelled group fails now rather than half an hour later.
     let ids = store.beta_groups(&app, groups)?;
     ui::step(format!(
-        "Waiting for Apple to process build {} before adding it to {}. This usually takes 5 to 30 minutes...",
-        config.app.build,
+        "Waiting for Apple to process build {number} before adding it to {}. This usually takes 5 to 30 minutes...",
         groups.join(", ")
     ));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60 * 60);
     let build = loop {
-        if let Some(build) = store.processed_build(&app, &config.app.version, config.app.build)? {
+        if let Some(build) = store.processed_build(&app, version, number)? {
             break build;
         }
         if std::time::Instant::now() > deadline {
             return Err(miette!(
                 code = "submit::still_processing",
                 help = "add it to the groups in App Store Connect under TestFlight once it is ready",
-                "build {} was still processing after an hour",
-                config.app.build
+                "build {number} was still processing after an hour"
             ));
         }
         std::thread::sleep(std::time::Duration::from_secs(30));
     };
     store.add_to_groups(&build, &ids)?;
-    ui::success(format!("Added build {} to {} on TestFlight.", config.app.build, groups.join(", ")));
+    ui::success(format!("Added build {number} to {} on TestFlight.", groups.join(", ")));
     Ok(())
 }
 
@@ -288,48 +416,9 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
     ))
 }
 
-/// The newest file with this extension under `dir`, skipping debug builds.
-fn newest(dir: &Path, extension: &str) -> Option<PathBuf> {
-    fn walk(root: &Path, dir: &Path, extension: &str, best: &mut Option<(SystemTime, PathBuf)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // Only the build output's own folders say debug, such as `debug` or
-            // `Debug-iphoneos`; the project may live anywhere, such as in ~/debug.
-            let debug = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .components()
-                .any(|part| part.as_os_str().to_string_lossy().to_lowercase().contains("debug"));
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                walk(root, &path, extension, best);
-            } else if path.extension().is_some_and(|ext| ext == extension) && !debug {
-                let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-                if best.as_ref().is_none_or(|(time, _)| modified > *time) {
-                    *best = Some((modified, path));
-                }
-            }
-        }
-    }
-    let mut best = None;
-    walk(dir, dir, extension, &mut best);
-    best.map(|(_, path)| path)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{altool_failure, newest};
-
-    #[test]
-    fn the_newest_release_build_is_found_in_a_project_whose_path_says_debug() {
-        let home = tempfile::Builder::new().prefix("debug-tools").tempdir().unwrap();
-        let out = home.path().join("gen/android/app/build/outputs/bundle");
-        for build in ["universalRelease", "universalDebug"] {
-            std::fs::create_dir_all(out.join(build)).unwrap();
-            std::fs::write(out.join(build).join("app.aab"), "").unwrap();
-        }
-        assert_eq!(newest(&out, "aab"), Some(out.join("universalRelease/app.aab")));
-    }
+    use super::altool_failure;
 
     #[test]
     fn altool_output_decides_whether_the_upload_failed() {
