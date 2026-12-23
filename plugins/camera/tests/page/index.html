@@ -25,6 +25,8 @@ h1 { font-size: 20px; }
 import { native } from './core.js';
 
 const list = document.getElementById('results');
+// The check script writes `expect.json` for the run that refuses the camera.
+const expected = await fetch('/expect.json').then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
 const photos = document.getElementById('photos');
 
 async function report(name, pass, detail = '') {
@@ -68,10 +70,44 @@ async function upload(files) {
     return (await fetch('/upload', { method: 'POST', body: form })).text();
 }
 
+/** The code and message `call` rejects with, such as `busy: The camera ...`. */
+async function refusal(call) {
+    try {
+        return `resolved ${JSON.stringify(await call())}`;
+    } catch (error) {
+        return `${error.code}: ${error.message}`;
+    }
+}
+
 const android = native.platform() === 'android';
+
+if (expected.refuse) {
+    await step('a refused camera throws permissionDenied', async () => {
+        const refused = await refusal(() => native.invoke('plugin:camera|take_photo', { options: {} }));
+        return [refused.startsWith('permissionDenied: '), refused];
+    });
+    await step('a refused camera stays refused', async () => {
+        const checked = await native.invoke('plugin:camera|check_permissions');
+        const requested = await native.invoke('plugin:camera|request_permissions');
+        return [JSON.stringify([checked, requested]) === '[{"camera":"denied"},{"camera":"denied"}]', JSON.stringify([checked, requested])];
+    });
+    await report('refused run ended', true);
+    // The script closes the app here, and opens it again with the camera allowed.
+    await new Promise(() => {});
+}
+
 await step('runs in the app', async () => [native.isNative() && ['android', 'ios'].includes(native.platform()), native.platform()]);
 
 if (android) {
+    // The next step's camera opens only when none of these left the plugin busy.
+    await step('refuse bad options', async () => {
+        const refused = [];
+        for (const [command, options] of [['take_photo', { maxSize: 0 }], ['take_photo', { quality: 2 }], ['pick', { limit: 0 }], ['pick', { type: 'photo' }]]) {
+            refused.push(await refusal(() => native.invoke(`plugin:camera|${command}`, { options })));
+        }
+        return [refused.every((message) => message.startsWith('invalidOption: ')), refused.join(' ')];
+    });
+
     await step('take a photo', async () => {
         const photo = await native.camera.takePhoto({ maxSize: 800 });
         if (!photo) return [false, 'resolved null'];
@@ -126,12 +162,8 @@ if (android) {
     });
 
     await step('read a file only once', async () => {
-        try {
-            await native.invoke('plugin:camera|read', { id: '0' });
-            return [false, 'read it again'];
-        } catch (error) {
-            return [String(error).includes('can be read once'), String(error)];
-        }
+        const refused = await refusal(() => native.invoke('plugin:camera|read', { id: '0' }));
+        return [refused.startsWith('unreadable: ') && refused.includes('can be read once'), refused];
     });
 }
 

@@ -5,6 +5,7 @@
 //! a Safari view, so the page has the browser's own cookies, password autofill, and reader mode,
 //! and the app never sees what the user types there. The call resolves once the user closes it.
 
+use serde_json::{json, Value};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
 
@@ -31,10 +32,17 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     builder.build()
 }
 
+/// What a refused call rejects with: a message to show, and a code for the page to match, which the
+/// guest package lists as `BrowserErrorCode`.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn refusal(code: &str, message: String) -> Value {
+    json!({ "message": message, "code": code })
+}
+
 /// Checks `url` is a web page the browser can show. Other schemes, such as `javascript:` or
 /// `file:`, would run in or read from the app rather than show a page.
 #[cfg_attr(not(mobile), allow(dead_code))]
-fn web_page(url: &str) -> Result<&str, String> {
+fn web_page(url: &str) -> Result<&str, Value> {
     let url = url.trim();
     match url.split_once("://") {
         Some((scheme, rest))
@@ -42,15 +50,19 @@ fn web_page(url: &str) -> Result<&str, String> {
         {
             Ok(url)
         }
-        _ => Err(format!("The in-app browser opens http and https pages, not \"{url}\".")),
+        _ => Err(refusal("notAllowed", format!("The in-app browser opens http and https pages, not \"{url}\"."))),
     }
 }
 
 #[cfg(mobile)]
 mod phone {
     use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+    use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
     use tauri::{AppHandle, Manager, Runtime};
+
+    use super::refusal;
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
@@ -64,14 +76,26 @@ mod phone {
 
     /// Opens `url` over the app, resolving once the user closes it.
     #[tauri::command]
-    pub async fn open<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    pub async fn open<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), Value> {
         let url = super::web_page(&url)?;
         app.state::<Native<R>>()
             .0
             .run_mobile_plugin_async::<Closed>("open", Open { url })
             .await
             .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(refused)
+    }
+
+    /// The native code's refusal, with its code. One it didn't foresee has none, and counts as unavailable.
+    fn refused(error: PluginInvokeError) -> Value {
+        let (code, message) = match error {
+            PluginInvokeError::InvokeRejected(refused) => (refused.code, refused.message),
+            other => (None, Some(format!("The in-app browser failed: {other}"))),
+        };
+        refusal(
+            code.as_deref().unwrap_or("unavailable"),
+            message.unwrap_or_else(|| "The in-app browser failed.".to_owned()),
+        )
     }
 }
 
@@ -90,7 +114,9 @@ mod tests {
         for url in
             ["javascript:alert(1)", "file:///data/data/app/secrets.xml", "acme.com", "https://", "", "intent://x"]
         {
-            assert!(web_page(url).is_err(), "{url} should be refused");
+            let error = web_page(url).expect_err(url);
+            assert_eq!(error["code"], "notAllowed");
+            assert!(error["message"].as_str().unwrap().contains("http and https"), "{error}");
         }
     }
 }

@@ -1,7 +1,8 @@
 /**
  * Photos and videos for Tauri apps: the phone's camera, and its photo library through the system
  * picker, which needs no permission. Each function resolves `File`s you may upload or show, or
- * their paths with `as: 'path'`, and none when the user cancels, and `save` puts a photo or video in the photo library. Register
+ * their paths with `as: 'path'`, and none when the user cancels, and `save` puts a photo or video
+ * in the photo library. A refusal throws a `CameraError` whose `code` says why. Register
  * `lairport_camera::init()`, grant `camera:default`, and give iOS and Android a reason for the
  * camera (and the microphone, to record video on iOS, and the photo library, to save on iOS).
  *
@@ -15,6 +16,62 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+
+export type CameraErrorCode =
+    | 'busy'
+    | 'invalidOption'
+    | 'noReason'
+    | 'permissionDenied'
+    | 'unavailable'
+    | 'unreadable'
+    | 'unsupported';
+
+/**
+ * The camera, the picker, or the photo library refused. `code` says why: `permissionDenied` when
+ * the user doesn't allow it, `noReason` when the app gives no reason for it, `busy` while the
+ * camera or the picker is already open, `invalidOption` for an option out of range, `unavailable`
+ * when the phone has no camera or can't open it, `unreadable` for a photo or video that can't be
+ * read, and `unsupported` when `save` gets a file that is neither.
+ */
+export class CameraError extends Error {
+    constructor(
+        message: string,
+        public readonly code: CameraErrorCode,
+    ) {
+        super(message);
+        this.name = 'CameraError';
+    }
+}
+
+/** Calls the plugin, turning its refusals into a `CameraError`. */
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+    try {
+        return await invoke<T>(`plugin:camera|${command}`, args);
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+            const refusal = error as { message: string; code: CameraErrorCode };
+
+            throw new CameraError(refusal.message, refusal.code);
+        }
+
+        throw error;
+    }
+}
+
+/** Whether the user allows the camera. `prompt` means the phone asks the next time you open it. */
+export interface CameraPermissions {
+    camera: 'granted' | 'denied' | 'prompt';
+}
+
+/** Whether the user allows the camera, without asking them. */
+export async function checkPermissions(): Promise<CameraPermissions> {
+    return call('check_permissions');
+}
+
+/** Asks for the camera without opening it. `takePhoto` and `recordVideo` ask by themselves. */
+export async function requestPermissions(): Promise<CameraPermissions> {
+    return call('request_permissions');
+}
 
 export interface PhotoOptions {
     /** Which camera opens first. Defaults to `'back'`. */
@@ -75,16 +132,16 @@ async function media(
     command: string,
     { as, ...options }: { as?: 'file' | 'path'; multiple?: boolean },
 ): Promise<(File | MediaFile)[]> {
-    const saved = await invoke<Saved[]>(`plugin:camera|${command}`, { options });
+    const saved = await call<Saved[]>(command, { options });
     const files = [];
 
     // One at a time, so memory holds a second copy of one file only.
     for (const { id, name, type } of saved) {
         if (as === 'path') {
-            files.push(await invoke<MediaFile>('plugin:camera|keep', { id }));
+            files.push(await call<MediaFile>('keep', { id }));
         } else {
             // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
-            const bytes = await invoke<ArrayBuffer | number[]>('plugin:camera|read', { id });
+            const bytes = await call<ArrayBuffer | number[]>('read', { id });
 
             files.push(new File([new Uint8Array(bytes)], name, { type }));
         }
@@ -145,13 +202,14 @@ async function base64(file: Blob): Promise<string> {
 
 /**
  * Saves a photo or video, a `File`, a `Blob`, or the path of a file in the app's own folders, to
- * the photo library. Its type comes from its first bytes, whatever its name says. Resolves where it went, or `null` when the user doesn't allow the photo library.
+ * the photo library. Its type comes from its first bytes, whatever its name says. Resolves where
+ * it went.
  */
-export async function save(file: Blob | string): Promise<SavedToGallery | null> {
+export async function save(file: Blob | string): Promise<SavedToGallery> {
     const args =
         typeof file === 'string'
             ? { path: file }
             : { name: file instanceof File ? file.name : '', type: file.type, data: await base64(file) };
 
-    return invoke<SavedToGallery | null>('plugin:camera|save', { file: args });
+    return call('save', { file: args });
 }

@@ -71,6 +71,48 @@ The file is in the app's cache, in `lairport-files/camera`, until the app next s
 
 `save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos.
 
+### Permissions and Errors
+
+`takePhoto` and `recordVideo` ask for the camera the first time. They resolve `null` only when the user cancels. When the plugin refuses, it throws a `CameraError` whose `code` says why:
+
+```js
+import { takePhoto, CameraError } from '@lairport/plugin-camera';
+
+try {
+    const photo = await takePhoto();
+} catch (error) {
+    if (error instanceof CameraError && error.code === 'permissionDenied') {
+        // Tell your user how to allow the camera in Settings.
+    }
+}
+```
+
+| Code | Why |
+| --- | --- |
+| `busy` | The camera or the picker is already open. |
+| `invalidOption` | An option is out of range, such as `quality: 2`, or `save` got no file. |
+| `noReason` | The app gives no reason for the camera, the microphone or the photo library. |
+| `permissionDenied` | The user doesn't allow the camera, or saving to the photo library. |
+| `unavailable` | The device has no camera, or the camera, the picker or the photo library failed. |
+| `unreadable` | The photo or video can't be read, was read before, or is outside the app's own folders. |
+| `unsupported` | `save` got a file that is neither a photo nor a video. |
+
+`maxSize`, `limit` and `maxDuration` must be at least 1, and `quality` from 0 to 1.
+
+To know before you open the camera, call `checkPermissions`, which never asks, or `requestPermissions`, which does. Both resolve `{ camera }`, which is `'granted'`, `'denied'` or `'prompt'`:
+
+```js
+import { checkPermissions, requestPermissions } from '@lairport/plugin-camera';
+
+let { camera } = await checkPermissions();
+
+if (camera === 'prompt') {
+    ({ camera } = await requestPermissions());
+}
+```
+
+### Platforms
+
 The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.camera.takePhoto()` opens the file chooser.
 
 ## License

@@ -15,13 +15,13 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
   @objc func open(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(OpenArgs.self)
     guard let url = URL(string: args.url), ["http", "https"].contains(url.scheme?.lowercased()) else {
-      invoke.reject("The in-app browser opens http and https pages, not \"\(args.url)\".")
+      invoke.reject("The in-app browser opens http and https pages, not \"\(args.url)\".", code: "notAllowed")
       return
     }
 
     DispatchQueue.main.async {
       guard self.pending == nil else {
-        invoke.reject("The in-app browser is already open.")
+        invoke.reject("The in-app browser is already open.", code: "busy")
         return
       }
       var presenter = self.manager.viewController
@@ -29,7 +29,7 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
         presenter = presented
       }
       guard let presenter = presenter else {
-        invoke.reject("The app has no screen to open the in-app browser on.")
+        invoke.reject("The app has no screen to open the in-app browser on.", code: "unavailable")
         return
       }
 

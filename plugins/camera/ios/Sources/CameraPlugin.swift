@@ -63,8 +63,8 @@ class CameraPlugin: Plugin {
     // Recording asks for the microphone too, and iOS ends an app that has no reason for it.
     guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
       invoke.reject(
-        "Recording video needs a reason to show your users for the microphone. Add microphone = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
-      )
+        "Recording video needs a reason to show your users for the microphone. Add microphone = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app.",
+        code: "noReason")
       return
     }
     openCamera(Pending(invoke: invoke, maxSize: nil, quality: 1), video: true, front: args.camera == "front") {
@@ -100,15 +100,14 @@ class CameraPlugin: Plugin {
   }
 
   /// Adds a photo or video to the photo library with add-only access, which never shows the app
-  /// the user's other photos. Resolves with the asset's local identifier, or none when the user
-  /// doesn't allow it.
+  /// the user's other photos. Resolves with the asset's local identifier.
   @objc func save(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(SaveArgs.self)
     // iOS ends an app that asks for the photo library without a reason.
     guard Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil else {
       invoke.reject(
-        "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
-      )
+        "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app.",
+        code: "noReason")
       return
     }
     let file = URL(fileURLWithPath: args.path)
@@ -116,7 +115,9 @@ class CameraPlugin: Plugin {
 
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else {
-        invoke.resolve([String: Any]())
+        invoke.reject(
+          "The photo library isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
+          code: "permissionDenied")
         return
       }
       var id: String?
@@ -131,32 +132,55 @@ class CameraPlugin: Plugin {
           invoke.resolve(["id": id])
         } else {
           invoke.reject(
-            "The photo or video could not be saved to the photo library: \(error?.localizedDescription ?? "unknown error")")
+            "The photo or video could not be saved to the photo library: \(error?.localizedDescription ?? "unknown error")",
+            code: "unavailable")
         }
       }
     }
   }
 
-  /// Opens the camera once the user allows it, or resolves with nothing when they don't.
+  /// Whether the user allows the camera, without asking.
+  @objc public override func checkPermissions(_ invoke: Invoke) {
+    guard hasCameraReason(invoke) else { return }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: invoke.resolve(["camera": "granted"])
+    case .notDetermined: invoke.resolve(["camera": "prompt"])
+    default: invoke.resolve(["camera": "denied"])
+    }
+  }
+
+  /// Asks for the camera without opening it. iOS asks once, then gives the same answer again.
+  @objc public override func requestPermissions(_ invoke: Invoke) {
+    guard hasCameraReason(invoke) else { return }
+    AVCaptureDevice.requestAccess(for: .video) { _ in self.checkPermissions(invoke) }
+  }
+
+  /// Rejects the call when the app gives no reason for the camera, as iOS then ends an app that asks.
+  private func hasCameraReason(_ invoke: Invoke) -> Bool {
+    if Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil { return true }
+    invoke.reject(
+      "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app.",
+      code: "noReason")
+    return false
+  }
+
+  /// Opens the camera once the user allows it.
   private func openCamera(
     _ call: Pending, video: Bool, front: Bool, configure: @escaping (UIImagePickerController) -> Void
   ) {
     let invoke = call.invoke
-    guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
-      invoke.reject(
-        "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
-      )
-      return
-    }
+    guard hasCameraReason(invoke) else { return }
     guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-      invoke.reject("This device has no camera.")
+      invoke.reject("This device has no camera.", code: "unavailable")
       return
     }
 
     AVCaptureDevice.requestAccess(for: .video) { allowed in
       DispatchQueue.main.async {
         guard allowed else {
-          invoke.resolve(["files": [Any]()])
+          invoke.reject(
+            "The camera isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
+            code: "permissionDenied")
           return
         }
         let picker = UIImagePickerController()
@@ -175,7 +199,7 @@ class CameraPlugin: Plugin {
   /// Presents over whatever is on screen, such as a dialog, unless the camera or picker is open.
   private func present(_ controller: UIViewController, for call: Pending) {
     guard pending == nil else {
-      call.invoke.reject("The camera or photo picker is already open.")
+      call.invoke.reject("The camera or photo picker is already open.", code: "busy")
       return
     }
     var presenter = manager.viewController
@@ -183,7 +207,7 @@ class CameraPlugin: Plugin {
       presenter = presented
     }
     guard let presenter = presenter else {
-      call.invoke.reject("The app has no screen to open the camera on.")
+      call.invoke.reject("The app has no screen to open the camera on.", code: "unavailable")
       return
     }
     pending = call
@@ -200,7 +224,7 @@ class CameraPlugin: Plugin {
         let files = try save(call).map { ["path": $0.path, "name": $0.name, "mimeType": $0.mimeType] }
         call.invoke.resolve(["files": files])
       } catch {
-        call.invoke.reject("The photo or video could not be saved: \(error)")
+        call.invoke.reject("The photo or video could not be saved: \(error)", code: "unreadable")
       }
     }
   }

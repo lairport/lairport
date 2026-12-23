@@ -1,6 +1,6 @@
 ## Default Permission
 
-Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.
+Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.
 
 #### This default permission set includes the following:
 
@@ -10,6 +10,8 @@ Take photos and videos, pick them from the photo library, read them or keep them
 - `allow-read`
 - `allow-keep`
 - `allow-save`
+- `allow-check-permissions`
+- `allow-request-permissions`
 
 ## Permission Table
 
@@ -19,6 +21,32 @@ Take photos and videos, pick them from the photo library, read them or keep them
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`lairport-camera:allow-check-permissions`
+
+</td>
+<td>
+
+Enables the check_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:deny-check-permissions`
+
+</td>
+<td>
+
+Denies the check_permissions command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -120,6 +148,32 @@ Enables the record_video command without any pre-configured scope.
 <td>
 
 Denies the record_video command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:allow-request-permissions`
+
+</td>
+<td>
+
+Enables the request_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:deny-request-permissions`
+
+</td>
+<td>
+
+Denies the request_permissions command without any pre-configured scope.
 
 </td>
 </tr>

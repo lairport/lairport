@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the check_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-permissions",
+          "markdownDescription": "Enables the check_permissions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-permissions",
+          "markdownDescription": "Denies the check_permissions command without any pre-configured scope."
+        },
+        {
           "description": "Enables the keep command without any pre-configured scope.",
           "type": "string",
           "const": "allow-keep",
@@ -343,6 +355,18 @@
           "markdownDescription": "Denies the record_video command without any pre-configured scope."
         },
         {
+          "description": "Enables the request_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-request-permissions",
+          "markdownDescription": "Enables the request_permissions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the request_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-request-permissions",
+          "markdownDescription": "Denies the request_permissions command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save",
@@ -367,10 +391,10 @@
           "markdownDescription": "Denies the take_photo command without any pre-configured scope."
         },
         {
-          "description": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`",
+          "description": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`"
+          "markdownDescription": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, save photos and videos to the library, and ask for the camera.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`\n- `allow-check-permissions`\n- `allow-request-permissions`"
         }
       ]
     }

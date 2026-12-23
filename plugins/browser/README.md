@@ -42,6 +42,14 @@ import { open } from '@lairport/plugin-browser';
 await open('https://acme.com/terms');
 ```
 
+When the plugin refuses, `open` throws a `BrowserError` whose `code` says why:
+
+| Code | Why |
+| --- | --- |
+| `busy` | A page is already open. |
+| `notAllowed` | The address isn't an `http` or `https` page. |
+| `unavailable` | The in-app browser can't open. |
+
 The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.browser.open()` opens the page in a new tab.
 
 ## License

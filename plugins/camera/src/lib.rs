@@ -14,9 +14,14 @@ use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
 
 #[cfg(any(mobile, test))]
+use serde_json::{json, Value};
+
+#[cfg(any(mobile, test))]
 mod folders;
 #[cfg(any(mobile, test))]
 mod kind;
+#[cfg(any(mobile, test))]
+mod options;
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_camera);
@@ -55,6 +60,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         });
 
     builder.build()
+}
+
+/// What a refused call rejects with: a message to show, and a code for the page to match, which the
+/// guest package lists as `CameraErrorCode`.
+#[cfg(any(mobile, test))]
+fn refusal(code: &str, message: impl Into<String>) -> Value {
+    json!({ "message": message.into(), "code": code })
 }
 
 /// The photo and video types the photo library takes, by file extension.
@@ -103,31 +115,36 @@ fn library_name(name: &str, mime: &str) -> String {
 
 /// The type of the photo or video named `name` that starts with `start`. Any other file is refused.
 #[cfg(any(mobile, test))]
-fn library_type(name: &str, start: &[u8]) -> Result<&'static str, String> {
+fn library_type(name: &str, start: &[u8]) -> Result<&'static str, Value> {
     kind::of(start).ok_or_else(|| {
         let what = match last_part(name) {
             "" => "this file".to_owned(),
             last => format!("\"{last}\""),
         };
-        format!("Only photos and videos can be saved to the photo library, and {what} is neither.")
+        refusal(
+            "unsupported",
+            format!("Only photos and videos can be saved to the photo library, and {what} is neither."),
+        )
     })
 }
 
 /// The photo or video at a path from the page, which must be in one of the app's own `folders`,
 /// with links resolved, and its type.
 #[cfg(any(mobile, test))]
-fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf, &'static str), String> {
+fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf, &'static str), Value> {
     use std::io::Read;
 
     if !path.exists() {
-        return Err(format!("There is no file at {} to save.", path.display()));
+        return Err(refusal("unreadable", format!("There is no file at {} to save.", path.display())));
     }
-    let file = folders::within(path, folders)
-        .ok_or_else(|| format!("{} is outside the app's own folders, so the app can't reach it.", path.display()))?;
+    let file = folders::within(path, folders).ok_or_else(|| {
+        let message = format!("{} is outside the app's own folders, so the app can't reach it.", path.display());
+        refusal("unreadable", message)
+    })?;
     let mut start = Vec::new();
     std::fs::File::open(&file)
         .and_then(|file| file.take(kind::START as u64).read_to_end(&mut start))
-        .map_err(|error| format!("The file could not be read: {error}"))?;
+        .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
     let mime = library_type(name, &start)?;
     Ok((file, mime))
 }
@@ -171,8 +188,12 @@ mod phone {
     use serde::{Deserialize, Serialize};
     use serde_json::Value;
     use tauri::ipc::Response;
+    use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
     use tauri::{AppHandle, Manager, Runtime, State};
+
+    use super::options::{PhotoOptions, PickOptions, VideoOptions};
+    use super::refusal;
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
@@ -231,55 +252,57 @@ mod phone {
     }
 
     #[tauri::command]
-    pub async fn take_photo<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, String> {
-        run(&app, "takePhoto", options).await
+    pub async fn take_photo<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
+        run(&app, "takePhoto", PhotoOptions::read(&options)).await
     }
 
     #[tauri::command]
-    pub async fn record_video<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, String> {
-        run(&app, "recordVideo", options).await
+    pub async fn record_video<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
+        run(&app, "recordVideo", VideoOptions::read(&options)).await
     }
 
     #[tauri::command]
-    pub async fn pick<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, String> {
-        run(&app, "pick", options).await
+    pub async fn pick<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
+        run(&app, "pick", PickOptions::read(&options)).await
     }
 
     /// The bytes of a file `take_photo`, `record_video`, or `pick` saved. Each file is read once,
     /// then deleted, so the cache doesn't fill up with photos.
     #[tauri::command]
-    pub async fn read(waiting: State<'_, Waiting>, id: String) -> Result<Response, String> {
-        let SavedFile { path, .. } = waiting
-            .take(&id)
-            .ok_or_else(|| format!("There is no photo or video \"{id}\" to read. Each one can be read once."))?;
+    pub async fn read(waiting: State<'_, Waiting>, id: String) -> Result<Response, Value> {
+        let SavedFile { path, .. } = waiting.take(&id).ok_or_else(|| {
+            refusal("unreadable", format!("There is no photo or video \"{id}\" to read. Each one can be read once."))
+        })?;
 
         tauri::async_runtime::spawn_blocking(move || {
-            let bytes = std::fs::read(&path).map_err(|error| format!("The file could not be read: {error}"));
+            let bytes = std::fs::read(&path)
+                .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")));
             let _ = std::fs::remove_file(&path);
             bytes.map(Response::new)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(unavailable)?
     }
 
     /// Keeps a file `take_photo`, `record_video`, or `pick` saved, without reading it, and gives
     /// its path. It is deleted when the app next starts.
     #[tauri::command]
-    pub async fn keep<R: Runtime>(app: AppHandle<R>, waiting: State<'_, Waiting>, id: String) -> Result<Kept, String> {
-        let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join(KEPT);
+    pub async fn keep<R: Runtime>(app: AppHandle<R>, waiting: State<'_, Waiting>, id: String) -> Result<Kept, Value> {
+        let folder = app.path().app_cache_dir().map_err(unavailable)?.join(KEPT);
         let SavedFile { path, name, mime_type } = waiting.take(&id).ok_or_else(|| {
-            format!("There is no photo or video \"{id}\" to keep. Each one can be read or kept once.")
+            let message = format!("There is no photo or video \"{id}\" to keep. Each one can be read or kept once.");
+            refusal("unreadable", message)
         })?;
 
         tauri::async_runtime::spawn_blocking(move || {
             let (path, size) = super::move_to(&folder, &path, &id).map_err(|error| {
                 let _ = std::fs::remove_file(&path);
-                format!("The file could not be kept: {error}")
+                refusal("unreadable", format!("The file could not be kept: {error}"))
             })?;
             Ok(Kept { path, name, mime_type, size })
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(unavailable)?
     }
 
     /// The app's own folders, whose files a page may save by path: the documents folder,
@@ -319,19 +342,24 @@ mod phone {
     }
 
     /// Where the photo or video went: a `content://` URI on Android, and the asset's local
-    /// identifier on iOS. No `id` when the user didn't allow the photo library.
-    #[derive(Deserialize, Serialize)]
+    /// identifier on iOS.
+    #[derive(Serialize)]
     pub struct InLibrary {
-        id: Option<String>,
-        name: Option<String>,
+        id: String,
+        name: String,
     }
 
-    /// Saves a photo or video to the photo library, resolving where it went, or `null` when the
-    /// user doesn't allow it.
+    /// What the native code answers once the library has the photo or video.
+    #[derive(Deserialize)]
+    struct Added {
+        id: String,
+    }
+
+    /// Saves a photo or video to the photo library, resolving where it went.
     #[tauri::command]
-    pub async fn save<R: Runtime>(app: AppHandle<R>, file: ToSave) -> Result<Option<InLibrary>, String> {
+    pub async fn save<R: Runtime>(app: AppHandle<R>, file: ToSave) -> Result<InLibrary, Value> {
         let next = app.state::<Waiting>().next.fetch_add(1, Ordering::Relaxed);
-        let saving = app.path().app_cache_dir().map_err(|error| error.to_string())?.join(SAVING);
+        let saving = app.path().app_cache_dir().map_err(unavailable)?.join(SAVING);
         let folders = own_folders(&app);
 
         let (path, name, mime_type, temporary) =
@@ -340,13 +368,13 @@ mod phone {
                     use base64::Engine;
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(&data)
-                        .map_err(|error| format!("The file could not be read: {error}"))?;
+                        .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
                     let mime_type = super::library_type(&file.name, &bytes)?;
                     let name = super::library_name(&file.name, mime_type);
                     let path = saving.join(format!("{next}.{}", name.rsplit('.').next().unwrap_or_default()));
                     std::fs::create_dir_all(&saving)
                         .and_then(|()| std::fs::write(&path, bytes))
-                        .map_err(|error| format!("The file could not be saved: {error}"))?;
+                        .map_err(|error| refusal("unavailable", format!("The file could not be saved: {error}")))?;
                     Ok((path, name, mime_type, true))
                 }
                 (None, Some(path)) => {
@@ -354,28 +382,49 @@ mod phone {
                     let (path, mime_type) = super::file_to_save(&path, &named, &folders)?;
                     Ok((path, super::library_name(&named, mime_type), mime_type, false))
                 }
-                (None, None) => Err("Pass a File, a Blob, or the path of a file the app saved.".to_owned()),
+                (None, None) => {
+                    Err(refusal("invalidOption", "Pass a File, a Blob, or the path of a file the app saved."))
+                }
             })
             .await
-            .map_err(|error| error.to_string())??;
+            .map_err(unavailable)??;
 
         let native = app.state::<Native<R>>();
-        let saved: Result<InLibrary, String> = native
+        let added: Result<Added, _> = native
             .0
             .run_mobile_plugin_async("save", NativeSave { path: path.clone(), name: name.clone(), mime_type })
-            .await
-            .map_err(|error| error.to_string());
+            .await;
         if temporary {
             let _ = std::fs::remove_file(&path);
         }
-        let saved = saved?;
-        Ok(saved.id.is_some().then_some(InLibrary { id: saved.id, name: Some(name) }))
+        let Added { id } = added.map_err(refused)?;
+        Ok(InLibrary { id, name })
     }
 
-    async fn run<R: Runtime>(app: &AppHandle<R>, command: &str, options: Value) -> Result<Vec<Picked>, String> {
+    /// The native code's refusal, with its code. One it didn't foresee has none, and counts as unavailable.
+    fn refused(error: PluginInvokeError) -> Value {
+        match error {
+            PluginInvokeError::InvokeRejected(refused) => refusal(
+                refused.code.as_deref().unwrap_or("unavailable"),
+                refused.message.unwrap_or_else(|| "The camera or photo picker failed.".to_owned()),
+            ),
+            other => unavailable(other),
+        }
+    }
+
+    fn unavailable(error: impl std::fmt::Display) -> Value {
+        refusal("unavailable", format!("The camera or photo picker failed: {error}"))
+    }
+
+    /// Opens the camera or the picker with the options the page gave, unless one is wrong.
+    async fn run<R: Runtime>(
+        app: &AppHandle<R>,
+        command: &str,
+        options: Result<impl Serialize, String>,
+    ) -> Result<Vec<Picked>, Value> {
+        let options = options.map_err(|message| refusal("invalidOption", message))?;
         let native = app.state::<Native<R>>();
-        let saved: Saved =
-            native.0.run_mobile_plugin_async(command, options).await.map_err(|error| error.to_string())?;
+        let saved: Saved = native.0.run_mobile_plugin_async(command, options).await.map_err(refused)?;
         let waiting = app.state::<Waiting>();
         let mut files = waiting.files.lock().unwrap();
 
@@ -397,6 +446,8 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    use serde_json::{json, Value};
 
     use super::{clear, file_to_save, library_name, library_type, move_to};
 
@@ -420,7 +471,7 @@ mod tests {
         }
 
         /// What saving `path` by path gives, when only `documents` belongs to the app.
-        fn save(&self, path: &Path) -> Result<(PathBuf, &'static str), String> {
+        fn save(&self, path: &Path) -> Result<(PathBuf, &'static str), Value> {
             file_to_save(path, &path.to_string_lossy(), &[self.0.join("missing"), self.0.join("documents")])
         }
     }
@@ -452,9 +503,10 @@ mod tests {
 
     #[test]
     fn refuses_what_the_photo_library_does_not_take() {
-        let error = library_type("report.pdf", b"%PDF-1.4").unwrap_err();
-        assert!(error.contains("\"report.pdf\" is neither"), "{error}");
-        assert!(library_type("", b"").unwrap_err().contains("this file is neither"));
+        for (name, bytes, what) in [("report.pdf", &b"%PDF-1.4"[..], "\"report.pdf\""), ("", b"", "this file")] {
+            let message = format!("Only photos and videos can be saved to the photo library, and {what} is neither.");
+            assert_eq!(library_type(name, bytes), Err(json!({ "message": message, "code": "unsupported" })));
+        }
     }
 
     #[test]
@@ -471,7 +523,7 @@ mod tests {
     fn refuses_a_text_file_named_as_a_photo() {
         let root = Folder::new();
         let error = root.save(&root.write("documents/x.jpg", b"token=secret")).unwrap_err();
-        assert!(error.contains("\"x.jpg\" is neither"), "{error}");
+        assert!(error["message"].as_str().unwrap().contains("\"x.jpg\" is neither"), "{error}");
     }
 
     #[test]
@@ -479,11 +531,12 @@ mod tests {
         let root = Folder::new();
         let outside = root.write("outside.jpg", PHOTO);
         for path in [outside, root.0.join("documents/../outside.jpg"), root.0.join("documents")] {
-            let error = format!("{} is outside the app's own folders, so the app can't reach it.", path.display());
-            assert_eq!(root.save(&path), Err(error));
+            let message = format!("{} is outside the app's own folders, so the app can't reach it.", path.display());
+            assert_eq!(root.save(&path), Err(json!({ "message": message, "code": "unreadable" })));
         }
         let missing = root.0.join("documents/missing.jpg");
-        assert_eq!(root.save(&missing), Err(format!("There is no file at {} to save.", missing.display())));
+        let message = format!("There is no file at {} to save.", missing.display());
+        assert_eq!(root.save(&missing), Err(json!({ "message": message, "code": "unreadable" })));
     }
 
     #[cfg(unix)]
@@ -492,7 +545,8 @@ mod tests {
         let root = Folder::new();
         let link = root.0.join("documents/link.jpg");
         std::os::unix::fs::symlink(root.write("outside.jpg", PHOTO), &link).unwrap();
-        assert!(root.save(&link).unwrap_err().contains("is outside the app's own folders"));
+        let error = root.save(&link).unwrap_err();
+        assert!(error["message"].as_str().unwrap().contains("is outside the app's own folders"), "{error}");
     }
 
     #[test]

@@ -97,6 +97,41 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { camera: 'front' } });
     });
 
+    it("turns the camera's refusals into a CameraError with their code", async () => {
+        core.invoke.mockRejectedValue({ message: "The camera isn't allowed.", code: 'permissionDenied' });
+
+        for (const refused of [camera.takePhoto(), camera.save('/data/files/tour.mp4'), camera.requestPermissions()]) {
+            const error = await refused.catch((error: unknown) => error);
+            expect(error).toBeInstanceOf(camera.CameraError);
+            expect(error).toMatchObject({ code: 'permissionDenied', message: "The camera isn't allowed." });
+        }
+
+        // Tauri's own refusals are strings, and stay as they are.
+        core.invoke.mockRejectedValue('camera.take_photo not allowed. Plugin not found');
+        await expect(camera.takePhoto()).rejects.toBe('camera.take_photo not allowed. Plugin not found');
+    });
+
+    it('checks and asks for the camera', async () => {
+        core.invoke.mockImplementation(async (command: string) => ({
+            camera: command === 'plugin:camera|request_permissions' ? 'granted' : 'prompt',
+        }));
+
+        expect(await camera.checkPermissions()).toEqual({ camera: 'prompt' });
+        expect(await camera.requestPermissions()).toEqual({ camera: 'granted' });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|check_permissions', undefined);
+    });
+
+    it("turns the in-app browser's refusals into a BrowserError with their code", async () => {
+        core.invoke.mockRejectedValue({ message: 'The in-app browser is already open.', code: 'busy' });
+
+        const error = await browser.open('https://acme.com').catch((error: unknown) => error);
+
+        expect(error).toBeInstanceOf(browser.BrowserError);
+        expect(error).toMatchObject({ code: 'busy', message: 'The in-app browser is already open.' });
+        core.invoke.mockRejectedValue('plugin browser not found');
+        await expect(browser.open('https://acme.com')).rejects.toBe('plugin browser not found');
+    });
+
     it('hides the keyboard, sets its accessory bar, and listens for changes', async () => {
         const listener = { unregister: vi.fn() };
         core.addPluginListener.mockResolvedValue(listener);
@@ -183,6 +218,38 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:share|share', {
             share: { title: 'Receipt', text: undefined, url: undefined, files: [{ name: 'receipt.pdf', type: 'application/pdf', data: 'aGk=' }] },
         });
+    });
+});
+
+describe('the error types list the codes the native code gives', () => {
+    const sources = import.meta.glob<string>(
+        ['../{browser,camera}/src/*.rs', '../{browser,camera}/ios/Sources/*.swift', '../{browser,camera}/android/src/main/java/*.kt'],
+        { query: '?raw', import: 'default', eager: true },
+    );
+    const packages = import.meta.glob<string>('../{browser,camera}/guest-js/index.ts', { query: '?raw', import: 'default', eager: true });
+    const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((match) => match[1]);
+
+    it.each([
+        ['browser', 'BrowserErrorCode'],
+        ['camera', 'CameraErrorCode'],
+    ])('for the %s, both ways round', (plugin, type) => {
+        const [, union] = packages[`../${plugin}/guest-js/index.ts`].match(new RegExp(`type ${type} =([^;]+);`)) ?? [];
+        const files = Object.entries(sources).filter(([file]) => file.startsWith(`../${plugin}/`));
+        const given = files.flatMap(([file, source]) =>
+            // `refusal("busy", ...)` in Rust, `code = "busy"` in Kotlin and `code: "busy"` in Swift.
+            file.endsWith('.rs') ? all(source.split('mod tests {')[0], /\brefusal\(\s*"(\w+)"/g) : all(source, /\bcode[:=\s]+"(\w+)"/g),
+        );
+
+        expect(files.map(([file]) => file.split('.').pop())).toEqual(expect.arrayContaining(['rs', 'kt', 'swift']));
+        expect([...new Set(given)].sort()).toEqual(all(union, /'(\w+)'/g).sort());
+    });
+
+    it('gives each native refusal a code', () => {
+        for (const [file, source] of Object.entries(sources).filter(([file]) => !file.endsWith('.rs'))) {
+            // `fail` in Kotlin passes on the code it is given.
+            const refusals = source.replace(/fun fail\([^}]+}/, '').match(/\b(reject|fail)\(/g) ?? [];
+            expect(all(source, /\bcode[:=\s]+"(\w+)"/g), file).toHaveLength(refusals.length);
+        }
     });
 });
 

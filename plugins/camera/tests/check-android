@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
+# Runs the camera check page on a running Android emulator or phone. The first launch has the camera
+# refused and expects `permissionDenied`. The second passes bad options, allows the camera, takes a
 # photo in the camera app, cancels it, and records a video that the app uploads by its path. Then
 # picks two photos, one, and one to save by its path in the system photo picker, cancels the picker,
 # saves a photo and a video to the photo library, and finds them there. Takes a screenshot at each
@@ -15,6 +16,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/out"
 log="$out/server.log"
 app=app.lairport.cameracheck
+permission=android.permission.CAMERA
 mkdir -p "$out"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
@@ -41,6 +43,7 @@ finish() {
     adb uninstall "$app" > /dev/null 2>&1 || true
     adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
+    rm -f "$here/page/expect.json"
 }
 trap finish EXIT
 adb logcat -c || true
@@ -84,8 +87,9 @@ for _ in $(seq 1 100); do
     sleep 0.2
 done
 adb reverse tcp:8000 tcp:8000
-adb install -r "$apk" > /dev/null
-adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+adb uninstall "$app" > /dev/null 2>&1 || true
+adb install "$apk" > /dev/null
+launch() { adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null; }
 
 screenshot() {
     adb exec-out screencap -p > "$out/$1.png"
@@ -248,6 +252,20 @@ capture() {
     done
     wait_for_result "$1"
 }
+
+# Run 1: refused, as when the user taps "Don't allow" twice, so Android stops asking.
+echo '{ "refuse": true }' > "$here/page/expect.json"
+adb shell pm revoke "$app" "$permission" 2>/dev/null || true
+adb shell pm set-permission-flags "$app" "$permission" user-fixed
+launch
+wait_for_result 'refused run ended'
+screenshot refused
+adb shell am force-stop "$app"
+
+# Run 2: Android asks again, and the script allows it.
+rm -f "$here/page/expect.json"
+adb shell pm clear-permission-flags "$app" "$permission" user-fixed
+launch
 
 capture 'take a photo' camera
 

@@ -31,6 +31,9 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 
+private const val NO_CAMERA_REASON =
+    "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
+
 /** The camera app saves into the cache through this provider, named so it can't clash with the app's own. */
 class CameraFileProvider : FileProvider()
 
@@ -91,29 +94,60 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun takePhoto(invoke: Invoke) {
-        if (start(invoke)) withCamera(invoke, "photoAllowed")
+        if (start(invoke)) guarded(invoke) { withCamera(invoke, "photoAllowed") }
     }
 
     @Command
     fun recordVideo(invoke: Invoke) {
-        if (start(invoke)) withCamera(invoke, "videoAllowed")
+        if (start(invoke)) guarded(invoke) { withCamera(invoke, "videoAllowed") }
     }
 
     @Command
     fun pick(invoke: Invoke) {
-        if (!start(invoke)) return
-        val args = invoke.parseArgs(PickArgs::class.java)
-        val request = PickVisualMediaRequest.Builder().setMediaType(mediaType(args.type)).build()
-        val intent = if (several(args)) {
-            picker(args.limit).createIntent(activity, request)
-        } else {
-            PickVisualMedia().createIntent(activity, request)
-        }
-        try {
+        if (start(invoke)) guarded(invoke) {
+            val args = invoke.parseArgs(PickArgs::class.java)
+            val request = PickVisualMediaRequest.Builder().setMediaType(mediaType(args.type)).build()
+            val intent = if (several(args)) {
+                picker(args.limit).createIntent(activity, request)
+            } else {
+                PickVisualMedia().createIntent(activity, request)
+            }
             startActivityForResult(invoke, intent, "picked")
-        } catch (error: Exception) {
-            fail(invoke, "The photo picker could not open: ${error.message}")
         }
+    }
+
+    /** Whether the user allows the camera. Tauri's own answer would also hold `storage`. */
+    @Command
+    override fun checkPermissions(invoke: Invoke) {
+        if (isPermissionDeclared("camera")) {
+            invoke.resolve(cameraPermission())
+        } else {
+            invoke.reject(NO_CAMERA_REASON, code = "noReason")
+        }
+    }
+
+    /**
+     * Asks for the camera without opening it. Tauri keeps one permission callback, so a second
+     * prompt while one is on screen would leave the first call waiting forever.
+     */
+    @Command
+    override fun requestPermissions(invoke: Invoke) {
+        if (start(invoke)) guarded(invoke) { withCamera(invoke, "cameraAnswered") }
+    }
+
+    @PermissionCallback
+    fun cameraAnswered(invoke: Invoke) {
+        busy = false
+        invoke.resolve(cameraPermission())
+    }
+
+    private fun cameraPermission(): JSObject {
+        val state = when (getPermissionState("camera")) {
+            PermissionState.GRANTED -> "granted"
+            PermissionState.DENIED -> "denied"
+            else -> "prompt"
+        }
+        return JSObject().put("camera", state)
     }
 
     /**
@@ -128,7 +162,8 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             saveToLibrary(invoke)
         } else if (!isPermissionDeclared("storage")) {
             invoke.reject(
-                "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
+                "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app.",
+                code = "noReason"
             )
         } else {
             requestPermissionForAlias("storage", invoke, "storageAllowed")
@@ -140,24 +175,27 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         if (getPermissionState("storage") == PermissionState.GRANTED) {
             saveToLibrary(invoke)
         } else {
-            invoke.resolve(JSObject())
+            invoke.reject(
+                "The photo library isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
+                code = "permissionDenied"
+            )
         }
     }
 
     private fun saveToLibrary(invoke: Invoke) {
-        val args = invoke.parseArgs(SaveArgs::class.java)
         worker.execute {
             try {
+                val args = invoke.parseArgs(SaveArgs::class.java)
                 val uri = Library.add(activity, File(args.path), args.name, args.mimeType)
                 invoke.resolve(JSObject().put("id", uri.toString()))
             } catch (error: Throwable) {
-                invoke.reject("The photo or video could not be saved to the photo library: ${error.message ?: error}")
+                invoke.reject("The photo or video could not be saved to the photo library: ${error.message ?: error}", code = "unavailable")
             }
         }
     }
 
     @ActivityCallback
-    fun picked(invoke: Invoke, result: ActivityResult) {
+    fun picked(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
         val args = invoke.parseArgs(PickArgs::class.java)
         val uris = if (several(args)) {
             picker(args.limit).parseResult(result.resultCode, result.data)
@@ -179,29 +217,31 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @ActivityCallback
-    fun photoTaken(invoke: Invoke, result: ActivityResult) {
+    fun photoTaken(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
         val args = invoke.parseArgs(PhotoArgs::class.java)
         captured(invoke, result) { Media.savePhoto(it, folder, args.maxSize, args.quality) }
     }
 
     @ActivityCallback
-    fun videoRecorded(invoke: Invoke, result: ActivityResult) {
+    fun videoRecorded(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
         captured(invoke, result) { Media.saveVideo(it) }
     }
 
     /**
-     * Opens the camera once the user allows it. The camera app needs no permission of its own,
-     * but Android refuses it to an app that declares CAMERA without being granted it, and
-     * `[permissions] camera` declares it. Without that key, iOS has no prompt text, so both
-     * phones ask for it.
+     * Runs `callback` once the user answers for the camera, or at once when they have allowed it.
+     * The camera app needs no permission of its own, but Android refuses it to an app that
+     * declares CAMERA without being granted it, and `[permissions] camera` declares it. Without
+     * that key, iOS has no prompt text, so both phones ask for it.
      */
     private fun withCamera(invoke: Invoke, callback: String) {
         if (!isPermissionDeclared("camera")) {
-            fail(invoke,
-                "The camera needs a reason to show your users. Add camera = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
-            )
+            fail(invoke, NO_CAMERA_REASON, code = "noReason")
         } else if (getPermissionState("camera") == PermissionState.GRANTED) {
-            if (callback == "photoAllowed") photoAllowed(invoke) else videoAllowed(invoke)
+            when (callback) {
+                "photoAllowed" -> photoAllowed(invoke)
+                "videoAllowed" -> videoAllowed(invoke)
+                else -> cameraAnswered(invoke)
+            }
         } else {
             requestPermissionForAlias("camera", invoke, callback)
         }
@@ -211,11 +251,15 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         if (getPermissionState("camera") == PermissionState.GRANTED) {
             open()
         } else {
-            done(invoke, emptyList())
+            fail(
+                invoke,
+                "The camera isn't allowed. Your user can allow it in the app's page in Settings, which native.device.openSettings() opens.",
+                code = "permissionDenied"
+            )
         }
     }
 
-    private fun openCamera(invoke: Invoke, video: Boolean) {
+    private fun openCamera(invoke: Invoke, video: Boolean) = guarded(invoke) {
         val camera: String?
         val intent = if (video) {
             val args = invoke.parseArgs(VideoArgs::class.java)
@@ -229,8 +273,8 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         if (intent.resolveActivity(activity.packageManager) == null) {
-            fail(invoke, "This device has no camera app.")
-            return
+            fail(invoke, "This device has no camera app.", code = "unavailable")
+            return@guarded
         }
 
         val file = File(folder, UUID.randomUUID().toString() + if (video) ".mp4" else ".jpg")
@@ -250,7 +294,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             startActivityForResult(invoke, intent, if (video) "videoRecorded" else "photoTaken")
         } catch (error: Exception) {
             capture = null
-            fail(invoke, "The camera could not open: ${error.message}")
+            fail(invoke, "The camera could not open: ${error.message}", code = "unavailable")
         }
     }
 
@@ -268,7 +312,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     /** Marks the camera or picker open, or rejects the call when one already is. */
     private fun start(invoke: Invoke): Boolean {
         if (busy) {
-            invoke.reject("The camera or photo picker is already open.")
+            invoke.reject("The camera or photo picker is already open.", code = "busy")
             return false
         }
         busy = true
@@ -280,9 +324,21 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(saved(files))
     }
 
-    private fun fail(invoke: Invoke, message: String) {
+    private fun fail(invoke: Invoke, message: String, code: String) {
         busy = false
-        invoke.reject(message)
+        invoke.reject(message, code)
+    }
+
+    /**
+     * Runs `body`, and rejects the call when it throws, as an error that got out would leave the
+     * camera busy until the app restarts.
+     */
+    private inline fun guarded(invoke: Invoke, body: () -> Unit) {
+        try {
+            body()
+        } catch (error: Throwable) {
+            fail(invoke, "The camera or photo picker failed: ${error.message ?: error}", code = "unavailable")
+        }
     }
 
     /**
@@ -294,7 +350,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 done(invoke, files())
             } catch (error: Throwable) {
-                fail(invoke, "The photo or video could not be saved: ${error.message ?: error}")
+                fail(invoke, "The photo or video could not be saved: ${error.message ?: error}", code = "unreadable")
             }
         }
     }

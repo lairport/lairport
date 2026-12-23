@@ -27,7 +27,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun open(invoke: Invoke) {
         if (busy) {
-            invoke.reject("The in-app browser is already open.")
+            invoke.reject("The in-app browser is already open.", code = "busy")
             return
         }
         val args = invoke.parseArgs(OpenArgs::class.java)
@@ -40,7 +40,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
             startActivityForResult(invoke, tab.intent, "closed")
         } catch (error: Exception) {
             busy = false
-            invoke.reject("The in-app browser could not open: ${error.message}")
+            invoke.reject("The in-app browser could not open: ${error.message}", code = "unavailable")
         }
     }
 
