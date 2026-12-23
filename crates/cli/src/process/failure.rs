@@ -14,8 +14,8 @@ use crate::ui;
 pub const LOGS_DIR: &str = "target/lairport/logs";
 /// How many logs of each name stay.
 const KEPT: usize = 5;
-/// The lines a cause is looked for in. `dev` can print for days, and a failure ends the output.
-const TAIL: usize = 2000;
+/// The lines kept for a failure. `dev` can print for days, and a failure ends the output.
+pub const TAIL: usize = 2000;
 /// How many error lines a failure shows.
 const ERROR_LINES: usize = 10;
 /// What the log has in place of a password or token.
@@ -66,26 +66,38 @@ impl Log {
 
     /// Adds one line of output.
     pub fn line(&mut self, line: &str) {
-        let plain = ui::strip_ansi(line);
-        // A progress bar returns to the start of its line to write over it.
-        let text = plain.trim_end().rsplit('\r').next().unwrap_or_default();
-        self.write(&self.mask(text));
+        self.save(line);
+        self.remember(line);
+    }
+
+    /// Writes one line of output to the file only, so a failure doesn't show it.
+    pub fn save(&mut self, line: &str) {
+        self.write(&self.mask(&plain(line)));
+    }
+
+    /// Keeps one line of output for a failure, without writing it to the file.
+    pub fn remember(&mut self, line: &str) {
         if self.tail.len() == TAIL {
             self.tail.pop_front();
         }
-        self.tail.push_back(text.to_owned());
+        self.tail.push_back(plain(line));
+    }
+
+    /// Forgets the output so far, which a later failure has nothing to do with.
+    pub fn forget(&mut self) {
+        self.tail.clear();
     }
 
     /// Shows the last error lines, adds them and the log to the `--json` output, and returns the
-    /// known cause and the help for the error.
-    pub fn failure(&self) -> (Option<Cause>, String) {
-        let output = self.tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
+    /// known cause, looked for in the last `cause_lines` lines, and the help for the error.
+    pub fn failure(&self, cause_lines: usize) -> (Option<Cause>, String) {
+        // Hidden before a long line is cut, which could leave the first part of a password.
+        let output = self.tail.iter().map(|line| self.mask(line)).collect::<Vec<_>>().join("\n");
         let mut lines = error_lines(&output);
         let title = if lines.is_empty() { "The end of the output:" } else { "The last errors in the output:" };
         if lines.is_empty() {
             lines = last(output.lines().map(str::trim).filter(|line| !line.is_empty()));
         }
-        let lines: Vec<String> = lines.iter().map(|line| self.mask(line)).collect();
         if !lines.is_empty() {
             ui::err_line("");
             ui::heading(title);
@@ -96,7 +108,8 @@ impl Log {
         }
         ui::data("error_lines", &lines);
         ui::data("log", &self.path);
-        let cause = explain(&output);
+        let recent = self.tail.iter().skip(self.tail.len().saturating_sub(cause_lines));
+        let cause = explain(&recent.map(String::as_str).collect::<Vec<_>>().join("\n"));
         let mut help = match &cause {
             Some(cause) => cause.help.to_owned(),
             None => "the output above shows why; run `lairport doctor` if a tool is missing".to_owned(),
@@ -119,6 +132,12 @@ impl Log {
     }
 }
 
+/// A line of output as a terminal leaves it, without colors.
+fn plain(line: &str) -> String {
+    // A progress bar returns to the start of its line to write over it.
+    ui::strip_ansi(line).trim_end().rsplit('\r').next().unwrap_or_default().to_owned()
+}
+
 /// Makes room for `<name>.log` by renaming the earlier ones, and creates it.
 fn create(project: &Project, name: &str) -> std::io::Result<File> {
     let dir = project.path(LOGS_DIR);
@@ -138,9 +157,14 @@ fn create(project: &Project, name: &str) -> std::io::Result<File> {
 fn is_secret(name: &str) -> bool {
     let name = name.to_uppercase();
     let names_a_file = ["_PATH", "_FILE"].iter().any(|end| name.ends_with(end));
-    let words = ["PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "PRIVATE_KEY"];
+    let words = ["PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "PRIVATE_KEY", "APIKEY"];
+    // Too short to look for inside other words, such as COMPASS and PATH.
+    let short = ["PASS", "PWD", "PAT"];
     !names_a_file
-        && (words.iter().any(|word| name.contains(word))
+        // The shell's current folder.
+        && name != "PWD"
+        && (name.split('_').any(|word| short.contains(&word))
+            || words.iter().any(|word| name.contains(word))
             || ["_KEY", "_CERTIFICATE"].iter().any(|end| name.ends_with(end)))
 }
 
@@ -155,17 +179,44 @@ fn secrets(project: &Project, process: &Process) -> Vec<String> {
         .flat_map(|(name, value)| match is_secret(&name) {
             // A key can have several lines, and the log is written line by line.
             true => value.lines().map(|line| line.trim().to_owned()).collect(),
-            false => url::Url::parse(&value)
-                .ok()
-                .and_then(|url| url.password().map(str::to_owned))
-                .into_iter()
-                .collect::<Vec<_>>(),
+            false => address_passwords(&value),
         })
         .filter(|secret| secret.len() >= SECRET_LENGTH)
         .collect();
     secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     secrets.dedup();
     secrets
+}
+
+/// The password in the address `value` in each form a program can print: as written, as a URL parser
+/// encodes it, and decoded.
+fn address_passwords(value: &str) -> Vec<String> {
+    let Some((_, rest)) = value.split_once("://") else { return Vec::new() };
+    let (parsed, authority) = match url::Url::parse(value) {
+        Ok(url) => match url.password() {
+            Some(password) => (Some(password.to_owned()), rest.split(['/', '?', '#']).next().unwrap_or_default()),
+            None => return Vec::new(),
+        },
+        // A password with a `/`, `?`, or `#` that should have been encoded.
+        Err(_) => (None, rest),
+    };
+    let written = authority.rsplit_once('@').and_then(|(user, _)| user.split_once(':')).map(|(_, password)| password);
+    let decoded = written.map(percent_decoded);
+    written.map(str::to_owned).into_iter().chain(parsed).chain(decoded).collect()
+}
+
+/// `text` with each `%40` and the like as the character it stands for.
+fn percent_decoded(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, after @ ..] = rest {
+        let digit = |at: usize| after.get(at).and_then(|byte| (*byte as char).to_digit(16));
+        (rest, _) = match (first, digit(0), digit(1)) {
+            (b'%', Some(high), Some(low)) => (&after[2..], bytes.push((high * 16 + low) as u8)),
+            _ => (after, bytes.push(*first)),
+        };
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The last [`ERROR_LINES`] of `lines`, each short enough to read.
@@ -339,7 +390,7 @@ pub fn explain(output: &str) -> Option<Cause> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LOGS_DIR, Log, error_lines, explain, is_secret};
+    use super::{LOGS_DIR, Log, address_passwords, error_lines, explain, is_secret};
     use crate::process::Process;
     use crate::project::Project;
 
@@ -502,11 +553,49 @@ Caused by:
 
     #[test]
     fn secret_variables_are_known_by_name() {
-        for name in ["APP_KEY", "DB_PASSWORD", "TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE", "npm_token"] {
+        for name in [
+            "APP_KEY",
+            "DB_PASSWORD",
+            "TAURI_SIGNING_PRIVATE_KEY",
+            "APPLE_CERTIFICATE",
+            "npm_token",
+            "SMTP_PASS",
+            "DB_PWD",
+            "GITHUB_PAT",
+            "MAPS_APIKEY",
+        ] {
             assert!(is_secret(name), "{name}");
         }
-        for name in ["APP_URL", "APPLE_API_KEY_PATH", "ANDROID_KEY_ALIAS", "NDK_HOME", "SERVER_PORT"] {
+        for name in [
+            "APP_URL",
+            "APPLE_API_KEY_PATH",
+            "ANDROID_KEY_ALIAS",
+            "NDK_HOME",
+            "SERVER_PORT",
+            "PWD",
+            "OLDPWD",
+            "PATH",
+            "COMPASS_URL",
+            "DB_PASS_FILE",
+        ] {
             assert!(!is_secret(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_password_in_an_address_is_known_in_every_form() {
+        for (address, forms) in [
+            ("postgres://me:c2VjcmV0cGFzcw==@db/app", &["c2VjcmV0cGFzcw==", "c2VjcmV0cGFzcw%3D%3D"][..]),
+            ("postgres://me:horse%40battery@db/app?x=a@b", &["horse%40battery", "horse@battery"]),
+            ("postgres://me:horse@battery@db/app", &["horse@battery", "horse%40battery"]),
+            ("postgres://me:horse/battery@db/app", &["horse/battery"]),
+            ("redis://:battery100%@cache", &["battery100%"]),
+        ] {
+            let found = address_passwords(address);
+            assert!(forms.iter().all(|form| found.iter().any(|password| password == form)), "{address}: {found:?}");
+        }
+        for address in ["http://localhost:8000/@vite/client", "me@acme.com", "https://acme.com/a:b@c", "local"] {
+            assert_eq!(address_passwords(address), [""; 0], "{address}");
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::project::Project;
 use crate::ui;
 
 mod failure;
-pub use failure::Log;
+pub use failure::{Cause, Log};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
@@ -127,7 +127,7 @@ impl Process {
         if status.success() {
             return Ok(());
         }
-        let (cause, help) = lock(log).failure();
+        let (cause, help) = lock(log).failure(failure::TAIL);
         Err(match cause {
             Some(cause) => miette!(code = cause.code, help = help, "{}", cause.message),
             None => miette!(code = "process::failed", help = help, "`{}` failed ({status})", self.display()),

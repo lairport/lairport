@@ -2148,6 +2148,49 @@ fn a_failed_dev_process_is_an_error_with_its_last_lines_and_log() {
 
 #[cfg(unix)]
 #[test]
+fn a_failed_dev_process_hides_passwords_and_blames_no_old_line() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // The other tests that start dev use the default port.
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), format!("{config}\n[dev]\nvite_port = 5188\n")).unwrap();
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    package["scripts"]["dev:server"] = "sleep 20".into();
+    package["scripts"]["dev:vite"] = "sh -c 'sleep 20' vite".into();
+    package["scripts"]["dev:queue"] = "sh queue.sh".into();
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    // The key in the last line crosses the place where a long line is cut.
+    let script = format!(
+        "echo '    Finished `dev` profile in 2s'\necho '     Running `target/debug/queue`'\n\
+         echo \"[7] Couldn't connect to server, trying again\"\n\
+         echo 'error: mail hunter2hunter2 db c2VjcmV0cGFzcw=='\necho 'error: {}base64:{}'\nexit 3\n",
+        "x".repeat(250),
+        "k".repeat(44)
+    );
+    std::fs::write(root.join("queue.sh"), script).unwrap();
+    let output = cli(root)
+        .args(["dev", "--host", "127.0.0.1", "--port", "18089", "--json"])
+        .env("APP_KEY", format!("base64:{}", "k".repeat(44)))
+        .env("SMTP_PASS", "hunter2hunter2")
+        .env("DATABASE_URL", "postgres://me:c2VjcmV0cGFzcw==@db/app")
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["error"]["message"], "queue stopped (exit status: 3)");
+    assert_eq!(report["error_lines"][0], "error: mail *** db ***", "{report:#}");
+    assert_eq!(report["error_lines"][1], format!("error: {}***", "x".repeat(250)));
+    let log = std::fs::read_to_string(root.join("target/lairport/logs/dev-queue.log")).unwrap();
+    assert!(log.contains("\nerror: mail *** db ***\n"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_android_asks_which_device_when_several_are_connected() {
     use std::os::unix::fs::PermissionsExt;
 

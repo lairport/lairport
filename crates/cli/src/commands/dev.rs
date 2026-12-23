@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::android::{self, Device};
 use crate::commands::{devices, sync};
 use crate::http::agent_waiting;
-use crate::process::{Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
+use crate::process::{Cause, Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, host, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
 use crate::tunnel::{Provider, Tunnel};
@@ -1714,6 +1714,46 @@ impl Drop for Children {
     }
 }
 
+/// The log of a `dev` process, which knows when the process went from building the app to running it.
+struct DevLog {
+    log: Log,
+    /// Whether Cargo has `Finished`.
+    built: bool,
+    /// Whether the app runs, so its output no longer says what is wrong with a build.
+    opened: bool,
+}
+
+impl DevLog {
+    /// A failure comes right after its cause. What was logged long before is something the process
+    /// got over.
+    const CAUSE_LINES: usize = 50;
+
+    fn new(log: Log) -> Self {
+        Self { log, built: false, opened: false }
+    }
+
+    /// Keeps a line that `dev` shows for a failure, except the device's own log.
+    fn remember(&mut self, line: &str) {
+        let plain = ui::strip_ansi(line);
+        let text = plain.trim_start();
+        let from_device = logcat_line(text).is_some();
+        if text.starts_with("Compiling ") {
+            // A saved file starts the next build.
+            (self.built, self.opened) = (false, false);
+        } else if (from_device || cargo_opens_app(line, &mut self.built)) && !self.opened {
+            self.opened = true;
+            self.log.forget();
+        }
+        if !from_device {
+            self.log.remember(line);
+        }
+    }
+
+    fn failure(&self) -> (Option<Cause>, String) {
+        self.log.failure(if self.opened { 0 } else { Self::CAUSE_LINES })
+    }
+}
+
 /// Runs every process with prefixed output, calls `ready` once the server accepts connections
 /// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one
 /// process or the tunnel exits, or Ctrl+C is pressed, stops the rest. Each process's whole output
@@ -1741,7 +1781,7 @@ fn supervise(
         let _ = ctrlc_tx.send(Event::Interrupted);
     })?;
     let mut children = Children::default();
-    let mut logs: HashMap<&str, Log> = HashMap::new();
+    let mut logs: HashMap<&str, DevLog> = HashMap::new();
     let width = processes.iter().map(|p| p.name.len()).max().unwrap_or(0);
 
     for process in processes {
@@ -1773,7 +1813,8 @@ fn supervise(
                 read_lines(stream, |line| tx.send(Event::Line(name, color, line)).is_ok());
             });
         }
-        logs.insert(process.name, Log::start(project, &format!("dev-{}", process.name), &process));
+        let log = Log::start(project, &format!("dev-{}", process.name), &process);
+        logs.insert(process.name, DevLog::new(log));
         children.0.push((process.name, child));
         // Each child leads its own process group, so a later dev can stop what this one leaves.
         let groups = tunnel.map(|tunnel| tunnel.group).into_iter().chain(children.0.iter().map(|(_, c)| c.id()));
@@ -1785,10 +1826,10 @@ fn supervise(
     }
 
     let mut show = |name, color, line: String| -> Result<()> {
-        if let Some(log) = logs.get_mut(name) {
-            log.line(&line);
-        }
+        let log = logs.get_mut(name).expect("each process has a log");
+        log.log.save(&line);
         if hear(name, &line)? {
+            log.remember(&line);
             let prefix = format!("{name:>width$} │");
             ui::err_line(format_args!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color))));
         }
@@ -1912,8 +1953,10 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::IpAddr;
 
-    use super::{Quiet, no_device_found, pick_lan_address, tauri_device};
+    use super::{DevLog, Quiet, no_device_found, pick_lan_address, tauri_device};
     use crate::android::Device;
+    use crate::process::{Log, Process};
+    use crate::project::Project;
 
     #[test]
     fn a_tunnel_has_a_problem_only_when_the_app_does_not_answer() {
@@ -2046,6 +2089,32 @@ mod tests {
             "Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0."
         ));
         assert!(!shown(&mut quiet, "        Info \"libapp.so\" requires shared lib \"libc.so\""));
+    }
+
+    #[test]
+    fn only_the_end_of_a_build_explains_a_failed_process() {
+        const FULL: &str = "java.io.IOException: write failed: ENOSPC (No space left on device)";
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let cause = |lines: &[&str]| {
+            let mut log = DevLog::new(Log::start(&project, "dev-test", &Process::new("test", "sh", &[], "")));
+            lines.iter().for_each(|line| log.remember(line));
+            log.failure().0.map(|cause| cause.code)
+        };
+        let on_phone = format!("\u{1b}[31m12-07 15:04:05.123  4321  4350 E AndroidRuntime: {FULL}\u{1b}[0m");
+        let unplugged = "Error adb: device 'ZY22J64W7V' not found";
+        let running = ["    Finished `dev` profile in 2s", "     Running `target/debug/app`"];
+
+        assert_eq!(cause(&[FULL, "BUILD FAILED in 9s"]), Some("build::disk_full"));
+        assert_eq!(cause(&[&on_phone, unplugged]), None);
+        // The app's own output, and what the build got over before the app ran.
+        assert_eq!(cause(&[running[0], running[1], FULL, unplugged]), None);
+        assert_eq!(cause(&[FULL, running[0], running[1], unplugged]), None);
+        // The next build, after a file was saved.
+        assert_eq!(cause(&[running[0], running[1], "   Compiling app v0.1.0", FULL]), Some("build::disk_full"));
+        let mut old = vec![FULL];
+        old.extend(["page reload"; 60]);
+        assert_eq!(cause(&old), None);
     }
 
     fn interfaces(list: &[(&str, &str)]) -> Vec<(String, IpAddr)> {
