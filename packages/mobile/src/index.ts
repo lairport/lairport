@@ -170,7 +170,11 @@ export class UnsupportedError extends NativeError {
 }
 
 /** The plugins whose Tauri name isn't their key under [plugins]. */
-const PLUGIN_KEYS: Record<string, string> = { upload: 'transfer', notifications: 'push-notifications' };
+const PLUGIN_KEYS: Record<string, string> = {
+    upload: 'transfer',
+    'lairport-transfer': 'transfer',
+    notifications: 'push-notifications',
+};
 
 /**
  * Lairport's own plugins, by key. Tauri knows them as `lairport-<key>` in apps from 0.14, and as
@@ -242,6 +246,7 @@ const METHODS: Record<string, Method> = {
     'files.move': { command: 'plugin:lairport-files|move_file' },
     'files.copy': { command: 'plugin:lairport-files|copy_file' },
     'files.list': { command: 'plugin:lairport-files|list' },
+    'files.delete': { command: 'plugin:lairport-files|delete_file' },
     'files.read': { plugin: 'fs' },
     'files.readText': { plugin: 'fs' },
     'files.write': { plugin: 'fs' },
@@ -744,10 +749,16 @@ async function call<T>(
 
         return result;
     };
+
+    // Two plugins of other names can share a key, as `upload` and `lairport-transfer` do.
+    if (!RENAMED.has(key)) {
+        return callAs(written);
+    }
+
     const known = answeredAs.get(key);
 
-    if (known || !RENAMED.has(key)) {
-        return callAs(known ?? written);
+    if (known) {
+        return callAs(known);
     }
 
     try {
@@ -4619,15 +4630,36 @@ export interface DownloadOptions {
     name?: string;
     /** Headers to send, such as an `Authorization` token. */
     headers?: Record<string, string>;
-    /** Called as the file arrives. */
+    /** Called as the file arrives, at most every 100 ms, and with the whole size before the promise resolves. */
     onProgress?: (progress: TransferProgress) => void;
+    /**
+     * Cancels the download, which rejects with an `AbortError` and leaves no file. In an app from
+     * before 0.14 it rejects at once, but the app goes on with the download.
+     */
+    signal?: AbortSignal;
+    /**
+     * Replaces a file of the same name. Defaults to `true` on phones and `false` on the desktop,
+     * where `true` is refused when the user's Downloads has a file of that name that this app
+     * didn't save. An app from before 0.14 and a browser ignore it.
+     */
+    overwrite?: boolean;
+    /**
+     * Keeps what arrived when the connection is lost, so the next download of the same `url` and
+     * name fetches only the rest. The server must send an `ETag` and accept `Range` requests, or
+     * the download starts again. Defaults to `false`. An app from before 0.14 and a browser ignore it.
+     */
+    resume?: boolean;
 }
 
 /** A file `native.files.download` saved. */
 export interface DownloadedFile {
-    /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which saves it to its own downloads. */
+    /**
+     * Where the app saved it, to pass to `native.files.upload`. It is good for this launch only, as
+     * iOS can move the app's folder in an update, so store the `name`. `null` in a browser, which
+     * saves it to its own downloads.
+     */
     path: string | null;
-    /** The name the app saved it under, which can be `report (1).pdf` on the desktop. */
+    /** The name the app saved it under, which can be `report (1).pdf`. */
     name: string;
     /** Its size in bytes. */
     size: number;
@@ -4636,7 +4668,7 @@ export interface DownloadedFile {
 /** A file or folder `native.files.list` found. */
 export interface ListedFile {
     name: string;
-    /** Its full path, to pass to `native.files.move`, `.copy`, or `.upload`. */
+    /** Its full path, to pass to `native.files.move`, `.copy`, `.upload`, or `.delete`. */
     path: string;
     /** Its size in bytes. */
     size: number;
@@ -4663,6 +4695,10 @@ async function callFiles<T>(command: string, args: Record<string, unknown>): Pro
 /** Tauri's number for the app's data folder. */
 const APP_DATA_DIRECTORY = 14;
 
+function isFullPath(path: string): boolean {
+    return /^([a-z]:)?[/\\]/i.test(path);
+}
+
 /** `path` as the fs plugin takes it: a full path as it is, and any other in the app's own `lairport-files` folder. */
 function appFile(method: string, path: string): { path: string; options: { baseDir?: number } } {
     if (!internals()) {
@@ -4681,7 +4717,7 @@ function appFile(method: string, path: string): { path: string; options: { baseD
         );
     }
 
-    return /^([a-z]:)?[/\\]/i.test(path)
+    return isFullPath(path)
         ? { path, options: {} }
         : { path: `lairport-files/${path}`, options: { baseDir: APP_DATA_DIRECTORY } };
 }
@@ -4693,11 +4729,21 @@ async function callFs<T>(method: string, command: string, path: string, extra: R
     return (await call<T>(command, { path: file.path, options: { ...file.options, ...extra } })) as T;
 }
 
-/** Sends `bytes` to an fs command as they are, with the path and options in headers, which hold only ASCII. */
-async function writeFs(method: string, command: string, path: string, bytes: Uint8Array): Promise<void> {
+/**
+ * Sends `bytes` to an fs command as they are, with the path and options in headers, which hold only
+ * ASCII. Resolves the file's full path, as the app's other plugins look for a bare name elsewhere.
+ */
+async function writeFs(method: string, command: string, path: string, bytes: Uint8Array): Promise<string> {
     const file = appFile(method, path);
 
     await call(command, bytes, { path: encodeURIComponent(file.path), options: JSON.stringify(file.options) });
+
+    return file.options.baseDir === undefined ? path : resolvePath(file.options.baseDir, file.path);
+}
+
+/** The full path of `path` in one of Tauri's folders. */
+async function resolvePath(directory: number, path: string): Promise<string> {
+    return (await call<string>('plugin:path|resolve_directory', { directory, path })) as string;
 }
 
 export interface UploadOptions {
@@ -4709,8 +4755,13 @@ export interface UploadOptions {
     data?: Record<string, string | Blob>;
     /** Headers to send. */
     headers?: Record<string, string>;
-    /** Called as the file goes. */
+    /** Called as the file goes, at most every 100 ms, and with the whole size before the promise resolves. */
     onProgress?: (progress: TransferProgress) => void;
+    /**
+     * Cancels the upload, which rejects with an `AbortError`. In an app from before 0.14, an upload
+     * by path rejects at once, but the app goes on with it.
+     */
+    signal?: AbortSignal;
 }
 
 /** A transfer the server refused. `status` and `body` are its answer, such as `422` and the validation errors, and `code` is `refused`. */
@@ -4744,9 +4795,7 @@ async function downloadPath(name: string): Promise<string> {
         }
 
         // An app from before 0.14 doesn't choose the place, so the page does.
-        const directory = native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY;
-
-        return (await call<string>('plugin:path|resolve_directory', { directory, path: name })) as string;
+        return resolvePath(native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY, name);
     }
 }
 
@@ -4758,27 +4807,139 @@ function channel(hear: (message: unknown) => void): string {
     return `__CHANNEL__:${id}`;
 }
 
-/** A channel for the upload plugin's progress, which reports each chunk as it goes. */
-function progressChannel(onProgress: (progress: TransferProgress) => void): string {
-    let loaded = 0;
+/** Tells the page how far a transfer is, until it is aborted. */
+function progressReport({ onProgress, signal }: DownloadOptions | UploadOptions) {
+    let latest: TransferProgress | undefined;
+    let told: TransferProgress | undefined;
+    let toldAt = -Infinity;
+    let ended = false;
 
+    const tell = () => {
+        if (latest && latest !== told && !signal?.aborted) {
+            told = latest;
+            toldAt = performance.now();
+            onProgress?.(latest);
+        }
+    };
+
+    return {
+        /** Passes `progress` on, unless the last was less than `interval` milliseconds ago. */
+        hear(progress: TransferProgress, interval = 100): void {
+            // Messages may arrive out of order, or after the answer; progress only moves forward.
+            if (ended || (latest && progress.loaded <= latest.loaded)) {
+                return;
+            }
+
+            latest = progress;
+
+            if (progress.loaded === progress.total || performance.now() - toldAt >= interval) {
+                tell();
+            }
+        },
+
+        /** Reports the end of a transfer of `size` bytes, or of all that was announced, and returns its size. */
+        finish(size = Math.max(latest?.total ?? 0, latest?.loaded ?? 0)): number {
+            if (latest ? latest.loaded !== size : size > 0) {
+                latest = { loaded: size, total: latest ? latest.total : size };
+            }
+
+            tell();
+            ended = true;
+
+            return size;
+        },
+    };
+}
+
+type ProgressReport = ReturnType<typeof progressReport>;
+
+/** A channel for the progress of the upload plugin, which sends a message for each chunk. */
+function chunkChannel(report: ProgressReport): string {
     return channel((raw) => {
         const message = raw as { progressTotal?: number; total?: number } | undefined;
 
-        // Messages may arrive out of order; progress only moves forward.
-        if (typeof message?.progressTotal === 'number' && message.progressTotal > loaded) {
-            loaded = message.progressTotal;
-            onProgress({ loaded, total: message.total || null });
+        if (typeof message?.progressTotal === 'number') {
+            report.hear({ loaded: message.progressTotal, total: message.total || null });
         }
     });
 }
 
-/** The upload plugin's error, such as "request failed with status code 422: {...}", as a `TransferError`. */
-function transferError(error: unknown, url: string): unknown {
-    const raw = error instanceof NativeError ? error.cause : error;
-    const match = String(error instanceof Error ? error.message : error).match(/status code (\d+): ([\s\S]*)$/);
+/**
+ * Runs a command of `lairport-transfer`, which `options.signal` cancels. An app from before 0.14
+ * doesn't have that plugin, and gets `older` instead.
+ */
+async function transfer<T>(
+    command: string,
+    url: string,
+    args: Record<string, unknown>,
+    options: DownloadOptions | UploadOptions,
+    report: ProgressReport,
+    older: () => Promise<T>,
+): Promise<T> {
+    const { headers = {}, signal } = options;
+    const id = requestId();
+    const cancel = () => void call('plugin:lairport-transfer|cancel', { id }).catch(() => {});
+    // A cancel that came before the transfer had its id did nothing, so progress asks again. The
+    // plugin already waits 100 ms between two messages.
+    const onProgress = channel((message) => {
+        const progress = message as TransferProgress | undefined;
 
-    return match ? new TransferError(`The server answered ${url} with ${match[1]}.`, Number(match[1]), match[2], raw) : error;
+        // The channel's last message, which says that it closed, has none.
+        if (typeof progress?.loaded !== 'number') {
+            return;
+        }
+
+        if (signal?.aborted) {
+            cancel();
+        } else {
+            report.hear(progress, 0);
+        }
+    });
+    signal?.addEventListener('abort', cancel, { once: true });
+
+    try {
+        const answer = (await call<T>(command, { id, url: absolute(url), headers, ...args, onProgress })) as T;
+        throwIfAborted(signal);
+
+        return answer;
+    } catch (error) {
+        throwIfAborted(signal);
+
+        if (!(error instanceof UnsupportedError)) {
+            throw transferError(error, url);
+        }
+    } finally {
+        signal?.removeEventListener('abort', cancel);
+    }
+
+    return older();
+}
+
+/** Waits for a transfer of the upload plugin, which can't be cancelled, so an abort only stops the waiting. */
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const abort = () => reject(abortReason(signal as AbortSignal));
+        signal?.addEventListener('abort', abort, { once: true });
+        work.then(resolve, reject).finally(() => signal?.removeEventListener('abort', abort));
+    });
+}
+
+/** What a transfer plugin refused with, as a `TransferError` when it was the server that refused. */
+function transferError(error: unknown, url: string): unknown {
+    if (!(error instanceof NativeError)) {
+        return error;
+    }
+
+    if (error.code === 'http') {
+        const { status, body } = error.cause as { status: number; body: string };
+
+        return new TransferError(`The server answered ${url} with ${status}.`, status, body, error.cause);
+    }
+
+    // The upload plugin says only "request failed with status code 422: {...}".
+    const match = error.message.match(/status code (\d+): ([\s\S]*)$/);
+
+    return match ? new TransferError(`The server answered ${url} with ${match[1]}.`, Number(match[1]), match[2], error.cause) : error;
 }
 
 /** Posts `file` as a Laravel form would, with the session cookie and CSRF token, reporting progress. */
@@ -4798,6 +4959,12 @@ function postForm(url: string, file: File, options: UploadOptions): Promise<stri
         form.append(options.field ?? 'file', file, file.name);
 
         const request = new XMLHttpRequest();
+        const report = progressReport(options);
+        const { signal } = options;
+        const abort = () => {
+            request.abort();
+            reject(abortReason(signal as AbortSignal));
+        };
         const token = sameOrigin(url) ? xsrfToken() : undefined;
         request.open('POST', url);
         request.setRequestHeader('Accept', 'application/json');
@@ -4811,26 +4978,32 @@ function postForm(url: string, file: File, options: UploadOptions): Promise<stri
             request.setRequestHeader(name, value);
         }
 
-        request.upload.onprogress = (event) =>
-            options.onProgress?.({ loaded: event.loaded, total: event.lengthComputable ? event.total : null });
-        request.onload = () =>
-            request.status >= 200 && request.status < 300
-                ? resolve(request.responseText)
-                : reject(new TransferError(`The server answered ${url} with ${request.status}.`, request.status, request.responseText));
+        request.upload.onprogress = (event) => report.hear({ loaded: event.loaded, total: event.lengthComputable ? event.total : null });
+        request.onloadend = () => signal?.removeEventListener('abort', abort);
+        request.onload = () => {
+            if (request.status >= 200 && request.status < 300) {
+                report.finish();
+                resolve(request.responseText);
+            } else {
+                reject(new TransferError(`The server answered ${url} with ${request.status}.`, request.status, request.responseText));
+            }
+        };
         request.onerror = () => reject(new Error(`The upload to ${url} failed, as the server couldn't be reached.`));
+        signal?.addEventListener('abort', abort, { once: true });
         request.send(form);
     });
 }
 
 /** Downloads in a browser, then hands the file to the browser's own downloads. */
 async function downloadInBrowser(url: string, name: string, options: DownloadOptions): Promise<DownloadedFile> {
-    const response = await fetch(url, { headers: options.headers, credentials: 'same-origin' });
+    const response = await fetch(url, { headers: options.headers, credentials: 'same-origin', signal: options.signal });
 
     if (!response.ok) {
         throw new TransferError(`The server answered ${url} with ${response.status}.`, response.status, await response.text());
     }
 
     const total = Number(response.headers.get('Content-Length')) || null;
+    const report = progressReport(options);
     const chunks: BlobPart[] = [];
     const reader = response.body?.getReader();
     let loaded = 0;
@@ -4844,19 +5017,59 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
 
         chunks.push(value);
         loaded += value.length;
-        options.onProgress?.({ loaded, total });
+        report.hear({ loaded, total });
     }
 
     const blob = reader ? new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' }) : await response.blob();
     downloadFile(blob, name);
+    report.finish(blob.size);
 
     return { path: null, name, size: blob.size };
 }
 
+/** Downloads with the upload plugin of an app from before 0.14, which reports no size of its own. */
+async function downloadInOlderApp(url: string, name: string, options: DownloadOptions, report: ProgressReport): Promise<DownloadedFile> {
+    const path = await downloadPath(name);
+    throwIfAborted(options.signal);
+
+    try {
+        await call('plugin:upload|download', {
+            url: absolute(url),
+            filePath: path,
+            headers: options.headers ?? {},
+            onProgress: chunkChannel(report),
+        });
+    } catch (error) {
+        throw transferError(error, url);
+    }
+
+    return { path, name: baseName(path), size: report.finish() };
+}
+
+/** Uploads with the upload plugin of an app from before 0.14, which takes only full paths. */
+async function uploadInOlderApp(url: string, file: string, options: UploadOptions, report: ProgressReport): Promise<string> {
+    const inFolder = () =>
+        native.isDesktop() ? resolvePath(APP_DATA_DIRECTORY, `lairport-files/${file}`) : resolvePath(DOCUMENT_DIRECTORY, file);
+    const filePath = isFullPath(file) ? file : await inFolder();
+    throwIfAborted(options.signal);
+
+    try {
+        return (await call<string>('plugin:upload|upload', {
+            url: absolute(url),
+            filePath,
+            headers: options.headers ?? {},
+            method: options.method ?? 'POST',
+            onProgress: chunkChannel(report),
+        })) as string;
+    } catch (error) {
+        throw transferError(error, url);
+    }
+}
+
 /**
  * The app's own files. Downloads and uploads show progress, for files too big to wait on without a
- * progress bar, and need `transfer = true` under [plugins]. Moving, copying, and listing work in
- * every app. Alpha.
+ * progress bar, and need `transfer = true` under [plugins]. Moving, copying, listing, and deleting
+ * work in every app. Alpha.
  *
  * The app reaches only files of its own, and refuses every other path. On a phone they are in its
  * documents folder and in the microphone's recordings. On the desktop they are the files this app
@@ -4866,8 +5079,17 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
  * Reading and writing need `fs = true` under [plugins], and throw an `UnsupportedError` in a
  * browser. They take a bare name, such as `notes.txt`, for a file in the app's own
  * `lairport-files` folder, or a full path, such as one from `list`, from `download` on a phone,
- * or from `native.dialog.pickFile` on the desktop. On a phone, bare names in `move` and `copy`
- * mean the documents folder instead. Every script on your pages can read these files.
+ * or from `native.dialog.pickFile` on the desktop. Every script on your pages can read these files.
+ *
+ * On a phone, a bare name in `upload`, `move`, `copy`, and `delete` is in the documents folder
+ * instead. To pass them a file that `write` or `writeText` saved, use the path it resolves:
+ *
+ * ```ts
+ * const path = await native.files.writeText('notes.txt', notes);
+ * await native.files.upload(url, path, { method: 'PUT' });
+ * ```
+ *
+ * To show how far a download is:
  *
  * ```ts
  * const report = await native.files.download(signedUrl, {
@@ -4879,9 +5101,19 @@ const files = {
     /**
      * Downloads `url` into the app's own documents folder (Downloads on the desktop), resolving
      * where it saved the file. On a phone it replaces a file of the same name, and on the desktop
-     * it takes a free name, such as `report (1).pdf`. The app sends no session cookie, so download
-     * your own routes through a signed URL, as you would link from an email. In a browser, the file
-     * goes to the browser's downloads.
+     * it takes a free name, such as `report (1).pdf`, unless you pass `overwrite`. The app sends no
+     * session cookie, so download your own routes through a signed URL, as you would link from an
+     * email. In a browser, the file goes to the browser's downloads.
+     *
+     * A refusal by the server throws a `TransferError` with its status and answer. Any other failure
+     * throws a `NativeError`, whose `code` is `network` or `timeout` when the connection was lost,
+     * `incomplete` when only part of the file came, and `notAllowed` when the app refused. To let
+     * your user cancel, pass a `signal`:
+     *
+     * ```ts
+     * const cancel = new AbortController();
+     * const report = await native.files.download(signedUrl, { signal: cancel.signal });
+     * ```
      *
      * `read` and `write` don't reach Downloads. To read a download on the desktop, move it into
      * the app's own folder first:
@@ -4893,26 +5125,26 @@ const files = {
      * ```
      */
     async download(url: string, options: DownloadOptions = {}): Promise<DownloadedFile> {
+        throwIfAborted(options.signal);
         const name = downloadName(url, options.name);
 
         if (!internals()) {
             return downloadInBrowser(url, name, options);
         }
 
-        const path = await downloadPath(name);
-        let size = 0;
-        const onProgress = progressChannel((progress) => {
-            size = progress.loaded;
-            options.onProgress?.(progress);
-        });
+        const { overwrite, resume, signal } = options;
+        const report = progressReport(options);
+        const saved = await transfer<DownloadedFile>(
+            'plugin:lairport-transfer|download',
+            url,
+            { name, overwrite, resume },
+            options,
+            report,
+            () => untilAborted(downloadInOlderApp(url, name, options, report), signal),
+        );
+        report.finish(saved.size);
 
-        try {
-            await call('plugin:upload|download', { url: absolute(url), filePath: path, headers: options.headers ?? {}, onProgress });
-        } catch (error) {
-            throw transferError(error, url);
-        }
-
-        return { path, name: path.split(/[/\\]/).pop() as string, size };
+        return saved;
     },
 
     /**
@@ -4920,12 +5152,16 @@ const files = {
      * `native.camera`, is posted as a form with your session, as an Inertia form is, so a
      * handler takes it as an `UploadedFile`. A `path` from `native.files.download`, or from the
      * camera with `as: 'path'`, is sent by the app itself as the request's body, which suits
-     * `storage::temporary_upload_url`. A refusal throws a `TransferError` with the server's status and answer.
+     * `storage::temporary_upload_url`. So is a bare name, such as `report.pdf`, in the documents
+     * folder on a phone and in the app's own `lairport-files` folder on the desktop. It fails as
+     * `download` does, and takes a `signal` too.
      */
     async upload(url: string, file: File | string, options: UploadOptions = {}): Promise<string> {
         if (!file) {
             throw new Error('There is no file to upload. The camera and the photo library resolve null when your user cancels.');
         }
+
+        throwIfAborted(options.signal);
 
         if (typeof file !== 'string') {
             return postForm(url, file, options);
@@ -4935,19 +5171,19 @@ const files = {
             throw new Error('Only the app can upload a file by its path. In a browser, pass a File instead.');
         }
 
-        const onProgress = progressChannel((progress) => options.onProgress?.(progress));
+        const { method = 'POST', signal } = options;
+        const report = progressReport(options);
+        const answer = await transfer<string>(
+            'plugin:lairport-transfer|upload',
+            url,
+            { path: file, method },
+            options,
+            report,
+            () => untilAborted(uploadInOlderApp(url, file, options, report), signal),
+        );
+        report.finish();
 
-        try {
-            return (await call<string>('plugin:upload|upload', {
-                url: absolute(url),
-                filePath: file,
-                headers: options.headers ?? {},
-                method: options.method ?? 'POST',
-                onProgress,
-            })) as string;
-        } catch (error) {
-            throw transferError(error, url);
-        }
+        return answer;
     },
 
     /**
@@ -4979,6 +5215,14 @@ const files = {
         return callFiles<ListedFile[]>('list', folder === undefined ? {} : { folder });
     },
 
+    /**
+     * Deletes a file, by a path from `native.files` or a bare name, as `move` takes it. Rejects when
+     * there is no such file, and for a folder.
+     */
+    async delete(path: string): Promise<void> {
+        await callFiles<void>('delete_file', { path });
+    },
+
     /** Reads a file's bytes. Rejects when there is no such file. */
     async read(path: string): Promise<Uint8Array> {
         // Android answers with a list of numbers, and the others with an `ArrayBuffer`.
@@ -4992,21 +5236,22 @@ const files = {
         return new TextDecoder().decode(new Uint8Array(bytes));
     },
 
-    /** Writes `bytes` to a file, replacing what it had. Its folder must exist. */
-    async write(path: string, bytes: Uint8Array): Promise<void> {
-        await writeFs('files.write', 'plugin:fs|write_file', path, bytes);
+    /** Writes `bytes` to a file, replacing what it had, and resolves its full path. Its folder must exist. */
+    async write(path: string, bytes: Uint8Array): Promise<string> {
+        return writeFs('files.write', 'plugin:fs|write_file', path, bytes);
     },
 
     /**
-     * Writes `text` to a file as UTF-8, replacing what it had. Its folder must exist.
+     * Writes `text` to a file as UTF-8, replacing what it had, and resolves its full path. Its
+     * folder must exist.
      *
      * ```ts
      * await native.files.makeFolder('drafts');
      * await native.files.writeText('drafts/42.txt', draft);
      * ```
      */
-    async writeText(path: string, text: string): Promise<void> {
-        await writeFs('files.writeText', 'plugin:fs|write_text_file', path, new TextEncoder().encode(text));
+    async writeText(path: string, text: string): Promise<string> {
+        return writeFs('files.writeText', 'plugin:fs|write_text_file', path, new TextEncoder().encode(text));
     },
 
     /** Whether there is a file or folder at `path`. */
@@ -6771,6 +7016,12 @@ const unreadBodies =
 /** Why `signal` was aborted. Safari before 15.4 doesn't say. */
 function abortReason(signal: AbortSignal): unknown {
     return signal.reason ?? new DOMException('The request was aborted.', 'AbortError');
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+        throw abortReason(signal);
+    }
 }
 
 /** The body the app holds as `rid`, read a part at a time as the page asks for it. */
