@@ -3139,8 +3139,14 @@ const LOCAL_DATA_DIRECTORY = 15;
 /** The part of the vault's file that holds the page's values. */
 const VAULT_CLIENT = 'lairport';
 
-/** The last vault to open. The next waits for it, as two at once would undo each other's work. */
+/** The last vault to open. The next waits for it, to see whether its vault is open by then. */
 let vaultOpening: Promise<unknown> = Promise.resolve();
+
+/**
+ * The password of each vault that is open on this page, by its file. The plugin keeps one vault for
+ * a file, and unlocking it again would drop what the page put in the first one.
+ */
+const vaultPasswords = new Map<string, string>();
 
 /** Unlocks the vault in the file at `snapshotPath`, or starts a new one. */
 async function unlockVault(snapshotPath: string, password: string): Promise<void> {
@@ -3179,8 +3185,9 @@ async function unlockVault(snapshotPath: string, password: string): Promise<void
 const vault = {
     /**
      * Opens the vault called `name`, starting an empty one the first time. A name may have
-     * letters, digits, `-`, and `_`. Rejects when the password is wrong. Opening a vault again
-     * reads its file again, so values that you didn't `save` are gone.
+     * letters, digits, `-`, and `_`. Rejects when the password is wrong. Until the page reloads,
+     * opening a vault again with the same password gives the same vault, with the values that you
+     * didn't `save` yet. A reload drops those.
      */
     async open(name: string, password: string): Promise<Vault> {
         refuseUnsafeName('vault', name);
@@ -3194,7 +3201,14 @@ const vault = {
             directory: LOCAL_DATA_DIRECTORY,
             path: `${name}.hold`,
         })) as string;
-        const opened = vaultOpening.then(() => unlockVault(snapshotPath, password));
+        const opened = vaultOpening.then(async () => {
+            if (!vaultPasswords.has(snapshotPath)) {
+                await unlockVault(snapshotPath, password);
+                vaultPasswords.set(snapshotPath, password);
+            } else if (vaultPasswords.get(snapshotPath) !== password) {
+                throw new NativeError(`The vault \`${name}\` is already open on this page with another password.`, 'failed', 'stronghold');
+            }
+        });
         vaultOpening = opened.catch(() => {});
         await opened;
 

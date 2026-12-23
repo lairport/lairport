@@ -147,17 +147,77 @@ describe('native.vault', () => {
             },
         });
 
-        const [first, second, third] = await Promise.allSettled(
-            ['hunter2', 'wrong', 'hunter2'].map((password) => native.vault.open('secrets', password)),
-        );
-        expect([first.status, second.status, third.status]).toEqual(['fulfilled', 'rejected', 'fulfilled']);
-        expect(sent(invoke).filter((command) => command !== 'resolve_directory')).toEqual([
-            'initialize',
-            'load_client',
-            'initialize',
-            'initialize',
-            'load_client',
-        ]);
+        const opened = await Promise.allSettled(['wrong', 'hunter2', 'hunter2'].map((password) => native.vault.open('secrets', password)));
+        expect(opened.map(({ status }) => status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+        expect(sent(invoke).filter((command) => command !== 'resolve_directory')).toEqual(['initialize', 'initialize', 'load_client']);
+    });
+
+    /** An app that keeps one vault for a file, and replaces it at `initialize`, as the plugin does. */
+    function appThatKeepsVaults() {
+        type Values = Map<unknown, unknown>;
+        const files = new Map<unknown, Values>();
+        const open = new Map<unknown, { saved?: Values; values?: Values }>();
+        const valuesOf = (path: unknown) => {
+            const values = open.get(path)?.values;
+
+            if (!values) {
+                throw 'error loading client data; no data present';
+            }
+
+            return values;
+        };
+
+        appWithVault({
+            initialize: (args) => void open.set(args?.snapshotPath, { saved: files.get(args?.snapshotPath) }),
+            load_client: (args) => {
+                const vault = open.get(args?.snapshotPath)!;
+                vault.values = vault.saved && new Map(vault.saved);
+                valuesOf(args?.snapshotPath);
+            },
+            create_client: (args) => void (open.get(args?.snapshotPath)!.values = new Map()),
+            get_store_record: (args) => valuesOf(args?.snapshotPath).get(args?.key) ?? null,
+            save_store_record: (args) => void valuesOf(args?.snapshotPath).set(args?.key, args?.value),
+            save: (args) => void files.set(args?.snapshotPath, new Map(valuesOf(args?.snapshotPath))),
+        });
+
+        return files;
+    }
+
+    it('keeps the values of everyone on the page who opens the same vault', async () => {
+        const files = appThatKeepsVaults();
+        const keep = async (key: string) => {
+            const vault = await native.vault.open('secrets', 'hunter2');
+            await vault.put(key, key);
+            await vault.save();
+        };
+
+        await Promise.all([keep('a'), keep('b')]);
+        expect([...files.get(snapshotPath)!.keys()].sort()).toEqual(['a', 'b']);
+    });
+
+    it('keeps unsaved values when the vault is opened again', async () => {
+        const files = appThatKeepsVaults();
+        const first = await native.vault.open('secrets', 'hunter2');
+        await first.put('a', 1);
+
+        expect(await (await native.vault.open('secrets', 'hunter2')).get('a')).toBe(1);
+        await first.save();
+        expect([...files.get(snapshotPath)!.keys()]).toEqual(['a']);
+    });
+
+    it('refuses another password for an open vault, even one with no file yet', async () => {
+        appThatKeepsVaults();
+        const first = await native.vault.open('secrets', 'hunter2');
+        await first.put('a', 1);
+
+        expect(await rejection(native.vault.open('secrets', 'wrong'))).toMatchObject({
+            name: 'NativeError',
+            code: 'failed',
+            plugin: 'stronghold',
+            message: 'The vault `secrets` is already open on this page with another password.',
+        });
+        expect(await first.get('a')).toBe(1);
+        await expect(native.vault.open('other', 'wrong')).resolves.toBeDefined();
     });
 
     it('keeps JSON values', async () => {
