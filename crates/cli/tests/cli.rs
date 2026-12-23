@@ -4864,9 +4864,9 @@ fn a_native_app_with_its_own_cargo_workspace_works_the_same() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    cli(root).args(["install", "offline", "camera"]).assert().success();
+    cli(root).args(["install", "share", "camera"]).assert().success();
     // Both crates are locked a version behind.
-    let lock = ["lairport-offline", "lairport-camera"]
+    let lock = ["lairport-share", "lairport-camera"]
         .map(|name| locked(name, "0.0.1").replace("version = 4\n\n", ""))
         .join("\n");
     std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{lock}")).unwrap();
@@ -4881,42 +4881,328 @@ fn a_native_app_with_its_own_cargo_workspace_works_the_same() {
     };
     let (one, one_checks) = (results(), project_checks(root));
     assert_eq!(one.each_ref().map(|(code, _)| *code), [Some(0); 3], "{one:?}");
-    assert!(one[1].1.contains("  run cargo update -p lairport-offline"), "{}", one[1].1);
-    let server = check(&one_checks, "Server build");
-    assert_eq!(server["status"], "warn");
-    assert!(server["hint"].as_str().unwrap().contains("`CARGO_REGISTRIES_LAIRPORT_TOKEN`"), "{server}");
+    assert!(one[1].1.contains("  run cargo update -p lairport-share"), "{}", one[1].1);
 
     split(root);
     std::fs::rename(root.join("Cargo.lock"), root.join("apps/native/Cargo.lock")).unwrap();
-    std::fs::create_dir(root.join("apps/native/.cargo")).unwrap();
-    std::fs::rename(root.join(".cargo/config.toml"), root.join("apps/native/.cargo/config.toml")).unwrap();
     let (two, two_checks) = (results(), project_checks(root));
     // Cargo runs in the workspace that holds the crate.
-    assert!(two[1].1.contains("  run cd apps/native && cargo update -p lairport-offline"), "{}", two[1].1);
+    assert!(two[1].1.contains("  run cd apps/native && cargo update -p lairport-share"), "{}", two[1].1);
     let two = two.map(|(code, text)| (code, text.replace("cd apps/native && cargo update", "cargo update")));
     assert_eq!(one, two);
     let statuses = |checks: &[serde_json::Value]| -> Vec<(String, String)> {
-        let checks = checks.iter().filter(|check| check["name"] != "Server build");
-        checks.map(|check| (check["name"].to_string(), check["status"].to_string())).collect()
+        checks.iter().map(|check| (check["name"].to_string(), check["status"].to_string())).collect()
     };
     assert_eq!(statuses(&one_checks), statuses(&two_checks));
-    assert_eq!(check(&two_checks, "Server build")["status"], "ok");
-    assert!(!root.join(".cargo/config.toml").exists());
 
-    // The server's lock still holds the paid plugin, as after a merge.
-    std::fs::write(root.join("Cargo.lock"), locked("lairport-offline", "0.2.0")).unwrap();
-    let checks = project_checks(root);
-    assert_eq!(check(&checks, "Server build")["status"], "warn");
-    assert!(check(&checks, "Server build")["hint"].as_str().unwrap().contains("`cargo check`"));
-
-    // Another paid plugin leaves the server's Cargo settings alone too.
+    // A paid plugin leaves the server's Cargo settings alone.
     cli(root)
         .args(["install", "secure-storage"])
         .assert()
         .success()
         .stderr(predicate::str::contains("`secure-storage` is a paid plugin"))
-        .stderr(predicate::str::contains("server included").not());
+        .stderr(predicate::str::contains("Moved apps/native").not())
+        .stderr(predicate::str::contains("server's build").not());
     assert!(!root.join(".cargo/config.toml").exists());
+    assert_eq!(check(&project_checks(root), "Server build")["status"], "ok");
+
+    // The server's lock still holds the paid plugin, as after a merge.
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-secure-storage", "0.2.0")).unwrap();
+    let checks = project_checks(root);
+    assert_eq!(check(&checks, "Server build")["status"], "warn");
+    assert!(check(&checks, "Server build")["hint"].as_str().unwrap().contains("`cargo check`"));
+}
+
+/// The four ways a server's Cargo workspace can hold `apps/native`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    RootPackage,
+    Virtual,
+    Enclosing,
+    Glob,
+}
+
+/// An app of this shape after `init`, with the folder of its workspace and `apps/native` as that
+/// names it. The server's crates are all local, so Cargo builds it without a network, and
+/// `Cargo.lock` holds what a build with the paid `offline` plugin left there.
+fn app_shaped(shape: Shape) -> (TempDir, PathBuf, PathBuf, &'static str) {
+    let dir = TempDir::new().unwrap();
+    let workspace = dir.path().canonicalize().unwrap();
+    let write = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let (root, native) = match shape {
+        Shape::Enclosing => (workspace.join("examples/shop"), "examples/shop/apps/native"),
+        _ => (workspace.clone(), "apps/native"),
+    };
+    for (name, version) in [("laravel-rust", "0.5.0"), ("lairport-laravel", env!("CARGO_PKG_VERSION"))] {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2024\"\n");
+        write(root.join(format!("vendor/{name}/Cargo.toml")), &manifest);
+        write(root.join(format!("vendor/{name}/src/lib.rs")), "");
+    }
+    let package = "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let dependencies = "laravel-rust = { path = \"vendor/laravel-rust\" }\nlairport = { package = \"lairport-laravel\", path = \"vendor/lairport-laravel\" }\n";
+    let profiles = "# Smaller builds.\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.dev.package.\"*\"]\ndebug = false\n";
+    match shape {
+        Shape::RootPackage | Shape::Glob => {
+            write(root.join("Cargo.toml"), &format!("{package}\n[dependencies]\n{dependencies}\n{profiles}"));
+            write(root.join("src/lib.rs"), "");
+        }
+        Shape::Virtual => {
+            write(
+                root.join("Cargo.toml"),
+                &format!(
+                    "[workspace]\nresolver = \"3\"\nmembers = [\"server\"]\ndefault-members = [\"server\", \"apps/native\"]\n\n[workspace.dependencies]\n{dependencies}\n{profiles}"
+                ),
+            );
+            write(
+                root.join("server/Cargo.toml"),
+                &format!("{package}\n[dependencies]\nlaravel-rust.workspace = true\nlairport.workspace = true\n"),
+            );
+            write(root.join("server/src/lib.rs"), "");
+        }
+        Shape::Enclosing => {
+            write(
+                workspace.join("Cargo.toml"),
+                &format!("[workspace]\nresolver = \"3\"\nmembers = [\n    \"examples/shop\",\n]\n\n{profiles}"),
+            );
+            write(root.join("Cargo.toml"), &format!("{package}\n[dependencies]\n{dependencies}"));
+            write(root.join("src/lib.rs"), "");
+        }
+    }
+    init(&root);
+    if shape == Shape::Glob {
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let globs = manifest.replace("\"apps/native\", \"crates/shared\"", "\"apps/*\", \"crates/*\"");
+        assert_ne!(globs, manifest);
+        write(root.join("Cargo.toml"), &globs);
+    }
+
+    let paid = "source = \"sparse+https://registry.lairport.app/cargo/index/\"\nchecksum = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
+    let public = paid.replace(
+        "sparse+https://registry.lairport.app/cargo/index/",
+        "registry+https://github.com/rust-lang/crates.io-index",
+    );
+    let packages = [
+        ("lairport-laravel", env!("CARGO_PKG_VERSION"), ""),
+        ("lairport-offline", "0.2.0", &format!("{paid}dependencies = [\n \"lairport-sqlite\",\n]\n")),
+        ("lairport-sqlite", "0.2.0", paid),
+        ("laravel-rust", "0.5.0", ""),
+        ("native", "0.1.0", "dependencies = [\n \"lairport-offline\",\n \"tauri\",\n]\n"),
+        ("server", "0.1.0", "dependencies = [\n \"lairport-laravel\",\n \"laravel-rust\",\n]\n"),
+        ("shared", "0.1.0", ""),
+        ("tauri", "2.0.0", &public),
+    ]
+    .map(|(name, version, rest)| format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{rest}"));
+    write(workspace.join("Cargo.lock"), &format!("version = 4\n\n{}", packages.join("\n")));
+    (dir, workspace, root, native)
+}
+
+#[test]
+fn a_paid_plugin_moves_the_native_app_to_its_own_workspace() {
+    for shape in [Shape::RootPackage, Shape::Virtual, Shape::Enclosing, Shape::Glob] {
+        let (_dir, workspace, root, native) = app_shaped(shape);
+        let lock = std::fs::read_to_string(workspace.join("Cargo.lock")).unwrap();
+        cli(&root)
+            .args(["install", "offline"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(
+                "Moved apps/native to its own Cargo workspace, so your server builds without the Lairport registry.",
+            ))
+            // The offline run was enough.
+            .stderr(predicate::str::contains("cargo metadata").not())
+            .stderr(predicate::str::contains("stays in").not());
+
+        let manifest = std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
+        let server: toml_edit::DocumentMut = manifest.parse().unwrap();
+        let paths = |key: &str| -> Option<Vec<&str>> {
+            Some(server["workspace"].get(key)?.as_array()?.iter().filter_map(|path| path.as_str()).collect())
+        };
+        assert_eq!(paths("exclude").unwrap(), [native], "{shape:?}: {manifest}");
+        assert!(!paths("members").unwrap().contains(&native), "{shape:?}: {manifest}");
+        match shape {
+            Shape::RootPackage => assert!(manifest.contains("members = [\"crates/shared\"]\nexclude"), "{manifest}"),
+            Shape::Virtual => assert_eq!(paths("default-members").unwrap(), ["server"]),
+            Shape::Enclosing => assert!(manifest.contains("\n    \"examples/shop\""), "{manifest}"),
+            Shape::Glob => assert!(manifest.contains("members = [\"apps/*\", \"crates/*\"]"), "{manifest}"),
+        }
+
+        let own = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
+        assert!(
+            own.ends_with("\n\n# Smaller builds.\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[workspace]\n"),
+            "{shape:?}: {own}"
+        );
+        assert_eq!(std::fs::read_to_string(root.join("apps/native/Cargo.lock")).unwrap(), lock);
+        let settings = std::fs::read_to_string(root.join("apps/native/.cargo/config.toml")).unwrap();
+        assert!(settings.contains("[registries.lairport]\n"), "{settings}");
+        let up = if shape == Shape::Enclosing { "../../../../" } else { "../../" };
+        assert!(settings.contains(&format!("[build]\ntarget-dir = \"{up}target\"\n")), "{shape:?}: {settings}");
+        assert!(!root.join(".cargo").join("config.toml").exists());
+
+        // Only what the server builds is left, at the version it had.
+        let left = std::fs::read_to_string(workspace.join("Cargo.lock")).unwrap();
+        assert!(left.lines().all(|line| line.is_empty() || line.starts_with('#') || lock.contains(line)), "{left}");
+        for gone in ["lairport-offline", "lairport-sqlite", "native", "tauri"] {
+            assert!(!left.contains(&format!("name = \"{gone}\"")), "{shape:?}: {left}");
+        }
+        // As on a new server, with nothing downloaded and no token.
+        let empty = TempDir::new().unwrap();
+        let cargo = |dir: &Path, args: &[&str]| {
+            let output = std::process::Command::new("cargo")
+                .args(args)
+                .current_dir(dir)
+                .env("CARGO_HOME", empty.path())
+                .env("CARGO_TARGET_DIR", empty.path().join("target"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{shape:?}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        cargo(&root, &["build", "--locked"]);
+        assert!(
+            cargo(&root.join("apps/native"), &["locate-project", "--workspace", "--message-format", "plain"])
+                .trim()
+                .ends_with(&printed(&Path::new("apps").join("native").join("Cargo.toml")).replace('\'', "")),
+        );
+
+        // Nothing is left to change, and turning the plugin off keeps the workspace.
+        let files = || snapshot(&workspace, &[""]);
+        let after = files();
+        cli(&root)
+            .arg("sync")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("already up to date"))
+            .stderr(predicate::str::contains("Moved").not());
+        assert!(after == files(), "{shape:?}");
+        cli(&root).args(["sync", "--check"]).assert().success();
+        assert_eq!(check(&project_checks(&root), "Cargo workspace")["status"], "ok", "{shape:?}");
+        assert_eq!(check(&project_checks(&root), "Server build")["status"], "ok", "{shape:?}");
+        let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+        std::fs::write(root.join("lairport.toml"), config.replace("offline = true\n", "")).unwrap();
+        cli(&root).arg("sync").assert().success();
+        assert!(std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap().contains("\n[workspace]\n"));
+        assert_eq!(std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap(), manifest);
+    }
+}
+
+#[test]
+fn an_app_from_an_older_release_moves_too() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    // As 0.13 left it, with a build folder of its own.
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), config.replace("[plugins]\n", "[plugins]\noffline = true\n")).unwrap();
+    let theirs = "# Ours.\n[build]\ntarget-dir = \"build\"\n";
+    let entry = "\n[registries.lairport]\nindex = \"sparse+https://registry.lairport.app/cargo/index/\"\ncredential-provider = [\"cargo:token-from-stdout\", \"lairport\", \"registry-token\"]\n";
+    std::fs::create_dir(root.join(".cargo")).unwrap();
+    std::fs::write(root.join(".cargo/config.toml"), format!("{theirs}{entry}")).unwrap();
+    let workflow =
+        "      - run: cargo check -p native\n      - name: Mine\n        run: cargo check -p native --release\n";
+    std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    std::fs::write(root.join(".github/workflows/lairport.yml"), workflow).unwrap();
+
+    let before = snapshot(&root, &[""]);
+    cli(&root)
+        .args(["sync", "--check"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("    apps/native/Cargo.lock\n"))
+        .stderr(predicate::str::contains("  apps/native moves to its own Cargo workspace"));
+    cli(&root)
+        .args(["upgrade", "--dry-run", "--no-install"])
+        .assert()
+        .stderr(predicate::str::contains("  move apps/native to its own Cargo workspace\n"));
+    let checks = project_checks(&root);
+    assert_eq!(check(&checks, "Server build")["status"], "warn");
+    assert_eq!(check(&checks, "Server build")["fix"], "lairport sync");
+    assert!(before == snapshot(&root, &[""]), "nothing is written");
+
+    cli(&root).arg("sync").assert().success().stderr(predicate::str::contains("Moved apps/native"));
+    assert_eq!(std::fs::read_to_string(root.join(".cargo/config.toml")).unwrap(), theirs);
+    // The server's own build folder serves the native app too.
+    let settings = std::fs::read_to_string(root.join("apps/native/.cargo/config.toml")).unwrap();
+    assert_eq!(settings.trim(), entry.trim());
+    assert_eq!(
+        std::fs::read_to_string(root.join(".github/workflows/lairport.yml")).unwrap(),
+        workflow.replacen("cargo check -p native\n", "cd apps/native && cargo check\n", 1)
+    );
+}
+
+#[test]
+fn a_registry_mirror_you_set_stays_in_use() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let mirror = "[registries.lairport]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
+    std::fs::create_dir(root.join(".cargo")).unwrap();
+    std::fs::write(root.join(".cargo/config.toml"), mirror).unwrap();
+    cli(&root).args(["install", "offline"]).assert().success();
+    assert_eq!(std::fs::read_to_string(root.join(".cargo/config.toml")).unwrap(), mirror);
+    // An entry of its own would win over the root's.
+    let settings = std::fs::read_to_string(root.join("apps/native/.cargo/config.toml")).unwrap();
+    assert_eq!(settings, "[build]\ntarget-dir = \"../../target\"\n");
+    cli(&root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn an_app_two_workspaces_would_break_keeps_one() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let (server, native, shared) =
+        (read("Cargo.toml"), read("apps/native/Cargo.toml"), read("crates/shared/Cargo.toml"));
+    cli(&root)
+        .args(["install", "offline", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  move apps/native to its own Cargo workspace\n"));
+
+    let own = "crates/shared\", \"apps/native/plugins/scan";
+    for (path, text, reason) in [
+        ("Cargo.toml", format!("{server}\n[patch.crates-io]\n"), "`[patch]` in Cargo.toml works in one workspace only"),
+        ("Cargo.toml", format!("{server}\n[replace]\n"), "`[replace]` in Cargo.toml works in one workspace only"),
+        ("Cargo.toml", server.replace("crates/shared", own), "also lists apps/native/plugins/scan"),
+        (
+            "apps/native/Cargo.toml",
+            native.replace("version = \"0.1.0\"", "version.workspace = true"),
+            "inherits from it",
+        ),
+        (
+            "crates/shared/Cargo.toml",
+            format!("{shared}lairport-sqlite = {{ version = \"0.2\", registry = \"lairport\" }}\n"),
+            "crates/shared/Cargo.toml uses the Lairport registry itself",
+        ),
+    ] {
+        write(path, &text);
+        cli(&root)
+            .args(["install", "offline", "--dry-run"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("own Cargo workspace").not());
+        cli(&root)
+            .args(["install", "offline"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(reason))
+            .stderr(predicate::str::contains("CARGO_REGISTRIES_LAIRPORT_TOKEN"));
+        cli(&root).arg("sync").assert().success().stderr(predicate::str::contains(reason));
+        cli(&root).args(["sync", "--check"]).assert().success();
+        assert!(!root.join("apps/native/Cargo.lock").exists(), "{reason}");
+        assert!(read(".cargo/config.toml").contains("[registries.lairport]"), "{reason}");
+        let checks = project_checks(&root);
+        let hint = check(&checks, "Server build")["hint"].as_str().unwrap().to_owned();
+        assert!(hint.contains("`CARGO_REGISTRIES_LAIRPORT_TOKEN`"), "{hint}");
+
+        // Back to an app without the plugin.
+        let config = read("lairport.toml");
+        write("lairport.toml", &config.replace("offline = true\n", ""));
+        for (path, text) in
+            [("Cargo.toml", &server), ("apps/native/Cargo.toml", &native), ("crates/shared/Cargo.toml", &shared)]
+        {
+            write(path, text);
+        }
+        cli(&root).arg("sync").assert().success();
+    }
 }
 
 #[test]

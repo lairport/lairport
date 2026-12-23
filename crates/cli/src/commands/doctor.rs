@@ -268,13 +268,20 @@ fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
     }
     let check =
         Check::warn(G, NAME, format!("needs a token for the Lairport registry, because of {}", named.join(", ")));
-    Some(match own {
-        true => check.hint("run `cargo check` in the app's root, which takes them out of Cargo.lock, and commit it"),
-        false => check.hint(format!(
+    if own {
+        return Some(
+            check.hint("run `cargo check` in the app's root, which takes them out of Cargo.lock, and commit it"),
+        );
+    }
+    if crate::split::due(project, config) {
+        return Some(check.fix("lairport sync"));
+    }
+    Some(
+        check.hint(format!(
             "where `lairport` isn't installed, such as on Laravel Cloud, {}",
             crate::paid::server_token()
         )),
-    })
+    )
 }
 
 /// `[dev] url` is shared with the team through the file; a developer's own tunnel belongs in

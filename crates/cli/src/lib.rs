@@ -17,6 +17,7 @@ mod project;
 mod signals;
 mod skill;
 mod source;
+mod split;
 mod tauri;
 mod tunnel;
 mod ui;

@@ -16,7 +16,7 @@ use crate::paid;
 use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check,
 };
-use crate::ui;
+use crate::{split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -63,12 +63,14 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 /// The files that differ from what `lairport.toml` generates.
 pub struct Plan {
     pub writes: Vec<(PathBuf, Vec<u8>)>,
-    /// Files `sync` copied earlier whose source is gone. Each removal comes with a write of the
-    /// record of copied assets, so a plan with removals is never empty.
+    /// Files `sync` wrote earlier that the app no longer needs. Each removal comes with a write,
+    /// such as the record of copied assets, so a plan with removals is never empty.
     pub removals: Vec<PathBuf>,
     /// What the plan changes in the app's plugin crates, which `write` prints.
     pub changes: Vec<String>,
     pub warnings: Vec<String>,
+    /// The app, when this plan moves `apps/native` to its own Cargo workspace.
+    pub split: Option<Project>,
     /// The older version that made the files, when this plan moves the app to this CLI's.
     pub moved_from: Option<Version>,
 }
@@ -120,8 +122,18 @@ pub fn plan_with(
         })
         .collect();
     let plugins_rs = std::fs::read_to_string(dir.join("src/plugins.rs")).unwrap_or_default();
-    let Manifest { text, changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
+    let Manifest { mut text, changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
+    let mut removals = Vec::new();
+    let split = split::plan(project, config, &text)?.map(|split| {
+        text = split.manifest;
+        files.extend(split.writes);
+        removals.extend(split.removals);
+        project.clone()
+    });
     files.push((manifest, text.into_bytes()));
+    if paid::registry(config).is_some() {
+        warnings.extend(split::warning(project));
+    }
 
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
     let manifest = dir.join(ANDROID_MANIFEST);
@@ -199,7 +211,6 @@ pub fn plan_with(
 
     // Copied as they are into the Android project, which Gradle packs into the APK and AAB. A
     // record of what was copied lets a file deleted from the folder leave the build too.
-    let mut removals = Vec::new();
     if dir.join("gen/android/app").is_dir() {
         let source = project.path(&project.resource(ANDROID_ASSETS));
         let target = dir.join(ANDROID_ASSETS_TARGET);
@@ -215,9 +226,12 @@ pub fn plan_with(
         names.sort();
         let previous = std::fs::read_to_string(&record).unwrap_or_default();
         removals.extend(
-            previous.lines().filter(|name| !name.is_empty() && !names.contains(name)).map(|name| target.join(name)),
+            previous
+                .lines()
+                .filter(|name| !name.is_empty() && !names.contains(name))
+                .map(|name| target.join(name))
+                .filter(|path| path.exists()),
         );
-        removals.retain(|path| path.exists());
         if !names.is_empty() || !previous.is_empty() {
             let text = names.iter().map(|name| format!("{name}\n")).collect::<String>();
             files.push((record, text.into_bytes()));
@@ -263,7 +277,7 @@ pub fn plan_with(
         }
     }
 
-    files.extend(paid::configure(project, config)?);
+    files.extend(paid::configure(project, config, split.is_some() || project.native_workspace())?);
 
     let mut writes: Vec<_> = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
     writes.extend(others);
@@ -278,7 +292,7 @@ pub fn plan_with(
         writes.push((project.path(VERSION_FILE), format!("{version}\n").into_bytes()));
         moved_from = recorded;
     }
-    Ok(Plan { writes, removals, changes, warnings, moved_from })
+    Ok(Plan { writes, removals, changes, warnings, split, moved_from })
 }
 
 /// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
@@ -349,6 +363,9 @@ pub fn write(plan: &Plan) -> Result<()> {
     }
     for change in &plan.changes {
         ui::info(change);
+    }
+    if let Some(project) = &plan.split {
+        split::finish(project);
     }
     if let Some(from) = &plan.moved_from {
         ui::info(format!(
@@ -643,6 +660,11 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
         });
         for (path, _) in &plan.writes {
             eprintln!("    {}", ui::relative(path, &project.root));
+        }
+        if plan.split.is_some() {
+            eprintln!(
+                "  {NATIVE_DIR} moves to its own Cargo workspace, so your server builds without the Lairport registry."
+            );
         }
         eprintln!("  Run {} to update them.", ui::cyan("lairport sync"));
         return Ok(1);

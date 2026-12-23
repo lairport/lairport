@@ -545,7 +545,9 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     let (changes, pins) = plan(&project)?;
     let moves = changes.iter().any(|change| matches!(change, Change::Move(..)));
     // An app that moves to today's names has no apps/native to compare yet.
-    let syncs = moves || !native_files(&project)?.writes.is_empty();
+    let native = if moves { None } else { Some(native_files(&project)?) };
+    let syncs = native.as_ref().is_none_or(|plan| !plan.writes.is_empty());
+    let splits = native.is_some_and(|plan| plan.split.is_some());
     let manager = PackageManager::detect(&project.root);
     let raises_core = changes.iter().any(|change| matches!(change, Change::Edit(path, _) if path == "package.json"));
     let installs = raises_core || core_lock_is_behind(&project);
@@ -556,7 +558,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
             pin.name, pin.requirement, pin.file, pin.wanted
         ));
     }
-    let summary: Vec<String> = changes
+    let mut summary: Vec<String> = changes
         .iter()
         .map(|change| match change {
             Change::Move(old, new) => format!("move {old} to {new}"),
@@ -564,12 +566,21 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
             Change::Remove(path) => format!("remove {path}"),
         })
         .collect();
+    if splits {
+        summary.push(format!("move {NATIVE_DIR} to its own Cargo workspace"));
+    }
     let locked = locked_behind(&project, &pins);
     let mut commands: Vec<String> = Vec::new();
     if syncs {
         commands.push("lairport sync".to_owned());
     }
-    commands.extend(locked.iter().map(|(name, _)| cargo_update(&project, name).display()));
+    commands.extend(locked.iter().map(|(name, _)| {
+        let mut update = cargo_update(&project, name);
+        if splits && !is_library(name) {
+            update.dir = NATIVE_DIR.to_owned();
+        }
+        update.display()
+    }));
     if let Some(repair) = lock_repair(&project).map(|repair| repair.display())
         && !commands.contains(&repair)
     {

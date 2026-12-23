@@ -554,22 +554,7 @@ impl Project {
 
     /// The directories of the workspace's members, with globs such as `crates/*` expanded.
     pub fn workspace_member_dirs(&self) -> Vec<String> {
-        let mut dirs = Vec::new();
-        for member in self.workspace_members() {
-            let Some(parent) = member.strip_suffix("/*") else {
-                dirs.push(member);
-                continue;
-            };
-            let Ok(entries) = std::fs::read_dir(self.root.join(parent)) else { continue };
-            let mut found: Vec<String> = entries
-                .flatten()
-                .filter(|entry| entry.path().join("Cargo.toml").is_file())
-                .map(|entry| format!("{parent}/{}", entry.file_name().to_string_lossy()))
-                .collect();
-            found.sort();
-            dirs.extend(found);
-        }
-        dirs
+        member_dirs(&self.root, self.workspace_members())
     }
 
     /// The members of `[workspace]` in the root `Cargo.toml`.
@@ -638,6 +623,26 @@ impl Project {
         }
         None
     }
+}
+
+/// The `members` of the workspace in `root`, with globs such as `crates/*` expanded.
+pub fn member_dirs(root: &Path, members: Vec<String>) -> Vec<String> {
+    let mut dirs = Vec::new();
+    for member in members {
+        let Some(parent) = member.strip_suffix("/*") else {
+            dirs.push(member);
+            continue;
+        };
+        let Ok(entries) = std::fs::read_dir(root.join(parent)) else { continue };
+        let mut found: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.path().join("Cargo.toml").is_file())
+            .map(|entry| format!("{parent}/{}", entry.file_name().to_string_lossy()))
+            .collect();
+        found.sort();
+        dirs.extend(found);
+    }
+    dirs
 }
 
 /// Every version of `crate_name` in a `Cargo.lock`, and whether it comes from a registry.

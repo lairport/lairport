@@ -12,8 +12,8 @@ use crate::InstallArgs;
 use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
-use crate::project::Project;
-use crate::ui;
+use crate::project::{NATIVE_DIR, Project};
+use crate::{split, ui};
 
 /// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
 /// library's: grouped as `install` lists them, paid plugins last.
@@ -266,7 +266,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         }
     }
     // Every problem the features leave in lairport.toml, before anything is written.
-    Config::parse(&updated, project.config_file())?;
+    let new_config = Config::parse(&updated, project.config_file())?;
     ui::data("features", results.iter().map(|(_, installed)| installed).collect::<Vec<_>>());
     ui::data("dry_run", dry_run);
 
@@ -284,6 +284,9 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         }
         if results.iter().any(|(_, installed)| installed.added) {
             eprintln!("  run lairport sync");
+            if split::due(project, &new_config) {
+                eprintln!("  move {NATIVE_DIR} to its own Cargo workspace");
+            }
         }
         return Ok(());
     }
