@@ -23,7 +23,8 @@ impl Given {
 
     /// Whether a download may still write to `path`. A file that was there and is gone was deleted.
     fn has(&self, path: &Path) -> bool {
-        self.0.get(&file_name(path)).is_some_and(|was_there| !was_there || path.exists())
+        let was_there = self.0.get(&file_name(path));
+        was_there.is_some_and(|was_there| !was_there || path.exists())
     }
 }
 
@@ -42,11 +43,15 @@ struct Places {
 
 impl Places {
     /// Creates the app's own folders, because a missing folder can't be resolved.
-    fn new(own: Vec<PathBuf>, downloads: Option<PathBuf>, saved: Saved) -> Answer<Self> {
+    fn new(own: Vec<PathBuf>, downloads: Option<PathBuf>, list: Option<Saved>) -> Answer<Self> {
         for folder in &own {
             create_folder(folder)?;
         }
-        Ok(Self { own, downloads, saved })
+        Ok(Self {
+            own,
+            downloads,
+            saved: list.unwrap_or_default(),
+        })
     }
 
     /// The real path of a file or folder the page may read.
@@ -56,7 +61,8 @@ impl Places {
             return Ok(real);
         }
         let path = path.display();
-        Err(format!("{path} is outside the app's own folders, so the app can't reach it."))
+        let why = "so the app can't reach it.";
+        Err(format!("{path} is outside the app's own folders, {why}"))
     }
 
     /// The real path of a file the page may write, which can also be a new one in Downloads.
@@ -75,7 +81,8 @@ impl Places {
     fn real(&self, path: &Path) -> Answer<PathBuf> {
         let shown = path.display();
         let mut parts = path.components();
-        let bare = matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None));
+        let parts = (parts.next(), parts.next());
+        let bare = matches!(parts, (Some(Component::Normal(_)), None));
         if !path.is_absolute() && !bare {
             let hint = "Use a path from native.files, or a bare name such as report.pdf.";
             return Err(format!("{shown} isn't in the app's folders. {hint}"));
@@ -91,15 +98,18 @@ impl Places {
         }
         // Writing to a link that leads nowhere would make a file wherever it points.
         if fs::symlink_metadata(&full).is_ok() {
-            return Err(format!("{shown} is a link to a missing file. Choose another name."));
+            let hint = "Choose another name.";
+            return Err(format!("{shown} is a link to a missing file. {hint}"));
         }
         let name = full.file_name().ok_or(format!("{shown} names no file."))?;
-        let folder = full.parent().and_then(|folder| fs::canonicalize(folder).ok());
-        Ok(folder.ok_or(format!("The folder of {shown} doesn't exist."))?.join(name))
+        let folder = full.parent().map(fs::canonicalize).and_then(Result::ok);
+        let missing = format!("The folder of {shown} doesn't exist.");
+        Ok(folder.ok_or(missing)?.join(name))
     }
 
     fn owns(&self, real: &Path) -> bool {
-        let mut folders = self.own.iter().filter_map(|folder| fs::canonicalize(folder).ok());
+        let folders = self.own.iter();
+        let mut folders = folders.filter_map(|folder| fs::canonicalize(folder).ok());
         folders.any(|folder| real.starts_with(folder))
     }
 
@@ -123,7 +133,10 @@ impl Places {
         let Some(time) = created(&real).filter(|_| self.in_downloads(&real)) else {
             return false;
         };
-        self.saved.retain(|path, time| created(Path::new(path)) == Some(*time));
+        self.saved.retain(|path, time| {
+            let path = Path::new(path);
+            created(path) == Some(*time)
+        });
         self.saved.insert(shown(&real), time);
         true
     }
@@ -206,7 +219,8 @@ impl Places {
         let entries = fs::read_dir(&folder).map_err(fail)?;
         let files = entries.flatten().map(|entry| entry.path());
         let mut files: Vec<PathBuf> = files.filter(|path| !is_part(path)).collect();
-        let saved = saved.into_iter().flat_map(BTreeMap::keys).map(PathBuf::from);
+        let saved = saved.into_iter().flat_map(BTreeMap::keys);
+        let saved = saved.map(PathBuf::from);
         files.extend(saved.filter(|path| self.is_saved(path)));
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         Ok(files)
@@ -263,7 +277,8 @@ fn shown(path: &Path) -> String {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 /// How the names of the temporary files of this run of the app start.
@@ -391,12 +406,12 @@ mod tests {
                 "cache/lairport-files",
                 "cache/lairport-microphone",
             ];
-            Places::new(own.map(|folder| self.0.join(folder)).to_vec(), None, Saved::new()).unwrap()
+            Places::new(own.map(|folder| self.0.join(folder)).to_vec(), None, None).unwrap()
         }
 
         fn desktop(&self) -> Places {
             let own = ["data/lairport-files", "cache/lairport-files"].map(|folder| self.0.join(folder));
-            Places::new(own.to_vec(), Some(self.0.join("Downloads")), Saved::new()).unwrap()
+            Places::new(own.to_vec(), Some(self.0.join("Downloads")), None).unwrap()
         }
 
         fn write(&self, path: &str, contents: &str) -> String {

@@ -12,7 +12,8 @@ fn opened_with(url: &Url) -> Result<Vec<Url>, String> {
     // Tauri reads other characters, such as `*`, as a pattern that more than one host matches.
     let plain = |c: char| c.is_ascii_alphanumeric() || "-._[:]".contains(c);
     if host.is_empty() || !host.chars().all(plain) {
-        return Err(format!("{host} isn't the name of one server. Use one such as acme.com."));
+        let hint = "Use one such as acme.com.";
+        return Err(format!("{host} isn't the name of one server. {hint}"));
     }
     let mut hosts = vec![host.to_owned()];
     if let Some(domain) = url.domain().filter(|domain| domain.contains('.')) {

@@ -72,7 +72,8 @@ pub mod vaults {
     }
 
     fn keep(new: &Path, salt: &Path) -> std::io::Result<()> {
-        std::fs::OpenOptions::new().append(true).open(new)?.sync_all()?;
+        use std::fs::OpenOptions;
+        OpenOptions::new().append(true).open(new)?.sync_all()?;
         std::fs::rename(new, salt)
     }
 }
@@ -130,7 +131,8 @@ pub mod guarded {
 
         fn extend_api(&mut self, invoke: Invoke<R>) -> bool {
             let call = &invoke.message;
-            match (self.1)(call.webview_ref(), call.command(), call.payload(), call.headers()) {
+            let webview = call.webview_ref();
+            match (self.1)(webview, call.command(), call.payload(), call.headers()) {
                 Ok(()) => self.0.extend_api(invoke),
                 Err(reason) => {
                     invoke.resolver.reject(reason);
@@ -190,8 +192,9 @@ pub mod guards {
         if command != "fetch" {
             return Ok(());
         }
-        let options = headers.get("client-config").map(|options| options.as_bytes());
-        check_request(options.unwrap_or_default(), page(webview).as_ref(), NETWORK_HOSTS)
+        let options = headers.get("client-config").map(|value| value.as_bytes());
+        let page = page(webview);
+        check_request(options.unwrap_or_default(), page.as_ref(), NETWORK_HOSTS)
     }
 
     pub fn shell<R: Runtime>(
@@ -223,7 +226,8 @@ pub mod guards {
         _headers: &tauri::http::HeaderMap,
     ) -> Answer {
         use tauri::Manager as _;
-        let path = arguments(body)?["snapshotPath"].as_str().unwrap_or_default();
+        let path = &arguments(body)?["snapshotPath"];
+        let path = path.as_str().unwrap_or_default();
         check_vault(path, &webview.state::<super::vaults::Folder>().0)
     }
 
@@ -281,7 +285,8 @@ pub mod guards {
 
     /// The bytes of a header, which a page sends percent-encoded.
     fn decoded(header: &[u8]) -> Vec<u8> {
-        let hex = |at: usize| header.get(at).and_then(|byte| char::from(*byte).to_digit(16));
+        let digit = |byte: &u8| char::from(*byte).to_digit(16);
+        let hex = |at: usize| header.get(at).and_then(digit);
         let mut bytes = Vec::with_capacity(header.len());
         let mut at = 0;
         while at < header.len() {
@@ -312,7 +317,8 @@ pub mod guards {
         for path in arguments.into_iter().flat_map(|all| all.values()) {
             check_path(path.as_str().unwrap_or_default())?;
         }
-        check_path(&String::from_utf8_lossy(&decoded(header.unwrap_or_default())))
+        let header = decoded(header.unwrap_or_default());
+        check_path(&String::from_utf8_lossy(&header))
     }
 
     /// Whether a page may reach `url`: on the page's own host, or on one of `hosts` over a secure
@@ -333,8 +339,9 @@ pub mod guards {
             same && Some(url.port().unwrap_or(443)) == port
         });
         if own.is_none() && !listed {
-            let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
-            return Err(format!("{host}{port} isn't in network.hosts in lairport.toml."));
+            let port = url.port().map(|port| format!(":{port}"));
+            let server = format!("{host}{}", port.unwrap_or_default());
+            return Err(format!("{server} isn't in network.hosts in lairport.toml."));
         }
         // Only a page that came over http itself, as under `lairport dev`, may go on without TLS.
         let secure = matches!(url.scheme(), "https" | "wss");
@@ -360,7 +367,10 @@ pub mod guards {
         let address = options["url"].as_str().unwrap_or_default();
         let url = Url::parse(address).map_err(|_| format!("`{address}` isn't a URL."))?;
         // A `data:` URL holds its own answer, so it reaches no server.
-        if url.scheme() == "data" { Ok(()) } else { check_host(&url, page, hosts) }
+        if url.scheme() == "data" {
+            return Ok(());
+        }
+        check_host(&url, page, hosts)
     }
 
     /// Checks the address of a socket. The plugin doesn't read it with `Url`, and the two disagree on
@@ -370,9 +380,10 @@ pub mod guards {
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let plain = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
         let clear = matches!(scheme, "ws" | "wss") && !host.is_empty() && host.chars().all(plain);
+        let example = "wss://acme.com/updates";
         match Url::parse(address) {
             Ok(url) if clear => check_host(&url, page, hosts),
-            _ => Err(format!("`{address}` isn't an address such as wss://acme.com/updates.")),
+            _ => Err(format!("`{address}` isn't an address such as {example}.")),
         }
     }
 
@@ -385,7 +396,8 @@ pub mod guards {
     /// Checks the database of a call, and its query if it has one.
     fn check_query(command: &str, arguments: &Value) -> Answer {
         let database = &arguments["db"];
-        let name = database.as_str().and_then(|name| name.strip_prefix("sqlite:"));
+        let name = database.as_str();
+        let name = name.and_then(|name| name.strip_prefix("sqlite:"));
         let name = name.and_then(|name| name.strip_suffix(".db"));
         // Closing without a name closes every database.
         let closes_all = command == "close" && database.is_null();
@@ -416,7 +428,7 @@ pub mod guards {
                 _ if in_word(first) => {
                     let (word, after) = rest.split_at(word_end(rest));
                     let banned = ["attach", "vacuum"];
-                    if banned.iter().any(|banned| word.eq_ignore_ascii_case(banned)) {
+                    if banned.iter().any(|name| word.eq_ignore_ascii_case(name)) {
                         return true;
                     }
                     after
@@ -479,12 +491,13 @@ pub mod guards {
             let shortcut = shortcut.as_str().unwrap_or_default().to_uppercase();
             let mut keys = shortcut.split('+').map(str::trim);
             let last = keys.next_back().unwrap_or_default();
-            let number = last.strip_prefix('F').and_then(|number| number.parse().ok());
+            let number = last.strip_prefix('F').and_then(|rest| rest.parse().ok());
             let function = number.is_some_and(|number: u8| (1..=24).contains(&number));
             let media = ["MEDIA", "VOLUME", "AUDIOVOLUME"];
             function || media.iter().any(|media| last.starts_with(media)) || keys.any(is_modifier)
         };
-        if shortcuts.as_array().is_some_and(|all| all.iter().all(allowed)) {
+        let shortcuts = shortcuts.as_array();
+        if shortcuts.is_some_and(|all| all.iter().all(allowed)) {
             return Ok(());
         }
         Err("A shortcut needs Ctrl, Alt, Cmd, or Super, or a function key.".to_owned())
@@ -503,7 +516,8 @@ pub mod guards {
     fn check_update(arguments: &Value) -> Answer {
         let known = ["timeout", "rid", "updateRid", "bytesRid", "onEvent"];
         let allowed = |name: &String| known.contains(&name.as_str());
-        if arguments.as_object().is_some_and(|all| all.keys().all(allowed)) {
+        let arguments = arguments.as_object();
+        if arguments.is_some_and(|all| all.keys().all(allowed)) {
             return Ok(());
         }
         Err("A page can only set the timeout of an update check.".to_owned())
@@ -512,7 +526,9 @@ pub mod guards {
     /// Checks the options of a command. Only `encoding` is safe: even `env: null` changes the
     /// environment, by clearing it. The plugin also reads a list, where the options have no names.
     fn check_options(options: &Value) -> Answer {
-        if options.as_object().is_some_and(|all| all.keys().all(|name| name == "encoding")) {
+        let is_safe = |name: &String| name == "encoding";
+        let options = options.as_object();
+        if options.is_some_and(|all| all.keys().all(is_safe)) {
             return Ok(());
         }
         Err("A page can't set the environment or the folder of a command.".to_owned())

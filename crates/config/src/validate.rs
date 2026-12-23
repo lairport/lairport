@@ -1539,6 +1539,11 @@ fn validate_updater(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'
 /// `preview` is staging's name until 0.10.
 const BUILT_IN_PROFILES: [&str; 4] = ["production", "development", "staging", "preview"];
 
+/// The most patterns that `paths` or `ignore_paths` of an automation takes, and their characters
+/// together: `MAX_PATHS` and `MAX_CHARACTERS` in Lairport Cloud's `paths.ts`.
+const MOST_PATTERNS: usize = 100;
+const MOST_PATTERN_CHARACTERS: usize = 10_000;
+
 fn validate_cloud(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
     let lost = |key: &KeyPath| lost(dropped, key);
     let Some(cloud) = &config.cloud else { return };
@@ -1648,6 +1653,25 @@ fn validate_cloud(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>
                     );
                 }
             }
+            let patterns = patterns.as_deref().unwrap_or_default();
+            // As JavaScript counts them there.
+            let characters: usize = patterns.iter().map(|pattern| pattern.encode_utf16().count()).sum();
+            let problem = if patterns.len() > MOST_PATTERNS {
+                format!("`{key}` has {} patterns, and Lairport Cloud takes up to {MOST_PATTERNS}", patterns.len())
+            } else if characters > MOST_PATTERN_CHARACTERS {
+                format!(
+                    "the patterns of `{key}` have {characters} characters together, and Lairport Cloud takes up to \
+                     {MOST_PATTERN_CHARACTERS}"
+                )
+            } else {
+                continue;
+            };
+            invalid(
+                at.clone().key(key),
+                problem,
+                "too many paths",
+                Some("use a pattern for a whole folder, such as `apps/native/**`".into()),
+            );
         }
         if let Some(environment) = &automation.environment
             && !cloud.environments.contains_key(environment)

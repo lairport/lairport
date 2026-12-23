@@ -1452,7 +1452,7 @@ fn only_a_server_the_user_opens_gets_native_access() {
     // Pages have every command of the app's own plugin but the connect page's.
     let build = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
     assert!(build.contains(r#"FOR_CONNECT_PAGE: &[&str] = &["open_server", "server_opened"];"#), "{build}");
-    assert!(build.contains("COMMANDS.iter().filter(|command| !FOR_CONNECT_PAGE.contains(command))"), "{build}");
+    assert!(build.contains("commands.filter(|name| !FOR_CONNECT_PAGE.contains(name))"), "{build}");
     assert!(build.contains("lairport.commands(COMMANDS).default_permission(for_pages)"), "{build}");
 }
 
@@ -2075,12 +2075,13 @@ fn ios_ipad_false_builds_for_iphone_only() {
 fn the_files_plugin_keeps_to_the_apps_own_folders() {
     let files = Config::parse(MINIMAL, "lairport.toml").unwrap().generated_files(&[]);
     let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
-    assert!(
-        contents("build.rs")
-            .contains(r#".commands(&["move_file", "copy_file", "list", "destination", "delete_file"])"#)
-    );
+    let commands = ["move_file", "copy_file", "list", "destination", "delete_file"];
+    let allowed = between(contents("build.rs"), ".commands(&[\n", "])");
+    let allowed: Vec<&str> = allowed.split('"').skip(1).step_by(2).collect();
+    assert_eq!(allowed, commands);
     let plugins = contents("src/plugins.rs");
-    assert!(plugins.contains("generate_handler![move_file, copy_file, list, destination, delete_file]"));
+    let handled = between(plugins, "generate_handler![\n", "]");
+    assert_eq!(handled.split(',').map(str::trim).collect::<Vec<_>>(), commands);
     // On the desktop, the documents folder is the user's own.
     assert_eq!(plugins.matches("document_dir()").count(), 1);
     assert!(plugins.contains("if cfg!(mobile) {\n            own.insert(0, path.document_dir()"));
@@ -2093,8 +2094,11 @@ fn the_generated_build_script_has_no_unwrap() {
     let files = config.generated_files(&[]);
     let script = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
     assert!(!script.contains(".unwrap()"), "{script}");
+    assert!(
+        script.contains("cannot copy ios/{file}; {hint}") && script.contains("run `lairport sync` to write it again")
+    );
     for file in ["LairportPlugin", "LairportScreens"] {
-        assert!(script.contains(&format!("cannot copy ios/{file}.swift; run `lairport sync` to write it again")));
+        assert!(script.contains(&format!("copy_swift(\"{file}.swift\");")));
     }
 }
 
@@ -3888,7 +3892,8 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 }
 
 /// Apps run `cargo fmt --check` beside `lairport sync --check`, so the Rust that `sync` writes
-/// must already be formatted, at rustfmt's default width and at the 120 the starter kits use.
+/// must already be formatted, at rustfmt's default width and at the 120 the starter kits use, with
+/// rustfmt's own heuristics and not those of this repository's `rustfmt.toml`.
 #[test]
 fn generated_rust_is_already_formatted() {
     let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
@@ -3900,7 +3905,8 @@ fn generated_rust_is_already_formatted() {
         let files = config.generated_files(&["greet".to_owned()]);
         for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
             for width in [100, 120] {
-                let (success, moved) = rustfmt(&file.contents, "2024", &format!("max_width={width}"));
+                let (success, moved) =
+                    rustfmt(&file.contents, "2024", &format!("max_width={width},use_small_heuristics=Default"));
                 // With stdin, `--check` prints the diff but still exits 0.
                 assert!(success && moved.is_empty(), "{} at max_width = {width}:\n{moved}", file.path);
             }
@@ -4111,7 +4117,8 @@ fn the_direct_check_leaves_only_a_load_that_showed_no_page() {
     let places: Vec<usize> = steps.iter().map(|step| check.find(step).expect(step)).collect();
     assert!(places.is_sorted(), "{check}");
     // A download shows no page either, on Windows too, so the page it started from stays.
-    let stays = "let stays = || webview.url().is_ok_and(|page| on_a_server(&page) && page != url);";
+    let stays = "let is_another = |page: tauri::Url| on_a_server(&page) && page != url;
+        let stays = || webview.url().is_ok_and(is_another);";
     assert!(check.contains(&format!("{stays}\n        if cfg!(mobile) || !stays() {{")), "{check}");
     // On the desktop it starts with the navigation, as macOS and Linux name a load `Started` only
     // once the server has answered.
@@ -6777,4 +6784,35 @@ fn an_automation_can_build_for_some_paths_only() {
             problem("ignore_paths[0]", 15, "apps/../docs/**"),
         ]
     );
+}
+
+/// Lairport Cloud refuses more, with `checkPaths` in `cloud/api/src/paths.ts`.
+#[test]
+fn an_automation_takes_as_many_paths_as_lairport_cloud() {
+    let automation = |key: &str, patterns: &[String]| {
+        format!(
+            "{MINIMAL}\n[cloud]\nrepo = \"acme/notes\"\n\n[[cloud.automations]]\nname = \"QA\"\nbranch = \"main\"\n{key} = {patterns:?}\n"
+        )
+    };
+    let help = Some("use a pattern for a whole folder, such as `apps/native/**`".to_owned());
+    for key in ["paths", "ignore_paths"] {
+        let refused = |patterns: &[String], message: &str| {
+            let error = errors(&automation(key, patterns));
+            let at = format!("cloud.automations[0].{key}");
+            assert_eq!(summary(&error), [(at, Some(14), message.to_owned(), help.clone())]);
+        };
+        let mut patterns: Vec<String> = (0..100).map(|number| format!("docs/{number}.md")).collect();
+        Config::parse(&automation(key, &patterns), "lairport.toml").unwrap();
+        patterns.push("docs/100.md".to_owned());
+        refused(&patterns, &format!("`{key}` has 101 patterns, and Lairport Cloud takes up to 100"));
+
+        // As JavaScript counts them there: an emoji is two.
+        let long = [format!("docs/{}", "a".repeat(4_995)), format!("{}aa", "\u{1F600}".repeat(2_499))];
+        Config::parse(&automation(key, &long), "lairport.toml").unwrap();
+        let longer = [long[0].clone(), format!("{}a", long[1])];
+        refused(
+            &longer,
+            &format!("the patterns of `{key}` have 10001 characters together, and Lairport Cloud takes up to 10000"),
+        );
+    }
 }

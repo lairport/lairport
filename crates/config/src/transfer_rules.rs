@@ -24,5 +24,6 @@ fn full_path(path: &str) -> Answer<&str> {
     if Path::new(path).is_absolute() {
         return Ok(path);
     }
-    Err(format!("{path} isn't a full path. Use a path from native.files."))
+    let hint = "Use a path from native.files.";
+    Err(format!("{path} isn't a full path. {hint}"))
 }

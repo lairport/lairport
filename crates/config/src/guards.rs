@@ -8,7 +8,8 @@ type Answer = Result<(), String>;
 // For fs, http
 /// The bytes of a header, which a page sends percent-encoded.
 fn decoded(header: &[u8]) -> Vec<u8> {
-    let hex = |at: usize| header.get(at).and_then(|byte| char::from(*byte).to_digit(16));
+    let digit = |byte: &u8| char::from(*byte).to_digit(16);
+    let hex = |at: usize| header.get(at).and_then(digit);
     let mut bytes = Vec::with_capacity(header.len());
     let mut at = 0;
     while at < header.len() {
@@ -40,7 +41,8 @@ fn check_files(arguments: Option<&Value>, header: Option<&[u8]>) -> Answer {
     for path in arguments.into_iter().flat_map(|all| all.values()) {
         check_path(path.as_str().unwrap_or_default())?;
     }
-    check_path(&String::from_utf8_lossy(&decoded(header.unwrap_or_default())))
+    let header = decoded(header.unwrap_or_default());
+    check_path(&String::from_utf8_lossy(&header))
 }
 
 // For http, websocket
@@ -62,8 +64,9 @@ fn check_host(url: &Url, page: Option<&Url>, hosts: &[&str]) -> Answer {
         same && Some(url.port().unwrap_or(443)) == port
     });
     if own.is_none() && !listed {
-        let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
-        return Err(format!("{host}{port} isn't in network.hosts in lairport.toml."));
+        let port = url.port().map(|port| format!(":{port}"));
+        let server = format!("{host}{}", port.unwrap_or_default());
+        return Err(format!("{server} isn't in network.hosts in lairport.toml."));
     }
     // Only a page that came over http itself, as under `lairport dev`, may go on without TLS.
     let secure = matches!(url.scheme(), "https" | "wss");
@@ -90,7 +93,10 @@ fn check_request(header: &[u8], page: Option<&Url>, hosts: &[&str]) -> Answer {
     let address = options["url"].as_str().unwrap_or_default();
     let url = Url::parse(address).map_err(|_| format!("`{address}` isn't a URL."))?;
     // A `data:` URL holds its own answer, so it reaches no server.
-    if url.scheme() == "data" { Ok(()) } else { check_host(&url, page, hosts) }
+    if url.scheme() == "data" {
+        return Ok(());
+    }
+    check_host(&url, page, hosts)
 }
 
 // For websocket
@@ -101,9 +107,10 @@ fn check_socket(address: &str, page: Option<&Url>, hosts: &[&str]) -> Answer {
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let plain = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
     let clear = matches!(scheme, "ws" | "wss") && !host.is_empty() && host.chars().all(plain);
+    let example = "wss://acme.com/updates";
     match Url::parse(address) {
         Ok(url) if clear => check_host(&url, page, hosts),
-        _ => Err(format!("`{address}` isn't an address such as wss://acme.com/updates.")),
+        _ => Err(format!("`{address}` isn't an address such as {example}.")),
     }
 }
 
@@ -118,7 +125,8 @@ fn is_plain(name: &str) -> bool {
 /// Checks the database of a call, and its query if it has one.
 fn check_query(command: &str, arguments: &Value) -> Answer {
     let database = &arguments["db"];
-    let name = database.as_str().and_then(|name| name.strip_prefix("sqlite:"));
+    let name = database.as_str();
+    let name = name.and_then(|name| name.strip_prefix("sqlite:"));
     let name = name.and_then(|name| name.strip_suffix(".db"));
     // Closing without a name closes every database.
     let closes_all = command == "close" && database.is_null();
@@ -149,7 +157,7 @@ fn opens_a_file(query: &str) -> bool {
             _ if in_word(first) => {
                 let (word, after) = rest.split_at(word_end(rest));
                 let banned = ["attach", "vacuum"];
-                if banned.iter().any(|banned| word.eq_ignore_ascii_case(banned)) {
+                if banned.iter().any(|name| word.eq_ignore_ascii_case(name)) {
                     return true;
                 }
                 after
@@ -214,12 +222,13 @@ fn check_shortcuts(shortcuts: &Value) -> Answer {
         let shortcut = shortcut.as_str().unwrap_or_default().to_uppercase();
         let mut keys = shortcut.split('+').map(str::trim);
         let last = keys.next_back().unwrap_or_default();
-        let number = last.strip_prefix('F').and_then(|number| number.parse().ok());
+        let number = last.strip_prefix('F').and_then(|rest| rest.parse().ok());
         let function = number.is_some_and(|number: u8| (1..=24).contains(&number));
         let media = ["MEDIA", "VOLUME", "AUDIOVOLUME"];
         function || media.iter().any(|media| last.starts_with(media)) || keys.any(is_modifier)
     };
-    if shortcuts.as_array().is_some_and(|all| all.iter().all(allowed)) {
+    let shortcuts = shortcuts.as_array();
+    if shortcuts.is_some_and(|all| all.iter().all(allowed)) {
         return Ok(());
     }
     Err("A shortcut needs Ctrl, Alt, Cmd, or Super, or a function key.".to_owned())
@@ -239,7 +248,8 @@ fn is_modifier(key: &str) -> bool {
 fn check_update(arguments: &Value) -> Answer {
     let known = ["timeout", "rid", "updateRid", "bytesRid", "onEvent"];
     let allowed = |name: &String| known.contains(&name.as_str());
-    if arguments.as_object().is_some_and(|all| all.keys().all(allowed)) {
+    let arguments = arguments.as_object();
+    if arguments.is_some_and(|all| all.keys().all(allowed)) {
         return Ok(());
     }
     Err("A page can only set the timeout of an update check.".to_owned())
@@ -249,7 +259,9 @@ fn check_update(arguments: &Value) -> Answer {
 /// Checks the options of a command. Only `encoding` is safe: even `env: null` changes the
 /// environment, by clearing it. The plugin also reads a list, where the options have no names.
 fn check_options(options: &Value) -> Answer {
-    if options.as_object().is_some_and(|all| all.keys().all(|name| name == "encoding")) {
+    let is_safe = |name: &String| name == "encoding";
+    let options = options.as_object();
+    if options.is_some_and(|all| all.keys().all(is_safe)) {
         return Ok(());
     }
     Err("A page can't set the environment or the folder of a command.".to_owned())

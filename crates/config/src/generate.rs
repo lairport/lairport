@@ -256,15 +256,22 @@ const COMMANDS: &[&str] = &[
 const FOR_CONNECT_PAGE: &[&str] = &["open_server", "server_opened"];
 
 fn main() {
-    let for_pages = COMMANDS.iter().filter(|command| !FOR_CONNECT_PAGE.contains(command));
+    let commands = COMMANDS.iter();
+    let for_pages = commands.filter(|name| !FOR_CONNECT_PAGE.contains(name));
     let for_pages = for_pages.map(|command| format!("allow-{}", command.replace('_', "-")));
     let for_pages = tauri_build::DefaultPermissionRule::Allow(for_pages.collect());
     let lairport = tauri_build::InlinedPlugin::new();
     let lairport = lairport.commands(COMMANDS).default_permission(for_pages);
-    // `native.files.move`, `.copy`, `.list`, and `.delete`, inside the app's own folders, and
-    // where `native.files.download` saves.
+    // `native.files.move`, `.copy`, `.list`, and `.delete`, inside the app's own folders.
     let files = tauri_build::InlinedPlugin::new()
-        .commands(&["move_file", "copy_file", "list", "destination", "delete_file"])
+        .commands(&[
+            "move_file",
+            "copy_file",
+            "list",
+            // Where `native.files.download` saves.
+            "destination",
+            "delete_file",
+        ])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     let plugins = tauri_build::Attributes::new().plugin("lairport", lairport);
     let plugins = plugins.plugin("lairport-files", files);
@@ -290,7 +297,8 @@ fn link_ios_plugin() {
 
     fn copy(from: &Path, to: &Path) {
         let skipped = [".build", "Package.resolved", "Tests"];
-        need(std::fs::create_dir_all(to), &format!("cannot create {}", to.display()));
+        let created = std::fs::create_dir_all(to);
+        need(created, &format!("cannot create {}", to.display()));
         let entries = std::fs::read_dir(from);
         for entry in need(entries, &format!("cannot read {}", from.display())).flatten() {
             let name = entry.file_name();
@@ -298,7 +306,9 @@ fn link_ios_plugin() {
                 continue;
             }
             let path = entry.path();
-            if need(entry.file_type(), &format!("cannot read {}", path.display())).is_dir() {
+            let kind = entry.file_type();
+            let kind = need(kind, &format!("cannot read {}", path.display()));
+            if kind.is_dir() {
                 copy(&path, &to.join(&name));
             } else {
                 let copied = std::fs::copy(&path, to.join(&name));
@@ -310,7 +320,10 @@ fn link_ios_plugin() {
     println!("cargo:rerun-if-changed=ios/LairportPlugin.swift");
     println!("cargo:rerun-if-changed=ios/LairportScreens.swift");
     println!("cargo:rerun-if-changed=ios/Screens");
-    let out = need(std::env::var("OUT_DIR"), "Cargo did not set OUT_DIR for apps/native/build.rs");
+    let out = need(
+        std::env::var("OUT_DIR"),
+        "Cargo did not set OUT_DIR for apps/native/build.rs",
+    );
     let package = PathBuf::from(out).join("lairport-ios");
     let library = need(
         std::env::var("DEP_TAURI_IOS_LIBRARY_PATH"),
@@ -319,19 +332,19 @@ fn link_ios_plugin() {
     copy(Path::new(&library), &package.join("tauri-api"));
     let sources = package.join("Sources/lairport");
     let _ = std::fs::remove_dir_all(&sources);
-    need(std::fs::create_dir_all(&sources), &format!("cannot create {}", sources.display()));
-    need(
-        std::fs::copy("ios/LairportPlugin.swift", sources.join("LairportPlugin.swift")),
-        "cannot copy ios/LairportPlugin.swift; run `lairport sync` to write it again",
-    );
+    let created = std::fs::create_dir_all(&sources);
+    need(created, &format!("cannot create {}", sources.display()));
+    let copy_swift = |file: &str| {
+        let hint = "run `lairport sync` to write it again";
+        let copied = std::fs::copy(format!("ios/{file}"), sources.join(file));
+        need(copied, &format!("cannot copy ios/{file}; {hint}"));
+    };
+    copy_swift("LairportPlugin.swift");
     // The app's own SwiftUI screens, for `presentation = "native"` pages, and their host. SwiftUI
     // as the screens use it needs iOS 15, which Swift tools 5.5 can name.
     let screens = Path::new("ios/Screens");
     if screens.is_dir() {
-        need(
-            std::fs::copy("ios/LairportScreens.swift", sources.join("LairportScreens.swift")),
-            "cannot copy ios/LairportScreens.swift; run `lairport sync` to write it again",
-        );
+        copy_swift("LairportScreens.swift");
         copy(screens, &sources.join("Screens"));
     }
     let mut manifest = PACKAGE_SWIFT.to_owned();
@@ -340,7 +353,8 @@ fn link_ios_plugin() {
         manifest = manifest.replace(".iOS(.v13)", ".iOS(.v15)");
     }
     let path = package.join("Package.swift");
-    need(std::fs::write(&path, manifest), &format!("cannot write {}", path.display()));
+    let written = std::fs::write(&path, manifest);
+    need(written, &format!("cannot write {}", path.display()));
     tauri_utils::build::link_apple_library("lairport", &package);
 }
 
@@ -5108,6 +5122,10 @@ impl Config {
     /// `tauri.<os>.conf.json`, which Tauri merges into `tauri.conf.json` on that system: the
     /// window with the desktop app's user agent, and the files the `updater` plugin needs.
     /// `src/plugins.rs` opens the window, because Tauri's own opening of it can't save downloads.
+    ///
+    /// Tauri merges `--config` after this file, and it replaces the whole list of windows. So a caller
+    /// that passes its own window there must start from this one, which holds `create`,
+    /// `zoomHotkeysEnabled`, and the user agent.
     pub fn desktop_tauri_config(&self, os: &str) -> Value {
         let mut window = self.main_window();
         window["userAgent"] = json!(self.desktop_user_agent(os));
@@ -5227,8 +5245,8 @@ impl Config {
         {
             config["bundle"]["homepage"] = json!(self.server.url);
         }
-        // Not in `tauri.windows.conf.json`: Tauri merges that file last, so a signing method there
-        // would win over the one Lairport Cloud passes on the command line.
+        // The signing method that Lairport Cloud passes with `--config` wins over these, because
+        // Tauri merges it last, after `tauri.windows.conf.json` too.
         let signing = &self.desktop.windows;
         if let Some(thumbprint) = &signing.certificate_thumbprint {
             config["bundle"]["windows"]["certificateThumbprint"] = json!(thumbprint);
@@ -6944,7 +6962,8 @@ mod guarded {
 
         fn extend_api(&mut self, invoke: Invoke<R>) -> bool {
             let call = &invoke.message;
-            match (self.1)(call.webview_ref(), call.command(), call.payload(), call.headers()) {
+            let webview = call.webview_ref();
+            match (self.1)(webview, call.command(), call.payload(), call.headers()) {
                 Ok(()) => self.0.extend_api(invoke),
                 Err(reason) => {
                     invoke.resolver.reject(reason);
@@ -7029,7 +7048,8 @@ fn go_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     let back = MenuItem::with_id(app, "lairport-back", "Back", true, Some("Cmd+["))?;
     let forward = MenuItem::with_id(app, "lairport-forward", "Forward", true, Some("Cmd+]"))?;
     let reload = MenuItem::with_id(app, "lairport-reload", "Reload", true, Some("Cmd+R"))?;
-    menu.append(&Submenu::with_items(app, "Go", true, &[&back, &forward, &reload])?)?;
+    let go = Submenu::with_items(app, "Go", true, &[&back, &forward, &reload])?;
+    menu.append(&go)?;
     app.on_menu_event(|app, event| {
         let Some(window) = app.get_webview_window("main") else {
             return;
@@ -7090,9 +7110,11 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
             let handle = app.clone();
             app.deep_link().on_open_url(move |event| {
-                let Some(link) = event.urls().first().cloned() else { return };
+                let Some(link) = event.urls().first().cloned() else {
+                    return;
+                };
                 {
-                    let mut launch = launch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut launch = launch.lock().unwrap_or_else(|error| error.into_inner());
                     if !launch.loaded {
                         launch.pending = Some(link);
                         return;
@@ -7121,9 +7143,10 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             let launch = on_load.clone();
             // Asking the plugin waits on the native side, which runs on this thread.
             std::thread::spawn(move || {
-                let current = webview.deep_link().get_current().ok().flatten().unwrap_or_default();
+                let current = webview.deep_link().get_current().ok().flatten();
+                let current = current.unwrap_or_default();
                 let link = {
-                    let mut launch = launch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut launch = launch.lock().unwrap_or_else(|error| error.into_inner());
                     launch.loaded = true;
                     let link = launch.pending.take().or_else(|| current.first().cloned());
                     launch.opened = link.clone();
@@ -7153,14 +7176,19 @@ fn unquote_link_handler<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let Some(name) = exe.file_name() else { return };
     let file = format!("{}-handler.desktop", name.to_string_lossy());
     let handler = data.join("applications").join(file);
-    let Ok(text) = std::fs::read_to_string(&handler) else { return };
+    let Ok(text) = std::fs::read_to_string(&handler) else {
+        return;
+    };
     // The characters the Desktop Entry spec requires quotes for.
     let needs_quotes = |path: &str| path.contains(|c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c));
     let unquoted: String = text
         .lines()
-        .map(|line| match line.strip_prefix("Exec=\"").and_then(|rest| rest.split_once("\" ")) {
-            Some((path, args)) if !needs_quotes(path) => format!("Exec={path} {args}\n"),
-            _ => format!("{line}\n"),
+        .map(|line| {
+            let quoted = line.strip_prefix("Exec=\"");
+            match quoted.and_then(|rest| rest.split_once("\" ")) {
+                Some((path, args)) if !needs_quotes(path) => format!("Exec={path} {args}\n"),
+                _ => format!("{line}\n"),
+            }
         })
         .collect();
     if unquoted != text {
@@ -7177,7 +7205,7 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     // Anything else, such as a shared `file://` URL, is not a page of the app.
     let ours = |scheme: &str| SCHEMES.contains(&scheme);
     let plugins = |host: &str| host.eq_ignore_ascii_case("lairport");
-    let app_link = |host: &str| LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host));
+    let app_link = |host: &str| LINK_HOSTS.iter().any(|own| own.eq_ignore_ascii_case(host));
     if PREVIEW {
         // After the `#`, no web server gets to see the address. Older links have it in the query.
         let mut fragment = link.clone();
@@ -7238,11 +7266,17 @@ APP_FILES
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use serde_json::{Value, json};
-    use tauri::{AppHandle, Manager as _, Runtime, generate_handler};
+    use tauri::{AppHandle, Manager as _, Runtime};
 
     pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         tauri::plugin::Builder::new("lairport-files")
-            .invoke_handler(generate_handler![move_file, copy_file, list, destination, delete_file])
+            .invoke_handler(tauri::generate_handler![
+                move_file,
+                copy_file,
+                list,
+                destination,
+                delete_file
+            ])
             .setup(|app, _api| {
                 app.manage(find_folders(app));
                 let app = app.clone();
@@ -7276,26 +7310,34 @@ APP_FILES
         let mut own = vec![data.join("lairport-files"), cache.join("lairport-files")];
         if cfg!(mobile) {
             own.insert(0, path.document_dir().map_err(fail)?);
-            let ios = cfg!(target_os = "ios");
-            let temporary = if ios { path.temp_dir().map_err(fail)? } else { cache };
+            let temporary = if cfg!(target_os = "ios") {
+                path.temp_dir().map_err(fail)?
+            } else {
+                cache
+            };
             own.push(temporary.join("lairport-microphone"));
         }
         // A Linux system without a desktop's folder settings names no Downloads.
         let home = || path.home_dir().map(|home| home.join("Downloads"));
         let downloads = path.download_dir().or_else(|_| home());
         let downloads = downloads.ok().filter(|_| cfg!(desktop));
-        Ok(Folders { own, downloads, saved: data.join("lairport").join("saved.json") })
+        Ok(Folders {
+            own,
+            downloads,
+            saved: data.join("lairport").join("saved.json"),
+        })
     }
 
     fn folders<R: Runtime>(app: &AppHandle<R>) -> Answer<&Folders> {
-        app.state::<Answer<Folders>>().inner().as_ref().map_err(Clone::clone)
+        let folders = app.state::<Answer<Folders>>().inner();
+        folders.as_ref().map_err(Clone::clone)
     }
 
     fn places<R: Runtime>(app: &AppHandle<R>) -> Answer<Places> {
         let folders = folders(app)?;
         let saved = fs::read(&folders.saved).ok();
         let saved = saved.and_then(|list| serde_json::from_slice(&list).ok());
-        Places::new(folders.own.clone(), folders.downloads.clone(), saved.unwrap_or_default())
+        Places::new(folders.own.clone(), folders.downloads.clone(), saved)
     }
 
     /// Adds the file the app just wrote at `path` to the list, if it's in Downloads.
@@ -7413,7 +7455,8 @@ DOWNLOAD_RULES
         let mut coming = COMING.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
             DownloadEvent::Requested { url, destination } => {
-                let name = destination.file_name().unwrap_or_default().to_string_lossy();
+                let name = destination.file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
                 let places = places(webview.app_handle());
                 let mut given = given();
                 match places.and_then(|places| places.new_download(&name, &given)) {
@@ -7432,7 +7475,8 @@ DOWNLOAD_RULES
                 // One address can have two downloads, which only the path tells apart.
                 let same_path = coming.iter().position(|(_, to)| Some(to) == path.as_ref());
                 let same_url = || coming.iter().position(|(from, _)| *from == url);
-                let started = same_path.or_else(same_url).map(|index| coming.remove(index).1);
+                let index = same_path.or_else(same_url);
+                let started = index.map(|index| coming.remove(index).1);
                 if let Some(path) = started.as_ref().filter(|_| !success) {
                     given().0.remove(&file_name(path));
                 }
@@ -7538,8 +7582,9 @@ const GUARD_BODIES: [(&str, &str); 8] = [
         r#"if command != "fetch" {
             return Ok(());
         }
-        let options = headers.get("client-config").map(|options| options.as_bytes());
-        check_request(options.unwrap_or_default(), page(webview).as_ref(), NETWORK_HOSTS)"#,
+        let options = headers.get("client-config").map(|value| value.as_bytes());
+        let page = page(webview);
+        check_request(options.unwrap_or_default(), page.as_ref(), NETWORK_HOSTS)"#,
     ),
     (
         "shell",
@@ -7553,7 +7598,8 @@ const GUARD_BODIES: [(&str, &str); 8] = [
     (
         "stronghold",
         r#"use tauri::Manager as _;
-        let path = arguments(body)?["snapshotPath"].as_str().unwrap_or_default();
+        let path = &arguments(body)?["snapshotPath"];
+        let path = path.as_str().unwrap_or_default();
         check_vault(path, &webview.state::<super::vaults::Folder>().0)"#,
     ),
     ("updater", "check_update(arguments(body)?)"),
@@ -7807,7 +7853,8 @@ mod vaults {
     }
 
     fn keep(new: &Path, salt: &Path) -> std::io::Result<()> {
-        std::fs::OpenOptions::new().append(true).open(new)?.sync_all()?;
+        use std::fs::OpenOptions;
+        OpenOptions::new().append(true).open(new)?.sync_all()?;
         std::fs::rename(new, salt)
     }
 }
@@ -7828,13 +7875,14 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             let page = tauri::Url::parse(&request.uri().to_string()).ok();
             let to: Vec<tauri::Url> = page
                 .iter()
-                .flat_map(|page| page.query_pairs().filter(|(key, _)| key == "to").map(|(_, to)| to.into_owned()))
-                .filter_map(|to| tauri::Url::parse(&to).ok())
+                .flat_map(|page| page.query_pairs())
+                .filter(|(key, _)| key == "to")
+                .filter_map(|(_, to)| tauri::Url::parse(&to).ok())
                 .collect();
             let config = context.app_handle().config();
-            let returns_to_app = page.is_some()
-                && to.iter().all(|to| matches!(to.scheme(), "http" | "https") && stays_in_app(config, to));
-            if !returns_to_app {
+            let is_web = |to: &tauri::Url| matches!(to.scheme(), "http" | "https");
+            let in_app = to.iter().all(|to| is_web(to) && stays_in_app(config, to));
+            if page.is_none() || !in_app {
                 return responder.respond(empty(404).expect("a static response"));
             }
             // The offline page reached the server through the WebView. When a direct connection
@@ -7932,7 +7980,8 @@ fn check_server<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url
         // On the desktop a download is a navigation too, and on macOS and Linux an iframe's page. Both
         // start from a page of a server, which then stays, unless the WebView says it is loading
         // `url` itself. A link that fails gets the WebView's own error page, which `Finished` leaves.
-        let stays = || webview.url().is_ok_and(|page| on_a_server(&page) && page != url);
+        let is_another = |page: tauri::Url| on_a_server(&page) && page != url;
+        let stays = || webview.url().is_ok_and(is_another);
         if cfg!(mobile) || !stays() {
             let _ = webview.navigate(offline_page_for(&url));
         }
@@ -8030,7 +8079,9 @@ fn reachable(url: &tauri::Url) -> bool {
         return false;
     };
     let timeout = std::time::Duration::from_secs(5);
-    addresses.into_iter().any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
+    addresses
+        .into_iter()
+        .any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
 }
 "##;
 
@@ -8133,8 +8184,8 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             .replace("COMMANDS", &list(COMMANDS))
             .replace("HOSTS", &list(HOSTS))
             .replace("PLATFORM", std::env::consts::OS)
-            .replace("DESKTOP", if cfg!(desktop) { "true" } else { "false" })
-            .replace("DEBUG", if cfg!(debug_assertions) { "true" } else { "false" }),
+            .replace("DESKTOP", &cfg!(desktop).to_string())
+            .replace("DEBUG", &cfg!(debug_assertions).to_string()),
     );
     // Android asks about links, but not about a form that posts, so its page has started by now.
     #[cfg(target_os = "android")]
@@ -8321,12 +8372,15 @@ fn stays_in_app(config: &tauri::Config, url: &tauri::Url) -> bool {
         "about" | "blob" | "javascript" | "tauri" | "asset" | "lairport" => return true,
         _ => return false,
     }
-    let Some(host) = url.host_str() else { return true };
+    let Some(host) = url.host_str() else {
+        return true;
+    };
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
     // `lairport dev` opens the window on this machine's address instead of `server.url`.
-    let mut window_hosts = config.app.windows.iter().filter_map(|window| match &window.url {
+    let windows = config.app.windows.iter();
+    let mut window_hosts = windows.filter_map(|window| match &window.url {
         tauri::WebviewUrl::External(start) => start.host_str(),
         _ => None,
     });
@@ -8337,10 +8391,12 @@ fn stays_in_app(config: &tauri::Config, url: &tauri::Url) -> bool {
     if url.scheme() == "http" && !cfg!(debug_assertions) {
         return false;
     }
-    HOSTS.iter().any(|allowed| match allowed.strip_prefix("*.") {
-        Some(domain) => host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.')),
+    let is_under = |rest: &str| rest.ends_with('.');
+    let allows = |allowed: &&str| match allowed.strip_prefix("*.") {
+        Some(domain) => host.strip_suffix(domain).is_some_and(is_under),
         None => allowed.eq_ignore_ascii_case(host),
-    })
+    };
+    HOSTS.iter().any(allows)
 }
 "#;
 
@@ -8387,7 +8443,8 @@ mod servers {
     pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<Vec<String>, String> {
         let url = Url::parse(url).map_err(|error| format!("{url} isn't an address: {error}."))?;
         let servers = opened_with(&url)?;
-        let addresses = servers.iter().map(|url| url.origin().ascii_serialization()).collect();
+        let address = |url: &Url| url.origin().ascii_serialization();
+        let addresses = servers.iter().map(address).collect();
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         let new = |server: &&Url| !open.iter().any(|open| open.origin() == server.origin());
         let servers: Vec<Url> = servers.iter().filter(new).cloned().collect();
@@ -8401,7 +8458,8 @@ mod servers {
             // The connect page has these already.
             capability["local"] = false.into();
             capability["remote"]["urls"] = pages.clone().into();
-            for permission in capability["permissions"].as_array_mut().into_iter().flatten() {
+            let permissions = capability["permissions"].as_array_mut();
+            for permission in permissions.into_iter().flatten() {
                 // Pages may also send requests to their own server, on any port.
                 if permission["identifier"] != "http:default" {
                     continue;
@@ -8411,7 +8469,8 @@ mod servers {
                     allow.extend(own.map(|url| serde_json::json!({ "url": url })));
                 }
             }
-            app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
+            app.add_capability(capability.to_string())
+                .map_err(|error| error.to_string())?;
         }
         open.extend(servers);
         Ok(addresses)
@@ -8657,11 +8716,12 @@ mod tests {
         }
     }
 
+    /// With rustfmt's own heuristics, as an app has, not those of this repository's `rustfmt.toml`.
     fn rustfmt(source: &str, width: usize) -> String {
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         let mut rustfmt = Command::new("rustfmt")
-            .args(["--edition", "2024", "--config", &format!("max_width={width}")])
+            .args(["--edition", "2024", "--config", &format!("max_width={width},use_small_heuristics=Default")])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
