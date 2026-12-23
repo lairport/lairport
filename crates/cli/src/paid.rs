@@ -50,11 +50,13 @@ pub fn configure(project: &Project, config: &Config, own_workspace: bool) -> Res
         true => (format!("{NATIVE_DIR}/{CARGO_CONFIG}"), split::target_dir(project)),
         false => (CARGO_CONFIG.to_owned(), None),
     };
-    // Cargo reads the root's settings from apps/native too, so an entry you changed there, such as
-    // a mirror's, stays in use.
-    let shared = std::fs::read_to_string(project.path(CARGO_CONFIG)).unwrap_or_default();
-    let yours = own_workspace && names_registry(&shared, registry) && without_registry(&shared).is_none();
     let path = project.path(&file);
+    // Cargo reads the settings of the folders above too, so an entry you changed there, such as a
+    // mirror's, stays in use.
+    let yours = split::cargo_settings(project).iter().filter(|settings| **settings != path).any(|settings| {
+        let text = std::fs::read_to_string(settings).unwrap_or_default();
+        names_registry(&text, registry) && without_registry(&text).is_none()
+    });
     let current = std::fs::read_to_string(&path).unwrap_or_default();
     let registry = (!yours).then_some(registry);
     Ok(cargo_config(&current, registry, &file, target_dir.as_deref())?.map(|text| (path, text.into_bytes())))

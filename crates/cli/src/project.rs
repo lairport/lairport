@@ -261,8 +261,12 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
         file.as_file().set_permissions(permissions)?;
     }
     file.write_all(contents.as_ref())?;
-    file.persist(&target)?;
-    Ok(())
+    match file.persist(&target) {
+        // The file is a mount of its own, such as a .env shared with a container, which nothing can
+        // replace.
+        Err(error) if error.error.kind() == ErrorKind::ResourceBusy => std::fs::write(&target, contents),
+        result => Ok(result.map(drop)?),
+    }
 }
 
 fn group_exists(id: u32) -> bool {
@@ -824,7 +828,7 @@ impl Project {
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|doc| {
                 let paths = doc.get("workspace")?.get(key)?.as_array()?;
-                Some(paths.iter().filter_map(|path| path.as_str().map(str::to_owned)).collect())
+                Some(paths.iter().filter_map(|path| path.as_str().map(workspace_path)).collect())
             })
             .unwrap_or_default();
         if !local.is_empty() {
@@ -842,7 +846,7 @@ impl Project {
                 Some(
                     paths
                         .iter()
-                        .filter_map(|path| path.as_str())
+                        .filter_map(|path| path.as_str().map(workspace_path))
                         .filter_map(|path| path.strip_prefix(&prefix).map(str::to_owned))
                         .collect(),
                 )
@@ -871,6 +875,13 @@ impl Project {
         }
         None
     }
+}
+
+/// `path` from a workspace's `members` or `exclude` without what Cargo ignores: `apps/native` for
+/// `./apps/native/`.
+pub fn workspace_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|part| !matches!(*part, "" | ".")).collect();
+    if parts.is_empty() || path.starts_with('/') { path.to_owned() } else { parts.join("/") }
 }
 
 /// The `members` of the workspace in `root`, with globs such as `crates/*` expanded.

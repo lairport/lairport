@@ -17,7 +17,7 @@ use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cannot_write, cli_version, lowest_version, refuse_older_cli,
     skips_version_check, write_atomic,
 };
-use crate::{Platform, SyncArgs, signals, skill, source, split, ui};
+use crate::{Platform, SyncArgs, native, signals, skill, source, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -70,7 +70,7 @@ pub const VITE_DENY: [&str; 14] = [
 const JS_QUOTES: &[u8] = b"'\"`";
 
 /// Every file under `dir`, in its folders too; none when it doesn't exist.
-fn files_under(dir: &Path) -> Vec<PathBuf> {
+pub fn files_under(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -171,12 +171,13 @@ fn plan_files(
         })
         .collect();
     let plugins_rs = std::fs::read_to_string(dir.join("src/plugins.rs")).unwrap_or_default();
-    let Manifest { mut text, changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
+    let Manifest { mut text, mut changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
     let mut removals = Vec::new();
     let split = split::plan(project, config, &text)?.map(|split| {
         text = split.manifest;
         files.extend(split.writes);
         removals.extend(split.removals);
+        changes.extend(split.changes);
         project.clone()
     });
     files.push((manifest, text.into_bytes()));
@@ -318,6 +319,13 @@ fn plan_files(
     files.extend(paid::configure(project, config, split.is_some() || project.native_workspace())?);
     files.extend(skill::files().into_iter().map(|(path, text)| (project.path(&path), text.to_vec())));
 
+    // `build` and `dev` make it again, so the values of two apps never mix in one Gradle project.
+    if native::made_for_another_app(project, config) {
+        let gradle_project = dir.join("gen/android");
+        files.retain(|(path, _)| !path.starts_with(&gradle_project));
+        removals.retain(|path| !path.starts_with(&gradle_project));
+    }
+
     let mut writes: Vec<_> = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
 
     // A patch release that changes no file leaves the record alone, so teammates on the patch
@@ -408,17 +416,7 @@ fn handler_commands(text: &str) -> Vec<String> {
 pub fn write(plan: &Plan) -> Result<()> {
     // An interrupted profile build puts these files back once they are all written.
     let held = signals::hold();
-    for path in &plan.removals {
-        std::fs::remove_file(path)
-            .map_err(|error| miette!(code = "sync::cannot_write", "cannot remove {}: {error}", path.display()))?;
-    }
-    for (path, contents) in &plan.writes {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
-        }
-        write_atomic(path, contents)
-            .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
-    }
+    write_files(plan)?;
     drop(held);
     for change in &plan.changes {
         ui::info(change);
@@ -435,8 +433,24 @@ pub fn write(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-/// Puts back the files outside `gen/` that a build with a profile writes, once it is dropped or an
-/// interrupt ends the command, so the profile's app ID and server are never committed by accident.
+fn write_files(plan: &Plan) -> Result<()> {
+    for path in &plan.removals {
+        std::fs::remove_file(path)
+            .map_err(|error| miette!(code = "sync::cannot_write", "cannot remove {}: {error}", path.display()))?;
+    }
+    for (path, contents) in &plan.writes {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
+        }
+        write_atomic(path, contents)
+            .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Puts back the files outside `gen/` that a build with a profile writes, and gives `gen/`
+/// lairport.toml's own values, once it is dropped or an interrupt ends the command. So the
+/// profile's app ID and server are never committed by accident, nor built from Android Studio.
 pub struct Restore(Option<signals::Cleanup>);
 
 /// A file as it was before the build.
@@ -480,8 +494,8 @@ impl Restore {
                 Ok(Kept { path, before, written })
             })
             .collect::<Result<Vec<_>>>()?;
-        let root = project.root.clone();
-        Ok(Self(Some(signals::on_exit(move || put_back(&kept, &root))?)))
+        let project = project.clone();
+        Ok(Self(Some(signals::on_exit(move || put_back(&kept, &project))?)))
     }
 }
 
@@ -493,14 +507,14 @@ impl Drop for Restore {
     }
 }
 
-fn put_back(files: &[Kept], root: &Path) {
+fn put_back(files: &[Kept], project: &Project) {
     let (mut restored, mut warnings) = (false, Vec::new());
     for Kept { path, before, written } in files {
         let now = std::fs::read(path).ok();
         if now == *before {
             continue;
         }
-        let file = ui::relative(path, root);
+        let file = ui::relative(path, &project.root);
         if written.is_some() && now != *written {
             warnings.push(format!(
                 "{file} changed during the build, so it keeps that change and the profile's values. Run `lairport sync` to give it lairport.toml's own values."
@@ -523,13 +537,36 @@ fn put_back(files: &[Kept], root: &Path) {
             )),
         }
     }
+    let other_app = sync_gen(project).unwrap_or_else(|error| {
+        warnings.push(format!(
+            "Could not take the profile's values out of {NATIVE_DIR}/gen: {error}. Run `lairport sync` before you build from it."
+        ));
+        false
+    });
     // Last, because a message to a closed terminal panics.
     if restored {
         ui::info("Put the native files back to lairport.toml's own values.");
     }
+    if other_app {
+        ui::info(format!(
+            "{NATIVE_DIR}/gen/android still holds the profile's app, which has another app.id. The next `lairport build android` or `lairport dev android` makes it again."
+        ));
+    }
     for warning in warnings {
         ui::warn(warning);
     }
+}
+
+/// Gives the native projects in `gen/` lairport.toml's own values. Returns whether the Android one
+/// is another app's, which stays as it is.
+fn sync_gen(project: &Project) -> Result<bool> {
+    let config = project.config()?;
+    let mut plan = plan(project, &config, None)?;
+    let dir = project.native_dir().join("gen");
+    plan.writes.retain(|(path, _)| path.starts_with(&dir));
+    plan.removals.retain(|path| path.starts_with(&dir));
+    write_files(&plan)?;
+    Ok(native::made_for_another_app(project, &config))
 }
 
 /// The app's `apps/native/Cargo.toml` as `sync` writes it, and what to tell the developer.
@@ -937,7 +974,14 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     for warning in &plan.warnings {
         ui::warn(warning);
     }
-    let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect();
+    if native::made_for_another_app(&project, &config) {
+        ui::warn(format!(
+            "{NATIVE_DIR}/gen/android was made for another app.id, so it stays as it is. The next `lairport build android` or `lairport dev android` makes it again."
+        ));
+    }
+    let stale_lock = split::stale_lock(&project);
+    let written = plan.writes.iter().map(|(path, _)| path).chain(&stale_lock);
+    let files: Vec<String> = written.map(|path| ui::relative(path, &project.root)).collect();
     ui::data(if args.check { "out_of_date" } else { "files" }, &files);
 
     if args.check {
@@ -948,16 +992,21 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
                 repair.display()
             ));
         }
-        if plan.writes.is_empty() {
+        if files.is_empty() {
             ui::success("Native files are up to date.");
             return Ok(0);
         }
-        ui::warn(match plan.writes.len() {
+        ui::warn(match files.len() {
             1 => "1 generated file is out of date:".to_owned(),
             n => format!("{n} generated files are out of date:"),
         });
-        for (path, _) in &plan.writes {
-            eprintln!("    {}", ui::relative(path, &project.root));
+        for file in &files {
+            eprintln!("    {file}");
+        }
+        if stale_lock.is_some() {
+            eprintln!(
+                "  Your server's Cargo.lock still lists crates that only the native app uses, so `cargo build --locked` fails."
+            );
         }
         if plan.split.is_some() {
             eprintln!(
@@ -970,7 +1019,10 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
 
     write(&plan)?;
     skill::remove_old_files(&project);
-    if plan.writes.is_empty() {
+    if stale_lock.is_some() && split::prune_lock(&project) {
+        ui::success("Took the crates that only the native app uses out of your server's Cargo.lock.");
+    }
+    if files.is_empty() {
         ui::success("Native files are already up to date.");
     }
     for (path, _) in &plan.writes {

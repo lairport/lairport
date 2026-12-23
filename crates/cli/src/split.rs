@@ -10,7 +10,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
 use crate::paid;
 use crate::process::Process;
-use crate::project::{NATIVE_DIR, Project, member_dirs};
+use crate::project::{NATIVE_DIR, Project, member_dirs, workspace_path};
 use crate::ui;
 
 /// The app's workflow, whose Cargo command for the native app older releases ran at the root.
@@ -22,6 +22,8 @@ pub struct Split {
     pub manifest: String,
     pub writes: Vec<(PathBuf, Vec<u8>)>,
     pub removals: Vec<PathBuf>,
+    /// What to tell the developer about their own settings.
+    pub changes: Vec<String>,
 }
 
 /// The Cargo workspace the server builds in: the app's own, or the one around it.
@@ -53,7 +55,7 @@ impl Server {
 
     fn members(&self) -> Vec<String> {
         let members = self.doc.get("workspace").and_then(|workspace| workspace.get("members")).and_then(Item::as_array);
-        members.into_iter().flatten().filter_map(|member| member.as_str().map(str::to_owned)).collect()
+        members.into_iter().flatten().filter_map(|member| member.as_str().map(workspace_path)).collect()
     }
 }
 
@@ -101,7 +103,7 @@ fn obstacle(project: &Project, server: &Server) -> Option<String> {
     }
     let other = members
         .iter()
-        .filter(|member| !is(member, &server.native))
+        .filter(|member| **member != server.native)
         .find(|member| read(server.dir().join(member).join("Cargo.toml")).is_some_and(|doc| uses_registry(&doc)))?;
     Some(format!("{other}/Cargo.toml uses the Lairport registry itself"))
 }
@@ -113,16 +115,10 @@ fn has(table: &dyn TableLike, key: &str, matches: &dyn Fn(&Item) -> bool) -> boo
     })
 }
 
-/// Whether the workspace path `member`, such as `./apps/native/`, is `dir`.
-fn is(member: &str, dir: &str) -> bool {
-    let member = Path::new(member);
-    member.strip_prefix(".").unwrap_or(member) == Path::new(dir)
-}
-
 /// The move, when it is [`due`]. `manifest` is the native app's `Cargo.toml` as `sync` writes it.
 pub fn plan(project: &Project, config: &Config, manifest: &str) -> Result<Option<Split>> {
     let Some(mut server) = Server::find(project).filter(|_| due(project, config)) else { return Ok(None) };
-    let (mut writes, mut removals) = (Vec::new(), Vec::new());
+    let (mut writes, mut removals, mut changes) = (Vec::new(), Vec::new(), Vec::new());
 
     // The native app starts from the server's versions, so none of them moves.
     if let Ok(lock) = std::fs::read_to_string(server.lock()) {
@@ -132,8 +128,9 @@ pub fn plan(project: &Project, config: &Config, manifest: &str) -> Result<Option
         }
     }
 
-    let settings = project.path(paid::CARGO_CONFIG);
-    if let Some(text) = std::fs::read_to_string(&settings).ok().and_then(|text| paid::without_registry(&text)) {
+    for settings in cargo_settings(project) {
+        let text = std::fs::read_to_string(&settings).ok().and_then(|text| paid::without_registry(&text));
+        let Some(text) = text else { continue };
         match text.trim().is_empty() {
             true => removals.push(settings),
             false => writes.push((settings, text.into_bytes())),
@@ -145,10 +142,16 @@ pub fn plan(project: &Project, config: &Config, manifest: &str) -> Result<Option
         writes.push((workflow, text.into_bytes()));
     }
 
-    let manifest = with_workspace(manifest, &server.doc)?;
+    let (manifest, had_profiles) = with_workspace(manifest, &server.doc)?;
+    if had_profiles {
+        changes.push(format!(
+            "Removed the build profiles in {NATIVE_DIR}/Cargo.toml, which Cargo ignored in favor of those in {}.",
+            ui::relative(&server.manifest, &project.root)
+        ));
+    }
     leave(&mut server.doc, &server.native)?;
     writes.push((server.manifest, server.doc.to_string().into_bytes()));
-    Ok(Some(Split { manifest, writes, removals }))
+    Ok(Some(Split { manifest, writes, removals, changes }))
 }
 
 /// Takes `native` out of the server's workspace. `exclude` wins over a glob such as `apps/*`.
@@ -158,7 +161,8 @@ fn leave(server: &mut DocumentMut, native: &str) -> Result<()> {
         .get_mut("workspace")
         .and_then(Item::as_table_like_mut)
         .ok_or_else(|| invalid("`workspace` must be a table"))?;
-    let position = |paths: &Array| paths.iter().position(|path| path.as_str().is_some_and(|path| is(path, native)));
+    let position =
+        |paths: &Array| paths.iter().position(|path| path.as_str().is_some_and(|path| workspace_path(path) == native));
     for key in ["members", "default-members"] {
         let Some(paths) = workspace.get_mut(key).and_then(Item::as_array_mut) else { continue };
         while let Some(at) = position(paths) {
@@ -188,11 +192,13 @@ fn leave(server: &mut DocumentMut, native: &str) -> Result<()> {
 }
 
 /// The native app's `Cargo.toml` as the root of a workspace, with the server's build profiles,
-/// which Cargo reads from a workspace's root only.
-fn with_workspace(manifest: &str, server: &DocumentMut) -> Result<String> {
+/// which Cargo reads from a workspace's root only, and whether it had profiles of its own. Those were
+/// never in use, and would be now.
+fn with_workspace(manifest: &str, server: &DocumentMut) -> Result<(String, bool)> {
     let mut native: DocumentMut = manifest.parse().map_err(|error| {
         miette!(code = "sync::invalid_cargo_toml", "the native app's Cargo.toml is not valid TOML: {error}")
     })?;
+    let had_profiles = native.remove("profile").is_some();
     let mut added = DocumentMut::new();
     if let Some(profiles) = server.get("profile").and_then(Item::as_table_like) {
         let mut copy = Table::new();
@@ -201,17 +207,13 @@ fn with_workspace(manifest: &str, server: &DocumentMut) -> Result<String> {
             let Ok(mut profile) = profile.clone().into_table() else { continue };
             profile.set_dotted(false);
             copy.insert(name, Item::Table(profile));
-            // The native app's own was never in use.
-            if let Some(own) = native.get_mut("profile").and_then(Item::as_table_like_mut) {
-                own.remove(name);
-            }
         }
         added.insert("profile", Item::Table(copy));
     }
     let profiles = added.to_string();
     let parts = [native.to_string(), profiles, "[workspace]".to_owned()];
     let parts: Vec<&str> = parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
-    Ok(parts.join("\n\n") + "\n")
+    Ok((parts.join("\n\n") + "\n", had_profiles))
 }
 
 /// A `Cargo.lock` without the crates from the Lairport registry. `None` when it has none.
@@ -224,15 +226,32 @@ fn without_paid_crates(lock: &str) -> Option<String> {
 }
 
 /// The workflow with the native app's check run in `apps/native`, where Cargo finds its workspace
-/// and its registry. `None` without the line that `init` wrote up to 0.13.
+/// and its registry, and the build folder still the one at the root, which the workflow caches.
+/// `None` without the lines that `init` wrote up to 0.13.
 fn in_native_dir(workflow: &str) -> Option<String> {
-    let (old, new) = ("run: cargo check -p native", "run: cd apps/native && cargo check");
+    const LINES: [(&str, &str); 2] = [
+        ("run: cargo check -p native", "run: cd apps/native && cargo check"),
+        ("CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'", "CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target"),
+    ];
     let lines = workflow.split_inclusive('\n').map(|line| {
         let step = line.trim();
-        if step.strip_prefix("- ").unwrap_or(step) == old { line.replace(old, new) } else { line.to_owned() }
+        let step = step.strip_prefix("- ").unwrap_or(step);
+        match LINES.iter().find(|(old, _)| *old == step) {
+            Some((old, new)) => line.replace(old, new),
+            None => line.to_owned(),
+        }
     });
     let updated: String = lines.collect();
     (updated != workflow).then_some(updated)
+}
+
+/// The Cargo settings that both the server and the native app read, nearest first: the app's, and
+/// those of each folder up to the server's workspace.
+pub fn cargo_settings(project: &Project) -> Vec<PathBuf> {
+    let server = Server::find(project);
+    let top = server.as_ref().map_or(project.root.as_path(), Server::dir);
+    let dirs = project.root.ancestors().take_while(|dir| dir.starts_with(top));
+    dirs.map(|dir| dir.join(paid::CARGO_CONFIG)).collect()
 }
 
 /// The build folder the native app shared with the server, from `apps/native`, so apps stay where
@@ -240,9 +259,8 @@ fn in_native_dir(workflow: &str) -> Option<String> {
 /// from `apps/native` too.
 pub fn target_dir(project: &Project) -> Option<String> {
     let server = Server::find(project);
-    let top = server.as_ref().map_or(project.root.as_path(), Server::dir);
-    let named = project.root.ancestors().take_while(|dir| dir.starts_with(top)).any(|dir| {
-        std::fs::read_to_string(dir.join(paid::CARGO_CONFIG))
+    let named = cargo_settings(project).iter().any(|settings| {
+        std::fs::read_to_string(settings)
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .is_some_and(|doc| doc.get("build").and_then(|build| build.get("target-dir")).is_some())
@@ -257,20 +275,57 @@ pub fn finish(project: &Project) {
     ui::success(format!(
         "Moved {NATIVE_DIR} to its own Cargo workspace, so your server builds without the Lairport registry."
     ));
-    if !Server::find(project).is_some_and(|server| server.lock().exists()) {
-        return;
+    if Server::find(project).is_some_and(|server| server.lock().exists()) {
+        prune_lock(project);
     }
+}
+
+/// The server's `Cargo.lock`, when it still lists the native app, which has a workspace of its own.
+/// `cargo build --locked` then fails. The move leaves it so when it stops halfway or Cargo fails.
+pub fn stale_lock(project: &Project) -> Option<PathBuf> {
+    if !project.native_workspace() {
+        return None;
+    }
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok()?.parse::<DocumentMut>().ok();
+    let name = |doc: DocumentMut| doc.get("package")?.get("name")?.as_str().map(str::to_owned);
+    let native = name(read(project.path(NATIVE_DIR).join("Cargo.toml"))?)?;
+    let server = Server::find(project)?;
+    // Another app in the workspace can have a crate of the same name.
+    let is_member = |dir: &String| {
+        *dir != server.native
+            && read(server.dir().join(dir).join("Cargo.toml")).and_then(name).as_ref() == Some(&native)
+    };
+    if member_dirs(server.dir(), server.members()).iter().any(is_member) {
+        return None;
+    }
+    let lock = read(server.lock())?;
+    let packages = lock.get("package")?.as_array_of_tables()?;
+    let listed = packages
+        .iter()
+        .any(|package| package.get("name").and_then(Item::as_str) == Some(&native) && !package.contains_key("source"));
+    // As can a crate from a folder, which another crate then depends on.
+    let used = packages
+        .iter()
+        .filter_map(|package| package.get("dependencies")?.as_array())
+        .flatten()
+        .any(|dependency| dependency.as_str().and_then(|text| text.split(' ').next()) == Some(&native));
+    (listed && !used).then(|| server.lock())
+}
+
+/// Takes the crates only the native app uses out of the server's `Cargo.lock`. Says why when Cargo
+/// can't, and returns whether it could.
+pub fn prune_lock(project: &Project) -> bool {
     let mut metadata = Process::new("cargo", "cargo", &["metadata", "--format-version", "1", "--offline"], "");
     metadata.quiet = true;
     if metadata.command(project).output().is_ok_and(|output| output.status.success()) {
-        return;
+        return true;
     }
     // A crate that was never downloaded here, such as one for another system.
     metadata.args.pop();
-    if let Err(error) = metadata.run(project) {
-        ui::error(error);
-        ui::warn(
-            "Your server's Cargo.lock still lists crates that only the native app uses, so `cargo build --locked` fails. Fix the error above, then run `cargo check` and commit Cargo.lock.",
-        );
-    }
+    let Err(error) = metadata.run(project) else { return true };
+    ui::error(error);
+    ui::warn(
+        "Your server's Cargo.lock still lists crates that only the native app uses, so `cargo build --locked` fails. Fix the error above, then run `lairport sync` again and commit Cargo.lock.",
+    );
+    false
 }

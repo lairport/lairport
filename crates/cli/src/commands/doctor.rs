@@ -286,10 +286,17 @@ fn vite_check(project: &Project) -> Option<Check> {
 
 /// Whether the server builds without Lairport's registry, which needs a token. Cargo reads the
 /// registry of every crate in `Cargo.lock`, so a paid plugin there stops a server build that has
-/// no token. `None` without a paid plugin.
+/// no token. `None` without a paid plugin, unless `Cargo.lock` is out of date.
 fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
     const G: &str = "Project";
     const NAME: &str = "Server build";
+    if let Some(lock) = crate::split::stale_lock(project) {
+        let detail = format!(
+            "`cargo build --locked` fails, because {} lists crates that only the native app uses",
+            crate::ui::relative(&lock, &project.root)
+        );
+        return Some(Check::warn(G, NAME, detail).fix("lairport sync"));
+    }
     let paid: Vec<&str> = config
         .enabled_plugins()
         .into_iter()

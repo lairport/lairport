@@ -37,6 +37,16 @@ pub fn calls_other_tauri(project: &Project, platform: Platform) -> bool {
     (executable == "cargo") != (tauri::source(project) == tauri::Source::Cargo)
 }
 
+/// Whether the generated Android project has the `MainActivity.kt` of another `app.id` than
+/// `config`'s, such as a profile's.
+pub fn made_for_another_app(project: &Project, config: &Config) -> bool {
+    let dir = project.native_dir();
+    !dir.join(config.android_activity_path()).exists()
+        && sync::files_under(&dir.join("gen/android/app/src/main/java"))
+            .iter()
+            .any(|path| path.file_name().is_some_and(|name| name == "MainActivity.kt"))
+}
+
 /// Why the generated native project must be made again, if it must.
 fn outdated(project: &Project, config: &Config, platform: Platform) -> Option<&'static str> {
     if calls_other_tauri(project, platform) {

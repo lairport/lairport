@@ -3273,7 +3273,10 @@ out=gen/android/app/build/outputs/bundle/universalRelease
 case "$*" in
   "android init"*)
     main=gen/android/app/src/main/java/$(sed -n 's/.*"identifier": "\(.*\)".*/\1/p' tauri.conf.json | tr . /)
-    mkdir -p $main && touch $main/MainActivity.kt ;;
+    mkdir -p $main && touch $main/MainActivity.kt
+    app=gen/android/app
+    mkdir -p $app/src/main/res/values && echo 'android {{ }}' > $app/build.gradle.kts
+    printf '<resources>\n    <string name="app_name">native</string>\n</resources>\n' > $app/src/main/res/values/strings.xml ;;
   icon*) echo small > icons/icon.png; echo small > icons/32x32.png ;;
   "android build"*)
     mkdir -p $out && cp tauri.conf.json $out/app-universal-release.aab
@@ -3325,12 +3328,24 @@ fn a_profile_build_leaves_the_tracked_files_as_they_were() {
         .stderr(predicate::str::contains(
             "was made for another app.id. Recreating it; it is generated from lairport.toml. Your finished builds stay in target/lairport/builds.",
         ))
+        .stderr(predicate::str::contains("apps/native/gen/android still holds the profile's app"))
         .stderr(predicate::str::contains(PUT_BACK));
     assert_eq!(git_status(root), "");
     let staging = std::fs::read_to_string(builds.join("staging/1.0.0-1/app-universal-release.aab")).unwrap();
     assert!(staging.contains("com.acme.staging"), "the build itself had the profile's values: {staging}");
     assert!(production.exists(), "the earlier build is still there");
-    cli(root).args(["sync", "--check"]).assert().success();
+    // The Android project is staging's until the next build makes it again, and `sync` doesn't mix the two.
+    let strings = root.join("apps/native/gen/android/app/src/main/res/values/strings.xml");
+    let gradle = root.join("apps/native/gen/android/app/build.gradle.kts");
+    let staging_project = [&strings, &gradle].map(|path| std::fs::read_to_string(path).unwrap());
+    for args in [&["sync", "--check"][..], &["sync"]] {
+        cli(root)
+            .args(args)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("apps/native/gen/android was made for another app.id"));
+    }
+    assert_eq!([&strings, &gradle].map(|path| std::fs::read_to_string(path).unwrap()), staging_project);
 
     // A development build adds a plugin crate and a connect page of its own.
     let connect = root.join("apps/native/connect/index.html");
@@ -3352,6 +3367,34 @@ fn a_profile_build_leaves_the_tracked_files_as_they_were() {
     assert!(root.join("target/lairport/logs/build-android.log").exists());
     assert_eq!(git_status(root), "");
     cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_profile_build_with_the_same_app_id_leaves_the_android_project_in_sync() {
+    let app = committed_app_with_a_tauri_that("[ ! -e ../../target/fail ]");
+    let root = app.path();
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    let config = config.replace("app.id = \"com.acme.staging\"", "app.name = \"Acme Staging\"");
+    std::fs::write(root.join("lairport.toml"), config).unwrap();
+    git(root, &["commit", "--quiet", "--all", "--message", "Same ID"]);
+    let strings = root.join("apps/native/gen/android/app/src/main/res/values/strings.xml");
+    for fails in [false, true] {
+        if fails {
+            std::fs::write(root.join("target/fail"), "").unwrap();
+        }
+        let build = cli(root)
+            .args(["build", "android", "--aab", "--profile", "staging"])
+            .env("ANDROID_HOME", root.join("sdk"))
+            .assert()
+            .stderr(predicate::str::contains(PUT_BACK))
+            .stderr(predicate::str::contains("still holds the profile's app").not());
+        assert_eq!(build.get_output().status.success(), !fails);
+        let strings = std::fs::read_to_string(&strings).unwrap();
+        assert!(strings.contains("app_name") && !strings.contains("Staging"), "{strings}");
+        cli(root).args(["sync", "--check"]).assert().success().stderr(predicate::str::contains("another app.id").not());
+        assert_eq!(git_status(root), "");
+    }
 }
 
 #[cfg(unix)]
@@ -8345,8 +8388,7 @@ fn an_app_from_an_older_release_moves_too() {
     let entry = "\n[registries.lairport]\nindex = \"sparse+https://registry.lairport.app/cargo/index/\"\ncredential-provider = [\"cargo:token-from-stdout\", \"lairport\", \"registry-token\"]\n";
     std::fs::create_dir(root.join(".cargo")).unwrap();
     std::fs::write(root.join(".cargo/config.toml"), format!("{theirs}{entry}")).unwrap();
-    let workflow =
-        "      - run: cargo check -p native\n      - name: Mine\n        run: cargo check -p native --release\n";
+    let workflow = "        env:\n            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'\n      - run: cargo check -p native\n      - name: Mine\n        run: cargo check -p native --release\n";
     std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
     std::fs::write(root.join(".github/workflows/lairport.yml"), workflow).unwrap();
 
@@ -8373,8 +8415,111 @@ fn an_app_from_an_older_release_moves_too() {
     assert_eq!(settings.trim(), entry.trim());
     assert_eq!(
         std::fs::read_to_string(root.join(".github/workflows/lairport.yml")).unwrap(),
-        workflow.replacen("cargo check -p native\n", "cd apps/native && cargo check\n", 1)
+        workflow
+            .replacen("cargo check -p native\n", "cd apps/native && cargo check\n", 1)
+            .replace("'{workspace-root}/target'", "${{ github.workspace }}/target")
     );
+}
+
+#[test]
+fn a_move_that_could_not_prune_the_servers_lock_is_finished_later() {
+    let (_dir, workspace, root, _) = app_shaped(Shape::RootPackage);
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), config.replace("[plugins]\n", "[plugins]\noffline = true\n")).unwrap();
+    // Cargo can't read this server's crate for now.
+    let library = root.join("src/lib.rs");
+    std::fs::remove_file(&library).unwrap();
+    let fails = "so `cargo build --locked` fails";
+    cli(&root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Moved apps/native"))
+        .stderr(predicate::str::contains(fails));
+    cli(&root)
+        .args(["sync", "--check"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("    Cargo.lock\n"))
+        .stderr(predicate::str::contains(fails))
+        .stderr(predicate::str::contains("up to date").not());
+    let checks = project_checks(&root);
+    assert_eq!(check(&checks, "Server build")["status"], "warn");
+    assert_eq!(check(&checks, "Server build")["fix"], "lairport sync");
+
+    std::fs::write(&library, "").unwrap();
+    cli(&root).arg("sync").assert().success().stderr(predicate::str::contains("out of your server's Cargo.lock"));
+    let lock = std::fs::read_to_string(workspace.join("Cargo.lock")).unwrap();
+    assert!(!lock.contains("name = \"native\"") && !lock.contains("name = \"tauri\""), "{lock}");
+    cli(&root).args(["sync", "--check"]).assert().success();
+    assert_eq!(check(&project_checks(&root), "Server build")["status"], "ok");
+
+    // Another crate in the workspace may be called `native` too.
+    let shared = root.join("crates/shared/Cargo.toml");
+    let manifest = std::fs::read_to_string(&shared).unwrap();
+    std::fs::write(&shared, manifest.replace("name = \"shared\"", "name = \"native\"")).unwrap();
+    std::fs::write(workspace.join("Cargo.lock"), lock.replace("name = \"shared\"", "name = \"native\"")).unwrap();
+    cli(&root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn the_move_leaves_out_profiles_cargo_ignored() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let path = root.join("apps/native/Cargo.toml");
+    let native = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{native}\n[profile.release]\npanic = \"abort\"\n")).unwrap();
+    cli(&root)
+        .args(["install", "offline"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Removed the build profiles in apps/native/Cargo.toml, which Cargo ignored"));
+    let native = std::fs::read_to_string(&path).unwrap();
+    assert!(native.contains("[profile.dev]") && !native.contains("profile.release"), "{native}");
+}
+
+#[test]
+fn a_member_path_with_a_slash_at_the_end_moves_too() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let path = root.join("Cargo.toml");
+    let server = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, server.replace("\"apps/native\"", "\"./apps/native/\"")).unwrap();
+    assert_eq!(check(&project_checks(&root), "Cargo workspace")["status"], "ok");
+    cli(&root)
+        .args(["install", "offline"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Moved apps/native"))
+        .stderr(predicate::str::contains("stays in").not());
+    let server = std::fs::read_to_string(&path).unwrap();
+    assert!(server.contains("members = [\"crates/shared\"]\nexclude = [\"apps/native\"]"), "{server}");
+}
+
+/// A file that is a mount of its own, as in a container. Skipped where users can't mount.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mounted_env_is_written_in_place() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let shared = root.join("shared.env");
+    std::fs::write(&shared, "APP_NAME=Acme\n").unwrap();
+    std::fs::write(root.join(".env"), "").unwrap();
+    let mounted = |command: &str| {
+        std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(format!("mount --bind shared.env .env && {command}"))
+            .arg(assert_cmd::cargo::cargo_bin("lairport"))
+            .current_dir(root)
+            .output()
+    };
+    if !mounted("true").is_ok_and(|output| output.status.success()) {
+        eprintln!("skipped: this user can't mount");
+        return;
+    }
+    let output = mounted("\"$0\" profiles set development --url https://dev.acme.com").unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(&shared).unwrap();
+    assert!(text.starts_with("APP_NAME=Acme\n") && text.contains("https://dev.acme.com"), "{text}");
 }
 
 /// A command in `root` that is signed in to `server`.
@@ -8480,6 +8625,23 @@ fn a_registry_mirror_you_set_stays_in_use() {
     let settings = std::fs::read_to_string(root.join("apps/native/.cargo/config.toml")).unwrap();
     assert_eq!(settings, "[build]\ntarget-dir = \"../../target\"\n");
     cli(&root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn a_registry_entry_in_the_workspace_around_the_app_counts_too() {
+    let ours = "[registries.lairport]\nindex = \"sparse+https://registry.lairport.app/cargo/index/\"\ncredential-provider = [\"cargo:token-from-stdout\", \"lairport\", \"registry-token\"]\n";
+    let mirror = "[registries.lairport]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
+    for (entry, yours) in [(mirror, true), (ours, false)] {
+        let (_dir, workspace, root, _) = app_shaped(Shape::Enclosing);
+        let settings = workspace.join(".cargo/config.toml");
+        std::fs::create_dir(workspace.join(".cargo")).unwrap();
+        std::fs::write(&settings, entry).unwrap();
+        cli(&root).args(["install", "offline"]).assert().success();
+        assert_eq!(settings.exists(), yours, "an entry you changed stays, and Lairport's own moves");
+        let native = std::fs::read_to_string(root.join("apps/native/.cargo/config.toml")).unwrap();
+        assert_eq!(native.contains("[registries.lairport]"), !yours, "{native}");
+        cli(&root).args(["sync", "--check"]).assert().success();
+    }
 }
 
 #[test]
