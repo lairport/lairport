@@ -40,7 +40,7 @@ afterEach(() => {
 
 describe.each([
     ['a free plugin', 'device', 'model', () => native.device.model()],
-    ['a paid plugin', 'offline', 'entries', () => native.offline.queued()],
+    ['a paid plugin', 'offline', 'forget', () => native.offline.forget('a')],
 ])('the Tauri name of %s', (_, key, command, run) => {
     it('is the new one alone in a new app', async () => {
         const invoke = appWith([`lairport-${key}`]);

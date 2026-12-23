@@ -173,21 +173,6 @@ describe.each([
         ]);
     });
 
-    it('never counts a redirect as sent, so a lost session keeps the data', async () => {
-        let loggedIn = false;
-        const { outbox } = offlineApp(() =>
-            loggedIn ? new Response('{}', { status: 201 }) : new Response(null, { status: 302, headers: { Location: '/login' } }),
-        );
-
-        const result = await native.offline.post('/drafts', { title: 'Lunch' });
-        expect(result.status).toBe('queued');
-        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
-        expect(outbox.map((entry) => [entry.status, (entry.response as { status: number }).status])).toEqual([['pending', 302]]);
-
-        loggedIn = true;
-        expect(await native.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
-    });
-
     // laravel-rust 0.2 answers a stale token with 419; 0.3 with 403 and an X-CSRF-Error header.
     it.each([
         ['a 419', () => new Response('Page Expired', { status: 419 })],
@@ -261,21 +246,6 @@ describe.each([
 
         await expect(native.offline.post('/drafts', {})).rejects.toThrow('bad URL');
         expect(outbox).toEqual([]);
-    });
-
-    it('says how to install it when the app does not have it', async () => {
-        globals.fetch = vi.fn(down);
-        const invoke = inApp(undefined, () => []);
-        invoke.mockImplementation(async (command: string) => {
-            if (command === `plugin:${plugin}|entries`) {
-                return [];
-            }
-            return notInApp(command);
-        });
-
-        await expect(native.offline.post('/drafts', {})).rejects.toThrow(
-            'Offline support is a paid plugin. Add `offline = true` under [plugins]',
-        );
     });
 
     it('sends right away in a browser and never queues', async () => {
@@ -452,6 +422,297 @@ describe.each([
             respond(ok());
             await synced;
             expect(urls(fetch)).toEqual(['/of-2']);
+        });
+    });
+
+    describe('what counts as sent', () => {
+        const limit = 15_000;
+        /** A fetch as a page sees one to a server that never answers. */
+        const stalls = (_: string, init: RequestInit) =>
+            new Promise<Response>((_, reject) => {
+                init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+            });
+        const answers = (status: number, headers: Record<string, string> = {}) => new Response(status === 204 ? null : '{"a":1}', { status, headers });
+        // What the page gets for a redirect it doesn't follow.
+        const redirect = () => Object.defineProperties(new Response(null), { type: { value: 'opaqueredirect' }, status: { value: 0 }, ok: { value: false } });
+        const actions = (invoke: { mock: { calls: [string, ...unknown[]][] } }) =>
+            invoke.mock.calls.filter(([command]) => command.startsWith(`plugin:${plugin}|`)).map(([command]) => command.split('|')[1]);
+
+        beforeEach(() => native.offline.as(1));
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it.each<[string, () => Response | Promise<Response>, string, string]>([
+            ['a 200', () => answers(200), 'sent', 'gone'],
+            ['a 204 for a redirect', () => answers(204, { 'X-Lairport-Redirect': '/drafts/7' }), 'sent', 'gone'],
+            ['a 401', () => answers(401), 'signed-out', 'pending'],
+            ['a 419', () => answers(419), 'signed-out', 'pending'],
+            ['a CSRF refusal', () => answers(403, { 'X-CSRF-Error': 'token-mismatch' }), 'signed-out', 'pending'],
+            ['a 409', () => answers(409), 'server', 'pending'],
+            ['a 426', () => answers(426), 'server', 'pending'],
+            ['a 429', () => answers(429), 'server', 'pending'],
+            ['a 500', () => answers(500), 'server', 'pending'],
+            ['a 502', () => answers(502), 'server', 'pending'],
+            ['a 503', () => answers(503), 'server', 'pending'],
+            ['a 504', () => answers(504), 'server', 'pending'],
+            ['a 507', () => answers(507), 'server', 'pending'],
+            ['no network', down, 'offline', 'pending'],
+            ['an unmarked redirect', redirect, 'sent', 'failed'],
+            ['a readable redirect', () => answers(302, { Location: '/drafts' }), 'sent', 'failed'],
+            ['a 403', () => answers(403), 'sent', 'failed'],
+            ['a 404', () => answers(404), 'sent', 'failed'],
+            ['a 422', () => answers(422), 'sent', 'failed'],
+        ])('handles %s', async (name, server, posted, synced) => {
+            const { outbox } = offlineApp(server);
+            const result = await native.offline.post('/drafts', { title: 'Lunch' });
+            const redirected = name.endsWith(' redirect') && posted === 'sent' && synced === 'failed';
+
+            if (posted === 'sent') {
+                expect(result.status === 'sent' && result.response.ok).toBe(synced === 'gone');
+                expect(outbox).toEqual([]);
+            } else {
+                expect(result).toEqual({ status: 'queued', id: outbox[0].id, reason: posted });
+                expect(outbox).toMatchObject([{ url: 'https://acme.com/drafts', data: { title: 'Lunch' }, status: 'pending' }]);
+            }
+            expect(warn.mock.calls).toEqual(
+                redirected
+                    ? [
+                          [
+                              "POST /drafts answered with a redirect, which the page can't read. Add `lairport::idempotent` to your `web` middleware, or answer with JSON.",
+                          ],
+                      ]
+                    : [],
+            );
+
+            outbox.splice(0, outbox.length, row('a_31', '/first'), row('b_31', '/second'));
+            const summary = await native.offline.sync();
+            expect(summary).toEqual({
+                gone: { sent: 2, failed: 0, pending: 0 },
+                pending: { sent: 0, failed: 0, pending: 2 },
+                failed: { sent: 0, failed: 2, pending: 0 },
+            }[synced]);
+            expect(outbox.map(({ status }) => status)).toEqual(synced === 'gone' ? [] : [synced, synced]);
+
+            // A failed request is never sent again by itself.
+            if (synced === 'failed') {
+                expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            }
+        });
+
+        it("keeps the server's answer with a request that waits", async () => {
+            const { outbox } = offlineApp(() => answers(503));
+            await native.offline.post('/drafts', {});
+            expect(outbox).toMatchObject([{ attempts: 1, response: { status: 503, body: { a: 1 } } }]);
+        });
+
+        it('says that a request waits behind earlier ones, or for the connection', async () => {
+            const { outbox, fetch } = offlineApp(() => answers(503));
+            outbox.push(row('a_31', '/first'));
+            expect(await native.offline.post('/drafts', {})).toMatchObject({ status: 'queued', reason: 'waiting' });
+            await settle();
+            expect(urls(fetch)).toEqual(['/first']);
+
+            fetch.mockClear();
+            Object.assign(globals.navigator as object, { onLine: false });
+            expect(await native.offline.post('/drafts', {})).toMatchObject({ status: 'queued', reason: 'offline' });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(outbox).toHaveLength(3);
+        });
+
+        it('holds a request whose user leaves before it is sent', async () => {
+            const { outbox, fetch, invoke } = offlineApp(ok);
+            const respond = invoke.getMockImplementation()!;
+            invoke.mockImplementation(async (command, args) => {
+                const answer = await respond(command, args);
+                if (command === `plugin:${plugin}|queue`) {
+                    native.offline.as(2);
+                }
+
+                return answer;
+            });
+            expect(await native.offline.post('/drafts', {})).toMatchObject({ status: 'queued', reason: 'signed-out' });
+            await settle();
+            expect(fetch).not.toHaveBeenCalled();
+            expect(outbox).toHaveLength(1);
+        });
+
+        it('marks its requests as offline ones to the app itself only', async () => {
+            const { fetch } = offlineApp(ok);
+            await native.offline.post('/drafts', {});
+            await native.offline.post('https://api.other.com/drafts', {});
+            expect(fetch.mock.calls.map(([, init]) => headers(init)['X-Lairport-Offline'])).toEqual(['1', undefined]);
+        });
+
+        it('writes a request down before it sends it, and removes it after the answer', async () => {
+            const { outbox, invoke } = offlineApp(() => {
+                expect(outbox).toMatchObject([{ url: 'https://acme.com/drafts', data: { title: 'Lunch' } }]);
+                expect(actions(invoke)).toEqual(['entries', 'queue']);
+
+                return ok();
+            });
+            expect((await native.offline.post('/drafts', { title: 'Lunch' })).status).toBe('sent');
+            expect(actions(invoke)).toEqual(['entries', 'queue', 'forget']);
+        });
+
+        it('queues a request that gets no answer in 15 seconds, and a sync gives up on it too', async () => {
+            vi.useFakeTimers();
+            const { outbox } = offlineApp(stalls);
+            const done = vi.fn();
+            const posted = native.offline.post('/drafts', {}).then(done);
+            await vi.advanceTimersByTimeAsync(limit - 1);
+            expect(done).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            await posted;
+            expect(done).toHaveBeenCalledWith({ status: 'queued', id: outbox[0].id, reason: 'offline' });
+
+            const synced = native.offline.sync();
+            await vi.advanceTimersByTimeAsync(limit);
+            expect(await synced).toEqual({ sent: 0, failed: 0, pending: 1 });
+        });
+
+        it('gives up on a stalled page load for a new CSRF token', async () => {
+            vi.useFakeTimers();
+            const { outbox, fetch } = offlineApp((url, init) => (init.method === 'GET' ? stalls(url, init) : answers(419)));
+            const posted = native.offline.post('/drafts', {});
+            await vi.advanceTimersByTimeAsync(limit);
+            expect(await posted).toMatchObject({ status: 'queued', reason: 'offline' });
+            expect(urls(fetch)).toEqual(['/drafts', 'https://acme.com/']);
+            expect(outbox).toHaveLength(1);
+        });
+
+        it('goes on after an answer whose body stalls', async () => {
+            vi.useFakeTimers();
+            const { outbox } = offlineApp((url) => (url === '/first' ? new Response(new ReadableStream(), { status: 422 }) : ok()));
+            outbox.push(row('a_31', '/first'), row('b_31', '/second'));
+            const synced = native.offline.sync();
+            await vi.advanceTimersByTimeAsync(limit);
+            expect(await synced).toEqual({ sent: 1, failed: 1, pending: 0 });
+            expect(outbox).toMatchObject([{ url: '/first', response: { status: 422, body: '' } }]);
+        });
+
+        it('sets no time limit where nothing holds the request', async () => {
+            vi.useFakeTimers();
+            const { fetch, invoke } = offlineApp(stalls);
+            const done = vi.fn();
+            invoke.mockImplementation(notInApp);
+            native.offline.post('/without-the-plugin', {}).then(done, done);
+            await vi.advanceTimersByTimeAsync(limit * 10);
+            globals.navigator = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' };
+            delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+            native.offline.post('/in-a-browser', {}).then(done, done);
+            await vi.advanceTimersByTimeAsync(limit * 10);
+            expect(urls(fetch)).toEqual(['/without-the-plugin', '/in-a-browser']);
+            expect(done).not.toHaveBeenCalled();
+        });
+
+        it('does not send a request twice when a sync runs during its first attempt', async () => {
+            let respond = (_: Response) => {};
+            const { outbox, fetch } = offlineApp(() => new Promise((resolve) => (respond = resolve)));
+            const posted = native.offline.post('/drafts', {});
+            await settle();
+            expect(outbox).toHaveLength(1);
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+
+            respond(ok());
+            expect((await posted).status).toBe('sent');
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(outbox).toEqual([]);
+        });
+
+        it('does not send a request again that finished while a sync read the outbox', async () => {
+            let respond = (_: Response) => {};
+            const { fetch, invoke } = offlineApp(() => new Promise((resolve) => (respond = resolve)));
+            const posted = native.offline.post('/drafts', {});
+            await settle();
+
+            // The outbox reads its rows now and answers late.
+            const reply = invoke.getMockImplementation()!;
+            let deliverRows = () => {};
+            invoke.mockImplementationOnce(async (command, args) => {
+                const rows = await reply(command, args);
+                await new Promise<void>((resolve) => (deliverRows = resolve));
+
+                return rows;
+            });
+            const synced = native.offline.sync();
+            await settle();
+            respond(ok());
+            await posted;
+            deliverRows();
+            await synced;
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+
+        it('sends requests made at the same time side by side', async () => {
+            const { outbox } = offlineApp(ok);
+            const results = await Promise.all([native.offline.post('/a', {}), native.offline.post('/b', {})]);
+            expect(results.map(({ status }) => status)).toEqual(['sent', 'sent']);
+            expect(outbox).toEqual([]);
+        });
+
+        it('sends directly in an app without the plugin, where nothing waits', async () => {
+            const { fetch, invoke } = offlineApp(ok);
+            invoke.mockImplementation(notInApp);
+            expect((await native.offline.post('/drafts', {})).status).toBe('sent');
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(await native.offline.queued()).toEqual([]);
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            expect(warn).not.toHaveBeenCalled();
+        });
+
+        it('sends directly, with a warning, when the outbox cannot be written', async () => {
+            const { fetch, invoke } = offlineApp(ok);
+            const reply = invoke.getMockImplementation()!;
+            invoke.mockImplementation(async (command, args) => {
+                if (command === `plugin:${plugin}|queue`) {
+                    throw 'database or disk is full';
+                }
+
+                return reply(command, args);
+            });
+            expect((await native.offline.post('/drafts', {})).status).toBe('sent');
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(warn.mock.calls).toEqual([['database or disk is full']]);
+        });
+
+        it('stays sent when the outbox cannot remove it', async () => {
+            const { invoke } = offlineApp(ok);
+            const reply = invoke.getMockImplementation()!;
+            invoke.mockImplementation(async (command, args) => {
+                if (command === `plugin:${plugin}|forget`) {
+                    throw 'database is locked';
+                }
+
+                return reply(command, args);
+            });
+            expect((await native.offline.post('/drafts', {})).status).toBe('sent');
+            expect(warn.mock.calls).toEqual([['database is locked']]);
+        });
+
+        const file = () => new File(['x'], 'lunch.jpg');
+        const refused = (path: string) => `native.offline sends JSON, so it can't send the file in \`${path}\`. Upload it with native.files.upload while the phone is online.`;
+
+        it.each<[string, () => unknown, string]>([
+            ['a File', () => ({ photo: file() }), refused('photo')],
+            ['a nested Blob', () => ({ items: [{}, { photo: new Blob([]) }] }), refused('items.1.photo')],
+            ['a typed array', () => ({ bytes: new Uint8Array(2) }), refused('bytes')],
+            ['an ArrayBuffer', () => ({ bytes: new ArrayBuffer(2) }), refused('bytes')],
+            ['a FormData', () => new FormData(), "native.offline sends JSON, so it can't send a file or a `FormData`."],
+        ])('refuses %s, on a phone and in a browser', async (_, data, message) => {
+            const { fetch, invoke } = offlineApp(ok);
+            await expect(native.offline.post('/drafts', data())).rejects.toThrow(message);
+            expect(invoke).not.toHaveBeenCalled();
+            delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+            await expect(native.offline.post('/drafts', data())).rejects.toThrow(message);
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('sends dates and empty values as JSON does', async () => {
+            const { fetch } = offlineApp(ok);
+            await native.offline.post('/drafts', { at: new Date(0), note: null, tags: [undefined] });
+            expect(fetch.mock.calls[0][1].body).toBe('{"at":"1970-01-01T00:00:00.000Z","note":null,"tags":[null]}');
         });
     });
 

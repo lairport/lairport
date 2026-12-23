@@ -2516,8 +2516,21 @@ export interface OfflineRequest {
     response: { status: number; body: unknown } | null;
 }
 
-/** What `native.offline.post()` and the other methods did: sent the request now, or queued it. */
-export type OfflineResult = { status: 'sent'; response: Response } | { status: 'queued'; id: string };
+/**
+ * Why a request waits on the phone:
+ *
+ * - `offline`: the phone has no connection, or the server gave no answer.
+ * - `signed-out`: the session ended, so the user has to log in again first.
+ * - `server`: the server can't take it now, such as during maintenance or with an error of its own.
+ * - `waiting`: earlier requests go first.
+ */
+export type OfflineReason = 'offline' | 'signed-out' | 'server' | 'waiting';
+
+/**
+ * What `native.offline.post()` and the other methods did. `sent` means the server gave its final
+ * answer, which can be a refusal, such as a `422`: check `response.ok`.
+ */
+export type OfflineResult = { status: 'sent'; response: Response } | { status: 'queued'; id: string; reason: OfflineReason };
 
 /** What a sync did, and how many requests still wait. */
 export interface SyncSummary {
@@ -2599,22 +2612,50 @@ function sameOrigin(url: string): boolean {
     return typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin;
 }
 
+/** A request on its way to the server. `id` is its idempotency key. */
+type OutgoingRequest = Pick<OfflineRequest, 'id' | 'method' | 'url' | 'data'>;
+
+/** How long a request the phone holds may wait for its answer, in milliseconds. */
+const ANSWER_LIMIT = 15_000;
+
 /**
  * Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key.
  * When the session's CSRF token has changed, it loads a page to get the new one, and sends the
  * request once more. A login changes the token too, so it asks `stillAllowed` before that.
+ * Only a request `held` in the outbox has a time limit, because any other would be lost.
  */
-async function deliver(method: string, url: string, data: unknown, id: string, stillAllowed = () => true): Promise<Response> {
-    const response = await attempt(method, url, data, id);
+async function deliver(request: OutgoingRequest, held: boolean, stillAllowed = () => true): Promise<Response> {
+    const response = await attempt(request, held);
 
-    if (!tokenMismatch(response) || !sameOrigin(url) || !stillAllowed()) {
+    if (!tokenMismatch(response) || !sameOrigin(request.url) || !stillAllowed()) {
         return response;
     }
 
     // Any page of the app sets a fresh XSRF-TOKEN cookie.
-    await fetch(new URL('/', location.href).href, { method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+    await fetchAnswer(new URL('/', location.href).href, { method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }, held);
 
-    return stillAllowed() ? attempt(method, url, data, id) : response;
+    return stillAllowed() ? attempt(request, held) : response;
+}
+
+/** Fetches `url`, giving up after `ANSWER_LIMIT` when `limited`. Older WebViews lack `AbortSignal.timeout`. */
+async function fetchAnswer(url: string, init: RequestInit, limited: boolean): Promise<Response> {
+    if (!limited) {
+        return fetch(url, init);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ANSWER_LIMIT);
+
+    try {
+        return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Whether `fetch` rejected because no answer came: no connection, or `ANSWER_LIMIT` passed. */
+function unanswered(error: unknown): boolean {
+    return error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'AbortError';
 }
 
 /**
@@ -2625,35 +2666,69 @@ function tokenMismatch(response: Response): boolean {
     return response.status === 419 || response.headers.get('X-CSRF-Error') === 'token-mismatch';
 }
 
-async function attempt(method: string, url: string, data: unknown, id: string): Promise<Response> {
-    const token = sameOrigin(url) ? xsrfToken() : undefined;
+async function attempt({ id, method, url, data }: OutgoingRequest, held: boolean): Promise<Response> {
+    const ownServer = sameOrigin(url);
+    const token = ownServer ? xsrfToken() : undefined;
 
-    return fetch(url, {
-        method,
-        credentials: 'same-origin',
-        redirect: 'manual',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'Idempotency-Key': id,
-            ...(token ? { 'X-XSRF-TOKEN': token } : {}),
+    return fetchAnswer(
+        url,
+        {
+            method,
+            credentials: 'same-origin',
+            redirect: 'manual',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'Idempotency-Key': id,
+                // Asks `lairport::idempotent` to answer a redirect with a 204, which the page can read.
+                ...(ownServer ? { 'X-Lairport-Offline': '1' } : {}),
+                ...(token ? { 'X-XSRF-TOKEN': token } : {}),
+            },
+            body: data == null ? undefined : JSON.stringify(data),
         },
-        body: data == null ? undefined : JSON.stringify(data),
-    });
+        held,
+    );
 }
 
 /**
- * Whether the answer is a redirect. A redirect to the login page means the session ended, and the
- * request's data must not be lost, so a redirect never counts as sent. Answer offline requests
- * with JSON instead, such as `201` with the saved record.
+ * What the server's answer means for a request. `signed-out` and `server` wait and are sent again.
+ * The others are final. A `redirected` request probably ran, so it is never sent again by itself.
  */
-function redirected(response: Response): boolean {
-    return response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+function outcome(response: Response): 'sent' | 'signed-out' | 'server' | 'redirected' | 'refused' {
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+        return 'redirected';
+    }
+
+    if (response.ok) {
+        return 'sent';
+    }
+
+    if (response.status === 401 || tokenMismatch(response)) {
+        return 'signed-out';
+    }
+
+    // The first attempt still runs (409), the app is too old (426), or the user is rate limited (429).
+    return [409, 426, 429].includes(response.status) || response.status >= 500 ? 'server' : 'refused';
 }
 
+/** The result of a request with a final answer. */
+function sentResult({ method, url }: OutgoingRequest, response: Response): OfflineResult {
+    if (outcome(response) === 'redirected') {
+        warnOfFailure(
+            `${method} ${url} answered with a redirect, which the page can't read. Add \`lairport::idempotent\` to your \`web\` middleware, or answer with JSON.`,
+        );
+    }
+
+    return { status: 'sent', response };
+}
+
+/** The answer as the outbox keeps it. A body that stalls is left out, so it can't hold up a sync. */
 async function answer(response: Response): Promise<{ status: number; body: unknown }> {
-    const text = await response.text().catch(() => '');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<string>((resolve) => (timer = setTimeout(() => resolve(''), ANSWER_LIMIT)));
+    const text = await Promise.race([response.text().catch(() => ''), stalled]);
+    clearTimeout(timer);
 
     try {
         return { status: response.status, body: JSON.parse(text) };
@@ -2662,43 +2737,135 @@ async function answer(response: Response): Promise<{ status: number; body: unkno
     }
 }
 
+/** Refuses data that holds a file or bytes, which JSON would turn into `{}` without a word. */
+function refuseFiles(data: unknown, path = '', seen = new Set<object>()): void {
+    if (typeof data !== 'object' || data === null || seen.has(data)) {
+        return;
+    }
+
+    seen.add(data);
+
+    if (data instanceof Blob || data instanceof FormData || data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+        throw new Error(
+            path === ''
+                ? "native.offline sends JSON, so it can't send a file or a `FormData`. Pass an object, and upload files with native.files.upload while the phone is online."
+                : `native.offline sends JSON, so it can't send the file in \`${path}\`. Upload it with native.files.upload while the phone is online.`,
+        );
+    }
+
+    // An object with its own `toJSON`, such as a date, decides itself what is sent.
+    if (typeof (data as { toJSON?: unknown }).toJSON !== 'function') {
+        Object.entries(data).forEach(([key, value]) => refuseFiles(value, path === '' ? key : `${path}.${key}`, seen));
+    }
+}
+
+/** The IDs of the requests `send()` is sending for the first time. The outbox holds them already. */
+const sending = new Set<string>();
+
+/** The signed-in user's pending requests, oldest first, without those `send()` is sending now. */
+async function waitingRequests(): Promise<OfflineRequest[]> {
+    // One that finishes while the outbox is read is still in what the outbox answers.
+    const before = new Set(sending);
+
+    return (await offline.queued()).filter(({ id, status }) => status === 'pending' && !before.has(id) && !sending.has(id));
+}
+
+/**
+ * Sends a request now if it can. On a phone the outbox holds it from before the first attempt until
+ * the final answer, so it survives the app closing during a slow send.
+ */
 async function send(method: string, url: string, data?: unknown): Promise<OfflineResult> {
+    refuseFiles(data);
+
     if (!phone()) {
-        return { status: 'sent', response: await deliver(method, url, data, requestId()) };
+        const request = { id: requestId(), method, url, data };
+
+        return sentResult(request, await deliver(request, false));
     }
 
     syncWhenOnline();
     await ownerKnown();
     const owner = currentOwner();
-    const sameOwner = () => currentOwner() === owner;
-    const id = ownedId(requestId(), owner);
-    // Requests already waiting go first, so the server sees them in order.
-    const waiting = (await offline.queued()).some((request) => request.status === 'pending');
+    const request = { id: ownedId(requestId(), owner), method, url, data };
+    const entry = { ...request, url: absolute(url), data: data ?? null };
+    let result: OfflineResult;
+    sending.add(request.id);
 
-    if (!waiting && sameOwner() && native.network.online()) {
-        try {
-            const response = await deliver(method, url, data, id, sameOwner);
-
-            if (!redirected(response)) {
-                return { status: 'sent', response };
-            }
-        } catch (error) {
-            // fetch rejects with a TypeError when the request never reached the server.
-            if (!(error instanceof TypeError)) {
-                throw error;
-            }
-        }
+    try {
+        result = await sendHeld(request, entry, () => currentOwner() === owner);
+    } finally {
+        sending.delete(request.id);
     }
 
-    await callPaid('Offline support', 'plugin:offline|queue', {
-        entry: { id, method, url: absolute(url), data: data ?? null },
-    });
-
-    if (waiting && native.network.online()) {
+    if (result.status === 'queued' && result.reason === 'waiting') {
         offline.sync().catch(() => {});
     }
 
-    return { status: 'queued', id };
+    return result;
+}
+
+/** Writes `entry` to the outbox, sends it, and removes it on a final answer. */
+async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOwner: () => boolean): Promise<OfflineResult> {
+    const { id } = request;
+    const queued = (reason: OfflineReason): OfflineResult => ({ status: 'queued', id, reason });
+    let waiting = false;
+    let held = false;
+
+    try {
+        waiting = (await waitingRequests()).length > 0;
+        held = await orElse(callPaid('Offline support', 'plugin:offline|queue', { entry }).then(() => true), () => false);
+    } catch (error) {
+        warnOfFailure(error);
+    }
+
+    if (!held) {
+        return sentResult(request, await deliver(request, false, sameOwner));
+    }
+
+    if (!native.network.online()) {
+        return queued('offline');
+    }
+
+    if (!sameOwner()) {
+        return queued('signed-out');
+    }
+
+    // Requests already waiting go first, so the server sees them in order.
+    if (waiting) {
+        return queued('waiting');
+    }
+
+    let response: Response;
+
+    try {
+        response = await deliver(request, true, sameOwner);
+    } catch (error) {
+        if (unanswered(error)) {
+            return queued('offline');
+        }
+
+        await offline.forget(id).catch(warnOfFailure);
+
+        throw error;
+    }
+
+    const result = outcome(response);
+
+    // The server has answered, so an outbox that fails now must not turn that into an error.
+    if (result === 'signed-out' || result === 'server') {
+        await recordAnswer(id, 'pending', response).catch(warnOfFailure);
+
+        return queued(result);
+    }
+
+    await offline.forget(id).catch(warnOfFailure);
+
+    return sentResult(request, response);
+}
+
+/** Keeps the server's answer with a queued request. */
+async function recordAnswer(id: string, status: OfflineRequest['status'], response: Response): Promise<void> {
+    await callPaid('Offline support', 'plugin:offline|record', { id, status, response: await answer(response) });
 }
 
 /**
@@ -2711,7 +2878,7 @@ async function flush(): Promise<SyncSummary> {
     let failed = 0;
 
     for (;;) {
-        const request = (await offline.queued()).find((request) => request.status === 'pending');
+        const [request] = await waitingRequests();
 
         if (!request || syncPaused()) {
             break;
@@ -2726,38 +2893,33 @@ async function flush(): Promise<SyncSummary> {
         let response: Response;
 
         try {
-            response = await deliver(request.method, request.url, request.data, request.id, stillAllowed);
+            response = await deliver(request, true, stillAllowed);
         } catch (error) {
-            if (error instanceof TypeError) {
+            if (unanswered(error)) {
                 break;
             }
 
             throw error;
         }
 
-        if (response.ok) {
+        const result = outcome(response);
+
+        if (result === 'sent') {
             await offline.forget(request.id);
             sent++;
             continue;
         }
 
-        // Logged out (401, an expired CSRF token, or a redirect such as to the login page), the first
-        // attempt still running (409), rate limited, or a server error: try again later, in order.
-        const retry = redirected(response) || tokenMismatch(response) || [401, 409, 429].includes(response.status) || response.status >= 500;
-        await callPaid('Offline support', 'plugin:offline|record', {
-            id: request.id,
-            status: retry ? 'pending' : 'failed',
-            response: await answer(response),
-        });
-
-        if (retry) {
+        if (result === 'signed-out' || result === 'server') {
+            await recordAnswer(request.id, 'pending', response);
             break;
         }
 
+        await recordAnswer(request.id, 'failed', response);
         failed++;
     }
 
-    const pending = (await offline.queued()).filter((request) => request.status === 'pending').length;
+    const pending = (await waitingRequests()).length;
     syncAgain ||= pending > 0 && syncPaused();
     const summary = { sent, failed, pending };
     syncListeners.forEach((callback) => callback(summary));
@@ -3908,18 +4070,24 @@ const DOWNLOAD_DIRECTORY = 7;
 /**
  * Requests that keep working offline. `post`, `put`, `patch`, and `delete` send a JSON request
  * right away when they can, with the session cookie and CSRF token as Inertia does. When the
- * phone is offline they queue it on the phone instead, where it survives the app closing, and
- * send it once the connection is back, in order. Each request carries an `Idempotency-Key`
- * header, the same on every attempt; add `lairport::idempotent` to your `web` middleware,
- * and a request resent after a lost response runs once.
+ * phone is offline, the session has ended, or the server can't take the request now, it waits on
+ * the phone instead, where it survives the app closing, and a later sync sends it, in order. Each
+ * request carries an `Idempotency-Key` header, the same on every attempt; add
+ * `lairport::idempotent` to your `web` middleware, and a request resent after a lost response runs
+ * once. The middleware also lets a handler answer a signed-in user with a redirect. Without it, a
+ * redirect tells the page nothing, so answer with JSON.
  *
  * ```ts
  * const result = await native.offline.post('/drafts', { title: 'Lunch' });
  *
  * if (result.status === 'queued') {
- *     toast('Saved. It will sync when you are back online.');
+ *     toast(result.reason === 'signed-out' ? 'Saved. Log in again to send it.' : 'Saved. It will be sent later.');
+ * } else if (!result.response.ok) {
+ *     toast('The server refused the draft.');
  * }
  * ```
+ *
+ * The data is sent as JSON, so a file in it is refused: use `native.files.upload` for that.
  *
  * A request belongs to the user who made it, from the `auth.user.id` your pages share, and is
  * only listed and sent while that user is signed in. If your pages share the user another way,
@@ -3928,8 +4096,8 @@ const DOWNLOAD_DIRECTORY = 7;
  * Call `native.offline.sync()` once when the app starts, to send what an earlier launch queued.
  * A server that refuses a queued request, such as with validation errors, marks it `failed`, and
  * `queued()` keeps it with the server's answer until you `retry()` or `forget()` it. A paid
- * plugin: enable it with `offline = true` under [plugins]. In a browser the requests are sent
- * right away and never queued.
+ * plugin: enable it with `offline = true` under [plugins]. In a browser, and in an app without
+ * the plugin, the requests are sent right away and never queued.
  */
 const offline = {
     post(url: string, data?: unknown): Promise<OfflineResult> {
@@ -3971,6 +4139,7 @@ const offline = {
     /**
      * The signed-in user's queued requests, oldest first, including failed ones. Requests with no
      * owner, such as from before Lairport 0.14, are listed as `failed` while a user is signed in.
+     * A request is listed as `pending` during its first attempt too. Empty without the plugin.
      */
     async queued(): Promise<OfflineRequest[]> {
         if (!phone()) {
@@ -3978,7 +4147,13 @@ const offline = {
         }
 
         await ownerKnown();
-        const requests = (await callPaid<Omit<OfflineRequest, 'owner'>[]>('Offline support', 'plugin:offline|entries')) ?? [];
+        const entries = callPaid<Omit<OfflineRequest, 'owner'>[]>('Offline support', 'plugin:offline|entries');
+        const requests = await orElse(entries, () => undefined);
+
+        if (!requests) {
+            return [];
+        }
+
         warnOfUnknownOwner();
         const current = currentOwner();
 
