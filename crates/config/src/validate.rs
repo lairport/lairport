@@ -1330,7 +1330,7 @@ fn validate_network(config: &Config, invalid: &mut Report<'_>) {
 }
 
 /// Programs that run any code they are given, so a pattern can't limit what a page does with them.
-const INTERPRETERS: [&str; 15] = [
+const INTERPRETERS: [&str; 17] = [
     "sh",
     "bash",
     "zsh",
@@ -1342,7 +1342,9 @@ const INTERPRETERS: [&str; 15] = [
     "env",
     "sudo",
     "python",
+    "pythonw",
     "node",
+    "nodejs",
     "perl",
     "ruby",
     "osascript",

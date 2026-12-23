@@ -2497,7 +2497,9 @@ fn shell_commands_take_fixed_text_and_patterns() {
         only_problem(&format!("[shell.commands.run]\nprogram = '{program}'\nargs = [\n\"-c\",\n{args},\n]"))
     };
     let any = r#"{ pattern = "[a-z]+" }"#;
-    for program in ["bash", "/bin/sh", "python3.12", r"C:\Windows\System32\CMD.EXE", "osascript"] {
+    for program in
+        ["bash", "/bin/sh", "python3.12", "pythonw.exe", "nodejs", r"C:\Windows\System32\CMD.EXE", "osascript"]
+    {
         assert_eq!(
             command(program, any),
             (
@@ -2716,6 +2718,14 @@ fn transfer_and_store_are_registered_behind_their_guards() {
     for placeholder in ["APP_FILES", "GUARDS", "_RULES"] {
         assert!(!plugins.contains(placeholder), "{placeholder}");
     }
+
+    // On Android the main thread finds a folder, and it can be waiting for the call that a guard checks.
+    let files = &plugins[plugins.find("\nmod app_files {").unwrap()..];
+    let files = &files[..files.find("\n}\n").unwrap()];
+    assert_eq!(files.matches("app.path()").count() + files.matches("webview.path()").count(), 1);
+    assert!(files.contains(
+        "fn find_folders<R: Runtime>(app: &AppHandle<R>) -> Answer<Folders> {\n        let path = app.path();"
+    ));
 }
 
 /// A page can name any file, address or database it likes, so each plugin has to limit what it
@@ -3766,25 +3776,29 @@ fn generated_rust_is_already_formatted() {
         let files = config.generated_files(&["greet".to_owned()]);
         for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
             for width in [100, 120] {
-                let mut rustfmt = std::process::Command::new("rustfmt")
-                    .args(["--edition", "2024", "--check", "--config", &format!("max_width={width}")])
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .spawn()
-                    .expect("rustfmt is installed");
-                use std::io::Write as _;
-                rustfmt.stdin.take().unwrap().write_all(file.contents.as_bytes()).unwrap();
-                let output = rustfmt.wait_with_output().unwrap();
+                let (success, moved) = rustfmt(&file.contents, "2024", &format!("max_width={width}"));
                 // With stdin, `--check` prints the diff but still exits 0.
-                assert!(
-                    output.status.success() && output.stdout.is_empty(),
-                    "{} at max_width = {width}:\n{}",
-                    file.path,
-                    String::from_utf8_lossy(&output.stdout)
-                );
+                assert!(success && moved.is_empty(), "{} at max_width = {width}:\n{moved}", file.path);
             }
+            // The app's crate is on the 2021 edition, where rustfmt can't read newer syntax.
+            assert!(rustfmt(&file.contents, "2021", "max_width=100").0, "{} needs a newer edition", file.path);
         }
     }
+}
+
+/// Whether rustfmt could read `source`, and what it would change.
+fn rustfmt(source: &str, edition: &str, config: &str) -> (bool, String) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut rustfmt = Command::new("rustfmt")
+        .args(["--edition", edition, "--check", "--config", config])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("rustfmt is installed");
+    rustfmt.stdin.take().unwrap().write_all(source.as_bytes()).unwrap();
+    let output = rustfmt.wait_with_output().unwrap();
+    (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[test]

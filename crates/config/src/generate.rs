@@ -6713,6 +6713,7 @@ dependencies {{
                 .replace("    IS_NATIVE\n", if self.picks_server() { IS_OPENED } else { IS_NATIVE })
                 .replace("PREVIEW_PLACEHOLDER", if self.picks_server() { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
+                .replace("        FILES_FOLDER\n", if self.plugins.fs { FILES_FOLDER } else { "" })
                 .replace(
                     "        VAULTS\n",
                     if self.plugins.stronghold { "        vaults::prepare(_app)?;\n" } else { "" },
@@ -7132,6 +7133,7 @@ APP_FILES
         tauri::plugin::Builder::new("lairport-files")
             .invoke_handler(generate_handler![move_file, copy_file, list, destination, delete_file])
             .setup(|app, _api| {
+                app.manage(find_folders(app));
                 let app = app.clone();
                 // A folder can hold many files, and this thread opens the app.
                 std::thread::spawn(move || places(&app).map(|places| places.delete_old_parts()));
@@ -7146,7 +7148,17 @@ APP_FILES
         GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn places<R: Runtime>(app: &AppHandle<R>) -> Answer<Places> {
+    /// The folders a page may reach, Downloads on the desktop, and the list of files the app saved
+    /// there, which is in a folder that no page can reach.
+    struct Folders {
+        own: Vec<PathBuf>,
+        downloads: Option<PathBuf>,
+        saved: PathBuf,
+    }
+
+    /// Finds the folders before the first page. Android's main thread names them, and it can be
+    /// waiting for a page's call to a guarded plugin to end, so [`transfer`] can't ask.
+    fn find_folders<R: Runtime>(app: &AppHandle<R>) -> Answer<Folders> {
         let path = app.path();
         let data = path.app_data_dir().map_err(fail)?;
         let cache = path.app_cache_dir().map_err(fail)?;
@@ -7160,16 +7172,19 @@ APP_FILES
         // A Linux system without a desktop's folder settings names no Downloads.
         let home = || path.home_dir().map(|home| home.join("Downloads"));
         let downloads = path.download_dir().or_else(|_| home());
-        let saved = fs::read(saved_list(app)?).ok();
-        let saved = saved.and_then(|list| serde_json::from_slice(&list).ok());
         let downloads = downloads.ok().filter(|_| cfg!(desktop));
-        Places::new(own, downloads, saved.unwrap_or_default())
+        Ok(Folders { own, downloads, saved: data.join("lairport").join("saved.json") })
     }
 
-    /// The list of files the app saved in Downloads, in a folder that no page can reach.
-    fn saved_list<R: Runtime>(app: &AppHandle<R>) -> Answer<PathBuf> {
-        let data = app.path().app_data_dir().map_err(fail)?;
-        Ok(data.join("lairport").join("saved.json"))
+    fn folders<R: Runtime>(app: &AppHandle<R>) -> Answer<&Folders> {
+        app.state::<Answer<Folders>>().inner().as_ref().map_err(Clone::clone)
+    }
+
+    fn places<R: Runtime>(app: &AppHandle<R>) -> Answer<Places> {
+        let folders = folders(app)?;
+        let saved = fs::read(&folders.saved).ok();
+        let saved = saved.and_then(|list| serde_json::from_slice(&list).ok());
+        Places::new(folders.own.clone(), folders.downloads.clone(), saved.unwrap_or_default())
     }
 
     /// Adds the file the app just wrote at `path` to the list, if it's in Downloads.
@@ -7181,10 +7196,10 @@ APP_FILES
             return Ok(());
         }
         given().add(path);
-        let list = saved_list(app)?;
-        create_folder(list.parent().unwrap_or(&list))?;
+        let list = &folders(app)?.saved;
+        create_folder(list.parent().unwrap_or(list))?;
         let json = serde_json::to_vec(&places.saved).map_err(fail)?;
-        replace(&list, true, |part| fs::write(part, json)).map_err(fail)
+        replace(list, true, |part| fs::write(part, json)).map_err(fail)
     }
 
     /// Does work on the disk away from the main thread, which draws the app.
@@ -7387,19 +7402,17 @@ STORE_RULES
 const APP_FILES: &str = include_str!("app_files.rs");
 
 /// The guards in `mod guards` of `src/plugins.rs`, by plugin: what each does with a page's call. The
-/// checks they use are in [`GUARDS`].
+/// checks they use are in [`GUARDS`]. Tauri holds the lock on its plugins meanwhile, which on Android
+/// both the event loop and the main thread take, so a guard that waits for either, as `webview.url()`
+/// and `webview.path()` do, can stop the app for good.
 const GUARD_BODIES: [(&str, &str); 8] = [
     (
         "fs",
-        r#"use tauri::Manager as _;
-        let arguments = match body {
+        r#"let arguments = match body {
             tauri::ipc::InvokeBody::Json(arguments) => Some(arguments),
             tauri::ipc::InvokeBody::Raw(_) => None,
         };
-        check_files(arguments, headers.get("path").map(|path| path.as_bytes()))?;
-        // The folder of bare names. Pages may write in it, and can't make it themselves.
-        let data = webview.path().app_data_dir().map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(data.join("lairport-files")).map_err(|error| error.to_string())"#,
+        check_files(arguments, headers.get("path").map(|path| path.as_bytes()))"#,
     ),
     (
         "global-shortcut",
@@ -7415,8 +7428,7 @@ const GUARD_BODIES: [(&str, &str); 8] = [
             return Ok(());
         }
         let options = headers.get("client-config").map(|options| options.as_bytes());
-        let page = webview.url().ok();
-        check_request(options.unwrap_or_default(), page.as_ref(), NETWORK_HOSTS)"#,
+        check_request(options.unwrap_or_default(), page(webview).as_ref(), NETWORK_HOSTS)"#,
     ),
     (
         "shell",
@@ -7431,8 +7443,7 @@ const GUARD_BODIES: [(&str, &str); 8] = [
         "stronghold",
         r#"use tauri::Manager as _;
         let path = arguments(body)?["snapshotPath"].as_str().unwrap_or_default();
-        let folder = webview.path().app_local_data_dir();
-        check_vault(path, &folder.map_err(|error| error.to_string())?)"#,
+        check_vault(path, &webview.state::<super::vaults::Folder>().0)"#,
     ),
     ("updater", "check_update(arguments(body)?)"),
     (
@@ -7442,7 +7453,7 @@ const GUARD_BODIES: [(&str, &str); 8] = [
             return Ok(());
         }
         let address = arguments["url"].as_str().unwrap_or_default();
-        check_socket(address, webview.url().ok().as_ref(), NETWORK_HOSTS)"#,
+        check_socket(address, page(webview).as_ref(), NETWORK_HOSTS)"#,
     ),
 ];
 
@@ -7453,6 +7464,32 @@ const NETWORK_HOSTS_RS: &str = r#"
     /// `network.hosts`: the servers that pages reach besides their own.
     const NETWORK_HOSTS: &[&str] = &[HOSTS];
 "#;
+
+const PAGES_RS: &str = r#"
+    /// The page that each WebView shows, by the WebView's label.
+    static PAGES: Mutex<BTreeMap<String, Url>> = Mutex::new(BTreeMap::new());
+
+    /// Keeps the address of a page that starts to load, for [`page`].
+    pub fn page_loads<R: Runtime>(webview: &tauri::Webview<R>, url: &Url) {
+        let mut pages = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
+        pages.insert(webview.label().to_owned(), url.clone());
+    }
+
+    /// The address of the page that calls. On Android the WebView can't be asked during a call:
+    /// the thread that answers can be waiting for the call to end.
+    fn page<R: Runtime>(webview: &tauri::Webview<R>) -> Option<Url> {
+        let pages = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = pages.get(webview.label()).cloned();
+        if cfg!(target_os = "android") {
+            return page;
+        }
+        // A desktop window's first page can load before any plugin hears of it.
+        page.or_else(|| webview.url().ok())
+    }
+"#;
+
+/// The line in [`GUARDED_RS`] that tells [`PAGES_RS`] about a page.
+const PAGE_LOADS: &str = "            super::guards::page_loads(webview, payload.url());\n";
 
 const ARGUMENTS_RS: &str = r#"
     /// The arguments of a call. Only `fs` and `http` take raw bytes instead.
@@ -7502,6 +7539,13 @@ fn guards_rs(guarded: &[(&str, &[Os])], hosts: &[String]) -> String {
     if code.is_empty() {
         return wrapper;
     }
+    let mut uses = "use serde_json::Value;\n    ".to_owned();
+    if code.contains("page(webview)") {
+        code.push_str(PAGES_RS);
+        let forwards = "            self.0.on_page_load(webview, payload);\n";
+        wrapper = wrapper.replacen(forwards, &format!("{PAGE_LOADS}{forwards}"), 1);
+        uses = format!("use std::collections::BTreeMap;\n    use std::sync::{{Mutex, PoisonError}};\n\n    {uses}");
+    }
     if code.contains("arguments(body)?") {
         code.push_str(ARGUMENTS_RS);
     }
@@ -7532,8 +7576,7 @@ fn guards_rs(guarded: &[(&str, &[Os])], hosts: &[String]) -> String {
         "{wrapper}
 /// What pages may ask of plugins that have no limits of their own, or limits with a gap.
 {only}{unused}mod guards {{
-    use serde_json::Value;
-    use tauri::{types};
+    {uses}use tauri::{types};
 
     type Answer = Result<(), String>;
 {hosts}{code}}}
@@ -7575,6 +7618,12 @@ fn logged(line: &tauri_plugin_log::log::Metadata) -> bool {
 }
 "#;
 
+/// The part of [`LINKS_RS`]'s setup for the `fs` plugin.
+const FILES_FOLDER: &str = r#"        // The folder of bare names. Pages may write in it, and can't make it themselves.
+        let files = _app.path().app_data_dir()?.join("lairport-files");
+        let _ = std::fs::create_dir_all(files);
+"#;
+
 /// The key of a vault in `src/plugins.rs`, for the `stronghold` plugin.
 const VAULTS_RS: &str = r#"
 /// Turns the password of a vault into its key.
@@ -7588,11 +7637,15 @@ mod vaults {
     /// The file with the salt of every vault. Without it, no vault opens again.
     static SALT: Mutex<PathBuf> = Mutex::new(PathBuf::new());
 
+    /// The folder of the vaults, which the guard on `stronghold` can't look up during a call.
+    pub struct Folder(pub PathBuf);
+
     /// Finds the folder of the vaults and their salt, before a page can open one.
     pub fn prepare<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let folder = app.path().app_local_data_dir()?;
         let _ = std::fs::create_dir_all(&folder);
         *SALT.lock().unwrap_or_else(PoisonError::into_inner) = folder.join("salt.txt");
+        app.manage(Folder(folder));
         Ok(())
     }
 
@@ -7904,6 +7957,7 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         _api.register_android_plugin("PACKAGE", "LairportPlugin")?;
         #[cfg(target_os = "ios")]
         _api.register_ios_plugin(init_plugin_lairport)?;
+        FILES_FOLDER
         VAULTS
         Ok(())
     });
@@ -8193,9 +8247,10 @@ mod servers {
             capability["remote"]["urls"] = pages.clone().into();
             for permission in capability["permissions"].as_array_mut().into_iter().flatten() {
                 // Pages may also send requests to their own server, on any port.
-                if permission["identifier"] == "http:default"
-                    && let Some(allow) = permission["allow"].as_array_mut()
-                {
+                if permission["identifier"] != "http:default" {
+                    continue;
+                }
+                if let Some(allow) = permission["allow"].as_array_mut() {
                     let own = servers.iter().map(any_port_of);
                     allow.extend(own.map(|url| serde_json::json!({ "url": url })));
                 }
@@ -8381,7 +8436,7 @@ mod tests {
             let network = matches!(name, "http" | "websocket");
             assert_eq!(source.contains(r#"&["api.acme.com", "*.acme.dev:8443"];"#), network, "{guard}");
             assert_eq!(source.contains("fn arguments("), !matches!(name, "fs" | "http"), "{guard}");
-            assert!(!source.contains("// For ") && !source.contains("cfg"), "{source}");
+            assert!(!source.contains("// For ") && !source.contains("#[cfg"), "{source}");
         }
 
         let own = guards(&[("app_files::store", EVERYWHERE)]);
