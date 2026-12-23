@@ -58,6 +58,153 @@ export interface ShareData {
     files?: File[];
 }
 
+/**
+ * A native call that failed. `code` says why: the plugin's own code when it has one, `denied` when
+ * the app doesn't answer pages at this address, and `failed` for anything else.
+ */
+export class NativeError extends Error {
+    constructor(
+        message: string,
+        /** Why it failed, such as `'denied'` or a plugin's own `'busy'`. */
+        public readonly code: string,
+        /** The plugin's key under [plugins], such as `'camera'`, or `null` for your own commands. */
+        public readonly plugin: string | null = null,
+        cause?: unknown,
+    ) {
+        super(message, cause === undefined ? undefined : { cause });
+        this.name = 'NativeError';
+    }
+}
+
+/** The installed app has no such feature: its plugin is off, or the app is older than the page. */
+export class UnsupportedError extends NativeError {
+    constructor(
+        message: string,
+        /** What the app lacks, such as `'camera'` or `'files.list'`. */
+        public readonly feature: string,
+        plugin: string | null = null,
+        cause?: unknown,
+    ) {
+        super(message, 'unsupported', plugin, cause);
+        this.name = 'UnsupportedError';
+    }
+}
+
+/** The plugins whose Tauri name isn't their key under [plugins]. */
+const PLUGIN_KEYS: Record<string, string> = { upload: 'transfer', notifications: 'push-notifications' };
+
+/** The method behind each command that every app has, unless the app is older than the page. */
+const BUILT_IN: Record<string, string> = {
+    'plugin:lairport|action_sheet': 'dialog.actionSheet',
+    'plugin:lairport|device_secure': 'biometrics.method',
+    'plugin:lairport|lock_orientation': 'screen.lock',
+    'plugin:lairport|set_theme': 'setTheme',
+    'plugin:lairport|share': 'share',
+    'plugin:lairport|toast': 'toast',
+    'plugin:lairport-files|copy_file': 'files.copy',
+    'plugin:lairport-files|list': 'files.list',
+    'plugin:lairport-files|move_file': 'files.move',
+    'plugin:path|resolve_directory': 'files.download',
+};
+
+/** The code a plugin gave its refusal, if any. */
+function pluginCode(error: unknown): string | undefined {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
+    return typeof code === 'string' && code !== '' ? code : undefined;
+}
+
+/**
+ * What `command` rejected with, as a `NativeError`. This is the only place that reads Tauri's own
+ * refusals. A release build says only "not allowed by ACL", for a missing command and a wrong
+ * address alike, so there both read as unsupported.
+ */
+function nativeError(error: unknown, command: string): NativeError {
+    const [, plugin, name] = command.match(/^plugin:([^|]+)\|(.*)$/) ?? [undefined, undefined, command];
+    const key = plugin === undefined ? null : (PLUGIN_KEYS[plugin] ?? plugin);
+    const said = error && typeof error === 'object' && 'message' in error ? error.message : error;
+    const message = typeof said === 'string' && said !== '' ? said : `The native command \`${command}\` failed.`;
+    const refused = `${plugin === undefined ? '' : `${plugin}.`}${name} not allowed`;
+
+    if (message.startsWith(`${refused} on window`) || message.startsWith(`${refused} on origin`)) {
+        return new NativeError(
+            "This page's address may not call the app's native code. Set `server.url` in lairport.toml to the address your pages load from, run `lairport sync`, and release a new build.",
+            'denied',
+            key,
+            error,
+        );
+    }
+
+    const missing =
+        [
+            `${refused}. Plugin not found`,
+            `${refused}. Command not found`,
+            `${refused}. Permissions associated`,
+            `Command ${command} not allowed by ACL`,
+            `plugin ${plugin} not found`,
+            `Command ${name} not found`,
+        ].some((refusal) => message.startsWith(refusal)) || /^No command \S+ found for plugin /.test(message);
+
+    return missing ? unsupported(command, key, error) : new NativeError(message, pluginCode(error) ?? 'failed', key, error);
+}
+
+/** Says which feature the app lacks, and how to add it. */
+function unsupported(command: string, key: string | null, cause: unknown): UnsupportedError {
+    if (key === null) {
+        return new UnsupportedError(
+            `This app has no \`${command}\` command. Check \`native.supports('${command}')\` before you call it. To add it, write the command in apps/native/src/lib.rs, and release a new build.`,
+            command,
+            null,
+            cause,
+        );
+    }
+
+    if (command in BUILT_IN || key === 'lairport' || key === 'lairport-files') {
+        const feature = BUILT_IN[command] ?? command.split('|')[1];
+
+        return new UnsupportedError(
+            `This app is too old for \`native.${feature}\`. Check \`native.supports('${feature}')\` before you call it.`,
+            feature,
+            key,
+            cause,
+        );
+    }
+
+    return new UnsupportedError(
+        pluginInstalled(key)
+            ? `This app has an older version of \`${key}\`, without what this page calls. Run \`lairport upgrade\`, and release a new build.`
+            : `This app has no \`${key}\`. Check \`native.supports('${key}')\` before you call it. To add it, set \`${key} = true\` under [plugins] in lairport.toml, run \`lairport sync\`, and release a new build.`,
+        key,
+        key,
+        cause,
+    );
+}
+
+/** Whether the app can't run the call at all, which the developer has to hear about. */
+function unreachable(error: unknown): boolean {
+    return error instanceof UnsupportedError || (error instanceof NativeError && error.code === 'denied');
+}
+
+const warned = new Set<string>();
+
+/** Waits for `call`, or for `fallback` in an app without the feature, as an extra must not break the page. */
+async function orElse<T>(call: Promise<T>, fallback: () => T | Promise<T>): Promise<T> {
+    try {
+        return await call;
+    } catch (error) {
+        if (!(error instanceof UnsupportedError)) {
+            throw error;
+        }
+
+        if (appDetails()?.debug && !warned.has(error.feature)) {
+            warned.add(error.feature);
+            console.warn(error.message);
+        }
+
+        return fallback();
+    }
+}
+
 /** A file's bytes in base64, read in chunks so a large file doesn't overflow the call stack. */
 async function base64(file: Blob): Promise<string> {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -80,26 +227,19 @@ async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
     );
 
     try {
-        const result = await internals()?.invoke<{ shared: boolean }>('plugin:share|share', {
+        const result = await call<{ shared: boolean }>('plugin:share|share', {
             share: { title: data.title, text: data.text, url: data.url, files },
         });
 
         // The plugin always answers; anything else isn't the share plugin.
         return typeof result?.shared === 'boolean' ? result.shared : undefined;
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-
-        if (!/not allowed|plugin .* not found/i.test(message)) {
-            throw error;
+        // Text and links have another way out, but files need the plugin.
+        if (error instanceof UnsupportedError && !files.length) {
+            return undefined;
         }
 
-        if (files.length) {
-            throw new Error(
-                `${message}. Sharing files needs \`share = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
-            );
-        }
-
-        return undefined;
+        throw error;
     }
 }
 
@@ -133,9 +273,19 @@ function phone(): TauriInternals | undefined {
     return native.isDesktop() ? undefined : internals();
 }
 
+/** What the app says about itself. Older apps leave out parts of it. */
+function appDetails(): { platform?: string; plugins?: string[]; debug?: boolean } | undefined {
+    return (window as unknown as { __LAIRPORT__?: { platform?: string; plugins?: string[]; debug?: boolean } }).__LAIRPORT__;
+}
+
+/** Whether the app says it has the plugin with this key under [plugins]. */
+function pluginInstalled(key: string): boolean {
+    return appDetails()?.plugins?.includes(key) ?? false;
+}
+
 /** The platform the app names, or one read from the WebView's user agent in apps synced before it did. */
 function nativePlatform(): Platform {
-    const named = (window as unknown as { __LAIRPORT__?: { platform?: string } }).__LAIRPORT__?.platform;
+    const named = appDetails()?.platform;
 
     if (named && (['ios', 'android', ...DESKTOPS] as string[]).includes(named)) {
         return named as Platform;
@@ -168,64 +318,50 @@ async function callPhone<T>(command: string, args?: Record<string, unknown>): Pr
     return phone() ? call<T>(command, args) : undefined;
 }
 
-/** Calls a native plugin command, or does nothing outside the app. */
+/** Calls a native plugin command, or does nothing outside the app. Rejects with a `NativeError`. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
     try {
         return await internals()?.invoke<T>(command, args);
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-
-        // "not allowed" when the capability lacks the command; "not found" when the plugin is
-        // not installed at all.
-        if (/not allowed|plugin .* not found/i.test(message)) {
-            const plugin = command.slice('plugin:'.length).split('|')[0];
-            // Tauri's upload plugin is `transfer` in lairport.toml.
-            const key = plugin === 'upload' ? 'transfer' : plugin;
-
-            // The app's own plugins come with every app, and only an app synced before this
-            // version of @lairport/core lacks the command.
-            if (plugin === 'lairport' || plugin === 'lairport-files') {
-                throw new Error(`${message}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`);
-            }
-
-            throw new Error(
-                `${message}. Enable it with \`${key} = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
-            );
-        }
-
-        throw error;
+        throw nativeError(error, command);
     }
 }
 
+/** Calls a native command that only adds polish, doing nothing in an app without it. */
+async function callExtra(command: string, args?: Record<string, unknown>): Promise<void> {
+    await orElse<unknown>(callPhone(command, args), () => undefined);
+}
+
+/** Haptics. An app without the plugin does nothing, so a missing tap never breaks a form. */
 const haptics = {
     /** A tap, as when a view lands or snaps into place. */
     async impact(style: ImpactStyle = 'medium'): Promise<void> {
-        await callPhone('plugin:haptics|impact_feedback', { style });
+        await callExtra('plugin:haptics|impact_feedback', { style });
     },
 
     /** The haptic for a task that succeeded. */
     async success(): Promise<void> {
-        await callPhone('plugin:haptics|notification_feedback', { type: 'success' });
+        await callExtra('plugin:haptics|notification_feedback', { type: 'success' });
     },
 
     /** The haptic for a task that needs attention. */
     async warning(): Promise<void> {
-        await callPhone('plugin:haptics|notification_feedback', { type: 'warning' });
+        await callExtra('plugin:haptics|notification_feedback', { type: 'warning' });
     },
 
     /** The haptic for a task that failed. */
     async error(): Promise<void> {
-        await callPhone('plugin:haptics|notification_feedback', { type: 'error' });
+        await callExtra('plugin:haptics|notification_feedback', { type: 'error' });
     },
 
     /** The light tick of a changing selection, such as a picker value. */
     async selection(): Promise<void> {
-        await callPhone('plugin:haptics|selection_feedback');
+        await callExtra('plugin:haptics|selection_feedback');
     },
 
     /** Vibrates for the given number of milliseconds. */
     async vibrate(milliseconds: number): Promise<void> {
-        await callPhone('plugin:haptics|vibrate', { duration: milliseconds });
+        await callExtra('plugin:haptics|vibrate', { duration: milliseconds });
     },
 };
 
@@ -486,7 +622,7 @@ const dialog = {
     /**
      * Offers a list of actions, resolving the chosen one's label, or `null` when the user cancels.
      * A bottom sheet on Android and the system's action sheet on iOS, which need no plugin. The
-     * desktop app and a browser show a dialog in the page instead.
+     * desktop app, a browser, and an app older than this command show a dialog in the page instead.
      *
      * ```ts
      * const choice = await native.dialog.actionSheet({
@@ -499,19 +635,18 @@ const dialog = {
      */
     async actionSheet(options: ActionSheetOptions): Promise<string | null> {
         const actions = options.actions.map((action) => (typeof action === 'string' ? { label: action } : action));
-        let index: number | null | undefined;
-
-        if (native.isMobile()) {
+        const inPage = () => sheetInPage(options, actions);
+        const onPhone = async () => {
             const chosen = await call<{ index?: number | null }>('plugin:lairport|action_sheet', {
                 title: options.title,
                 message: options.message,
                 actions: actions.map(({ label, destructive }) => ({ label, destructive: destructive === true })),
                 cancelLabel: options.cancelLabel,
             });
-            index = chosen?.index;
-        } else {
-            index = await sheetInPage(options, actions);
-        }
+
+            return chosen?.index ?? null;
+        };
+        const index = native.isMobile() ? await orElse(onPhone(), inPage) : await inPage();
 
         return typeof index === 'number' ? (actions[index]?.label ?? null) : null;
     },
@@ -532,7 +667,7 @@ export interface ActionSheetOptions {
     cancelLabel?: string;
 }
 
-/** The action sheet as a `<dialog>` in the page, for the desktop app and a browser. */
+/** The action sheet as a `<dialog>` in the page, where there is no native one. */
 function sheetInPage(options: ActionSheetOptions, actions: SheetAction[]): Promise<number | null> {
     if (typeof document === 'undefined' || typeof HTMLDialogElement === 'undefined') {
         return Promise.resolve(null);
@@ -589,7 +724,7 @@ export interface ToastOptions {
     duration?: 'short' | 'long';
 }
 
-/** A toast at the bottom of the page, for the desktop app and a browser. */
+/** A toast at the bottom of the page, where there is no native one. */
 function toastInPage(message: string, seconds: number): void {
     if (typeof document === 'undefined') {
         return;
@@ -615,22 +750,18 @@ export type ScreenOrientation = 'portrait' | 'landscape';
 
 /**
  * Which way the screen turns. Locks stay within `orientation` under [app] in lairport.toml, and
- * last until `unlock()` or the app restarts. A browser and the desktop app don't turn, so there
- * both do nothing.
+ * last until `unlock()` or the app restarts. A browser and the desktop app don't turn, and an app
+ * older than this command can't lock, so there both do nothing.
  */
 const screenTurns = {
     /** Keeps the app upright or on its side, such as for a video, until `unlock()`. */
     async lock(orientation: ScreenOrientation): Promise<void> {
-        if (native.isMobile()) {
-            await call('plugin:lairport|lock_orientation', { orientation });
-        }
+        await callExtra('plugin:lairport|lock_orientation', { orientation });
     },
 
     /** Lets the app turn the ways lairport.toml allows again. */
     async unlock(): Promise<void> {
-        if (native.isMobile()) {
-            await call('plugin:lairport|lock_orientation', {});
-        }
+        await callExtra('plugin:lairport|lock_orientation', {});
     },
 };
 
@@ -911,7 +1042,7 @@ const clipboard = {
             try {
                 return (await call<string>('plugin:clipboard-manager|read_text')) ?? null;
             } catch (error) {
-                if (error instanceof Error && error.message.includes('lairport.toml')) {
+                if (unreachable(error)) {
                     throw error;
                 }
 
@@ -945,7 +1076,7 @@ const geolocation = {
 
                 return position ? pick(position.coords) : null;
             } catch (error) {
-                if (error instanceof Error && error.message.includes('lairport.toml')) {
+                if (unreachable(error)) {
                     throw error;
                 }
 
@@ -983,7 +1114,7 @@ const geolocation = {
                 (coordinates) => watching && callback(coordinates),
                 (clear) => (watching ? (stop = clear) : clear()),
             ).catch((error) => {
-                if (error instanceof Error && error.message.includes('lairport.toml')) {
+                if (unreachable(error)) {
                     console.error(error.message);
                 }
             });
@@ -1079,7 +1210,7 @@ const scanner = {
 
             return scanned?.content ?? null;
         } catch (error) {
-            if (error instanceof Error && error.message.includes('lairport.toml')) {
+            if (unreachable(error)) {
                 throw error;
             }
 
@@ -1448,11 +1579,14 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
     try {
         return await callPhone<T>(command, args);
     } catch (error) {
-        if (error instanceof Error && error.message.includes('lairport.toml')) {
-            const plugin = command.slice('plugin:'.length).split('|')[0];
+        if (error instanceof UnsupportedError && !pluginInstalled(error.feature)) {
+            const plugin = error.feature;
 
-            throw new Error(
+            throw new UnsupportedError(
                 `${name} is a paid plugin. Add \`${plugin} = true\` under [plugins] in lairport.toml and the \`lairport\` registry to .cargo/config.toml, then run \`lairport sync\` and rebuild the app.`,
+                plugin,
+                plugin,
+                error.cause,
             );
         }
 
@@ -2375,14 +2509,15 @@ export interface UploadOptions {
     onProgress?: (progress: TransferProgress) => void;
 }
 
-/** A transfer the server refused. `status` and `body` are its answer, such as `422` and the validation errors. */
-export class TransferError extends Error {
+/** A transfer the server refused. `status` and `body` are its answer, such as `422` and the validation errors, and `code` is `refused`. */
+export class TransferError extends NativeError {
     constructor(
         message: string,
         public readonly status: number,
         public readonly body: string,
+        cause?: unknown,
     ) {
-        super(message);
+        super(message, 'refused', 'transfer', cause);
         this.name = 'TransferError';
     }
 }
@@ -2416,9 +2551,10 @@ function progressChannel(onProgress: (progress: TransferProgress) => void): stri
 
 /** The upload plugin's error, such as "request failed with status code 422: {...}", as a `TransferError`. */
 function transferError(error: unknown, url: string): unknown {
+    const raw = error instanceof NativeError ? error.cause : error;
     const match = String(error instanceof Error ? error.message : error).match(/status code (\d+): ([\s\S]*)$/);
 
-    return match ? new TransferError(`The server answered ${url} with ${match[1]}.`, Number(match[1]), match[2]) : error;
+    return match ? new TransferError(`The server answered ${url} with ${match[1]}.`, Number(match[1]), match[2], raw) : error;
 }
 
 /** Posts `file` as a Laravel form would, with the session cookie and CSRF token, reporting progress. */
@@ -2624,12 +2760,11 @@ export type MicrophoneErrorCode =
  * `unavailable` while a phone call or another app has it, `busy` when a recording is already
  * running, and `noReason` when `[permissions] microphone` is missing.
  */
-export class MicrophoneError extends Error {
-    constructor(
-        message: string,
-        public readonly code: MicrophoneErrorCode,
-    ) {
-        super(message);
+export class MicrophoneError extends NativeError {
+    declare readonly code: MicrophoneErrorCode;
+
+    constructor(message: string, code: MicrophoneErrorCode, cause?: unknown) {
+        super(message, code, 'microphone', cause);
         this.name = 'MicrophoneError';
     }
 }
@@ -2639,10 +2774,8 @@ async function callMicrophone<T>(command: string, args?: Record<string, unknown>
     try {
         return await call<T>(`plugin:microphone|${command}`, args);
     } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
-            const refusal = error as { message: string; code: MicrophoneErrorCode };
-
-            throw new MicrophoneError(refusal.message, refusal.code);
+        if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
+            throw new MicrophoneError(error.message, error.code as MicrophoneErrorCode, error.cause);
         }
 
         throw error;
@@ -2952,12 +3085,11 @@ export type MediaErrorCode = 'notAllowed' | 'notPlaying' | 'unavailable' | 'unsu
  * http:// to another server, or before the user has tapped the page in a browser; `notPlaying`
  * when nothing is playing or paused; and `unavailable` while a phone call holds the audio.
  */
-export class MediaError extends Error {
-    constructor(
-        message: string,
-        public readonly code: MediaErrorCode,
-    ) {
-        super(message);
+export class MediaError extends NativeError {
+    declare readonly code: MediaErrorCode;
+
+    constructor(message: string, code: MediaErrorCode, cause?: unknown) {
+        super(message, code, 'media', cause);
         this.name = 'MediaError';
     }
 }
@@ -2967,10 +3099,8 @@ async function callMedia<T>(command: string, args?: Record<string, unknown>): Pr
     try {
         return await call<T>(`plugin:media|${command}`, args);
     } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
-            const refusal = error as { message: string; code: MediaErrorCode };
-
-            throw new MediaError(refusal.message, refusal.code);
+        if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
+            throw new MediaError(error.message, error.code as MediaErrorCode, error.cause);
         }
 
         throw error;
@@ -3451,29 +3581,29 @@ export const native = {
      * Makes the app's native header, tab bar, and status bar follow your app's own Appearance
      * setting instead of the phone's: `'light'`, `'dark'`, or `'system'` to follow the phone
      * again. The app remembers it for the next launch. Call it whenever the setting changes and
-     * as each page loads. Does nothing in a browser or the desktop app.
+     * as each page loads. Does nothing in a browser, the desktop app, or an app without it.
      */
     async setTheme(theme: 'light' | 'dark' | 'system'): Promise<void> {
-        if (native.isMobile()) {
-            await call('plugin:lairport|set_theme', { theme });
-        }
+        await callExtra('plugin:lairport|set_theme', { theme });
     },
 
     /**
      * Shows `message` briefly without interrupting the user, such as "Receipt saved": a Snackbar
-     * on Android and a banner at the top on iOS, which need no plugin. The desktop app and a
-     * browser show it at the bottom of the page.
+     * on Android and a banner at the top on iOS, which need no plugin. The desktop app, a
+     * browser, and an app older than this command show it at the bottom of the page.
      */
     async toast(message: string, options: ToastOptions = {}): Promise<void> {
         const duration = options.duration ?? 'short';
 
+        const inPage = () => toastInPage(message, duration === 'long' ? 3.5 : 2);
+
         if (native.isMobile()) {
-            await call('plugin:lairport|toast', { message, duration });
+            await orElse<void>(call('plugin:lairport|toast', { message, duration }), inPage);
 
             return;
         }
 
-        toastInPage(message, duration === 'long' ? 3.5 : 2);
+        inPage();
     },
 
     app,
@@ -3554,7 +3684,8 @@ export const native = {
 
     /**
      * Calls one of your own Tauri commands from `apps/native/src/lib.rs`. Throws outside the
-     * native app, because there is nothing to call.
+     * native app, because there is nothing to call. Rejects with a `NativeError`, whose `cause` is
+     * what your command returned, or an `UnsupportedError` in an app without the command.
      */
     async invoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
         const tauri = internals();
@@ -3563,7 +3694,11 @@ export const native = {
             throw new Error(`Cannot invoke "${command}" outside the native app. Check native.isNative() first.`);
         }
 
-        return tauri.invoke<T>(command, args);
+        try {
+            return await tauri.invoke<T>(command, args);
+        } catch (error) {
+            throw nativeError(error, command);
+        }
     },
 };
 

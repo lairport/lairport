@@ -3,25 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaError, MicrophoneError, native, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
-
-const globals = globalThis as Record<string, unknown>;
-
-/** Runs the page inside the native app, recording every native call. */
-function inApp(
-    userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
-    reply?: (command: string, args?: Record<string, unknown>) => unknown,
-) {
-    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => reply?.(command, args));
-    globals.window = { __TAURI_INTERNALS__: { invoke } };
-    globals.navigator = { userAgent };
-
-    return invoke;
-}
+import { fakePage, globals, inApp } from './helpers';
 
 afterEach(() => {
     delete globals.window;
     delete globals.navigator;
     delete globals.Notification;
+    delete globals.document;
 });
 
 describe('outside the app, including server-side rendering', () => {
@@ -236,7 +224,7 @@ describe('inside the app', () => {
         });
 
         // An app without the share plugin, whose own share command is refused too.
-        invoke.mockRejectedValueOnce('share.share not allowed').mockRejectedValueOnce('lairport.share not allowed');
+        invoke.mockRejectedValueOnce('share.share not allowed. Plugin not found').mockRejectedValueOnce('Command plugin:lairport|share not allowed by ACL');
         expect(await native.share({ url: 'https://acme.com' })).toBe(false);
     });
 
@@ -278,12 +266,12 @@ describe('inside the app', () => {
         await expect(native.share({ files: [photo] })).rejects.toThrow('`share = true` under [plugins] in lairport.toml');
     });
 
-    it('explains how to allow a plugin command the app was not granted', async () => {
+    it('explains how to add a plugin the app was built without', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('haptics.notification_feedback not allowed');
+        invoke.mockRejectedValueOnce('clipboard-manager.write_text not allowed. Plugin not found');
 
-        await expect(native.haptics.success()).rejects.toThrow(
-            'haptics.notification_feedback not allowed. Enable it with `haptics = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.',
+        await expect(native.clipboard.copy('ACME-42')).rejects.toThrow(
+            "This app has no `clipboard-manager`. Check `native.supports('clipboard-manager')` before you call it. To add it, set `clipboard-manager = true` under [plugins] in lairport.toml, run `lairport sync`, and release a new build.",
         );
     });
 
@@ -292,7 +280,7 @@ describe('inside the app', () => {
         invoke.mockRejectedValueOnce('plugin store not found');
 
         await expect(native.storage.put('draft', 'Hi')).rejects.toThrow(
-            'plugin store not found. Enable it with `store = true` under [plugins] in lairport.toml',
+            'set `store = true` under [plugins] in lairport.toml',
         );
     });
 
@@ -707,9 +695,9 @@ describe('inside the app', () => {
         await native.files.list();
         expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|list', {});
 
-        // An app synced before these commands is told to sync, not to turn a plugin on.
+        // An app synced before these commands is too old, and has no plugin to turn on.
         invoke.mockRejectedValueOnce('plugin lairport-files not found');
-        await expect(native.files.list('/docs')).rejects.toThrow('Run `lairport sync` and rebuild the app');
+        await expect(native.files.list('/docs')).rejects.toThrow('This app is too old for `native.files.list`.');
 
         delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
         expect(await native.files.list()).toEqual([]);
@@ -752,7 +740,7 @@ describe('inside the app', () => {
 
     it('says how to enable dialogs, and opens links through the opener every app has', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('dialog.message not allowed');
+        invoke.mockRejectedValueOnce('Command plugin:dialog|message not allowed by ACL');
         await expect(native.dialog.confirm('Sure?')).rejects.toThrow('`dialog = true` under [plugins] in lairport.toml');
 
         await native.opener.open('mailto:help@acme.com');
@@ -1777,14 +1765,16 @@ describe('toasts, action sheets, and the screen lock', () => {
         ]);
     });
 
-    it('says to sync an app whose own plugin is older than the page', async () => {
+    it('shows the toast in the page in an app older than the page', async () => {
+        const body = fakePage();
         inApp('Mozilla/5.0 (Linux; Android 14)', () => {
-            throw new Error('lairport.toast not allowed');
+            throw 'lairport.toast not allowed. Command not found';
         });
 
-        await expect(native.toast('Saved')).rejects.toThrow(
-            'lairport.toast not allowed. Run `lairport sync` and rebuild the app, so it has this version of @lairport/core.',
-        );
+        await native.toast('Saved');
+        expect(body.map((element) => [element.attributes, element.textContent])).toEqual([
+            [{ role: 'status', 'data-lairport-toast': '' }, 'Saved'],
+        ]);
     });
 
     it('does nothing native in the desktop app or outside the app', async () => {
