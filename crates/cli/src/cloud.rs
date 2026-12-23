@@ -83,8 +83,8 @@ impl Cloud {
         format!("{}/builds/{id}", self.url)
     }
 
-    /// Calls the API and returns its JSON, turning its errors into ones the developer can act on.
-    pub(crate) fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+    /// Sends one request and returns its status and JSON. A reply that was cut short is an error.
+    fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<(u16, Value), ureq::Error> {
         let url = format!("{}{path}", self.url);
         let response = match (method, body) {
             ("GET", _) => self.agent.get(&url).header("Authorization", &self.auth()).call(),
@@ -94,13 +94,100 @@ impl Cloud {
             (_, Some(body)) => self.agent.post(&url).header("Authorization", &self.auth()).send_json(body),
             (_, None) => self.agent.post(&url).header("Authorization", &self.auth()).send_empty(),
         };
-        let mut response = response.map_err(|error| self.unreachable(error))?;
-        let status = response.status().as_u16();
-        let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-        if (200..=299).contains(&status) {
-            return Ok(value);
+        let mut response = response?;
+        let text = response.body_mut().read_to_string()?;
+        Ok((response.status().as_u16(), serde_json::from_str(&text).unwrap_or(Value::Null)))
+    }
+
+    /// Calls the API and returns its JSON, turning its errors into ones the developer can act on.
+    pub(crate) fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+        match self.send(method, path, body).map_err(|error| self.unreachable(error))? {
+            (200..=299, value) => Ok(value),
+            (status, value) => Err(self.refusal(status, &value)),
         }
-        Err(self.refusal(status, &value))
+    }
+
+    /// Reads from the API, asking again after a network error or while the server is busy. Only
+    /// those end in `cloud::unreachable`; any other refusal fails at once.
+    pub(crate) fn get_retrying(&self, path: &str) -> Result<Value> {
+        let mut failures = 0;
+        loop {
+            let reason = match self.send("GET", path, None) {
+                Ok((200..=299, value)) => return Ok(value),
+                Ok((status, value)) if !transient(status) => return Err(self.refusal(status, &value)),
+                Ok((status, value)) => busy(status, &value),
+                Err(error) => error.to_string(),
+            };
+            failures += 1;
+            if failures > RETRIES {
+                return Err(self.unreachable(reason));
+            }
+            pause(failures);
+        }
+    }
+
+    /// Starts the build once. When the reply is lost, the build itself says whether it started, so
+    /// it is only asked to start again while it waits for that. Returns the build.
+    fn start(&self, id: &str) -> Result<Value> {
+        let mut failures = 0;
+        loop {
+            let reason = match self.send("POST", &format!("/v1/builds/{id}/start"), None) {
+                Ok((200..=299, build)) => return Ok(build),
+                Ok((409, value)) if value["error"] == "already_started" => {
+                    return self.get_retrying(&format!("/v1/builds/{id}"));
+                }
+                Ok((status, value)) if !transient(status) => return Err(self.refusal(status, &value)),
+                Ok((status, value)) => busy(status, &value),
+                Err(error) => error.to_string(),
+            };
+            failures += 1;
+            if failures > RETRIES {
+                return Err(self.unreachable(reason));
+            }
+            // First, so a start that is still on its way can land before the build is read.
+            pause(failures);
+            let build = self.get_retrying(&format!("/v1/builds/{id}"))?;
+            if build["state"] != "created" {
+                return Ok(build);
+            }
+        }
+    }
+
+    /// The source of a build an earlier run made, with its `state` and the parts already uploaded.
+    /// `None` when that build failed, was canceled, or is gone, so the app needs a new one.
+    fn earlier_source(&self, id: &str) -> Result<Option<Value>> {
+        match self.get_retrying(&format!("/v1/builds/{id}/source")) {
+            Ok(source) => {
+                Ok(Some(source).filter(|source| source["state"].as_str().is_some_and(|state| !unsuccessful(state))))
+            }
+            // It may be running, so a second one could be charged for the same upload.
+            Err(error) if is_unreachable(&error) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The error for a build that failed or was canceled.
+    fn unsuccessful_build(&self, id: &str, state: &str, build: &Value) -> miette::Report {
+        let refund = match build["refunded"].as_u64() {
+            None | Some(0) => String::new(),
+            Some(1) => " Its 1 credit was refunded.".to_owned(),
+            Some(count) => format!(" Its {count} credits were refunded."),
+        };
+        miette!(
+            code = "cloud::build_failed",
+            help = format!(
+                "fix what the build's log shows, then run the same command again; the build is at {}",
+                self.build_url(id)
+            ),
+            "the cloud build {state}: {}.{refund}",
+            build["error"].as_str().unwrap_or("see its log").trim_end_matches('.')
+        )
+    }
+
+    /// Adds the build to the command's JSON output.
+    fn report_build(&self, id: &str, build: &Value) {
+        let refunded = build["refunded"].as_u64().unwrap_or(0);
+        ui::data("build", json!({ "id": id, "url": self.build_url(id), "refunded": refunded }));
     }
 
     /// Downloads a file from the API, such as an agent run's changes, up to 500 MB.
@@ -145,6 +232,20 @@ impl Cloud {
             // The cloud's messages already say what is wrong and how to fix it.
             _ => miette!(code = "cloud::refused", "{message}"),
         }
+    }
+}
+
+/// Whether the cloud stayed out of reach, so what it was doing may go on without this command.
+fn is_unreachable(error: &miette::Report) -> bool {
+    error.code().is_some_and(|code| code.to_string() == "cloud::unreachable")
+}
+
+/// Gives an error from an unreachable cloud `help` that says what goes on; others stay as they are.
+fn help_when_unreachable(error: miette::Report, help: impl std::fmt::Display) -> miette::Report {
+    if is_unreachable(&error) {
+        miette!(code = "cloud::unreachable", help = help.to_string(), "{error}")
+    } else {
+        error
     }
 }
 
@@ -244,15 +345,16 @@ pub fn build(
         && pending["notes"] == json!(release.notes);
     let resumed = match pending["id"].as_str() {
         Some(id) if same => cloud
-            .call("GET", &format!("/v1/builds/{id}/source"), None)
-            .ok()
-            .filter(|source| source["state"] == "created")
+            .earlier_source(id)
+            .map_err(|error| help_when_unreachable(error, SAME_BUILD))?
             .map(|source| (id.to_owned(), source)),
         _ => None,
     };
     let (id, source) = match resumed {
         Some((id, source)) => {
-            ui::info("Resuming the upload that was interrupted.");
+            if source["state"] == "created" {
+                ui::info("Resuming the upload that was interrupted.");
+            }
             (id, source)
         }
         None => {
@@ -302,30 +404,29 @@ pub fn build(
             std::fs::write(&pending_file, pending.to_string()).map_err(cannot_write(&pending_file))?;
             let mut source = build["upload"].clone();
             source["uploaded"] = json!([]);
+            source["state"] = json!("created");
             (id, source)
         }
     };
-    upload(&cloud, &id, &tarball, &source)?;
-
-    let started = cloud.call("POST", &format!("/v1/builds/{id}/start"), None)?;
+    let started = if source["state"] == "created" {
+        upload(&cloud, &id, &tarball, &source)?;
+        Some(cloud.start(&id).map_err(|error| help_when_unreachable(error, SAME_BUILD))?)
+    } else {
+        None
+    };
     let _ = std::fs::remove_file(&pending_file);
     let _ = std::fs::remove_file(&tarball);
-    let charged: Vec<String> = started["charged"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|charge| match charge["bucket"].as_str() {
-            Some(bucket) if bucket.starts_with("bonus") => "a bonus build".to_owned(),
-            _ => match charge["credits"].as_u64() {
-                Some(1) => "1 credit".to_owned(),
-                Some(credits) => format!("{credits} credits"),
-                None => "credits".to_owned(),
-            },
-        })
-        .collect();
-    let using = if charged.is_empty() { String::new() } else { format!(", using {}", charged.join(" and ")) };
-    ui::success(format!("Queued the cloud build{using}. Failed builds are refunded."));
-    ui::data("build", json!({ "id": id, "url": cloud.build_url(&id) }));
+    cloud.report_build(&id, started.as_ref().unwrap_or(&Value::Null));
+    match started {
+        Some(build) => {
+            // The cloud ends a build it couldn't queue, which a retried start finds out here.
+            if let Some(state) = build["state"].as_str().filter(|state| unsuccessful(state)) {
+                return Err(cloud.unsuccessful_build(&id, state, &build));
+            }
+            ui::success(format!("Queued the cloud build{}.", charge(&build)));
+        }
+        None => ui::info("An earlier run already started this cloud build, so nothing was uploaded or charged again."),
+    }
     suggest_link(&cloud, config, root);
     if !wait {
         ui::info(format!("It runs without you. Follow it and download it at {}.", cloud.build_url(&id)));
@@ -338,6 +439,24 @@ pub fn build(
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(code),
     }
+}
+
+/// What starting the build cost, such as `, using 1 credit`.
+fn charge(build: &Value) -> String {
+    let charged: Vec<String> = build["charged"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|charge| match charge["bucket"].as_str() {
+            Some(bucket) if bucket.starts_with("bonus") => "a bonus build".to_owned(),
+            _ => match charge["credits"].as_u64() {
+                Some(1) => "1 credit".to_owned(),
+                Some(credits) => format!("{credits} credits"),
+                None => "credits".to_owned(),
+            },
+        })
+        .collect();
+    if charged.is_empty() { String::new() } else { format!(", using {}", charged.join(" and ")) }
 }
 
 /// Warns when the upload won't match its commit. A build for Google Play then needs a yes, or
@@ -510,32 +629,36 @@ pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Rel
 }
 
 /// After a build with --submit: waits for Google Play's answer to the upload the cloud started.
+/// Returns 3 when it is still pending after 20 minutes.
 fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
     ui::step("Sending it to Google Play...");
+    let page = cloud.app_url(&config.app.id, "/submissions");
     let started = std::time::Instant::now();
     let submission = loop {
-        let build = cloud.call("GET", &format!("/v1/builds/{id}"), None)?;
+        let build = cloud.get_retrying(&format!("/v1/builds/{id}")).map_err(|error| {
+            help_when_unreachable(error, format!("the submission goes on without you; see how it went at {page}"))
+        })?;
         let latest = build["submissions"].get(0).cloned().unwrap_or(Value::Null);
         if latest["state"] == "succeeded" || latest["state"] == "failed" {
             break latest;
         }
         // The build queues its submission as it succeeds; none a minute later means it couldn't,
         // and the build's log says why, such as a key removed while it built.
-        if latest.is_null() && started.elapsed() > Duration::from_secs(60) {
+        if latest.is_null() && started.elapsed() > seconds(60) {
             return Err(miette!(
                 code = "cloud::not_submitted",
                 help = format!("see the end of the build's log at {}", cloud.build_url(id)),
                 "Lairport Cloud didn't send the build to Google Play"
             ));
         }
-        if started.elapsed() > Duration::from_secs(20 * 60) {
-            ui::info(format!(
-                "Google Play is still taking it. See how it went at {}.",
-                cloud.app_url(&config.app.id, "/submissions")
+        if started.elapsed() > seconds(20 * 60) {
+            ui::data("submission", &latest);
+            ui::warn(format!(
+                "Google Play hasn't answered after 20 minutes. The submission goes on without you; see how it went at {page}."
             ));
-            return Ok(0);
+            return Ok(3);
         }
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(seconds(5));
     };
     if submission["state"] == "failed" {
         return Err(miette!(
@@ -777,7 +900,7 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_secs(2 << attempt));
+            std::thread::sleep(seconds(2 << attempt));
         }
         let response = cloud
             .agent
@@ -804,40 +927,42 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
     // With --json, stdout is the JSON document alone, so the log goes to stderr.
     let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
     let mut failures = 0u32;
-    let lost = |reason: &str| {
-        miette!(
-            code = "cloud::unreachable",
-            help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
-            "lost the build's log: {reason}"
-        )
-    };
+    let goes_on = format!("the build goes on without you; follow it at {}", cloud.build_url(id));
     let state = loop {
         let response = cloud
             .agent
             .get(format!("{}/v1/builds/{id}/logs?from={offset}", cloud.url))
             .header("Authorization", &cloud.auth())
             .call();
-        // A blip in the connection or a busy server shouldn't stop following a build that runs on.
-        let mut response = match response {
-            Ok(response) if response.status().is_success() => response,
+        // A blip in the connection or a busy server shouldn't stop following a build that runs on. A
+        // part that was cut short is read again from the same offset, with nothing of it shown.
+        let part = match response {
+            Ok(mut response) if response.status().is_success() => {
+                let mut bytes = Vec::new();
+                match response.body_mut().as_reader().read_to_end(&mut bytes) {
+                    Ok(_) => Ok((response, bytes)),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
             Ok(response) if !transient(response.status().as_u16()) => {
                 return Err(miette!(
                     code = "cloud::log_failed",
-                    help = format!("the build goes on; follow it at {}", cloud.build_url(id)),
+                    help = goes_on,
                     "Lairport Cloud answered {} when asked for the build's log",
                     response.status()
                 ));
             }
-            failed => {
+            Ok(response) => Err(busy(response.status().as_u16(), &Value::Null)),
+            Err(error) => Err(error.to_string()),
+        };
+        let (response, bytes) = match part {
+            Ok(part) => part,
+            Err(reason) => {
                 failures += 1;
-                if failures > FOLLOW_RETRIES {
-                    let reason = match failed {
-                        Ok(response) => response.status().to_string(),
-                        Err(error) => error.to_string(),
-                    };
-                    return Err(lost(&reason));
+                if failures > RETRIES {
+                    return Err(miette!(code = "cloud::unreachable", help = goes_on, "lost the build's log: {reason}"));
                 }
-                std::thread::sleep(Duration::from_secs(2u64.pow(failures.min(5))));
+                pause(failures);
                 continue;
             }
         };
@@ -845,29 +970,21 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
         let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
         let next: u64 = header("x-next-offset").and_then(|value| value.parse().ok()).unwrap_or(offset);
         let state = header("x-build-state").unwrap_or_default();
-        let mut bytes = Vec::new();
-        response.body_mut().as_reader().read_to_end(&mut bytes).map_err(|error| lost(&error.to_string()))?;
         // A closed pipe doesn't stop the build, so follow it to the end and download what it made.
         let _ = log.write_all(&bytes).and_then(|()| log.flush());
         offset = next;
-        if ["succeeded", "failed", "canceled"].contains(&state.as_str()) {
+        if state == "succeeded" || unsuccessful(&state) {
             break state;
         }
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(seconds(2));
     };
 
-    let build = cloud.call("GET", &format!("/v1/builds/{id}"), None)?;
+    let build = cloud.get_retrying(&format!("/v1/builds/{id}")).map_err(|error| {
+        help_when_unreachable(error, format!("the build {state}; see it at {}", cloud.build_url(id)))
+    })?;
+    cloud.report_build(id, &build);
     if state != "succeeded" {
-        let refund = if state == "failed" { " Its credit was refunded." } else { "" };
-        return Err(miette!(
-            code = "cloud::build_failed",
-            help = format!(
-                "fix what the log above shows, then run the same command again; the build is at {}",
-                cloud.build_url(id)
-            ),
-            "the cloud build {state}: {}.{refund}",
-            build["error"].as_str().unwrap_or("see the log above").trim_end_matches('.')
-        ));
+        return Err(cloud.unsuccessful_build(id, &state, &build));
     }
 
     let number = build["number"].as_u64().map_or_else(|| id.chars().take(8).collect(), |n| n.to_string());
@@ -995,13 +1112,38 @@ fn safe_file_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && name != ".."
 }
 
-/// Statuses worth asking again for: rate limits and a server or gateway that is busy or down.
-fn transient(status: u16) -> bool {
-    matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
+/// A build state that ends without the app.
+fn unsuccessful(state: &str) -> bool {
+    matches!(state, "failed" | "canceled")
 }
 
-/// Failed log requests in a row before `follow` gives up, about a minute and a half of waiting.
-const FOLLOW_RETRIES: u32 = 6;
+/// Statuses worth asking again for: rate limits and a server or gateway that is busy or down.
+pub(crate) fn transient(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500..=599)
+}
+
+/// Why a server with a [`transient`] status couldn't help: its own message, or the status.
+fn busy(status: u16, value: &Value) -> String {
+    value["message"].as_str().map_or_else(|| format!("it answered {status}"), str::to_owned)
+}
+
+/// Failed requests in a row before a command gives up, about a minute and a half of waiting.
+const RETRIES: u32 = 6;
+
+/// The help when a build may have started but the cloud can't say so.
+const SAME_BUILD: &str = "check your connection, then run the same command again; it goes on with this build and never \
+                          starts a second one";
+
+/// Waits before the next try: 2 seconds after the first failure, and up to 32.
+fn pause(failures: u32) {
+    std::thread::sleep(seconds(2u64.pow(failures.min(5))));
+}
+
+/// `count` seconds of waiting. `LAIRPORT_CLOUD_SECOND_MS` makes each one shorter, for tests.
+fn seconds(count: u64) -> Duration {
+    let second = std::env::var("LAIRPORT_CLOUD_SECOND_MS").ok().and_then(|ms| ms.parse().ok()).unwrap_or(1000);
+    Duration::from_millis(count * second)
+}
 
 fn project_id(from_build: Option<&Value>, project: &Project) -> String {
     from_build

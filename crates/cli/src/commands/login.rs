@@ -27,26 +27,32 @@ pub fn login() -> Result<u8> {
         std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
     let url = api_url(&saved)?;
     let agent = crate::http::agent();
-    let post = |path: &str, body: Value| -> Result<(bool, Value)> {
-        let mut response = agent.post(format!("{url}{path}")).send_json(body).map_err(|error| {
+    let post = |path: &str, body: Value| -> Result<(u16, Value), ureq::Error> {
+        let mut response = agent.post(format!("{url}{path}")).send_json(body)?;
+        let text = response.body_mut().read_to_string()?;
+        Ok((response.status().as_u16(), serde_json::from_str(&text).unwrap_or(Value::Null)))
+    };
+    let refused = |what: &str, answer: &Value| {
+        miette!(
+            code = "login::refused",
+            help = "run `lairport login` again",
+            "{url} {what}: {}",
+            answer["message"].as_str().unwrap_or("it gave no reason").trim_end_matches('.')
+        )
+    };
+
+    let (status, device) = post("/v1/auth/device", json!({ "client_name": format!("lairport on {}", host()) }))
+        .map_err(|error| {
             miette!(
                 code = "login::unreachable",
                 help = "check your connection, or LAIRPORT_CLOUD_URL if you set it",
                 "couldn't reach {url}: {error}"
             )
         })?;
-        Ok((response.status().is_success(), response.body_mut().read_json().unwrap_or(Value::Null)))
+    let code = match device["device_code"].as_str() {
+        Some(code) if matches!(status, 200..=299) => code,
+        _ => return Err(refused("didn't start a sign-in", &device)),
     };
-
-    let (ok, device) = post("/v1/auth/device", json!({ "client_name": format!("lairport on {}", host()) }))?;
-    if !ok {
-        return Err(miette!(
-            code = "login::refused",
-            "{url} didn't start a sign-in: {}",
-            device["message"].as_str().unwrap_or("it gave no reason")
-        ));
-    }
-    let code = device["device_code"].as_str().unwrap_or_default();
     ui::info(format!(
         "Open {} and enter the code {}.",
         ui::cyan(device["verification_uri"].as_str().unwrap_or_default()),
@@ -57,13 +63,40 @@ pub fn login() -> Result<u8> {
     }
     ui::step("Waiting for you to approve it...");
 
-    let interval = Duration::from_secs(device["interval"].as_u64().unwrap_or(5));
+    let mut interval = Duration::from_secs(device["interval"].as_u64().unwrap_or(5));
     let expires = Instant::now() + Duration::from_secs(device["expires_in"].as_u64().unwrap_or(900));
+    let expired = |help: &str| {
+        miette!(code = "login::expired", help = help.to_owned(), "the sign-in code expired before it was approved")
+    };
+    let mut warned = false;
+    // Whether the last answer never arrived. The cloud gives the token out once, so it may be gone.
+    let mut lost = false;
     loop {
         std::thread::sleep(interval);
-        let (ok, answer) = post("/v1/auth/device/token", json!({ "device_code": code }))?;
-        if ok {
-            let token = answer["token"].as_str().unwrap_or_default();
+        if Instant::now() >= expires {
+            return Err(expired("run `lairport login` again"));
+        }
+        let (status, answer) = match post("/v1/auth/device/token", json!({ "device_code": code })) {
+            Ok((status, answer)) if !crate::cloud::transient(status) => (status, answer),
+            failed => {
+                if !warned {
+                    let reason =
+                        failed.map_or_else(|error| error.to_string(), |(status, _)| format!("it answered {status}"));
+                    ui::warn(format!("Couldn't reach {url} ({reason}). Still waiting for you to approve the code..."));
+                }
+                warned = true;
+                lost = true;
+                continue;
+            }
+        };
+        if matches!(status, 200..=299) {
+            let token = answer["token"].as_str().filter(|token| !token.is_empty()).ok_or_else(|| {
+                miette!(
+                    code = "login::no_token",
+                    help = "run `lairport login` again",
+                    "Lairport Cloud sent no token, so nothing was saved"
+                )
+            })?;
             save(&file, &json!({ "url": url, "token": token }))?;
             ui::success(format!(
                 "Signed in to {}. Cloud builds and paid plugins use this account on this machine.",
@@ -72,7 +105,8 @@ pub fn login() -> Result<u8> {
             return Ok(0);
         }
         match answer["error"].as_str() {
-            Some("authorization_pending" | "slow_down") if Instant::now() < expires => {}
+            Some("authorization_pending") => {}
+            Some("slow_down") => interval += Duration::from_secs(5),
             Some("access_denied") => {
                 return Err(miette!(
                     code = "login::denied",
@@ -80,14 +114,15 @@ pub fn login() -> Result<u8> {
                     "the sign-in was denied in the dashboard"
                 ));
             }
-            _ => {
-                return Err(miette!(
-                    code = "login::expired",
-                    help = "run `lairport login` again",
-                    "the sign-in code expired before it was approved"
+            Some("expired_token") if lost => {
+                return Err(expired(
+                    "the connection dropped, so your approval may have been used without reaching this machine; run `lairport login` again",
                 ));
             }
+            Some("expired_token") => return Err(expired("run `lairport login` again")),
+            _ => return Err(refused("refused the sign-in", &answer)),
         }
+        lost = false;
     }
 }
 
