@@ -27,8 +27,9 @@ const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
 /// Parts uploaded at once.
 const UPLOAD_THREADS: usize = 4;
 /// Never uploaded, whatever .gitignore says: Cargo's build output at the project root,
-/// dependencies and Git's folder anywhere, and the generated native projects.
-const ROOT_SKIP: &[&str] = &["target", "apps/native/gen", "apps/mobile/gen"];
+/// dependencies and Git's folder anywhere, the generated native projects, and the build output of a
+/// native app with its own workspace.
+const ROOT_SKIP: &[&str] = &["target", "apps/native/gen", "apps/native/target", "apps/mobile/gen"];
 const ALWAYS_SKIP: &[&str] = &["node_modules", ".git"];
 const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key"];
 /// Where downloaded builds go, relative to the project.
@@ -1187,6 +1188,9 @@ mod tests {
             "target/debug/app",
             "node_modules/vite/index.js",
             "apps/native/gen/android/build.gradle.kts",
+            "apps/native/target/debug/native",
+            "apps/native/Cargo.lock",
+            "apps/native/.cargo/config.toml",
             "public/build/app.js",
             "src/target/mod.rs",
             "resources/js/node_modules/x.js",
@@ -1210,7 +1214,16 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            [".env.example", ".gitignore", "Cargo.toml", "apps/native/src/lib.rs", "src/main.rs", "src/target/mod.rs"]
+            [
+                ".env.example",
+                ".gitignore",
+                "Cargo.toml",
+                "apps/native/.cargo/config.toml",
+                "apps/native/Cargo.lock",
+                "apps/native/src/lib.rs",
+                "src/main.rs",
+                "src/target/mod.rs"
+            ]
         );
 
         // Touching a file changes nothing in the tarball, so an interrupted upload resumes.

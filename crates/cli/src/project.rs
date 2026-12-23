@@ -510,31 +510,35 @@ impl Project {
         self.locked("laravel-rust").into_iter().map(|(version, _)| version).collect()
     }
 
-    /// Every version of `crate_name` in `Cargo.lock`, and whether it comes from a registry rather
-    /// than a folder or Git. An app inside a parent workspace shares the parent's lock.
+    /// Whether `apps/native` has a Cargo workspace of its own, with its own `Cargo.lock`, rather
+    /// than sharing the server's.
+    pub fn native_workspace(&self) -> bool {
+        self.manifest(NATIVE_DIR).is_some_and(|doc| doc.contains_key("workspace"))
+    }
+
+    /// The `Cargo.lock` the server builds with. An app inside a parent workspace shares the parent's.
+    fn server_lock(&self) -> PathBuf {
+        let own = self.path("Cargo.lock");
+        match self.enclosing_workspace() {
+            Some((manifest, _)) if !own.exists() => manifest.with_file_name("Cargo.lock"),
+            _ => own,
+        }
+    }
+
+    /// The `Cargo.lock` the native app builds with: the server's, unless it has its own workspace.
+    pub fn native_lock(&self) -> PathBuf {
+        if self.native_workspace() { self.native_dir().join("Cargo.lock") } else { self.server_lock() }
+    }
+
+    /// Every version of `crate_name` the server is locked to, and whether it comes from a registry
+    /// rather than a folder or Git.
     pub fn locked(&self, crate_name: &str) -> Vec<(String, bool)> {
-        std::fs::read_to_string(self.path("Cargo.lock"))
-            .ok()
-            .or_else(|| {
-                let (manifest, _) = self.enclosing_workspace()?;
-                std::fs::read_to_string(manifest.with_file_name("Cargo.lock")).ok()
-            })
-            .and_then(|text| text.parse::<DocumentMut>().ok())
-            .and_then(|lock| {
-                let packages = lock.get("package")?.as_array_of_tables()?;
-                Some(
-                    packages
-                        .iter()
-                        .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some(crate_name))
-                        .filter_map(|package| {
-                            let source = package.get("source").and_then(|source| source.as_str()).unwrap_or_default();
-                            let registry = ["registry+", "sparse+"].iter().any(|kind| source.starts_with(kind));
-                            Some((package.get("version")?.as_str()?.to_owned(), registry))
-                        })
-                        .collect(),
-                )
-            })
-            .unwrap_or_default()
+        locked_in(&self.server_lock(), crate_name)
+    }
+
+    /// The same for a crate of the native app, such as a plugin's.
+    pub fn native_locked(&self, crate_name: &str) -> Vec<(String, bool)> {
+        locked_in(&self.native_lock(), crate_name)
     }
 
     /// The app's `laravel-rust` version when it is older than the oldest Lairport works with.
@@ -549,7 +553,7 @@ impl Project {
     }
 
     /// The directories of the workspace's members, with globs such as `crates/*` expanded.
-    fn workspace_member_dirs(&self) -> Vec<String> {
+    pub fn workspace_member_dirs(&self) -> Vec<String> {
         let mut dirs = Vec::new();
         for member in self.workspace_members() {
             let Some(parent) = member.strip_suffix("/*") else {
@@ -570,12 +574,24 @@ impl Project {
 
     /// The members of `[workspace]` in the root `Cargo.toml`.
     pub fn workspace_members(&self) -> Vec<String> {
+        self.workspace_paths("members")
+    }
+
+    /// Whether the workspace's `exclude` covers `dir`. Cargo then skips it when a glob in `members`
+    /// matches it, but not when `members` names it.
+    pub fn workspace_excludes(&self, dir: &str) -> bool {
+        self.workspace_paths("exclude").iter().any(|excluded| Path::new(dir).starts_with(excluded))
+    }
+
+    /// The paths `[workspace]` lists under `key`: in the root `Cargo.toml`, or else those inside the
+    /// app in the workspace around it.
+    fn workspace_paths(&self, key: &str) -> Vec<String> {
         let local: Vec<String> = std::fs::read_to_string(self.path("Cargo.toml"))
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|doc| {
-                let members = doc.get("workspace")?.get("members")?.as_array()?;
-                Some(members.iter().filter_map(|member| member.as_str().map(str::to_owned)).collect())
+                let paths = doc.get("workspace")?.get(key)?.as_array()?;
+                Some(paths.iter().filter_map(|path| path.as_str().map(str::to_owned)).collect())
             })
             .unwrap_or_default();
         if !local.is_empty() {
@@ -589,12 +605,12 @@ impl Project {
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|doc| {
-                let members = doc.get("workspace")?.get("members")?.as_array()?;
+                let paths = doc.get("workspace")?.get(key)?.as_array()?;
                 Some(
-                    members
+                    paths
                         .iter()
-                        .filter_map(|member| member.as_str())
-                        .filter_map(|member| member.strip_prefix(&prefix).map(str::to_owned))
+                        .filter_map(|path| path.as_str())
+                        .filter_map(|path| path.strip_prefix(&prefix).map(str::to_owned))
                         .collect(),
                 )
             })
@@ -622,6 +638,28 @@ impl Project {
         }
         None
     }
+}
+
+/// Every version of `crate_name` in a `Cargo.lock`, and whether it comes from a registry.
+fn locked_in(lock: &Path, crate_name: &str) -> Vec<(String, bool)> {
+    std::fs::read_to_string(lock)
+        .ok()
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .and_then(|lock| {
+            let packages = lock.get("package")?.as_array_of_tables()?;
+            Some(
+                packages
+                    .iter()
+                    .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some(crate_name))
+                    .filter_map(|package| {
+                        let source = package.get("source").and_then(|source| source.as_str()).unwrap_or_default();
+                        let registry = ["registry+", "sparse+"].iter().any(|kind| source.starts_with(kind));
+                        Some((package.get("version")?.as_str()?.to_owned(), registry))
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// The oldest and newest `laravel-rust` minor versions this release was tested with.

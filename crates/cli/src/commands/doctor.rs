@@ -134,23 +134,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.push(Check::warn(G, "lairport-laravel", warning).fix("lairport upgrade"));
     }
 
-    let members = project.workspace_members();
-    let native_dir = project.native_dir_name();
-    let missing: Vec<&str> = [native_dir, SHARED_DIR].into_iter().filter(|m| !members.iter().any(|x| x == m)).collect();
-    if missing.is_empty() && project.native_dir().join("Cargo.toml").exists() {
-        checks.push(Check::ok(G, "Cargo workspace", format!("{native_dir} and {SHARED_DIR} are members")));
-    } else if missing.is_empty() {
-        // Not `init --force`, which would also replace lairport.toml and crates/shared.
-        checks.push(Check::fail(G, "Cargo workspace", format!("{native_dir}/Cargo.toml is missing")).hint(format!(
-            "restore {native_dir} from version control, or move {} aside, run `lairport init`, and move it back",
-            project.config_file()
-        )));
-    } else {
-        checks.push(
-            Check::fail(G, "Cargo workspace", format!("[workspace] members lacks {}", missing.join(" and ")))
-                .hint(format!("add {} to `[workspace] members` in Cargo.toml", missing.join(", "))),
-        );
-    }
+    checks.push(workspace_check(&project));
 
     if let Ok(config) = project.config()
         && project.native_dir().join("Cargo.toml").exists()
@@ -208,10 +192,89 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.push(check);
     }
     if let Ok(config) = project.config() {
+        checks.extend(server_build_check(&project, &config));
         checks.extend(dev_url_check(&project, &config));
         checks.extend(cloud_settings_check(&project, &config));
     }
     checks
+}
+
+/// Whether Cargo builds `apps/native` and `crates/shared`: the native app as a member of the
+/// server's workspace, or in one of its own.
+fn workspace_check(project: &Project) -> Check {
+    const G: &str = "Project";
+    const NAME: &str = "Cargo workspace";
+    let native_dir = project.native_dir_name();
+    if !project.native_dir().join("Cargo.toml").exists() {
+        // Not `init --force`, which would also replace lairport.toml and crates/shared.
+        return Check::fail(G, NAME, format!("{native_dir}/Cargo.toml is missing")).hint(format!(
+            "restore {native_dir} from version control, or move {} aside, run `lairport init`, and move it back",
+            project.config_file()
+        ));
+    }
+    let members = project.workspace_member_dirs();
+    let is_member = |dir: &str| members.iter().any(|member| member == dir);
+    let own = project.native_workspace();
+    // Cargo refuses a member that is a workspace itself. `exclude` wins only over a glob.
+    let named = project.workspace_members().iter().any(|member| member == native_dir);
+    if own && is_member(native_dir) && (named || !project.workspace_excludes(native_dir)) {
+        return Check::fail(G, NAME, format!("{native_dir} has its own workspace and is a member of the server's"))
+            .hint(match named {
+                true => format!("move {native_dir} from `members` to `exclude` under [workspace] in Cargo.toml"),
+                false => format!("add {native_dir} to `[workspace] exclude` in Cargo.toml"),
+            });
+    }
+    let wanted = if own { vec![SHARED_DIR] } else { vec![native_dir, SHARED_DIR] };
+    let missing: Vec<&str> = wanted.into_iter().filter(|dir| !is_member(dir)).collect();
+    if !missing.is_empty() {
+        return Check::fail(G, NAME, format!("[workspace] members lacks {}", missing.join(" and ")))
+            .hint(format!("add {} to `[workspace] members` in Cargo.toml", missing.join(", ")));
+    }
+    Check::ok(
+        G,
+        NAME,
+        match own {
+            true => format!("{native_dir} has its own, and {SHARED_DIR} is a member of the server's"),
+            false => format!("{native_dir} and {SHARED_DIR} are members"),
+        },
+    )
+}
+
+/// Whether the server builds without Lairport's registry, which needs a token. Cargo reads the
+/// registry of every crate in `Cargo.lock`, so a paid plugin there stops a server build that has
+/// no token. `None` without a paid plugin.
+fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Server build";
+    let paid: Vec<&str> = config
+        .enabled_plugins()
+        .into_iter()
+        .filter(|plugin| plugin.registry.is_some())
+        .map(|plugin| plugin.crate_name)
+        .collect();
+    if paid.is_empty() {
+        return None;
+    }
+    let own = project.native_workspace();
+    // A plugin that isn't locked yet joins the server's Cargo.lock with the next build, unless the
+    // native app has its own. One from a folder needs no registry.
+    let needs_registry = |name: &&&str| match project.locked(name).as_slice() {
+        [] => !own,
+        locked => locked.iter().any(|(_, registry)| *registry),
+    };
+    let named: Vec<&str> = paid.iter().filter(needs_registry).copied().collect();
+    if named.is_empty() {
+        return Some(Check::ok(G, NAME, "needs no token for the Lairport registry"));
+    }
+    let check =
+        Check::warn(G, NAME, format!("needs a token for the Lairport registry, because of {}", named.join(", ")));
+    Some(match own {
+        true => check.hint("run `cargo check` in the app's root, which takes them out of Cargo.lock, and commit it"),
+        false => check.hint(format!(
+            "where `lairport` isn't installed, such as on Laravel Cloud, {}",
+            crate::paid::server_token()
+        )),
+    })
 }
 
 /// `[dev] url` is shared with the team through the file; a developer's own tunnel belongs in

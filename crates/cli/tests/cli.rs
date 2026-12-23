@@ -4833,6 +4833,151 @@ fn upgrade_names_a_failed_cargo_update() {
     );
 }
 
+/// Gives `apps/native` a Cargo workspace of its own, by hand.
+fn split(root: &Path) {
+    let server = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let members = "members = [\"apps/native\", \"crates/shared\"]";
+    assert!(server.contains(members), "{server}");
+    std::fs::write(
+        root.join("Cargo.toml"),
+        server.replace(members, "members = [\"crates/shared\"]\nexclude = [\"apps/native\"]"),
+    )
+    .unwrap();
+    let native = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
+    std::fs::write(root.join("apps/native/Cargo.toml"), format!("{native}\n[workspace]\n")).unwrap();
+}
+
+/// The checks `doctor` makes of the project itself.
+fn project_checks(root: &Path) -> Vec<serde_json::Value> {
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let checks = report["checks"].as_array().unwrap().iter().filter(|check| check["group"] == "Project");
+    checks.cloned().collect()
+}
+
+fn check<'a>(checks: &'a [serde_json::Value], name: &str) -> &'a serde_json::Value {
+    checks.iter().find(|check| check["name"] == name).unwrap_or_else(|| panic!("no `{name}` in {checks:?}"))
+}
+
+#[test]
+fn a_native_app_with_its_own_cargo_workspace_works_the_same() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "offline", "camera"]).assert().success();
+    // Both crates are locked a version behind.
+    let lock = ["lairport-offline", "lairport-camera"]
+        .map(|name| locked(name, "0.0.1").replace("version = 4\n\n", ""))
+        .join("\n");
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{lock}")).unwrap();
+
+    let commands: [&[&str]; 3] =
+        [&["sync", "--check"], &["upgrade", "--dry-run", "--no-install"], &["build", "android", "--dry-run"]];
+    let results = || {
+        commands.map(|args| {
+            let output = cli(root).args(args).output().unwrap();
+            (output.status.code(), String::from_utf8(output.stderr).unwrap())
+        })
+    };
+    let (one, one_checks) = (results(), project_checks(root));
+    assert_eq!(one.each_ref().map(|(code, _)| *code), [Some(0); 3], "{one:?}");
+    assert!(one[1].1.contains("  run cargo update -p lairport-offline"), "{}", one[1].1);
+    let server = check(&one_checks, "Server build");
+    assert_eq!(server["status"], "warn");
+    assert!(server["hint"].as_str().unwrap().contains("`CARGO_REGISTRIES_LAIRPORT_TOKEN`"), "{server}");
+
+    split(root);
+    std::fs::rename(root.join("Cargo.lock"), root.join("apps/native/Cargo.lock")).unwrap();
+    std::fs::create_dir(root.join("apps/native/.cargo")).unwrap();
+    std::fs::rename(root.join(".cargo/config.toml"), root.join("apps/native/.cargo/config.toml")).unwrap();
+    let (two, two_checks) = (results(), project_checks(root));
+    // Cargo runs in the workspace that holds the crate.
+    assert!(two[1].1.contains("  run cd apps/native && cargo update -p lairport-offline"), "{}", two[1].1);
+    let two = two.map(|(code, text)| (code, text.replace("cd apps/native && cargo update", "cargo update")));
+    assert_eq!(one, two);
+    let statuses = |checks: &[serde_json::Value]| -> Vec<(String, String)> {
+        let checks = checks.iter().filter(|check| check["name"] != "Server build");
+        checks.map(|check| (check["name"].to_string(), check["status"].to_string())).collect()
+    };
+    assert_eq!(statuses(&one_checks), statuses(&two_checks));
+    assert_eq!(check(&two_checks, "Server build")["status"], "ok");
+    assert!(!root.join(".cargo/config.toml").exists());
+
+    // The server's lock still holds the paid plugin, as after a merge.
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-offline", "0.2.0")).unwrap();
+    let checks = project_checks(root);
+    assert_eq!(check(&checks, "Server build")["status"], "warn");
+    assert!(check(&checks, "Server build")["hint"].as_str().unwrap().contains("`cargo check`"));
+
+    // Another paid plugin leaves the server's Cargo settings alone too.
+    cli(root)
+        .args(["install", "secure-storage"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("`secure-storage` is a paid plugin"))
+        .stderr(predicate::str::contains("server included").not());
+    assert!(!root.join(".cargo/config.toml").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn upgrade_updates_a_plugin_in_the_native_apps_own_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "camera"]).assert().success();
+    split(root);
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.9.1")).unwrap();
+    std::fs::write(root.join("apps/native/Cargo.lock"), locked("lairport-camera", "0.0.1")).unwrap();
+    let bin = TempDir::new().unwrap();
+    let path = bin.path().join("cargo");
+    // As when a requirement holds the crate back.
+    std::fs::write(&path, format!("#!/bin/sh\necho \"$PWD $*\" >> '{}'\n", bin.path().join("log").display())).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Cargo.lock still has lairport-laravel 0.9.1"))
+        .stderr(predicate::str::contains("Run `cargo tree -i lairport-laravel`"))
+        .stderr(predicate::str::contains("apps/native/Cargo.lock still has lairport-camera 0.0.1"))
+        .stderr(predicate::str::contains("Run `cd apps/native && cargo tree -i lairport-camera`"));
+    let home = root.canonicalize().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(bin.path().join("log")).unwrap(),
+        format!("{0} update -p lairport-laravel\n{0}/apps/native update -p lairport-camera\n", home.display())
+    );
+}
+
+#[test]
+fn doctor_accepts_globs_and_names_a_workspace_inside_the_servers() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let workspace = |lines: &str| {
+        let members = "members = [\"apps/native\", \"crates/shared\"]";
+        std::fs::write(root.join("Cargo.toml"), manifest.replace(members, lines)).unwrap();
+        check(&project_checks(root), "Cargo workspace").clone()
+    };
+    let globs = "members = [\"apps/*\", \"crates/*\"]";
+    assert_eq!(workspace(globs)["status"], "ok");
+
+    let native = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
+    std::fs::write(root.join("apps/native/Cargo.toml"), format!("{native}\n[workspace]\n")).unwrap();
+    assert_eq!(workspace(&format!("{globs}\nexclude = [\"apps/native\"]"))["status"], "ok");
+    assert_eq!(workspace("members = [\"crates/shared\"]")["status"], "ok");
+    let refused = workspace(globs);
+    assert_eq!(refused["status"], "fail");
+    assert_eq!(refused["hint"], "add apps/native to `[workspace] exclude` in Cargo.toml");
+    // Cargo takes a member that is named over `exclude`.
+    let refused = workspace("members = [\"apps/native\", \"crates/shared\"]\nexclude = [\"apps/native\"]");
+    assert_eq!(refused["status"], "fail");
+    assert_eq!(refused["hint"], "move apps/native from `members` to `exclude` under [workspace] in Cargo.toml");
+}
+
 #[test]
 fn init_in_a_nested_workspace_member_and_without_package_json() {
     let parent = tempfile::tempdir().unwrap();

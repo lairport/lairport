@@ -110,10 +110,21 @@ pub fn version_skew(project: &Project) -> Vec<Skew> {
     skews
 }
 
+/// Whether the server depends on this crate, under its name today or the one from before 0.6. Every
+/// other crate `upgrade` moves is a plugin's, which only the native app depends on.
+fn is_library(crate_name: &str) -> bool {
+    [PACKAGE_NAME, OLD_PACKAGE_NAME].contains(&crate_name)
+}
+
+/// The versions of a crate in the `Cargo.lock` of the workspace that depends on it.
+fn locked(project: &Project, crate_name: &str) -> Vec<(String, bool)> {
+    if is_library(crate_name) { project.locked(crate_name) } else { project.native_locked(crate_name) }
+}
+
 /// The oldest version of a crate in `Cargo.lock`, else the lowest its requirement names. `None`
 /// when a `[patch]` replaces it, or when the requirement names no version, such as `*`.
 fn version_in_use(project: &Project, crate_name: &str, requirement: &str) -> Option<Version> {
-    let locked = project.locked(crate_name);
+    let locked = locked(project, crate_name);
     if locked.is_empty() {
         return named_version(requirement);
     }
@@ -131,7 +142,7 @@ fn library(project: &Project) -> Option<Version> {
     let files = cargo_files(project);
     let docs: Vec<DocumentMut> = files.iter().filter_map(|(_, text)| text.parse().ok()).collect();
     let versions = docs.iter().flat_map(dependencies).filter_map(|(name, item)| {
-        if ![PACKAGE_NAME, OLD_PACKAGE_NAME].contains(&name) {
+        if !is_library(name) {
             return None;
         }
         let requirement = requirement(item)?;
@@ -558,7 +569,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     if syncs {
         commands.push("lairport sync".to_owned());
     }
-    commands.extend(locked.iter().map(|(name, _)| cargo_update(name).display()));
+    commands.extend(locked.iter().map(|(name, _)| cargo_update(&project, name).display()));
     if let Some(repair) = lock_repair(&project).map(|repair| repair.display())
         && !commands.contains(&repair)
     {
@@ -835,14 +846,26 @@ fn locked_behind(project: &Project, pins: &[Pin]) -> Vec<(String, Version)> {
     let old = version_in_use(project, OLD_PACKAGE_NAME, "*").map(|found| (OLD_PACKAGE_NAME.to_owned(), found));
     let skews = version_skew(project).into_iter().filter(|skew| {
         skew.found < skew.wanted
-            && !project.locked(&skew.name).is_empty()
+            && !locked(project, &skew.name).is_empty()
             && !pins.iter().any(|pin| pin.name == skew.name)
     });
     old.into_iter().chain(skews.map(|skew| (skew.name, skew.found))).collect()
 }
 
-fn cargo_update(crate_name: &str) -> Process {
-    Process::new("cargo", "cargo", &["update", "-p", crate_name], "")
+/// `cargo <args> <crate_name>`, run in the workspace that depends on the crate.
+fn cargo(project: &Project, args: [&str; 2], crate_name: &str) -> Process {
+    let native = !is_library(crate_name) && project.native_workspace();
+    let dir = if native { project.native_dir_name() } else { "" };
+    Process::new("cargo", "cargo", &[args[0], args[1], crate_name], dir)
+}
+
+fn cargo_update(project: &Project, crate_name: &str) -> Process {
+    cargo(project, ["update", "-p"], crate_name)
+}
+
+/// The `Cargo.lock` a Cargo command works on, relative to the root.
+fn lock_name(command: &Process) -> String {
+    if command.dir.is_empty() { "Cargo.lock".to_owned() } else { format!("{}/Cargo.lock", command.dir) }
 }
 
 /// Runs `cargo update` for each crate that `Cargo.lock` still holds at an older version.
@@ -852,20 +875,24 @@ fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
         let Some((_, found)) = locked_behind(project, pins).into_iter().find(|(behind, _)| *behind == name) else {
             continue;
         };
-        let update = cargo_update(&name);
+        let update = cargo_update(project, &name);
         update.run(project).map_err(|error| {
             ui::error(error);
             miette!(
                 code = "upgrade::cannot_update",
                 help = "fix the error above, then run `lairport upgrade` again",
-                "`{}` failed, so Cargo.lock still has {found}",
-                update.display()
+                "`{}` failed, so {} still has {found}",
+                update.display(),
+                lock_name(&update)
             )
         })?;
     }
     for (name, found) in locked_behind(project, pins) {
+        let tree = cargo(project, ["tree", "-i"], &name);
         ui::warn(format!(
-            "Cargo.lock still has {name} {found}, because a requirement holds it back. Run `cargo tree -i {name}` to see whose."
+            "{} still has {name} {found}, because a requirement holds it back. Run `{}` to see whose.",
+            lock_name(&tree),
+            tree.display()
         ));
     }
     Ok(())
@@ -876,7 +903,7 @@ fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
 /// holds one, or no `lairport-laravel` yet, which Cargo then cannot update.
 pub fn lock_repair(project: &Project) -> Option<Process> {
     let two = project.locked_laravel_rust().len() > 1 && !project.locked(PACKAGE_NAME).is_empty();
-    two.then(|| cargo_update(PACKAGE_NAME))
+    two.then(|| cargo_update(project, PACKAGE_NAME))
 }
 
 /// Runs [`lock_repair`]. A failure, such as without a network, is a warning: the caller's own work

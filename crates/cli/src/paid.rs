@@ -15,7 +15,7 @@ use crate::ui;
 /// The version of the paid plugins this CLI installs.
 pub const VERSION: &str = "0.2";
 
-/// The app's Cargo settings, where the registry is named.
+/// The Cargo settings that name the registry, in the folder of the native app's workspace.
 const CARGO_CONFIG: &str = ".cargo/config.toml";
 
 /// Where Cargo finds the paid plugins.
@@ -29,28 +29,32 @@ pub fn dependency(registry: &str) -> Item {
     value(table)
 }
 
-/// The app's `.cargo/config.toml` with the paid plugins' registry, when a paid plugin is on and
-/// the file doesn't name the registry yet.
+/// The `.cargo/config.toml` of the native app's workspace with the paid plugins' registry, when a
+/// paid plugin is on and the file doesn't name the registry yet.
 pub fn configure(project: &Project, config: &Config) -> Result<Option<(PathBuf, Vec<u8>)>> {
     let Some(registry) = config.enabled_plugins().into_iter().find_map(|plugin| plugin.registry) else {
         return Ok(None);
     };
-    let path = project.path(CARGO_CONFIG);
+    let file = match project.native_workspace() {
+        true => format!("{}/{CARGO_CONFIG}", project.native_dir_name()),
+        false => CARGO_CONFIG.to_owned(),
+    };
+    let path = project.path(&file);
     let current = std::fs::read_to_string(&path).unwrap_or_default();
-    Ok(cargo_config(&current, registry)?.map(|text| (path, text.into_bytes())))
+    Ok(cargo_config(&current, registry, &file)?.map(|text| (path, text.into_bytes())))
 }
 
-/// `text` with the registry's index and credential provider added, keeping everything else.
-/// `None` when both are already set.
-fn cargo_config(text: &str, name: &str) -> Result<Option<String>> {
+/// `text`, from `file`, with the registry's index and credential provider added, keeping
+/// everything else. `None` when both are already set.
+fn cargo_config(text: &str, name: &str, file: &str) -> Result<Option<String>> {
     let mut doc: DocumentMut = text
         .parse()
-        .map_err(|error| miette!(code = "paid::invalid_cargo_config", "{CARGO_CONFIG} is not valid TOML: {error}"))?;
+        .map_err(|error| miette!(code = "paid::invalid_cargo_config", "{file} is not valid TOML: {error}"))?;
     let registries = doc.entry("registries").or_insert_with(implicit_table).as_table_mut();
     let Some(registry) =
         registries.and_then(|registries| registries.entry(name).or_insert(Item::Table(Table::new())).as_table_mut())
     else {
-        return Err(miette!(code = "paid::invalid_cargo_config", "`registries` in {CARGO_CONFIG} must be a table"));
+        return Err(miette!(code = "paid::invalid_cargo_config", "`registries` in {file} must be a table"));
     };
     let mut changed = false;
     if !registry.contains_key("index") {
@@ -87,7 +91,7 @@ pub fn registry_token() -> Result<u8> {
 }
 
 /// Tells the developer where a paid plugin's crate comes from, by its `[plugins]` key.
-pub fn notice(key: &str) {
+pub fn notice(project: &Project, key: &str) {
     let Some(plugin) = PLUGINS.iter().find(|plugin| plugin.key == key) else { return };
     if plugin.registry.is_none() {
         return;
@@ -103,9 +107,19 @@ pub fn notice(key: &str) {
             plugin.crate_name
         ));
     }
-    ui::warn(format!(
-        "Cargo now reads the `lairport` registry for your whole workspace, server included. Where `lairport` isn't installed, such as on Laravel Cloud, set `{CREDENTIAL_PROVIDER_VAR}=cargo:token` and `{TOKEN_VAR}` to a read-only API token from your dashboard, or the server's build fails."
-    ));
+    if !project.native_workspace() {
+        ui::warn(format!(
+            "Cargo now reads the `lairport` registry for your whole workspace, server included. Where `lairport` isn't installed, such as on Laravel Cloud, {}, or the server's build fails.",
+            server_token()
+        ));
+    }
+}
+
+/// What to do where the server builds without `lairport`, so Cargo can read the registry.
+pub fn server_token() -> String {
+    format!(
+        "set `{CREDENTIAL_PROVIDER_VAR}=cargo:token` and `{TOKEN_VAR}` to a read-only API token from your dashboard"
+    )
 }
 
 /// What a server builder without `lairport`, such as Laravel Cloud, sets so Cargo reads the
@@ -133,7 +147,7 @@ mod tests {
     #[test]
     fn names_the_registry_and_keeps_the_developers_settings() {
         let before = "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n";
-        let after = cargo_config(before, "lairport").unwrap().unwrap();
+        let after = cargo_config(before, "lairport", CARGO_CONFIG).unwrap().unwrap();
         assert_eq!(
             after,
             "# Shared build folder.\n[build]\nbuild-dir = \"{cargo-cache-home}/build\"\n\n\
@@ -141,13 +155,13 @@ mod tests {
              index = \"sparse+https://registry.lairport.app/cargo/index/\"\n\
              credential-provider = [\"cargo:token-from-stdout\", \"lairport\", \"registry-token\"]\n"
         );
-        assert_eq!(cargo_config(&after, "lairport").unwrap(), None);
+        assert_eq!(cargo_config(&after, "lairport", CARGO_CONFIG).unwrap(), None);
     }
 
     #[test]
     fn keeps_an_index_the_developer_set() {
         let before = "[registries.lairport]\nindex = \"sparse+https://mirror.example.com/index/\"\n";
-        let after = cargo_config(before, "lairport").unwrap().unwrap();
+        let after = cargo_config(before, "lairport", CARGO_CONFIG).unwrap().unwrap();
         assert!(after.contains("index = \"sparse+https://mirror.example.com/index/\""));
         assert!(after.contains("credential-provider"));
     }
