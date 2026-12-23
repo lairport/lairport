@@ -22,6 +22,10 @@ start_path = "/"
 [plugins]
 haptics = true
 
+[ios]
+# The oldest iOS your app runs on. Tailwind CSS 4 needs 16.4.
+minimum_version = "16.4"
+
 # Each permission's text is the reason iOS shows when it asks the user.
 # [permissions]
 # camera = "Scan receipts to attach them to expenses."
