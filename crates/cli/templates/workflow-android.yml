@@ -36,6 +36,7 @@ jobs:
         runs-on: ubuntu-latest
         outputs:
             compile: ${{ steps.plugins.outputs.compile }}
+            paid: ${{ steps.plugins.outputs.paid }}
         steps:
             - uses: actions/checkout@v7
 
@@ -45,7 +46,10 @@ jobs:
               env:
                   HAS_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN != '' }}
               run: |
-                  if [ "$HAS_TOKEN" = false ] && grep -Eq 'registry *= *"lairport"' apps/native/Cargo.toml; then
+                  paid=false
+                  if grep -Eq 'registry *= *"lairport"' apps/native/Cargo.toml; then paid=true; fi
+                  echo "paid=$paid" >> "$GITHUB_OUTPUT"
+                  if [ "$HAS_TOKEN" = false ] && [ "$paid" = true ]; then
                       echo "::notice title=App not built::This app uses a paid plugin, and this run has no LAIRPORT_CLOUD_TOKEN to download it with. Add the secret under Settings, Secrets and variables, Actions."
                       echo "compile=false" >> "$GITHUB_OUTPUT"
                   else
@@ -95,7 +99,9 @@ jobs:
                   toolchain: stable
                   targets: ${{ matrix.target }}
 
+            # In a public repository, forks can read this cache, so an app with a paid plugin goes without.
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              if: needs.plugins.outputs.paid == 'false' || github.event.repository.private
               with:
                   cache-on-failure: true
 

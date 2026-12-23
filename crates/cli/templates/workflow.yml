@@ -60,21 +60,6 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
-            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-              with:
-                  toolchain: stable
-
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-              with:
-                  cache-on-failure: true
-
-            # The version that wrote your native files, which `lairport sync` records.
-            - name: Install lairport
-              run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
-
-            - name: Native files match lairport.toml
-              run: lairport sync --check
-
             # Pull requests from forks and Dependabot don't get your secrets. The tests of crates/shared
             # run without them, unless the root Cargo.lock names a paid plugin.
             - name: Look for paid plugins
@@ -82,7 +67,10 @@ jobs:
               env:
                   HAS_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN != '' }}
               run: |
-                  if [ "$HAS_TOKEN" = false ] && grep -Eq 'registry *= *"lairport"' apps/native/Cargo.toml; then
+                  paid=false
+                  if grep -Eq 'registry *= *"lairport"' apps/native/Cargo.toml; then paid=true; fi
+                  echo "paid=$paid" >> "$GITHUB_OUTPUT"
+                  if [ "$HAS_TOKEN" = false ] && [ "$paid" = true ]; then
                       echo "::notice title=App's Rust not checked::This app uses a paid plugin, and this run has no LAIRPORT_CLOUD_TOKEN to download it with. Add the secret under Settings, Secrets and variables, Actions."
                       echo "compile=false" >> "$GITHUB_OUTPUT"
                       if [ -f Cargo.lock ] && ! grep -q 'registry.lairport.app' Cargo.lock; then
@@ -94,6 +82,23 @@ jobs:
                       echo "compile=true" >> "$GITHUB_OUTPUT"
                       echo "shared=true" >> "$GITHUB_OUTPUT"
                   fi
+
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
+
+            # In a public repository, forks can read this cache, so an app with a paid plugin goes without.
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              if: steps.plugins.outputs.paid == 'false' || github.event.repository.private
+              with:
+                  cache-on-failure: true
+
+            # The version that wrote your native files, which `lairport sync` records.
+            - name: Install lairport
+              run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
+
+            - name: Native files match lairport.toml
+              run: lairport sync --check
 
             # Paid plugins need a token: add a read-only one from your Lairport dashboard as the
             # secret LAIRPORT_CLOUD_TOKEN. Only this step sees it, so the later ones run offline.
