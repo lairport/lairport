@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Makes an app as a developer did with a released Lairport: that CLI from crates.io, with the
+# published lairport crate and @lairport/core and nothing from this checkout.
+#
+#   tests/starter-kits/make-released-app hybrid /tmp/released-app          # the last release
+#   tests/starter-kits/make-released-app hybrid /tmp/released-app 0.12.2
+#
+# It takes make-app's kits, and the CLI's versions from 0.6.0. The native kit needs 0.14.0 or newer.
+# A CLI that is older than the newest laravel-rust gets an app on the newest one it accepts. The app
+# takes the newest patch of the version's crate and package, as it would for a developer today.
+#
+# Each CLI stays in the runner's tool cache, or in ~/.cache/lairport-released. Needs jq.
+set -euo pipefail
+
+usage="usage: make-released-app <kit> <dir> [version]"
+kit="${1:?$usage}"
+dir="${2:?$usage}"
+here="$(cd "$(dirname "$0")" && pwd)"
+version="${3:-}"
+if [[ -z "$version" ]]; then
+    # The last release before this commit. On a release's own commit, its version may not be on crates.io yet.
+    version="$(git -C "$here" tag --list 'v[0-9]*' --no-contains HEAD --sort=-v:refname | awk '!/-/ && !found++ { print substr($0, 2) }')"
+    [[ -n "$version" ]] || {
+        echo "This checkout has no release tags. Name the version, such as 0.13.1, or run \`git fetch --tags\`." >&2
+        exit 1
+    }
+fi
+
+accepts="$(curl -fsSL https://index.crates.io/la/ir/lairport-laravel | jq -rn --arg version "$version" \
+    'first(inputs | select(.vers == $version and (.yanked | not)) | .deps[] | select(.name == "laravel-rust" or .package == "laravel-rust") | .req)')"
+# The first laravel-rust that is too new: 0.5 for both `>=0.2, <0.5` and `^0.4`.
+case "$accepts" in
+    *"<"*) too_new="${accepts##*<}" ;;
+    ^0.*) too_new="0.$((${accepts#^0.} + 1))" ;;
+    "")
+        echo "Lairport $version is not on crates.io. See https://crates.io/crates/lairport/versions for the ones that are." >&2
+        exit 1
+        ;;
+    *)
+        echo "Can't read the laravel-rust versions that Lairport $version accepts: $accepts. Update this script." >&2
+        exit 1
+        ;;
+esac
+skeletons="$(git ls-remote --tags --refs https://github.com/laravel/rust | sed -n 's|.*refs/tags/\(v[0-9.]*\)$|\1|p' | sort -V)"
+skeleton="$(printf '%s\n' "$skeletons" "v$too_new" | sort -V | awk -v end="v$too_new" '$0 == end { past = 1 } !past { last = $0 } END { print last }')"
+# `laravel new` makes the newest one itself.
+[[ "$skeleton" != "$(tail -1 <<< "$skeletons")" ]] || skeleton=""
+
+cache="${RUNNER_TOOL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}}/lairport-released/$version"
+lairport="$cache/bin/lairport"
+[[ -x "$lairport" ]] || cargo install --quiet --locked --root "$cache" lairport --version "=$version"
+
+. "$here/kits.sh"
+make_kit
+cd "$dir"
+init_app
+# Puts the deep link scheme in the native files, and the published crate in Cargo.lock.
+"$lairport" sync
+cargo fetch --quiet
+echo "Made the $kit app in $dir with Lairport $version."
