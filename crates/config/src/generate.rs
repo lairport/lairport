@@ -770,7 +770,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         })
         webview.navigationDelegate = loadFailures
         takeRememberedPage()
-        markUserAgent(webview)
+        // The start page is on its way with the text in tauri.ios.conf.json, which is the same for
+        // every device. From here on, the server hears this one's.
+        webview.customUserAgent = userAgent
         // The window exists once the WebView is in it, on the next turn of the main loop.
         DispatchQueue.main.async { self.applyTheme() }
 
@@ -823,18 +825,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         follow()
     }
 
-    // Every request from the app says so in its user agent, so the server can tell the app from a
-    // browser. The start page is already on its way when plugins load, so it starts again, marked.
-    private func markUserAgent(_ webview: WKWebView) {
-        let start = webview.url
-        webview.stopLoading()
-        webview.evaluateJavaScript("navigator.userAgent") { [weak self] agent, _ in
-            webview.customUserAgent = "\(agent as? String ?? "Mozilla/5.0") MARKER"
-            if let start = start {
-                webview.load(URLRequest(url: start))
-                self?.fetchRules(start)
-            }
-        }
+    // What WebKit says on this device, which it tells only a page, with the app's marker, so the
+    // server can tell the app from a browser. On an iPad, WebKit says it's a Mac.
+    private var userAgent: String {
+        let version = UIDevice.current.systemVersion.replacingOccurrences(of: ".", with: "_")
+        let system = UIDevice.current.userInterfaceIdiom == .pad
+            ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+            : "Mozilla/5.0 (iPhone; CPU iPhone OS \(version) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        return "\(system) MARKER"
     }
 
     // The header sits above the page and the tab bar under it. The header hides on pages whose
@@ -950,8 +948,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
     // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
     // phone starts over with each new server.
-    // The request has the page's user agent, whose app version tells the server which rules to
-    // leave out, so it waits until `markUserAgent` has set it.
+    // The request has the app's user agent, whose version tells the server which rules to leave out.
     private var rulesServer: URL?
     private var rulesAsking = false
     private var rulesAnswered = false
@@ -971,8 +968,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
         if let asked = rulesAsked, Date().timeIntervalSince(asked) < 30 { return }
         guard !rulesAsking, !rulesAnswered,
-            let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL,
-            let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }
+            let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL else { return }
         rulesAsking = true
         rulesAsked = Date()
         var request = URLRequest(url: address, timeoutInterval: 5)
@@ -4629,6 +4625,7 @@ impl Config {
                 path: "tauri.linux.conf.json".into(),
                 contents: pretty(&self.desktop_tauri_config("linux")),
             },
+            GeneratedFile { path: "tauri.ios.conf.json".into(), contents: pretty(&self.ios_tauri_config()) },
             GeneratedFile { path: "Info.ios.plist".into(), contents: self.info_plist() },
             GeneratedFile { path: "PrivacyInfo.xcprivacy".into(), contents: self.ios_privacy_manifest() },
             GeneratedFile { path: "Info.plist".into(), contents: self.macos_info_plist() },
@@ -4742,6 +4739,24 @@ impl Config {
             config["bundle"] = json!({ "createUpdaterArtifacts": true });
         }
         config
+    }
+
+    /// The user agent of the iPhone app's first request, with its marker: what WebKit says on an
+    /// iPhone, with one iOS version for every device. The app gives its own from then on, and on an
+    /// iPad, WebKit's Macintosh form.
+    pub fn ios_user_agent(&self) -> String {
+        format!(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 {}",
+            self.user_agent_marker("ios")
+        )
+    }
+
+    /// `tauri.ios.conf.json`, which Tauri merges into `tauri.conf.json` for an iOS build: the window
+    /// with its user agent, which must be there before the first page loads.
+    pub fn ios_tauri_config(&self) -> Value {
+        let mut window = self.main_window();
+        window["userAgent"] = json!(self.ios_user_agent());
+        json!({ "app": { "windows": [window] } })
     }
 
     /// The address the desktop app asks for its newest version, with `{{target}}` and `{{arch}}` for
@@ -5976,7 +5991,7 @@ dependencies {{
     }
 
     /// The native iOS side of the app: the tab bar and pull to refresh from `[[tabs]]` and
-    /// `[[rules]]`, and the user agent marker, which iOS cannot add before Tauri's first request.
+    /// `[[rules]]`, and the user agent of every request after the first.
     pub fn ios_plugin(&self) -> String {
         let quote = |text: &str| serde_json::Value::from(text).to_string();
         let tabs: Vec<String> = self

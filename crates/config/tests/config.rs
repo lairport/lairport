@@ -1031,13 +1031,10 @@ fn the_phones_send_their_user_agent_with_the_rules_request() {
     let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     let ios = config.ios_plugin();
     let fetch = between(&ios, "    private func fetchRules(", "\n    }\n");
-    // Asked before the app has its marker, the server would leave out rules, for the whole launch.
-    let waits = fetch.find("let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }").unwrap();
-    assert!(waits < fetch.find("rulesAsking = true\n").unwrap(), "{fetch}");
     assert!(fetch.contains(r#"request.setValue(userAgent, forHTTPHeaderField: "User-Agent")"#), "{fetch}");
     assert!(fetch.contains("dataTask(with: request)"), "{fetch}");
-    let mark = between(&ios, "    private func markUserAgent(", "\n    }\n");
-    assert!(mark.find("webview.customUserAgent = ").unwrap() < mark.find("self?.fetchRules(start)").unwrap(), "{mark}");
+    let agent = between(&ios, "    private var userAgent: String {", "\n    }\n");
+    assert!(agent.contains(&config.user_agent_marker("ios")), "{agent}");
 
     let android = config.android_plugin();
     let fetch = between(&android, "    private fun fetchRules(", "\n    }\n");
@@ -1377,10 +1374,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
         "{plugin}"
     );
     // The marker tells the server the app draws its own tab bar, so layouts can drop theirs.
-    assert!(
-        plugin.contains(r#"\(agent as? String ?? "Mozilla/5.0") Lairport/1.2.0 (ios; tabs; lairport/"#),
-        "{plugin}"
-    );
+    assert!(plugin.contains(r"\(system) Lairport/1.2.0 (ios; tabs; lairport/"), "{plugin}");
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("MARKER"));
 }
 
@@ -3399,6 +3393,36 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
         assert_eq!(window["dragDropEnabled"], false);
     }
     assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; actions; lairport/"));
+}
+
+/// iOS stopped its first request and sent it again to add the marker, so each launch asked the server
+/// for the start page twice.
+#[test]
+fn the_ios_app_names_itself_from_its_first_request() {
+    for toml in [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned()] {
+        let config = Config::parse(&toml, "lairport.toml").unwrap();
+        let files = config.generated_files(&[]);
+        let file = files.iter().find(|file| file.path == "tauri.ios.conf.json").unwrap();
+        let mut window = serde_json::from_str::<serde_json::Value>(&file.contents).unwrap()["app"]["windows"][0].take();
+        let agent = window.as_object_mut().unwrap().remove("userAgent").unwrap();
+        let agent = agent.as_str().unwrap();
+        assert!(agent.ends_with(&config.user_agent_marker("ios")), "{agent}");
+        assert!(!agent.contains("Version/") && !agent.contains("Safari/"), "{agent}");
+        // Tauri replaces the window list, so the platform file keeps the whole window.
+        assert_eq!(window, config.tauri_config()["app"]["windows"][0]);
+
+        let ios = config.ios_plugin();
+        assert!(!ios.contains("stopLoading"), "{ios}");
+        let load = between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n");
+        assert!(!load.contains("webview.load("), "{load}");
+        // `follow` asks for the rules.
+        assert!(load.find("webview.customUserAgent = userAgent").unwrap() < load.find("\n        follow()").unwrap());
+        // On an iPhone, the later requests differ only in the iOS version.
+        let later = between(&ios, "    private var userAgent: String {", "\n    }\n");
+        let (system, _) = agent.split_once(" Lairport/").unwrap();
+        assert!(later.contains(&system.replace("18_6", r"\(version)")), "{later}");
+        assert!(later.contains("Macintosh; Intel Mac OS X 10_15_7"), "{later}");
+    }
 }
 
 /// iPhones had no swipe back, and an app without `[header]` no Back at all.
