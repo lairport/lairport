@@ -1770,3 +1770,215 @@ fn gradle_properties_quiet_the_warnings_about_tauris_template() {
     );
     assert_eq!(config.patch_gradle_properties(&patched), patched, "patching again changes nothing");
 }
+
+/// The privacy manifest as a plist, with the reasons of each API category.
+fn privacy_manifest(source: &str) -> (plist::Dictionary, Vec<(String, Vec<String>)>) {
+    let manifest = Config::parse(source, "lairport.toml").unwrap().ios_privacy_manifest();
+    let manifest = plist::Value::from_reader_xml(manifest.as_bytes()).unwrap().into_dictionary().unwrap();
+    let apis = manifest["NSPrivacyAccessedAPITypes"].as_array().unwrap();
+    let apis = apis
+        .iter()
+        .map(|api| {
+            let api = api.as_dictionary().unwrap();
+            let reasons = api["NSPrivacyAccessedAPITypeReasons"].as_array().unwrap();
+            let category = api["NSPrivacyAccessedAPIType"].as_string().unwrap();
+            (
+                category.strip_prefix("NSPrivacyAccessedAPICategory").unwrap().to_owned(),
+                reasons.iter().map(|reason| reason.as_string().unwrap().to_owned()).collect(),
+            )
+        })
+        .collect();
+    (manifest, apis)
+}
+
+fn reasons(list: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    list.iter().map(|(name, reasons)| (name.to_string(), reasons.iter().map(|r| r.to_string()).collect())).collect()
+}
+
+#[test]
+fn the_ios_privacy_manifest_declares_every_required_reason() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(config.ios.ipad);
+    let file = config.generated_files(&[]).into_iter().find(|file| file.path == "PrivacyInfo.xcprivacy").unwrap();
+    assert_eq!(file.contents, config.ios_privacy_manifest());
+
+    let (manifest, apis) = privacy_manifest(MINIMAL);
+    let mut keys: Vec<&str> = manifest.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["NSPrivacyAccessedAPITypes", "NSPrivacyCollectedDataTypes", "NSPrivacyTracking", "NSPrivacyTrackingDomains"]
+    );
+    assert_eq!(manifest["NSPrivacyTracking"].as_boolean(), Some(false));
+    assert!(manifest["NSPrivacyTrackingDomains"].as_array().unwrap().is_empty());
+    assert!(manifest["NSPrivacyCollectedDataTypes"].as_array().unwrap().is_empty());
+    let base: &[(&str, &[&str])] =
+        &[("FileTimestamp", &["C617.1", "3B52.1"]), ("SystemBootTime", &["35F9.1"]), ("UserDefaults", &["CA92.1"])];
+    assert_eq!(apis, reasons(base));
+
+    // The app's own entries join the list, and a repeated reason stays single.
+    let (manifest, apis) = privacy_manifest(&format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [plugins]
+            secure-storage = true
+
+            [ios.privacy]
+            tracking = true
+            tracking_domains = ["ads.acme.com"]
+
+            [ios.privacy.accessed_apis]
+            UserDefaults = ["CA92.1", "1C8F.1"]
+            ActiveKeyboards = ["54BD.1"]
+
+            [[ios.privacy.collected_data]]
+            type = "EmailAddress"
+            linked = true
+            purposes = ["AppFunctionality"]
+        "#}
+    ));
+    let joined: &[(&str, &[&str])] = &[
+        ("ActiveKeyboards", &["54BD.1"]),
+        ("FileTimestamp", &["C617.1", "3B52.1"]),
+        ("SystemBootTime", &["35F9.1"]),
+        ("UserDefaults", &["CA92.1", "1C8F.1"]),
+    ];
+    assert_eq!(apis, reasons(joined));
+    assert_eq!(manifest["NSPrivacyTracking"].as_boolean(), Some(true));
+    assert_eq!(manifest["NSPrivacyTrackingDomains"].as_array().unwrap()[0].as_string(), Some("ads.acme.com"));
+    let email = manifest["NSPrivacyCollectedDataTypes"].as_array().unwrap()[0].as_dictionary().unwrap();
+    assert_eq!(email["NSPrivacyCollectedDataType"].as_string(), Some("NSPrivacyCollectedDataTypeEmailAddress"));
+    assert_eq!(email["NSPrivacyCollectedDataTypeLinked"].as_boolean(), Some(true));
+    assert_eq!(email["NSPrivacyCollectedDataTypeTracking"].as_boolean(), Some(false));
+    assert_eq!(
+        email["NSPrivacyCollectedDataTypePurposes"].as_array().unwrap()[0].as_string(),
+        Some("NSPrivacyCollectedDataTypePurposeAppFunctionality")
+    );
+}
+
+#[test]
+fn sqlite_and_offline_add_disk_space_once() {
+    for plugins in ["sqlite = true", "offline = true", "sqlite = true\noffline = true"] {
+        let (_, apis) = privacy_manifest(&format!("{MINIMAL}[plugins]\n{plugins}\n"));
+        let disk: Vec<_> = apis.iter().filter(|(category, _)| category == "DiskSpace").collect();
+        assert_eq!(disk, [&("DiskSpace".to_owned(), vec!["E174.1".to_owned()])], "{plugins}");
+    }
+}
+
+#[test]
+fn ios_privacy_and_entitlements_are_checked() {
+    let valid = Config::parse(
+        &format!(
+            "{MINIMAL}{}",
+            indoc! {r#"
+                [ios]
+                ipad = false
+
+                [ios.entitlements]
+                "aps-environment" = "production"
+                "com.apple.security.application-groups" = ["group.com.acme.app"]
+                "com.apple.developer.associated-domains" = ["webcredentials:acme.com"]
+            "#}
+        ),
+        "lairport.toml",
+    )
+    .unwrap();
+    assert!(!valid.ios.ipad);
+    assert_eq!(valid.ios.entitlements.len(), 3, "`aps-environment` is the app's own without the push plugin");
+
+    let cases = [
+        (
+            "[ios.privacy.accessed_apis]\nDiskUsage = [\"E174.1\"]",
+            "ios.privacy.accessed_apis.DiskUsage",
+            "`DiskUsage` is not a required-reason API category",
+            "did you mean `DiskSpace`?",
+        ),
+        (
+            "[ios.privacy.accessed_apis]\nNSPrivacyAccessedAPICategoryDiskSpace = [\"E174.1\"]",
+            "ios.privacy.accessed_apis.NSPrivacyAccessedAPICategoryDiskSpace",
+            "`NSPrivacyAccessedAPICategoryDiskSpace` is not a required-reason API category",
+            "did you mean `DiskSpace`?",
+        ),
+        (
+            "[ios.privacy.accessed_apis]\nDiskSpace = [\"E999.1\"]",
+            "ios.privacy.accessed_apis.DiskSpace[0]",
+            "`E999.1` is not a reason for `DiskSpace`",
+            "use one of `85F4.1`, `E174.1`, `7D9E.1`, `B728.1`",
+        ),
+        (
+            "[ios.privacy.accessed_apis]\nActiveKeyboards = []",
+            "ios.privacy.accessed_apis.ActiveKeyboards",
+            "`ActiveKeyboards` needs at least one reason",
+            "use one of `3EC4.1`, `54BD.1`",
+        ),
+        (
+            "[[ios.privacy.collected_data]]\ntype = \"Email\"\npurposes = [\"Analytics\"]",
+            "ios.privacy.collected_data[0].type",
+            "`Email` is not a data type Apple knows",
+            "did you mean `EmailAddress`?",
+        ),
+        (
+            "[[ios.privacy.collected_data]]\npurposes = [\"Functionality\"]\ntype = \"Name\"",
+            "ios.privacy.collected_data[0].purposes[0]",
+            "`Functionality` is not a purpose Apple knows",
+            "did you mean `AppFunctionality`?",
+        ),
+        (
+            "[[ios.privacy.collected_data]]\npurposes = []\ntype = \"Name\"",
+            "ios.privacy.collected_data[0].purposes",
+            "`Name` needs at least one purpose",
+            "use one of `ThirdPartyAdvertising`, `DeveloperAdvertising`, `Analytics`, `ProductPersonalization`, \
+             `AppFunctionality`, `Other`",
+        ),
+        (
+            "[ios.privacy]\ntracking_domains = [\"ads.acme.com\"]",
+            "ios.privacy.tracking_domains",
+            "`ios.privacy.tracking_domains` needs `ios.privacy.tracking = true`",
+            "add `tracking = true` under [ios.privacy], or remove the domains",
+        ),
+        (
+            "[ios.privacy]\ntracking = true",
+            "ios.privacy.tracking",
+            "`ios.privacy.tracking` needs at least one domain in `ios.privacy.tracking_domains`",
+            "add the domains your app tracks with, such as `tracking_domains = [\"ads.acme.com\"]`",
+        ),
+        (
+            "[ios.entitlements]\naps-environment = \"production\"\n\
+             [permissions]\nnotifications = true\n[plugins]\npush-notifications = true",
+            "ios.entitlements.aps-environment",
+            "`aps-environment` comes from `plugins.push-notifications`",
+            "remove it here; Lairport and Xcode fill it in",
+        ),
+        (
+            "[ios.entitlements]\n\"com.apple.developer.associated-domains\" = [\"applinks:acme.com\"]",
+            "ios.entitlements.com.apple.developer.associated-domains[0]",
+            "`applinks:acme.com` comes from `deep_links.hosts`",
+            "remove it here and add `acme.com` to `deep_links.hosts`; `webcredentials:` entries may stay",
+        ),
+        (
+            "[ios.entitlements]\napplication-identifier = \"ABCDE12345.com.acme.app\"",
+            "ios.entitlements.application-identifier",
+            "`application-identifier` comes from signing",
+            "remove it here; Lairport and Xcode fill it in",
+        ),
+        (
+            "[ios.entitlements]\n\"com.apple.developer.team-identifier\" = \"ABCDE12345\"",
+            "ios.entitlements.com.apple.developer.team-identifier",
+            "`com.apple.developer.team-identifier` comes from signing",
+            "remove it here; Lairport and Xcode fill it in",
+        ),
+        (
+            "[ios.entitlements]\n\"com.apple.security.application-groups\" = [\"${GROUP}\"]",
+            "ios.entitlements.com.apple.security.application-groups",
+            "`com.apple.security.application-groups` uses a `${...}` variable, which only `android.meta_data` fills in",
+            "write the value itself here",
+        ),
+    ];
+    for (source, path, message, help) in cases {
+        let error = errors(&format!("{MINIMAL}{source}\n"));
+        let found = summary(&error);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!((&*found[0].0, &*found[0].2, found[0].3.as_deref()), (path, message, Some(help)));
+        assert_eq!(found[0].1, Some(8), "{path} points at its own line");
+    }
+}

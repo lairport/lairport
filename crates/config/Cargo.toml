@@ -26,3 +26,4 @@ url = "2.5.9"
 [dev-dependencies]
 indoc = "2.0.8"
 miette = { version = "7.6.0", features = ["fancy-no-backtrace"] }
+plist = "1.11.0"

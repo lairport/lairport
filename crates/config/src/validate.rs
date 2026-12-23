@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use url::{Host, Url};
 
-use crate::diagnostic::{Issue, KeyPath, path};
+use crate::diagnostic::{Issue, KeyPath, closest, path};
 use crate::{AutomationPlatform, Config, plugins::PLUGINS};
 
 fn re(pattern: &str) -> Regex {
@@ -275,6 +275,8 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             );
         }
     }
+    validate_entitlements(config, &mut invalid);
+    validate_privacy(config, &mut invalid);
     for (name, value) in &config.android.meta_data {
         if value.matches("${").count() != ENV_VARIABLE.find_iter(value).count() {
             invalid(
@@ -500,6 +502,206 @@ fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
         };
         invalid(at.clone().index(index), format!("`{host}` is not a hostname"), "invalid host", Some(help));
     }
+}
+
+fn validate_entitlements(config: &Config, invalid: &mut Report<'_>) {
+    for (key, value) in &config.ios.entitlements {
+        let at = path("ios.entitlements").key(key);
+        let owner = match key.as_str() {
+            "aps-environment" if config.plugins.push_notifications => Some("`plugins.push-notifications`"),
+            "application-identifier" | "com.apple.developer.team-identifier" => Some("signing"),
+            _ => None,
+        };
+        if let Some(owner) = owner {
+            invalid(
+                at.clone(),
+                format!("`{key}` comes from {owner}"),
+                "set elsewhere",
+                Some("remove it here; Lairport and Xcode fill it in".into()),
+            );
+        }
+        if value.to_string().contains("${") {
+            invalid(
+                at.clone(),
+                format!("`{key}` uses a `${{...}}` variable, which only `android.meta_data` fills in"),
+                "not filled in",
+                Some("write the value itself here".into()),
+            );
+        }
+        if key == "com.apple.developer.associated-domains" {
+            for (index, domain) in value.as_array().into_iter().flatten().enumerate() {
+                let Some(domain) = domain.as_str() else { continue };
+                if let Some(host) = domain.strip_prefix("applinks:") {
+                    let host = host.split('?').next().unwrap_or(host);
+                    invalid(
+                        at.clone().index(index),
+                        format!("`{domain}` comes from `deep_links.hosts`"),
+                        "set elsewhere in lairport.toml",
+                        Some(format!(
+                            "remove it here and add `{host}` to `deep_links.hosts`; `webcredentials:` entries may stay"
+                        )),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// What Apple's names start with in a privacy manifest. `[ios.privacy]` leaves these out.
+pub(crate) const ACCESSED_API_PREFIX: &str = "NSPrivacyAccessedAPICategory";
+pub(crate) const DATA_TYPE_PREFIX: &str = "NSPrivacyCollectedDataType";
+pub(crate) const PURPOSE_PREFIX: &str = "NSPrivacyCollectedDataTypePurpose";
+
+/// Apple's categories of APIs that need a reason, with the reasons an app may give. `0A2A.1` and
+/// `C56D.1` are missing because Apple accepts them only from SDKs.
+const ACCESSED_APIS: [(&str, &[&str]); 5] = [
+    ("FileTimestamp", &["DDA9.1", "C617.1", "3B52.1"]),
+    ("SystemBootTime", &["35F9.1", "8FFB.1", "3D61.1"]),
+    ("DiskSpace", &["85F4.1", "E174.1", "7D9E.1", "B728.1"]),
+    ("ActiveKeyboards", &["3EC4.1", "54BD.1"]),
+    ("UserDefaults", &["CA92.1", "1C8F.1", "AC6B.1"]),
+];
+
+/// Apple's data types, spelled as Apple spells them.
+const DATA_TYPES: [&str; 35] = [
+    "Name",
+    "EmailAddress",
+    "PhoneNumber",
+    "PhysicalAddress",
+    "OtherUserContactInfo",
+    "Health",
+    "Fitness",
+    "PaymentInfo",
+    "CreditInfo",
+    "OtherFinancialInfo",
+    "PreciseLocation",
+    "CoarseLocation",
+    "SensitiveInfo",
+    "Contacts",
+    "EmailsOrTextMessages",
+    "PhotosorVideos",
+    "AudioData",
+    "GameplayContent",
+    "CustomerSupport",
+    "OtherUserContent",
+    "BrowsingHistory",
+    "SearchHistory",
+    "UserID",
+    "DeviceID",
+    "PurchaseHistory",
+    "ProductInteraction",
+    "AdvertisingData",
+    "OtherUsageData",
+    "CrashData",
+    "PerformanceData",
+    "OtherDiagnosticData",
+    "EnvironmentScanning",
+    "Hands",
+    "Head",
+    "OtherDataTypes",
+];
+
+const PURPOSES: [&str; 6] = [
+    "ThirdPartyAdvertising",
+    "DeveloperAdvertising",
+    "Analytics",
+    "ProductPersonalization",
+    "AppFunctionality",
+    "Other",
+];
+
+fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
+    let privacy = &config.ios.privacy;
+    if privacy.tracking && privacy.tracking_domains.is_empty() {
+        invalid(
+            path("ios.privacy.tracking"),
+            "`ios.privacy.tracking` needs at least one domain in `ios.privacy.tracking_domains`".into(),
+            "no tracking domains",
+            Some("add the domains your app tracks with, such as `tracking_domains = [\"ads.acme.com\"]`".into()),
+        );
+    }
+    if !privacy.tracking && !privacy.tracking_domains.is_empty() {
+        invalid(
+            path("ios.privacy.tracking_domains"),
+            "`ios.privacy.tracking_domains` needs `ios.privacy.tracking = true`".into(),
+            "tracking is off",
+            Some("add `tracking = true` under [ios.privacy], or remove the domains".into()),
+        );
+    }
+
+    let categories = ACCESSED_APIS.map(|(category, _)| category);
+    for (category, reasons) in &privacy.accessed_apis {
+        let at = path("ios.privacy.accessed_apis").key(category);
+        let Some((_, known)) = ACCESSED_APIS.iter().find(|(name, _)| name == category) else {
+            invalid(
+                at,
+                format!("`{category}` is not a required-reason API category"),
+                "unknown category",
+                Some(closest_or_all(category, ACCESSED_API_PREFIX, &categories)),
+            );
+            continue;
+        };
+        if reasons.is_empty() {
+            invalid(
+                at.clone(),
+                format!("`{category}` needs at least one reason"),
+                "no reason",
+                Some(format!("use one of {}", quoted(known))),
+            );
+        }
+        for (index, reason) in reasons.iter().enumerate() {
+            if !known.contains(&reason.as_str()) {
+                invalid(
+                    at.clone().index(index),
+                    format!("`{reason}` is not a reason for `{category}`"),
+                    "unknown reason",
+                    Some(format!("use one of {}", quoted(known))),
+                );
+            }
+        }
+    }
+
+    for (index, data) in privacy.collected_data.iter().enumerate() {
+        let at = path("ios.privacy.collected_data").index(index);
+        if !DATA_TYPES.contains(&data.kind.as_str()) {
+            invalid(
+                at.clone().key("type"),
+                format!("`{}` is not a data type Apple knows", data.kind),
+                "unknown data type",
+                Some(closest_or_all(&data.kind, DATA_TYPE_PREFIX, &DATA_TYPES)),
+            );
+        }
+        if data.purposes.is_empty() {
+            invalid(
+                at.clone().key("purposes"),
+                format!("`{}` needs at least one purpose", data.kind),
+                "no purpose",
+                Some(format!("use one of {}", quoted(&PURPOSES))),
+            );
+        }
+        for (purpose_index, purpose) in data.purposes.iter().enumerate() {
+            if !PURPOSES.contains(&purpose.as_str()) {
+                invalid(
+                    at.clone().key("purposes").index(purpose_index),
+                    format!("`{purpose}` is not a purpose Apple knows"),
+                    "unknown purpose",
+                    Some(closest_or_all(purpose, PURPOSE_PREFIX, &PURPOSES)),
+                );
+            }
+        }
+    }
+}
+
+/// The closest of Apple's names to `name`, which may still have Apple's prefix, or all of them.
+fn closest_or_all(name: &str, prefix: &str, known: &[&str]) -> String {
+    match closest(name.strip_prefix(prefix).unwrap_or(name), known.iter().copied()) {
+        Some(suggestion) => format!("did you mean `{suggestion}`?"),
+        None => format!("use one of {}", quoted(known)),
+    }
+}
+
+fn quoted(names: &[&str]) -> String {
+    names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
 }
 
 fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {

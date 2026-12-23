@@ -242,12 +242,76 @@ pub struct Ios {
     /// The app's name, ID, version, and `[permissions]` set their own keys.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub info_plist: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Whether the app fills the screen of an iPad, `true` by default. With `false`, it is an
+    /// iPhone app, which an iPad shows in a small window. Choose before your first release: once a
+    /// version for iPad is in the App Store, Apple refuses an update that drops it.
+    #[serde(default = "default_ipad")]
+    pub ipad: bool,
+    /// Extra entitlements, such as
+    /// `"com.apple.security.application-groups" = ["group.com.acme.app"]`. Strings, numbers,
+    /// booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts`
+    /// set their own. Turn on the matching capability for your App ID at
+    /// <https://developer.apple.com/account>.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub entitlements: std::collections::BTreeMap<String, serde_json::Value>,
+    /// What the app's privacy manifest, `PrivacyInfo.xcprivacy`, tells Apple. Lairport already
+    /// declares the APIs that it and its plugins use, so add only what your own app does.
+    #[serde(default)]
+    pub privacy: Privacy,
 }
 
 impl Default for Ios {
     fn default() -> Self {
-        Self { minimum_version: default_ios_minimum(), team_id: None, info_plist: Default::default() }
+        Self {
+            minimum_version: default_ios_minimum(),
+            team_id: None,
+            info_plist: Default::default(),
+            ipad: true,
+            entitlements: Default::default(),
+            privacy: Default::default(),
+        }
     }
+}
+
+/// The app's own entries in its iOS privacy manifest. Names are Apple's, without the
+/// `NSPrivacy...` prefix, such as `DiskSpace` for `NSPrivacyAccessedAPICategoryDiskSpace`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Privacy {
+    /// Whether the app tracks people across other companies' apps and websites, `false` by
+    /// default. Needs `tracking_domains`.
+    #[serde(default)]
+    pub tracking: bool,
+    /// The domains the app tracks people with, such as `ads.acme.com`. iOS blocks them until the
+    /// person allows tracking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracking_domains: Vec<String>,
+    /// Why your own Swift code or libraries use the APIs Apple asks a reason for, by category,
+    /// such as `DiskSpace = ["E174.1"]`. The categories are `FileTimestamp`, `SystemBootTime`,
+    /// `DiskSpace`, `ActiveKeyboards`, and `UserDefaults`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub accessed_apis: std::collections::BTreeMap<String, Vec<String>>,
+    /// The data the app or its server collects, one `[[ios.privacy.collected_data]]` for each
+    /// type. Give the same answers under App Privacy in App Store Connect.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collected_data: Vec<CollectedData>,
+}
+
+/// One type of data the app collects.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CollectedData {
+    /// Apple's name for the data, such as `EmailAddress` or `CrashData`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Whether the data is linked to the person's identity, such as their account. `false` by
+    /// default.
+    #[serde(default)]
+    pub linked: bool,
+    /// Whether the data is used to track the person. `false` by default.
+    #[serde(default)]
+    pub tracking: bool,
+    /// Why the app collects it: `AppFunctionality`, `Analytics`, `ProductPersonalization`,
+    /// `DeveloperAdvertising`, `ThirdPartyAdvertising`, or `Other`.
+    pub purposes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -771,6 +835,9 @@ fn default_vite_port() -> u16 {
 }
 fn default_ios_minimum() -> String {
     "15.0".into()
+}
+fn default_ipad() -> bool {
+    true
 }
 fn default_min_sdk() -> u32 {
     24

@@ -30,7 +30,15 @@ pub struct Plugin {
     pub version: &'static str,
     /// The crate's Cargo features `sync` turns on.
     pub features: &'static [&'static str],
+    /// The APIs Apple asks a reason for that the plugin uses on iOS, as a category and a reason,
+    /// such as `("DiskSpace", "E174.1")`. The app's privacy manifest declares them, because the
+    /// plugins link statically and cannot carry a manifest of their own.
+    pub required_reasons: &'static [(&'static str, &'static str)],
 }
+
+/// SQLite asks for the type of the file system of every file it opens, through `fstatfs`.
+const SQLITE_REASONS: &[(&str, &str)] = &[("DiskSpace", "E174.1")];
+const USER_DEFAULTS_REASONS: &[(&str, &str)] = &[("UserDefaults", "CA92.1")];
 
 const fn plugin(
     key: &'static str,
@@ -53,6 +61,7 @@ const fn plugin(
         backup_excludes: &[],
         version: "2",
         features: &[],
+        required_reasons: &[],
     }
 }
 
@@ -96,6 +105,7 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     Plugin {
         requires: Some("biometrics"),
+        required_reasons: USER_DEFAULTS_REASONS,
         ..paid(
             "biometric-login",
             "lairport-biometric-login",
@@ -259,7 +269,16 @@ pub const PLUGINS: &[Plugin] = &[
         )
     },
     paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &[]),
-    paid("offline", "lairport-offline", "lairport_offline::init()", &["offline:default"], &["root:lairport-outbox"]),
+    Plugin {
+        required_reasons: SQLITE_REASONS,
+        ..paid(
+            "offline",
+            "lairport-offline",
+            "lairport_offline::init()",
+            &["offline:default"],
+            &["root:lairport-outbox"],
+        )
+    },
     plugin(
         "opener",
         "tauri-plugin-opener",
@@ -273,6 +292,7 @@ pub const PLUGINS: &[Plugin] = &[
     // The lock asks for Face ID, which needs NSFaceIDUsageDescription.
     Plugin {
         requires: Some("biometrics"),
+        required_reasons: USER_DEFAULTS_REASONS,
         ..paid(
             "privacy-screen",
             "lairport-privacy-screen",
@@ -294,19 +314,25 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
-    paid(
-        "secure-storage",
-        "lairport-secure-storage",
-        "lairport_secure_storage::init()",
-        &["secure-storage:default"],
-        &["sharedpref:lairport_secure_storage.xml"],
-    ),
+    Plugin {
+        required_reasons: USER_DEFAULTS_REASONS,
+        ..paid(
+            "secure-storage",
+            "lairport-secure-storage",
+            "lairport_secure_storage::init()",
+            &["secure-storage:default"],
+            &["sharedpref:lairport_secure_storage.xml"],
+        )
+    },
     // Free, MIT or Apache-2.0, from crates.io. Pages use `native.share`.
     Plugin {
         version: "0.1.0-alpha.2",
         ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
     },
-    paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[]),
+    Plugin {
+        required_reasons: SQLITE_REASONS,
+        ..paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[])
+    },
     plugin(
         "store",
         "tauri-plugin-store",
