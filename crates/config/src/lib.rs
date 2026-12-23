@@ -37,7 +37,7 @@ pub use generate::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_NOTIFICATION_ICON,
     ANDROID_ROOT_GRADLE, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW, OFFLINE_PAGE_PATH,
 };
-pub use plugins::{ALWAYS_ON, PLUGINS, Plugin};
+pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Stage};
 pub use properties::parse_properties;
 pub use schema::*;
 pub use screens::{ANDROID_SCREENS_DIR, IOS_SCREENS_DIR};

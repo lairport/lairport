@@ -34,7 +34,7 @@ pub struct Config {
     /// Device permissions the app asks for.
     #[serde(default)]
     pub permissions: Permissions,
-    /// Official Tauri plugins to install, such as `haptics = true`.
+    /// Plugins to install, such as `haptics = true`.
     #[serde(default)]
     pub plugins: Plugins,
     /// The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides
@@ -430,8 +430,8 @@ pub struct Permissions {
     pub notifications: bool,
 }
 
-/// Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`
-/// adds its crate, registers it, and grants its default permissions.
+/// Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants
+/// its permissions.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub struct Plugins {
@@ -490,7 +490,7 @@ pub struct Plugins {
     /// Alpha.
     #[serde(default)]
     pub microphone: bool,
-    /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
+    /// Local notifications your page shows at once, with `native.notifications`. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
     /// Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs

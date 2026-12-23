@@ -1,5 +1,8 @@
 use indoc::indoc;
-use lairport_config::{AndroidTarget, Category, Config, ConfigError, PlayTrack, Presentation, TabIcon};
+use lairport_config::{
+    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Maintainer, PLUGINS, PlayTrack, Presentation,
+    TabIcon,
+};
 use serde_json::json;
 
 const FULL: &str = include_str!("full.toml");
@@ -1182,6 +1185,68 @@ fn every_plugin_that_takes_a_path_is_guarded() {
 }
 
 #[test]
+fn prerelease_and_community_plugins_are_pinned() {
+    for plugin in PLUGINS {
+        let community = matches!(plugin.maintainer, Maintainer::Community(_));
+        let pinned = plugin.version.starts_with('=');
+        assert_eq!(pinned, community || plugin.version.contains('-'), "{} asks for {}", plugin.key, plugin.version);
+    }
+    let push = PLUGINS.iter().find(|plugin| plugin.key == "push-notifications").unwrap();
+    assert_eq!((push.version, push.maintainer), ("=0.4.6", Maintainer::Community("Choochmeque")));
+}
+
+#[test]
+fn only_the_tauri_teams_plugins_count_as_theirs_and_have_a_tested_floor() {
+    let tauri: Vec<(&str, &str)> = PLUGINS
+        .iter()
+        .filter(|plugin| plugin.maintainer == Maintainer::Tauri)
+        .map(|plugin| (plugin.crate_name, plugin.version))
+        .collect();
+    assert_eq!(
+        tauri,
+        [
+            ("tauri-plugin-barcode-scanner", "2.5.3"),
+            ("tauri-plugin-biometric", "2.5"),
+            ("tauri-plugin-clipboard-manager", "2.5"),
+            ("tauri-plugin-deep-link", "2.6.3"),
+            ("tauri-plugin-dialog", "2.9"),
+            ("tauri-plugin-geolocation", "2.5"),
+            ("tauri-plugin-haptics", "2.4.2"),
+            ("tauri-plugin-notification", "2.8.1"),
+            ("tauri-plugin-opener", "2.7.3"),
+            ("tauri-plugin-os", "2.4"),
+            ("tauri-plugin-store", "2.5.1"),
+            ("tauri-plugin-upload", "2.5"),
+        ]
+    );
+    for plugin in PLUGINS.iter().filter(|plugin| plugin.maintainer == Maintainer::Lairport) {
+        assert!(plugin.crate_name.starts_with("lairport-"), "{}", plugin.crate_name);
+    }
+}
+
+#[test]
+fn push_takes_the_phones_from_the_notification_plugin() {
+    let notification = PLUGINS.iter().find(|plugin| plugin.key == "notification").unwrap();
+    let with = |plugins: &str| {
+        let source = format!("{MINIMAL}\n[permissions]\nnotifications = true\n\n[plugins]\n{plugins}");
+        Config::parse(&source, "lairport.toml").unwrap()
+    };
+    let local = with("notification = true\n");
+    assert_eq!(local.platforms_of(notification), EVERYWHERE);
+    assert!(local.on_phones(notification));
+
+    let both = with("notification = true\npush-notifications = true\n");
+    assert_eq!(both.platforms_of(notification), DESKTOPS);
+    assert!(!both.on_phones(notification));
+
+    for plugin in PLUGINS {
+        let desktop = plugin.platforms.iter().any(|os| DESKTOPS.contains(os));
+        assert_eq!(plugin.desktop, desktop, "{}", plugin.key);
+        assert_eq!(local.platforms_of(plugin), plugin.platforms, "{}", plugin.key);
+    }
+}
+
+#[test]
 fn plugins_without_a_useful_default_permission_set_grant_each_command() {
     // Upstream, `haptics:default` and `geolocation:default` don't exist and
     // `clipboard-manager:default` is empty, so granting them allows nothing.
@@ -1225,7 +1290,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.3"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "=0.1.0-alpha.3"));
     assert!(!config.info_plist().contains("NSPhotoLibraryAddUsageDescription"));
     assert!(!plugin.desktop);
 
@@ -1255,7 +1320,7 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
 fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "=0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -1267,7 +1332,7 @@ fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
 fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "browser").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "=0.1.0-alpha.2"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
@@ -1281,7 +1346,7 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
 fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "=0.1.0-alpha.3"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);

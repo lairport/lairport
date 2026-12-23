@@ -1,6 +1,41 @@
 use crate::{Config, Plugins};
 
-/// An official Tauri plugin that `lairport.toml` can enable.
+/// A system the app runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Ios,
+    Android,
+    Macos,
+    Windows,
+    Linux,
+}
+
+/// The phones.
+pub const PHONES: &[Os] = &[Os::Ios, Os::Android];
+/// The desktop systems.
+pub const DESKTOPS: &[Os] = &[Os::Macos, Os::Windows, Os::Linux];
+/// Every system an app runs on.
+pub const EVERYWHERE: &[Os] = &[Os::Ios, Os::Android, Os::Macos, Os::Windows, Os::Linux];
+
+/// Who maintains a plugin's crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Maintainer {
+    /// The Tauri team, in tauri-apps/plugins-workspace.
+    Tauri,
+    Lairport,
+    /// Someone else, by their name on GitHub.
+    Community(&'static str),
+}
+
+/// How far to rely on a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Stable,
+    Beta,
+    Alpha,
+}
+
+/// A plugin that `lairport.toml` can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
     /// The key in `[plugins]`, such as `barcode-scanner`.
@@ -17,16 +52,25 @@ pub struct Plugin {
     pub npm: &'static str,
     /// The `[permissions]` key the plugin needs, if any.
     pub requires: Option<&'static str>,
-    /// Whether the plugin also runs in the desktop app. Phone-only plugins, such as haptics, are
-    /// left out of desktop builds, and `@lairport/core` does nothing there instead.
+    /// The systems the plugin runs on. It is left out of builds for the others, and
+    /// `@lairport/core` does nothing there instead. An app may install it on fewer: see
+    /// [`Config::platforms_of`].
+    pub platforms: &'static [Os],
+    /// Whether `platforms` has a desktop system.
     pub desktop: bool,
+    /// Who maintains the crate.
+    pub maintainer: Maintainer,
+    /// How far to rely on the plugin, on the least proven of its `platforms`.
+    pub stage: Stage,
     /// The Cargo registry the crate comes from, which the app's `.cargo/config.toml` defines.
     /// `None` is crates.io. Paid plugins come from the `lairport` registry.
     pub registry: Option<&'static str>,
     /// Paths in the app's private storage, as `domain:path`, that Android backups leave out
     /// because they only decrypt on this device, such as `sharedpref:secrets.xml`.
     pub backup_excludes: &'static [&'static str],
-    /// The crate's version requirement, `2` for the official plugins.
+    /// The crate's version requirement. For Tauri's plugins it is the lowest version tested with
+    /// Lairport. A pre-release or a community crate is pinned with `=`, so an app never gets a
+    /// release that nobody tested.
     pub version: &'static str,
     /// The crate's Cargo features `sync` turns on.
     pub features: &'static [&'static str],
@@ -43,14 +87,26 @@ pub struct Plugin {
 const SQLITE_REASONS: &[(&str, &str)] = &[("DiskSpace", "E174.1")];
 const USER_DEFAULTS_REASONS: &[(&str, &str)] = &[("UserDefaults", "CA92.1")];
 
+const fn has_desktop(platforms: &[Os]) -> bool {
+    let mut at = 0;
+    while at < platforms.len() {
+        if matches!(platforms[at], Os::Macos | Os::Windows | Os::Linux) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// One of the Tauri team's plugins.
 const fn plugin(
     key: &'static str,
     crate_name: &'static str,
+    version: &'static str,
     init: &'static str,
     permissions: &'static [&'static str],
     npm: &'static str,
-    requires: Option<&'static str>,
-    desktop: bool,
+    platforms: &'static [Os],
 ) -> Plugin {
     Plugin {
         key,
@@ -58,14 +114,33 @@ const fn plugin(
         init,
         permissions,
         npm,
-        requires,
-        desktop,
+        requires: None,
+        platforms,
+        desktop: has_desktop(platforms),
+        maintainer: Maintainer::Tauri,
+        stage: Stage::Stable,
         registry: None,
         backup_excludes: &[],
-        version: "2",
+        version,
         features: &[],
         required_reasons: &[],
         guard: None,
+    }
+}
+
+/// One of Lairport's free, phone-only plugins, MIT or Apache-2.0, from crates.io. Its JavaScript
+/// API is in `@lairport/core`.
+const fn free(
+    key: &'static str,
+    crate_name: &'static str,
+    version: &'static str,
+    init: &'static str,
+    permissions: &'static [&'static str],
+) -> Plugin {
+    Plugin {
+        maintainer: Maintainer::Lairport,
+        stage: Stage::Alpha,
+        ..plugin(key, crate_name, version, init, permissions, "@lairport/core", PHONES)
     }
 }
 
@@ -81,32 +156,40 @@ const fn paid(
     backup_excludes: &'static [&'static str],
 ) -> Plugin {
     Plugin {
+        maintainer: Maintainer::Lairport,
+        stage: Stage::Alpha,
         registry: Some(PAID_REGISTRY),
         backup_excludes,
-        ..plugin(key, crate_name, init, permissions, "@lairport/core", None, false)
+        ..plugin(key, crate_name, "0.2", init, permissions, "@lairport/core", PHONES)
     }
 }
 
 /// Every plugin, in `[plugins]` key order.
 pub const PLUGINS: &[Plugin] = &[
-    plugin(
-        "barcode-scanner",
-        "tauri-plugin-barcode-scanner",
-        "tauri_plugin_barcode_scanner::init()",
-        &["barcode-scanner:default"],
-        "@tauri-apps/plugin-barcode-scanner",
-        Some("camera"),
-        false,
-    ),
-    plugin(
-        "biometric",
-        "tauri-plugin-biometric",
-        "tauri_plugin_biometric::init()",
-        &["biometric:default"],
-        "@tauri-apps/plugin-biometric",
-        Some("biometrics"),
-        false,
-    ),
+    Plugin {
+        requires: Some("camera"),
+        ..plugin(
+            "barcode-scanner",
+            "tauri-plugin-barcode-scanner",
+            "2.5.3",
+            "tauri_plugin_barcode_scanner::init()",
+            &["barcode-scanner:default"],
+            "@tauri-apps/plugin-barcode-scanner",
+            PHONES,
+        )
+    },
+    Plugin {
+        requires: Some("biometrics"),
+        ..plugin(
+            "biometric",
+            "tauri-plugin-biometric",
+            "2.5",
+            "tauri_plugin_biometric::init()",
+            &["biometric:default"],
+            "@tauri-apps/plugin-biometric",
+            PHONES,
+        )
+    },
     Plugin {
         requires: Some("biometrics"),
         required_reasons: USER_DEFAULTS_REASONS,
@@ -118,92 +201,63 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.browser`.
-    Plugin {
-        version: "0.1.0-alpha.2",
-        ..plugin(
-            "browser",
-            "lairport-browser",
-            "lairport_browser::init()",
-            &["browser:default"],
-            "@lairport/core",
-            None,
-            false,
-        )
-    },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.camera` and `native.gallery`.
-    // Picking needs no permission, so `[permissions] camera` is checked when a photo is taken, and
-    // `save_photos` when one is saved on iOS.
-    Plugin {
-        version: "0.1.0-alpha.3",
-        ..plugin(
-            "camera",
-            "lairport-camera",
-            "lairport_camera::init()",
-            &["camera:default"],
-            "@lairport/core",
-            None,
-            false,
-        )
-    },
+    // Pages use `native.browser`.
+    free("browser", "lairport-browser", "=0.1.0-alpha.2", "lairport_browser::init()", &["browser:default"]),
+    // Pages use `native.camera` and `native.gallery`. Picking needs no permission, so
+    // `[permissions] camera` is checked when a photo is taken, and `save_photos` when one is saved
+    // on iOS.
+    free("camera", "lairport-camera", "=0.1.0-alpha.3", "lairport_camera::init()", &["camera:default"]),
     plugin(
         "clipboard-manager",
         "tauri-plugin-clipboard-manager",
+        "2.5",
         "tauri_plugin_clipboard_manager::init()",
         &["clipboard-manager:allow-read-text", "clipboard-manager:allow-write-text"],
         "@tauri-apps/plugin-clipboard-manager",
-        None,
-        true,
+        EVERYWHERE,
     ),
     plugin(
         "deep-link",
         "tauri-plugin-deep-link",
+        "2.6.3",
         "tauri_plugin_deep_link::init()",
         &["deep-link:default"],
         "@tauri-apps/plugin-deep-link",
-        None,
-        true,
+        EVERYWHERE,
     ),
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.device`.
-    Plugin {
-        version: "0.1.0-alpha.1",
-        ..plugin(
-            "device",
-            "lairport-device",
-            "lairport_device::init()",
-            &["device:default"],
-            "@lairport/core",
-            None,
-            false,
-        )
-    },
+    // Pages use `native.device`.
+    free("device", "lairport-device", "=0.1.0-alpha.1", "lairport_device::init()", &["device:default"]),
     plugin(
         "dialog",
         "tauri-plugin-dialog",
+        "2.9",
         "tauri_plugin_dialog::init()",
         &["dialog:default"],
         "@tauri-apps/plugin-dialog",
-        None,
-        true,
+        EVERYWHERE,
     ),
-    plugin(
-        "geolocation",
-        "tauri-plugin-geolocation",
-        "tauri_plugin_geolocation::init()",
-        &[
-            "geolocation:allow-check-permissions",
-            "geolocation:allow-request-permissions",
-            "geolocation:allow-get-current-position",
-            "geolocation:allow-watch-position",
-            "geolocation:allow-clear-watch",
-        ],
-        "@tauri-apps/plugin-geolocation",
-        Some("location"),
-        false,
-    ),
+    Plugin {
+        requires: Some("location"),
+        ..plugin(
+            "geolocation",
+            "tauri-plugin-geolocation",
+            "2.5",
+            "tauri_plugin_geolocation::init()",
+            &[
+                "geolocation:allow-check-permissions",
+                "geolocation:allow-request-permissions",
+                "geolocation:allow-get-current-position",
+                "geolocation:allow-watch-position",
+                "geolocation:allow-clear-watch",
+            ],
+            "@tauri-apps/plugin-geolocation",
+            PHONES,
+        )
+    },
     plugin(
         "haptics",
         "tauri-plugin-haptics",
+        "2.4.2",
         "tauri_plugin_haptics::init()",
         &[
             "haptics:allow-impact-feedback",
@@ -212,68 +266,58 @@ pub const PLUGINS: &[Plugin] = &[
             "haptics:allow-vibrate",
         ],
         "@tauri-apps/plugin-haptics",
-        None,
-        false,
+        PHONES,
     ),
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.keyboard`.
+    // Pages use `native.keyboard`.
+    free("keyboard", "lairport-keyboard", "=0.1.0-alpha.3", "lairport_keyboard::init()", &["keyboard:default"]),
+    // Pages use `native.media`. iOS keeps it playing in the background through
+    // `UIBackgroundModes`, which `info_plist` adds.
+    free("media", "lairport-media", "=0.1.0-alpha.1", "lairport_media::init()", &["media:default"]),
+    // Pages use `native.microphone`. Every command records, so `[permissions] microphone` is
+    // required up front.
     Plugin {
-        version: "0.1.0-alpha.2",
-        ..plugin(
-            "keyboard",
-            "lairport-keyboard",
-            "lairport_keyboard::init()",
-            &["keyboard:default"],
-            "@lairport/core",
-            None,
-            false,
-        )
-    },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.media`. iOS keeps it playing in
-    // the background through `UIBackgroundModes`, which `info_plist` adds.
-    Plugin {
-        version: "0.1.0-alpha.1",
-        ..plugin("media", "lairport-media", "lairport_media::init()", &["media:default"], "@lairport/core", None, false)
-    },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.microphone`. Every command
-    // records, so `[permissions] microphone` is required up front.
-    Plugin {
-        version: "0.1.0-alpha.1",
-        ..plugin(
+        requires: Some("microphone"),
+        ..free(
             "microphone",
             "lairport-microphone",
+            "=0.1.0-alpha.1",
             "lairport_microphone::init()",
             &["microphone:default"],
-            "@lairport/core",
-            Some("microphone"),
-            false,
         )
     },
-    plugin(
-        "notification",
-        "tauri-plugin-notification",
-        "tauri_plugin_notification::init()",
-        &["notification:default"],
-        "@tauri-apps/plugin-notification",
-        Some("notifications"),
-        true,
-    ),
-    // tauri-apps has no push plugin; this one handles FCM on Android and APNs on iOS, and is
-    // confirmed on real devices by other Tauri apps. Pages use `native.push`.
     Plugin {
-        version: "0.4.6",
+        requires: Some("notifications"),
+        ..plugin(
+            "notification",
+            "tauri-plugin-notification",
+            "2.8.1",
+            "tauri_plugin_notification::init()",
+            &["notification:default"],
+            "@tauri-apps/plugin-notification",
+            EVERYWHERE,
+        )
+    },
+    // tauri-apps has no push plugin; this one handles FCM on Android and APNs on iOS, and is
+    // confirmed on real devices by other Tauri apps. Test a new version on an iPhone and an Android
+    // phone before the pin moves. Pages use `native.push`.
+    Plugin {
+        requires: Some("notifications"),
+        maintainer: Maintainer::Community("Choochmeque"),
+        stage: Stage::Alpha,
         features: &["push-notifications"],
         ..plugin(
             "push-notifications",
             "tauri-plugin-notifications",
+            "=0.4.6",
             "tauri_plugin_notifications::init()",
             &["notifications:default"],
             "@lairport/core",
-            Some("notifications"),
-            false,
+            PHONES,
         )
     },
     paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &[]),
     Plugin {
+        stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
         ..paid(
             "offline",
@@ -287,13 +331,21 @@ pub const PLUGINS: &[Plugin] = &[
     plugin(
         "opener",
         "tauri-plugin-opener",
+        "2.7.3",
         "tauri_plugin_opener::init()",
         &["opener:allow-open-url", "opener:allow-default-urls"],
         "@tauri-apps/plugin-opener",
-        None,
-        true,
+        EVERYWHERE,
     ),
-    plugin("os", "tauri-plugin-os", "tauri_plugin_os::init()", &["os:default"], "@tauri-apps/plugin-os", None, true),
+    plugin(
+        "os",
+        "tauri-plugin-os",
+        "2.4",
+        "tauri_plugin_os::init()",
+        &["os:default"],
+        "@tauri-apps/plugin-os",
+        EVERYWHERE,
+    ),
     // The lock asks for Face ID, which needs NSFaceIDUsageDescription.
     Plugin {
         requires: Some("biometrics"),
@@ -306,19 +358,8 @@ pub const PLUGINS: &[Plugin] = &[
             &[],
         )
     },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.review`.
-    Plugin {
-        version: "0.1.0-alpha.1",
-        ..plugin(
-            "review",
-            "lairport-review",
-            "lairport_review::init()",
-            &["review:default"],
-            "@lairport/core",
-            None,
-            false,
-        )
-    },
+    // Pages use `native.review`.
+    free("review", "lairport-review", "=0.1.0-alpha.1", "lairport_review::init()", &["review:default"]),
     Plugin {
         required_reasons: USER_DEFAULTS_REASONS,
         ..paid(
@@ -329,12 +370,10 @@ pub const PLUGINS: &[Plugin] = &[
             &["sharedpref:lairport_secure_storage.xml"],
         )
     },
-    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.share`.
+    // Pages use `native.share`.
+    free("share", "lairport-share", "=0.1.0-alpha.2", "lairport_share::init()", &["share:default"]),
     Plugin {
-        version: "0.1.0-alpha.2",
-        ..plugin("share", "lairport-share", "lairport_share::init()", &["share:default"], "@lairport/core", None, false)
-    },
-    Plugin {
+        stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
         ..paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[])
     },
@@ -343,24 +382,25 @@ pub const PLUGINS: &[Plugin] = &[
         ..plugin(
             "store",
             "tauri-plugin-store",
+            "2.5.1",
             "tauri_plugin_store::Builder::default().build()",
             &["store:default"],
             "@tauri-apps/plugin-store",
-            None,
-            true,
+            EVERYWHERE,
         )
     },
     // Tauri's upload plugin, which also downloads. Pages use `native.files`.
     Plugin {
+        stage: Stage::Alpha,
         guard: Some("app_files::transfer"),
         ..plugin(
             "transfer",
             "tauri-plugin-upload",
+            "2.5",
             "tauri_plugin_upload::init()",
             &["upload:default"],
             "@lairport/core",
-            None,
-            true,
+            EVERYWHERE,
         )
     },
 ];
@@ -418,11 +458,19 @@ impl Config {
             .collect()
     }
 
-    /// Whether `plugin` goes in the iOS and Android apps. The push plugin also shows local
-    /// notifications there, and shares the `notification` plugin's Android namespace, so with
-    /// push on, `notification` is left to the desktop app.
+    /// The systems this app installs `plugin` on. The push plugin also shows local notifications on
+    /// phones, and shares the `notification` plugin's Android namespace, so with push on,
+    /// `notification` is left to the desktop app.
+    pub fn platforms_of(&self, plugin: &Plugin) -> &'static [Os] {
+        if plugin.key == "notification" && self.plugins.is_enabled("push-notifications") {
+            return DESKTOPS;
+        }
+        plugin.platforms
+    }
+
+    /// Whether `plugin` goes in the iOS and Android apps.
     pub fn on_phones(&self, plugin: &Plugin) -> bool {
-        !(plugin.key == "notification" && self.plugins.is_enabled("push-notifications"))
+        self.platforms_of(plugin).iter().any(|os| PHONES.contains(os))
     }
 
     /// Whether the `[permissions]` key is set.

@@ -67,7 +67,7 @@
     },
     "plugins": {
       "$ref": "#/$defs/Plugins",
-      "description": "Official Tauri plugins to install, such as `haptics = true`.",
+      "description": "Plugins to install, such as `haptics = true`.",
       "default": {
         "barcode-scanner": false,
         "biometric": false,
@@ -681,7 +681,7 @@
         },
         "notification": {
           "type": "boolean",
-          "description": "Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
+          "description": "Local notifications your page shows at once, with `native.notifications`. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
           "default": false
         },
         "push-notifications": {
@@ -745,7 +745,7 @@
           "default": false
         }
       },
-      "description": "Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync`\nadds its crate, registers it, and grants its default permissions."
+      "description": "Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants\nits permissions."
     },
     "Tab": {
       "type": "object",
