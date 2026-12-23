@@ -345,6 +345,16 @@ function warnOnce(feature: string, message: string): void {
     }
 }
 
+/** Warns once of a failure behind a call that already returned, so the page can't catch it. */
+function warnOfFailure(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (!warned.has(message)) {
+        warned.add(message);
+        console.warn(message);
+    }
+}
+
 /** Waits for `call`, or for `fallback` in an app without the feature, as an extra must not break the page. */
 async function orElse<T>(call: Promise<T>, fallback: () => T | Promise<T>): Promise<T> {
     try {
@@ -413,6 +423,8 @@ export interface AuthenticateOptions {
 
 interface TauriInternals {
     invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    transformCallback?(callback: (raw: unknown) => void): number;
+    unregisterCallback?(id: number): void;
 }
 
 function internals(): TauriInternals | undefined {
@@ -557,6 +569,22 @@ async function sendCommand<T>(tauri: TauriInternals, command: string, args?: Rec
 /** Calls a native command that only adds polish, doing nothing in an app without it. */
 async function callExtra(command: string, args?: Record<string, unknown>): Promise<void> {
     await orElse<unknown>(callPhone(command, args), () => undefined);
+}
+
+/** What pages report that this app has no command for. A page load clears it. */
+const notReported = new Set<string>();
+
+/** Tells the app what the page does, for an app that wants to know. One that lacks the command is told once. */
+function tellApp(command: string, args?: Record<string, unknown>): void {
+    if (notReported.has(command)) {
+        return;
+    }
+
+    callPhone(command, args).catch((error) => {
+        if (error instanceof UnsupportedError) {
+            notReported.add(command);
+        }
+    });
 }
 
 /** Haptics. An app without the plugin does nothing, so a missing tap never breaks a form. */
@@ -992,39 +1020,25 @@ const screenTurns = {
     },
 };
 
-const lifecycleCallbacks = {
-    pause: new Set<() => void>(),
-    resume: new Set<() => void>(),
-};
-const lifecycleListening = new Set<string>();
-
-/** Adds `callback` to the event's callbacks, listening to the app once per event. */
+/** Calls `callback` each time the app leaves the screen or comes back to it. */
 function onLifecycle(event: 'pause' | 'resume', callback: () => void): () => void {
-    lifecycleCallbacks[event].add(callback);
-
-    if (!lifecycleListening.has(event)) {
-        lifecycleListening.add(event);
-        const run = () => lifecycleCallbacks[event].forEach((each) => each());
-
-        if (phone()) {
-            listen('lairport', event, run).catch((error) =>
-                console.error(
-                    `${error instanceof Error ? error.message : String(error)}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`,
-                ),
-            );
-        } else if (typeof document !== 'undefined') {
-            // A browser and the desktop app have no app to leave, so the page's own visibility stands in.
-            document.addEventListener('visibilitychange', () => {
-                if ((document.visibilityState === 'hidden') === (event === 'pause')) {
-                    run();
-                }
-            });
-        }
+    if (phone()) {
+        return onNativeEvent('lairport', event, () => callback(), { keep: true });
     }
 
-    return () => {
-        lifecycleCallbacks[event].delete(callback);
+    if (typeof document === 'undefined') {
+        return () => {};
+    }
+
+    // A browser and the desktop app have no app to leave, so the page's own visibility stands in.
+    const turned = () => {
+        if ((document.visibilityState === 'hidden') === (event === 'pause')) {
+            callback();
+        }
     };
+    document.addEventListener('visibilitychange', turned);
+
+    return () => document.removeEventListener('visibilitychange', turned);
 }
 
 const backHandlers: (() => boolean | void)[] = [];
@@ -1424,7 +1438,7 @@ async function locationAllowed(): Promise<boolean> {
  * `started` the function that clears it. Errors the plugin sends down the channel are skipped.
  */
 async function watchOnPhone(callback: (coordinates: Coordinates) => void, started: (clear: () => void) => void): Promise<void> {
-    const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+    const tauri = internals();
 
     if (!tauri?.transformCallback || !(await locationAllowed())) {
         return;
@@ -1567,7 +1581,7 @@ const notifications = {
             void readPushPermission().then((allowed) => {
                 if (allowed) {
                     // `lairport sync` draws Android's small icon from the app icon under this name.
-                    void call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } });
+                    call('plugin:notifications|notify', { options: { title, body: options.body, icon: 'ic_notification' } }).catch(warnOfFailure);
                 }
             });
 
@@ -1594,26 +1608,110 @@ interface ChannelMessage {
     end?: boolean;
 }
 
-/** Listens to a native plugin's event, as `@tauri-apps/api`'s `addPluginListener` does. */
-async function listen<T>(plugin: string, event: string, callback: (payload: T) => void): Promise<void> {
-    const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+/** One event of a native plugin, with everything on the page that hears it. */
+interface NativeListener {
+    callbacks: Set<(payload: unknown) => void>;
+    /** The channel's ID, once the app has registered it. Empty before the first try and after a failed one. */
+    channel?: Promise<number | undefined>;
+}
 
-    if (!tauri?.transformCallback) {
-        return;
+const nativeListeners = new Map<string, NativeListener>();
+
+interface NativeEventOptions {
+    /** Keeps the native listener for the life of the page, for a plugin that may not remove one. */
+    keep?: boolean;
+}
+
+/**
+ * Calls `callback` with each `event` of a native plugin, through one native listener for all its
+ * callbacks. Returns a function that stops calling it. Does nothing in a browser and the desktop
+ * app. When the app refuses, it warns once, and the next call for the event tries again.
+ */
+function onNativeEvent<T>(plugin: string, event: string, callback: (payload: T) => void, options?: NativeEventOptions): () => void {
+    const { stop, ready } = listen(plugin, event, callback, options);
+    ready.catch(warnOfFailure);
+
+    return stop;
+}
+
+/** Listens as `onNativeEvent` does, for a caller that waits until the app has the listener. */
+function listen<T>(
+    plugin: string,
+    event: string,
+    callback: (payload: T) => void,
+    { keep = false }: NativeEventOptions = {},
+): { stop: () => void; ready: Promise<unknown> } {
+    if (!phone()) {
+        return { stop: () => {}, ready: Promise.resolve() };
     }
 
-    const id = tauri.transformCallback((raw) => {
-        const message = raw as ChannelMessage;
+    const key = `${plugin}|${event}`;
+    const listener: NativeListener = nativeListeners.get(key) ?? { callbacks: new Set() };
+    // Its own function, so a callback added twice is called twice, and stops one at a time.
+    const hear = (payload: unknown) => callback(payload as T);
+    nativeListeners.set(key, listener);
+    listener.callbacks.add(hear);
+    const ready = (listener.channel ??= register(plugin, event, listener));
 
-        if (message && typeof message === 'object' && 'index' in message) {
-            if (!message.end) {
-                callback(message.message as T);
+    const stop = () => {
+        if (!listener.callbacks.delete(hear) || listener.callbacks.size > 0 || keep) {
+            return;
+        }
+
+        nativeListeners.delete(key);
+        listener.channel?.then((channel) => unregister(plugin, event, channel)).catch(() => {});
+    };
+
+    return { stop, ready };
+}
+
+/** Has the app send `event` to the listener's callbacks, resolving the channel's ID. */
+async function register(plugin: string, event: string, listener: NativeListener): Promise<number | undefined> {
+    const tauri = internals();
+    const channel = tauri?.transformCallback?.((raw) => {
+        const message = raw as ChannelMessage;
+        const wrapped = message && typeof message === 'object' && 'index' in message;
+
+        if (wrapped && message.end) {
+            return;
+        }
+
+        for (const callback of [...listener.callbacks]) {
+            // An earlier callback may have stopped this one.
+            if (!listener.callbacks.has(callback)) {
+                continue;
             }
-        } else {
-            callback(raw as T);
+
+            try {
+                callback(wrapped ? message.message : raw);
+            } catch (error) {
+                console.error(error);
+            }
         }
     });
-    await call(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
+
+    if (channel === undefined) {
+        return undefined;
+    }
+
+    try {
+        await call(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${channel}` });
+    } catch (error) {
+        listener.channel = undefined;
+        tauri?.unregisterCallback?.(channel);
+
+        throw error;
+    }
+
+    return channel;
+}
+
+/** Has the app stop sending `event` to the channel. An app that refuses goes on, so its callback stays. */
+async function unregister(plugin: string, event: string, channel: number | undefined): Promise<void> {
+    if (channel !== undefined) {
+        await call(`plugin:${plugin}|remove_listener`, { event, channelId: channel });
+        internals()?.unregisterCallback?.(channel);
+    }
 }
 
 /**
@@ -1629,7 +1727,7 @@ const deepLink = {
      * back.
      */
     onOpen(callback: (url: string) => void): () => void {
-        const tauri = internals() as (TauriInternals & { transformCallback?: (callback: (raw: unknown) => void) => number }) | undefined;
+        const tauri = internals();
         let listening = true;
         let stop = () => {};
 
@@ -1693,17 +1791,7 @@ const keyboard = {
      * that stops calling it.
      */
     onChange(callback: (keyboard: KeyboardState) => void): () => void {
-        let listening = true;
-
-        if (phone()) {
-            listen<KeyboardState>('keyboard', 'change', (state) => listening && callback(state)).catch((error) =>
-                console.error(error instanceof Error ? error.message : String(error)),
-            );
-        }
-
-        return () => {
-            listening = false;
-        };
+        return onNativeEvent('keyboard', 'change', callback);
     },
 
     /** Shows or hides the bar of arrows and Done above the keyboard on iOS. Android has none. */
@@ -1736,10 +1824,8 @@ function pushNotification(payload: PushPayload | undefined): PushNotification {
     return { title: payload?.title, body: payload?.body, data: payload?.data ?? payload?.extra ?? {} };
 }
 
-let listeningForTaps = false;
 const tapCallbacks = new Set<(notification: PushNotification) => void>();
-let listeningForPushes = false;
-const receiveCallbacks = new Set<(notification: PushNotification) => void>();
+let tapsReady: Promise<void> | undefined;
 
 const push = {
     /**
@@ -1781,7 +1867,7 @@ const push = {
      */
     onTap(callback: (notification: PushNotification) => void): () => void {
         tapCallbacks.add(callback);
-        void listenForTaps();
+        listenForTaps().catch(warnOfFailure);
 
         return () => tapCallbacks.delete(callback);
     },
@@ -1791,53 +1877,57 @@ const push = {
      * refresh the page with `router.reload()`. Returns a function that stops listening.
      */
     onReceive(callback: (notification: PushNotification) => void): () => void {
-        receiveCallbacks.add(callback);
-        void listenForPushes();
+        // Android names the event `push-message`; iOS shows a push in the open app as `notification`.
+        const event = native.platform() === 'android' ? 'push-message' : 'notification';
+        const received = (payload: PushPayload) => {
+            if (payload?.source !== 'local') {
+                callback(pushNotification(payload));
+            }
+        };
 
-        return () => receiveCallbacks.delete(callback);
+        return onNativeEvent('notifications', event, received, { keep: true });
     },
 };
 
 /**
  * Hands each tapped notification, including the tap that launched the app, to `push.onTap`'s
- * callbacks, or opens the page its data's `url` names when there are none.
+ * callbacks, or opens the page its data's `url` names when there are none. Resolves once the app
+ * sends them. After a failure, the next call tries again.
  */
 async function listenForTaps(): Promise<void> {
-    if (listeningForTaps || !phone()) {
+    if (!phone()) {
         return;
     }
-    listeningForTaps = true;
 
-    await listen<PushPayload>('notifications', 'notificationClicked', (tapped) => {
-        if (tapCallbacks.size > 0) {
-            tapCallbacks.forEach((callback) => callback(pushNotification(tapped)));
+    tapsReady ??= (async () => {
+        const { stop, ready } = listen('notifications', 'notificationClicked', openTapped, { keep: true });
 
-            return;
+        try {
+            await ready;
+            await call('plugin:notifications|set_click_listener_active', { active: true });
+        } catch (error) {
+            stop();
+            tapsReady = undefined;
+
+            throw error;
         }
+    })();
 
-        const url = tapped?.data?.url;
-
-        if (url && new URL(url, location.href).origin === location.origin) {
-            location.assign(url);
-        }
-    });
-    await call('plugin:notifications|set_click_listener_active', { active: true });
+    await tapsReady;
 }
 
-/** Hands each push notification that arrives while the app is open to `push.onReceive`'s callbacks. */
-async function listenForPushes(): Promise<void> {
-    if (listeningForPushes || !phone()) {
+function openTapped(tapped: PushPayload): void {
+    if (tapCallbacks.size > 0) {
+        tapCallbacks.forEach((callback) => callback(pushNotification(tapped)));
+
         return;
     }
-    listeningForPushes = true;
 
-    // Android names the event `push-message`; iOS shows a push in the open app as `notification`.
-    const event = native.platform() === 'android' ? 'push-message' : 'notification';
-    await listen<PushPayload>('notifications', event, (received) => {
-        if (received?.source !== 'local') {
-            receiveCallbacks.forEach((callback) => callback(pushNotification(received)));
-        }
-    });
+    const url = tapped?.data?.url;
+
+    if (url && new URL(url, location.href).origin === location.origin) {
+        location.assign(url);
+    }
 }
 
 /** Calls a paid plugin's command, saying how to install the plugin when the app lacks it. */
@@ -2056,34 +2146,14 @@ const privacyScreen = {
 
     /** Calls `callback` each time the app locks, after time away or idle. Returns a function that stops listening. */
     onLock(callback: (state: PrivacyScreenState) => void): () => void {
-        return onPrivacyScreen('lock', callback);
+        return onNativeEvent('privacy-screen', 'lock', callback, { keep: true });
     },
 
     /** Calls `callback` each time the user unlocks the app. Returns a function that stops listening. */
     onUnlock(callback: (state: PrivacyScreenState) => void): () => void {
-        return onPrivacyScreen('unlock', callback);
+        return onNativeEvent('privacy-screen', 'unlock', callback, { keep: true });
     },
 };
-
-const privacyScreenCallbacks = {
-    lock: new Set<(state: PrivacyScreenState) => void>(),
-    unlock: new Set<(state: PrivacyScreenState) => void>(),
-};
-const privacyScreenListening = new Set<string>();
-
-/** Adds `callback` to the event's callbacks, listening to the plugin once per event. */
-function onPrivacyScreen(event: 'lock' | 'unlock', callback: (state: PrivacyScreenState) => void): () => void {
-    privacyScreenCallbacks[event].add(callback);
-
-    if (phone() && !privacyScreenListening.has(event)) {
-        privacyScreenListening.add(event);
-        void listen<PrivacyScreenState>('privacy-screen', event, (state) => privacyScreenCallbacks[event].forEach((each) => each(state)));
-    }
-
-    return () => {
-        privacyScreenCallbacks[event].delete(callback);
-    };
-}
 
 /** An OAuth provider for `native.oauth`, from its dashboard, with the app registered as a native or public client. */
 export interface OAuthProvider {
@@ -3266,7 +3336,7 @@ const microphone = {
      */
     onLevel(callback: (level: number) => void): () => void {
         if (phone()) {
-            return listenToMicrophone<{ level: number }>('level', ({ level }) => callback(level));
+            return onNativeEvent<{ level: number }>('microphone', 'level', ({ level }) => callback(level));
         }
 
         levelListeners.add(callback);
@@ -3280,7 +3350,7 @@ const microphone = {
      */
     onInterrupt(callback: () => void): () => void {
         if (phone()) {
-            return listenToMicrophone('interrupted', () => callback());
+            return onNativeEvent('microphone', 'interrupted', () => callback());
         }
 
         interruptListeners.add(callback);
@@ -3288,19 +3358,6 @@ const microphone = {
         return () => void interruptListeners.delete(callback);
     },
 };
-
-/** Listens to the microphone plugin's `event` until the returned function is called. */
-function listenToMicrophone<T>(event: string, callback: (payload: T) => void): () => void {
-    let listening = true;
-
-    listen<T>('microphone', event, (payload) => listening && callback(payload)).catch((error) =>
-        console.error(error instanceof Error ? error.message : String(error)),
-    );
-
-    return () => {
-        listening = false;
-    };
-}
 
 /** What `native.media.play()` plays, and what the lock screen and notification show while it plays. */
 export interface MediaItem {
@@ -3641,7 +3698,7 @@ const mediaPlayer = {
      */
     onChange(callback: (change: MediaChange) => void): () => void {
         if (phone()) {
-            return listenToMedia(callback);
+            return onNativeEvent('media', 'change', callback);
         }
 
         mediaListeners.add(callback);
@@ -3649,19 +3706,6 @@ const mediaPlayer = {
         return () => void mediaListeners.delete(callback);
     },
 };
-
-/** Listens to the media plugin's changes until the returned function is called. */
-function listenToMedia(callback: (change: MediaChange) => void): () => void {
-    let listening = true;
-
-    listen<MediaChange>('media', 'change', (change) => listening && callback(change)).catch((error) =>
-        console.error(error instanceof Error ? error.message : String(error)),
-    );
-
-    return () => {
-        listening = false;
-    };
-}
 
 /** Tauri's `BaseDirectory` values: the user's documents, which on a phone are the app's own, and downloads. */
 const DOCUMENT_DIRECTORY = 6;
@@ -3792,7 +3836,7 @@ export function connectRouter(router: InertiaRouter): void {
     // A native screen's pull to refresh asks for the page's props again, keeping its state.
     shell.__lairportReload = () => router.reload();
     router.on('before', (event) => {
-        void callPhone('plugin:lairport|visiting', { url: event.detail.visit.url.href });
+        tellApp('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });
     // `navigate` is each new page, `success` also a form that comes back to the same URL, and
     // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
@@ -3803,7 +3847,7 @@ export function connectRouter(router: InertiaRouter): void {
         shell.__lairportPage = page;
         const auth = page.props.auth as { user?: unknown } | undefined;
         const signedOut = typeof auth === 'object' && auth !== null && 'user' in auth && auth.user == null;
-        void callPhone('plugin:lairport|page', { signedOut });
+        tellApp('plugin:lairport|page', { signedOut });
     };
     router.on('navigate', (event) => changed(event.detail.page));
     router.on('success', (event) => changed(event.detail.page));
