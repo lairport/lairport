@@ -400,7 +400,10 @@ fn native_files_carry_the_config() {
     assert_eq!(
         capability["permissions"],
         json!([
-            "core:default",
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:path:allow-resolve-directory",
+            "core:resources:allow-close",
             "biometric:default",
             "deep-link:default",
             "dialog:default",
@@ -408,7 +411,8 @@ fn native_files_carry_the_config() {
             "haptics:allow-notification-feedback",
             "haptics:allow-selection-feedback",
             "haptics:allow-vibrate",
-            "opener:default",
+            "opener:allow-open-url",
+            "opener:allow-default-urls",
             "os:default",
             "lairport:default",
             "lairport-files:default",
@@ -1015,10 +1019,17 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert_eq!(
         capability["permissions"],
         json!([
-            "core:default",
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:path:allow-resolve-directory",
+            "core:resources:allow-close",
+            "core:webview:allow-internal-toggle-devtools",
+            "core:webview:allow-print",
+            "core:webview:allow-set-webview-zoom",
             "deep-link:default",
             "dialog:default",
-            "opener:default",
+            "opener:allow-open-url",
+            "opener:allow-default-urls",
             "os:default",
             "lairport:default",
             "lairport-files:default",
@@ -1065,6 +1076,44 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert!(entitlements.contains("<key>com.apple.security.device.camera</key>\n    <true/>"), "{entitlements}");
     assert!(!entitlements.contains("audio-input"), "{entitlements}");
     assert!(config.generated_files(&[]).iter().any(|file| file.path == "Entitlements.plist"));
+}
+
+/// Every command `@lairport/core` calls is one some app grants, so narrowing a permission can't
+/// break a method of `native`.
+#[test]
+fn core_permissions_match_the_adapter() {
+    // The published crate comes without the npm package.
+    let Ok(adapter) = std::fs::read_to_string("../../packages/mobile/src/index.ts") else { return };
+
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let mut granted: Vec<String> = [config.capability("mobile", &[]), config.desktop_capability("desktop", &[])]
+        .iter()
+        .flat_map(|capability| capability["permissions"].as_array().unwrap().clone())
+        .map(|permission| permission.as_str().unwrap().to_owned())
+        .collect();
+    granted.extend(lairport_config::PLUGINS.iter().flat_map(|plugin| plugin.permissions).map(|&name| name.to_owned()));
+
+    // A name the page builds, such as `plugin:media|${command}`, leaves the command empty.
+    let call = regex::Regex::new(r"plugin:([a-z-]+)\|([a-z_]*)").unwrap();
+    let calls: std::collections::BTreeSet<(&str, &str)> =
+        call.captures_iter(&adapter).map(|call| call.extract::<2>().1.into()).collect();
+    assert!(calls.contains(&("event", "listen")), "{calls:?}");
+
+    for (plugin, command) in calls {
+        let command = command.replace('_', "-");
+        let core = format!("core:{plugin}:allow-{command}");
+        let own = [format!("{plugin}:default"), format!("{plugin}:allow-{command}")];
+        assert!(
+            granted.iter().any(|name| *name == core || own.contains(name)),
+            "no capability grants `plugin:{plugin}|{command}`"
+        );
+    }
+}
+
+#[test]
+fn an_app_without_a_guarded_plugin_has_no_wrapper() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!config.plugins_rs().contains("Guarded"));
 }
 
 #[test]

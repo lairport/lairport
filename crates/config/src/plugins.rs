@@ -34,6 +34,9 @@ pub struct Plugin {
     /// such as `("DiskSpace", "E174.1")`. The app's privacy manifest declares them, because the
     /// plugins link statically and cannot carry a manifest of their own.
     pub required_reasons: &'static [(&'static str, &'static str)],
+    /// The check in the generated `src/plugins.rs` that every call from a page passes first, for a
+    /// plugin whose own permissions don't limit the paths or servers a page can name.
+    pub guard: Option<&'static str>,
 }
 
 /// SQLite asks for the type of the file system of every file it opens, through `fstatfs`.
@@ -62,6 +65,7 @@ const fn plugin(
         version: "2",
         features: &[],
         required_reasons: &[],
+        guard: None,
     }
 }
 
@@ -279,11 +283,12 @@ pub const PLUGINS: &[Plugin] = &[
             &["root:lairport-outbox"],
         )
     },
+    // Pages open links. `opener:default` would also let them show any file in the file manager.
     plugin(
         "opener",
         "tauri-plugin-opener",
         "tauri_plugin_opener::init()",
-        &["opener:default"],
+        &["opener:allow-open-url", "opener:allow-default-urls"],
         "@tauri-apps/plugin-opener",
         None,
         true,
