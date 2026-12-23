@@ -70,9 +70,7 @@ class MediaPlugin: Plugin {
       }
       guard !self.isRecording() else { return self.refusedByRecording(invoke) }
       do {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default)
-        try session.setActive(true)
+        try self.takeAudio()
       } catch {
         return invoke.reject(
           "The audio could not start, as a phone call or another app is using it.", code: "unavailable")
@@ -168,10 +166,17 @@ class MediaPlugin: Plugin {
     }
   }
 
+  /// Makes the audio session the player's. A recording leaves it inactive and with its own category.
+  private func takeAudio() throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playback, mode: .default)
+    try session.setActive(true)
+  }
+
   /// Plays again after a pause, from the start once it ended. False during a recording, and while
   /// a call holds the audio.
   private func carryOn() -> Bool {
-    guard !isRecording(), (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { return false }
+    guard !isRecording(), (try? takeAudio()) != nil else { return false }
     if atEnd() { player.seek(to: .zero) }
     player.play()
     updateNowPlaying()
@@ -292,9 +297,12 @@ class MediaPlugin: Plugin {
     return answers["recording"] != nil
   }
 
-  /// Audio that is paused counts too, as `resume` needs the session.
+  /// Audio that still loads counts too, and audio that carries on after a phone call. Audio that is
+  /// paused or ended doesn't, so other apps can have the session, and `resume` takes it back.
   @objc private func answerInUse(_ notification: Notification) {
-    guard player.currentItem != nil, let answers = notification.object as? NSMutableDictionary else { return }
+    guard player.currentItem != nil, player.timeControlStatus != .paused || interruptedWhilePlaying,
+      let answers = notification.object as? NSMutableDictionary
+    else { return }
     answers["playing"] = true
   }
 

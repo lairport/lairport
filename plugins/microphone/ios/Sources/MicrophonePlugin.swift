@@ -213,8 +213,9 @@ class MicrophonePlugin: Plugin {
     giveBackAudio()
   }
 
-  /// Leaves the audio session to the media plugin when it has something to play, and otherwise to
-  /// other apps. Call it on the main thread, where the answer is read.
+  /// Tells other apps that they can carry on. Audio of the media plugin that never paused, as the
+  /// recording failed to start, keeps the session instead. Call it on the main thread, where the
+  /// answer is read.
   private func giveBackAudio() {
     let session = AVAudioSession.sharedInstance()
     let answers = NSMutableDictionary()
