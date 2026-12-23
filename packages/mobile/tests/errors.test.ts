@@ -30,26 +30,27 @@ afterEach(() => {
 });
 
 describe('a feature the app lacks', () => {
+    const absent = "This app has no `device`. Check `native.supports('device')` before you call it. To add it, set `device = true` under [plugins] in lairport.toml, run `lairport sync`, and release a new build.";
+    const older = 'This app has an older version of `device`, without what this page calls. Run `lairport upgrade`, and release a new build.';
+
     // Tauri 2.13.1's own texts: the first three from a debug build, the fourth from a release build.
     it.each([
-        'device.model not allowed. Plugin not found',
-        'device.model not allowed. Command not found',
-        'device.model not allowed. Permissions associated with this command: device:allow-model, device:default',
-        'Command plugin:device|model not allowed by ACL',
-        'plugin device not found',
-        'Command model not found',
-        'No command model found for plugin app.lairport.device.DevicePlugin',
-        { code: null, message: 'No command model found for plugin device' },
-    ])('reads %j as unsupported', async (refusal) => {
+        ['device.model not allowed. Plugin not found', absent],
+        ['device.model not allowed. Command not found', older],
+        ['device.model not allowed. Permissions associated with this command: device:allow-model, device:default', older],
+        ['Command plugin:device|model not allowed by ACL', absent],
+        ['plugin device not found', absent],
+        ['Command model not found', older],
+        ['No command model found for plugin app.lairport.device.DevicePlugin', older],
+        [{ code: null, message: 'No command model found for plugin device' }, older],
+    ])('reads %j as unsupported', async (refusal, message) => {
         refusing(refusal);
 
         const error = await rejection(native.invoke('plugin:device|model'));
         expect(error).toBeInstanceOf(UnsupportedError);
         expect(error).toBeInstanceOf(NativeError);
         expect(error).toMatchObject({ name: 'UnsupportedError', code: 'unsupported', feature: 'device', plugin: 'device', cause: refusal });
-        expect(error.message).toBe(
-            "This app has no `device`. Check `native.supports('device')` before you call it. To add it, set `device = true` under [plugins] in lairport.toml, run `lairport sync`, and release a new build.",
-        );
+        expect(error.message).toBe(message);
     });
 
     it('names the plugin by its key in lairport.toml', async () => {
@@ -90,6 +91,31 @@ describe('a feature the app lacks', () => {
 
         refusing('No command select found for plugin sqlite', { plugins: ['device', 'sqlite'] });
         await expect(native.db.select('SELECT 1')).rejects.toThrow('Run `lairport upgrade`');
+    });
+
+    it("names the permission that a custom plugin's command needs", async () => {
+        refusing('hello.greet not allowed. Permissions associated with this command: hello:allow-greet, hello:default', {
+            plugins: ['hello'],
+        });
+
+        const error = await rejection(native.invoke('plugin:hello|greet'));
+        expect(error).toMatchObject({ name: 'UnsupportedError', feature: 'hello', plugin: 'hello' });
+        expect(error.message).toBe(
+            'Your pages may not call `plugin:hello|greet`. Add a permission that allows it to `permissions` under [plugins.custom.hello] in lairport.toml, run `lairport sync`, and release a new build. These allow it: hello:allow-greet, hello:default.',
+        );
+    });
+
+    it.each([
+        'hello.greet not allowed. Plugin not found',
+        'Command plugin:hello|greet not allowed by ACL',
+        'No command greet found for plugin hello',
+    ])('says where a custom plugin goes when the app answers %j', async (refusal) => {
+        refusing(refusal, { plugins: ['device'] });
+
+        const error = await rejection(native.invoke('plugin:hello|greet'));
+        expect(error).toBeInstanceOf(UnsupportedError);
+        expect(error.message).toContain('has the plugin under [plugins.custom.hello], with a permission for the command');
+        expect(error.message).not.toContain('hello = true');
     });
 
     it('throws an UnsupportedError for a paid plugin too', async () => {
@@ -155,6 +181,31 @@ describe('a call that fails', () => {
         // An own command may talk about other commands without the app lacking this one.
         refusing('Command backup not found');
         expect(await rejection(native.invoke('save_draft'))).not.toBeInstanceOf(UnsupportedError);
+    });
+
+    it('keeps the cause in a WebView whose errors have no such option', async () => {
+        // As before Chromium 93: `Error` takes only a message.
+        const Modern = globalThis.Error;
+        class OldError extends Modern {
+            constructor(message?: string) {
+                super(message);
+            }
+        }
+        globals.Error = OldError;
+        vi.resetModules();
+
+        try {
+            const old = await import('../src/index');
+
+            refusing({ code: 'permissionDenied', message: 'The user said no.' });
+            expect(await rejection(old.native.microphone.start())).toBeInstanceOf(old.MicrophoneError);
+            expect(await rejection(old.native.media.pause())).toBeInstanceOf(old.MediaError);
+
+            refusing({ kind: 'Locked' });
+            expect((await rejection(old.native.invoke('save_draft'))).cause).toEqual({ kind: 'Locked' });
+        } finally {
+            globals.Error = Modern;
+        }
     });
 
     it('keeps the fields of the microphone, media, and transfer errors', async () => {

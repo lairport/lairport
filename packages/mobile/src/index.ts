@@ -127,8 +127,13 @@ export class NativeError extends Error {
         public readonly plugin: string | null = null,
         cause?: unknown,
     ) {
-        super(message, cause === undefined ? undefined : { cause });
+        super(message);
         this.name = 'NativeError';
+
+        // A WebView older than Chromium 93 ignores the `cause` option of `Error`.
+        if (cause !== undefined) {
+            Object.defineProperty(this, 'cause', { value: cause, configurable: true, writable: true });
+        }
     }
 }
 
@@ -170,7 +175,7 @@ const RENAMED = new Set([
     'sqlite',
 ]);
 
-/** The Tauri name of each plugin in `RENAMED` that has answered a call in this app. */
+/** The Tauri name of each plugin that has answered a call in this app, by key. */
 const answeredAs = new Map<string, string>();
 
 /** What a method needs from the app, for `native.supports()`. */
@@ -364,6 +369,13 @@ function pluginCode(error: unknown): string | undefined {
     return typeof code === 'string' && code !== '' ? code : undefined;
 }
 
+/** The text a command was refused with, if any. */
+function refusalText(error: unknown): string | undefined {
+    const said = error && typeof error === 'object' && 'message' in error ? error.message : error;
+
+    return typeof said === 'string' && said !== '' ? said : undefined;
+}
+
 /**
  * What the command `sent` rejected with, as a `NativeError` that names the plugin by its key. This
  * is the only place that reads Tauri's own refusals. A release build says only "not allowed by
@@ -373,8 +385,7 @@ function nativeError(error: unknown, sent: string): NativeError {
     const [, plugin, name] = sent.match(/^plugin:([^|]+)\|(.*)$/) ?? [undefined, undefined, sent];
     const key = plugin === undefined ? null : pluginKey(plugin);
     const command = key && RENAMED.has(key) ? `plugin:${key}|${name}` : sent;
-    const said = error && typeof error === 'object' && 'message' in error ? error.message : error;
-    const message = typeof said === 'string' && said !== '' ? said : `The native command \`${command}\` failed.`;
+    const message = refusalText(error) ?? `The native command \`${command}\` failed.`;
     const refused = `${plugin === undefined ? '' : `${plugin}.`}${name} not allowed`;
 
     if (message.startsWith(`${refused} on window`) || message.startsWith(`${refused} on origin`)) {
@@ -423,8 +434,22 @@ function unsupported(command: string, key: string | null, cause: unknown): Unsup
         );
     }
 
+    if (!KNOWN_PLUGINS.has(key)) {
+        const permissions = refusalText(cause)?.match(/Permissions associated with this command: (.+)/)?.[1];
+        const table = `[plugins.custom.${key}]`;
+
+        return new UnsupportedError(
+            permissions
+                ? `Your pages may not call \`${command}\`. Add a permission that allows it to \`permissions\` under ${table} in lairport.toml, run \`lairport sync\`, and release a new build. These allow it: ${permissions}.`
+                : `This app has no \`${command}\`, or your pages may not call it. Check that lairport.toml has the plugin under ${table}, with a permission for the command in \`permissions\`. Then run \`lairport sync\`, and release a new build.`,
+            key,
+            key,
+            cause,
+        );
+    }
+
     return new UnsupportedError(
-        pluginInstalled(key)
+        pluginInstalled(key, cause)
             ? `This app has an older version of \`${key}\`, without what this page calls. Run \`lairport upgrade\`, and release a new build.`
             : `This app has no \`${key}\`. Check \`native.supports('${key}')\` before you call it. To add it, set \`${key} = true\` under [plugins] in lairport.toml, run \`lairport sync\`, and release a new build.`,
         key,
@@ -589,9 +614,26 @@ function isAtLeast(version: string | null | undefined, minimum: string): boolean
     return differs === -1 || have[differs] > want[differs];
 }
 
-/** Whether the app says it has the plugin with this key under [plugins]. */
-function pluginInstalled(key: string): boolean {
-    return appDetails()?.plugins?.includes(key) ?? false;
+/**
+ * Whether the app has the plugin with this key under [plugins], though it refused a call with
+ * `refusal`. Apps from before 0.14 don't list their plugins. There, the refusal may say which of
+ * the plugin and the command is missing, and otherwise an earlier answer shows the plugin.
+ */
+function pluginInstalled(key: string, refusal: unknown): boolean {
+    const text = refusalText(refusal) ?? '';
+
+    if (appDetails()?.plugins?.includes(key)) {
+        return true;
+    }
+
+    if (/^\S+ not allowed\. Plugin not found|^plugin \S+ not found/.test(text)) {
+        return false;
+    }
+
+    return (
+        answeredAs.has(key) ||
+        /^\S+ not allowed\. (Command not found|Permissions associated)|^Command \S+ not found|^No command \S+ found for plugin /.test(text)
+    );
 }
 
 /** The platform the app names, or one read from the WebView's user agent in apps synced before it did. */
@@ -645,22 +687,23 @@ async function call<T>(
         return undefined;
     }
 
-    const key = command.match(/^plugin:([^|]+)\|/)?.[1];
+    const written = command.match(/^plugin:([^|]+)\|/)?.[1];
 
-    if (key === undefined || !RENAMED.has(key)) {
+    if (written === undefined) {
         return sendCommand<T>(tauri, command, args, headers);
     }
 
+    const key = pluginKey(written);
     const callAs = async (name: string) => {
-        const result = await sendCommand<T>(tauri, command.replace(`plugin:${key}|`, `plugin:${name}|`), args, headers);
+        const result = await sendCommand<T>(tauri, command.replace(`plugin:${written}|`, `plugin:${name}|`), args, headers);
         answeredAs.set(key, name);
 
         return result;
     };
     const known = answeredAs.get(key);
 
-    if (known) {
-        return callAs(known);
+    if (known || !RENAMED.has(key)) {
+        return callAs(known ?? written);
     }
 
     try {
@@ -2301,7 +2344,7 @@ async function callPaid<T>(name: string, command: string, args?: Record<string, 
     try {
         return await callPhone<T>(command, args);
     } catch (error) {
-        if (error instanceof UnsupportedError && !pluginInstalled(error.feature)) {
+        if (error instanceof UnsupportedError && !pluginInstalled(error.feature, error.cause)) {
             const plugin = error.feature;
 
             throw new UnsupportedError(
@@ -6986,7 +7029,25 @@ export const native = {
             throw new Error(`Cannot invoke "${command}" outside the native app. Check native.isNative() first.`);
         }
 
-        return sendCommand<T>(tauri, command, args);
+        try {
+            return await sendCommand<T>(tauri, command, args);
+        } catch (error) {
+            const key = error instanceof UnsupportedError ? error.plugin : null;
+
+            // An app that lists its plugins knows Lairport's own by their new names.
+            if (key && RENAMED.has(key) && command.startsWith(`plugin:${key}|`) && appDetails()?.plugins?.includes(key)) {
+                const renamed = command.replace(`plugin:${key}|`, `plugin:lairport-${key}|`);
+
+                throw new UnsupportedError(
+                    `This app knows the \`${key}\` plugin as \`lairport-${key}\`. Call \`${renamed}\` instead of \`${command}\`.`,
+                    key,
+                    key,
+                    (error as UnsupportedError).cause,
+                );
+            }
+
+            throw error;
+        }
     },
 };
 

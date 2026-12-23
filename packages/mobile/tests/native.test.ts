@@ -605,6 +605,9 @@ describe('inside the app', () => {
     });
 
     it('says how to enable dialogs, and opens links through the opener every app has', async () => {
+        // A fresh module, which no dialog has answered yet.
+        vi.resetModules();
+        const { native } = await import('../src/index');
         const invoke = inApp();
         invoke.mockRejectedValueOnce('Command plugin:dialog|message not allowed by ACL');
         await expect(native.dialog.confirm('Sure?')).rejects.toThrow('`dialog = true` under [plugins] in lairport.toml');

@@ -119,6 +119,58 @@ describe('the name that worked', () => {
     });
 });
 
+describe('a 0.13 app that lacks only the command', () => {
+    /** Answers `works` and refuses the rest as a release build does. The app lists no plugins. */
+    const appWithOnly = (works: string) =>
+        inApp(android, (command) => {
+            if (command !== works) {
+                throw `Command ${command} not allowed by ACL`;
+            }
+        });
+
+    it.each([
+        ['a paid plugin', 'secure-storage', 'plugin:secure-storage|get', () => native.secureStorage.get('a'), () => native.secureStorage.forget('a')],
+        ['a free plugin', 'device', 'plugin:device|model', () => native.device.model(), () => native.device.battery()],
+        ["one of Tauri's", 'clipboard-manager', 'plugin:clipboard-manager|write_text', () => native.clipboard.copy('a'), () => native.clipboard.read()],
+    ])(
+        'is told to upgrade %s that answered before',
+        async (_, key, works, first, second) => {
+            appWithOnly(works);
+            await first();
+
+            const error = await rejection(second());
+            expect(error).toMatchObject({ name: 'UnsupportedError', feature: key });
+            expect(error.message).toContain(`This app has an older version of \`${key}\``);
+        },
+    );
+});
+
+describe('the old name in native.invoke()', () => {
+    it('is answered with the new one in an app that has the plugin', async () => {
+        const invoke = appWith(['lairport-camera']);
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { plugins: ['camera'] };
+
+        const error = await rejection(native.invoke('plugin:camera|pick'));
+        expect(error).toMatchObject({ name: 'UnsupportedError', feature: 'camera', cause: 'Command plugin:camera|pick not allowed by ACL' });
+        expect(error.message).toBe(
+            'This app knows the `camera` plugin as `lairport-camera`. Call `plugin:lairport-camera|pick` instead of `plugin:camera|pick`.',
+        );
+        expect(commands(invoke)).toEqual(['plugin:camera|pick']);
+
+        // Under the new name, only the command is missing.
+        appWith([]);
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { plugins: ['camera'] };
+        expect((await rejection(native.invoke('plugin:lairport-camera|pick'))).message).toContain('Run `lairport upgrade`');
+    });
+
+    it('is not blamed in an app without the plugin', async () => {
+        appWith([]);
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { plugins: ['device'] };
+
+        expect((await rejection(native.invoke('plugin:camera|pick'))).message).toContain('`camera = true` under [plugins]');
+    });
+});
+
 it("falls back past a 0.13 app's own `lairport-offline` plugin, the offline page", async () => {
     const invoke = inApp(android, (command) => {
         // The page's plugin is there, but has no commands, as a debug build says.
