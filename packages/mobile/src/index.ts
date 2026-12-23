@@ -24,26 +24,82 @@ export interface NativeProp {
     is_app: boolean;
     platform?: Exclude<Platform, 'web'> | null;
     version?: string | null;
-    /** The chrome the installed app draws natively, from apps that report it. */
+    /** The chrome the installed app draws natively on this page, from apps that report it. */
     chrome?: Partial<NativeChrome> | null;
 }
 
-/** Which parts of the page's chrome the app draws natively, so the layout can hide its own. */
+/** Which parts of the current page's chrome the app draws natively, so the page can hide its own. */
 export interface NativeChrome {
     header: boolean;
     tabs: boolean;
+    /** Whether the native header shows the buttons of `<NativeHeader>`. */
+    actions: boolean;
 }
 
 /**
- * The chrome the app draws natively for a request, read from its `native` prop. In a browser,
- * both are false. Apps that don't report their chrome yet have no native header, and a native
+ * The chrome the app draws natively on the current page, read from its `native` prop. In a browser,
+ * all are false. Apps that don't report their chrome yet have no native header, and a native
  * tab bar in place of the page's own navigation.
  */
 export function nativeChrome(prop: NativeProp | null | undefined): NativeChrome {
     return {
         header: prop?.chrome?.header ?? false,
         tabs: prop?.chrome?.tabs ?? prop?.is_app ?? false,
+        actions: prop?.chrome?.actions ?? false,
     };
+}
+
+/** A built-in icon, for `icon` under [[tabs]] and [[menu]] in lairport.toml and for `<NativeHeader>`. */
+export type TabIcon =
+    | 'bell'
+    | 'book'
+    | 'bookmark'
+    | 'calendar'
+    | 'camera'
+    | 'cart'
+    | 'chart'
+    | 'chat'
+    | 'check'
+    | 'edit'
+    | 'filter'
+    | 'folder'
+    | 'heart'
+    | 'home'
+    | 'inbox'
+    | 'list'
+    | 'map'
+    | 'money'
+    | 'plus'
+    | 'search'
+    | 'settings'
+    | 'share'
+    | 'star'
+    | 'trash'
+    | 'user'
+    | 'wallet';
+
+/** A button or menu item of `<NativeHeader>`. Give it an `href` or an `onClick`. */
+export interface HeaderItem {
+    /** What the item says, also to a screen reader. */
+    label: string;
+    /** Without one, or in an older app that lacks it, a button shows its label. */
+    icon?: TabIcon;
+    /** The page to open, as an Inertia visit. */
+    href?: string;
+    /** What a tap runs. */
+    onClick?: () => void;
+    /** Shows the item dimmed, and ignores taps. */
+    disabled?: boolean;
+    /** Draws the item in red, for something such as Delete. */
+    destructive?: boolean;
+}
+
+/** What `<NativeHeader>` puts in the app's native header. */
+export interface HeaderItems {
+    /** The buttons. The header has room for two, and the others go first in its menu. */
+    actions?: HeaderItem[];
+    /** The items of the header's menu, above those of [[menu]] in lairport.toml. */
+    menu?: HeaderItem[];
 }
 
 const DESKTOPS: readonly Platform[] = ['macos', 'windows', 'linux'];
@@ -4683,6 +4739,82 @@ interface RouterWindow {
     __lairportPage?: unknown;
     /** Shows the app's own messages on the desktop, which has no native toast. */
     __lairportToast?: (text: string) => void;
+    /** Runs the item of `<NativeHeader>` that the user tapped. */
+    __lairportHeaderAction?: (id: string) => void;
+}
+
+/** The items of one mounted `<NativeHeader>`, with the ID that each keeps while its label stays. */
+interface MountedHeader extends Required<HeaderItems> {
+    ids: Map<string, string>;
+}
+
+/** The mounted headers whose buttons the app draws. The last one wins. */
+const headers: MountedHeader[] = [];
+/** The items the app shows now, by ID, for `__lairportHeaderAction`. */
+let headerItems = new Map<string, HeaderItem>();
+const NO_HEADER_ITEMS = JSON.stringify({ actions: [], menu: [] });
+let sentHeaderItems = NO_HEADER_ITEMS;
+let lastHeaderItemId = 0;
+
+/** Sends the app the last header's items when they changed, or `again` for a page at a new URL. */
+function sendHeaderItems(again = false): void {
+    const { actions = [], menu = [], ids = new Map<string, string>() } = headers.at(-1) ?? {};
+    const labels = new Map<string, number>();
+    headerItems = new Map();
+    // A tap can arrive just after the items change, so an ID never moves to an item with another label.
+    const described = (item: HeaderItem) => {
+        const { label, icon, disabled = false, destructive = false } = item;
+        const count = (labels.get(label) ?? 0) + 1;
+        labels.set(label, count);
+        const name = `${count} ${label}`;
+        const id = ids.get(name) ?? String(++lastHeaderItemId);
+        ids.set(name, id);
+        headerItems.set(id, item);
+
+        return { id, label, ...(icon && { icon }), disabled, destructive };
+    };
+    const items = { actions: actions.map(described), menu: menu.map(described) };
+    const json = JSON.stringify(items);
+
+    if (json === sentHeaderItems && (!again || json === NO_HEADER_ITEMS)) {
+        return;
+    }
+
+    sentHeaderItems = json;
+    tellApp('plugin:lairport|header_actions', { url: window.location.href, ...items });
+}
+
+/**
+ * The part of `<NativeHeader>` that React and Vue share: `show` puts the page's items in the app's
+ * native header, and `remove` takes them out.
+ */
+export function headerButtons(): { show(items: HeaderItems): void; remove(): void } {
+    const header: MountedHeader = { actions: [], menu: [], ids: new Map() };
+
+    return {
+        show({ actions = [], menu = [] }) {
+            Object.assign(header, { actions, menu });
+
+            if (!headers.includes(header)) {
+                headers.push(header);
+            }
+
+            if (headers.length > 1) {
+                warnOnce('NativeHeader', 'This page has more than one `<NativeHeader>`, and the app shows only the last one. Put all the buttons in one.');
+            }
+
+            sendHeaderItems();
+        },
+
+        remove() {
+            const index = headers.indexOf(header);
+
+            if (index !== -1) {
+                headers.splice(index, 1);
+                sendHeaderItems();
+            }
+        },
+    };
 }
 
 /** Whether a native screen covers the page, which then can't show an error of its own. */
@@ -4929,6 +5061,19 @@ export function connectRouter(router: InertiaRouter): void {
         });
     };
     shell.__lairportToast = (text) => toastInPage(text, 3.5);
+    shell.__lairportHeaderAction = (id) => {
+        const item = headerItems.get(id);
+
+        if (!item || item.disabled) {
+            return;
+        }
+
+        if (item.href !== undefined) {
+            router.visit(item.href);
+        } else {
+            item.onClick?.();
+        }
+    };
     // Only a visit that opens a page for the user counts, not a prefetch, a form, or a reload.
     router.on('before', (event) => {
         const { url, method, replace, only, except, async, prefetch, viewTransition } = event.detail.visit;
@@ -4962,6 +5107,8 @@ export function connectRouter(router: InertiaRouter): void {
         }
 
         changed(page, userChanged);
+        // The app shows the buttons only at the URL they came with.
+        sendHeaderItems(true);
     });
     router.on('success', (event) => {
         const { page } = event.detail;

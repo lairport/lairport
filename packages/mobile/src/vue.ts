@@ -1,7 +1,16 @@
 import { router, usePage } from '@inertiajs/vue3';
-import { computed, defineComponent, type ComputedRef } from 'vue';
+import { computed, defineComponent, onUnmounted, watchPostEffect, type ComputedRef, type PropType } from 'vue';
 
-import { connectRouter, native, nativeChrome, type Native, type NativeChrome, type NativeProp } from './index.js';
+import {
+    connectRouter,
+    headerButtons,
+    native,
+    nativeChrome,
+    type HeaderItem,
+    type Native,
+    type NativeChrome,
+    type NativeProp,
+} from './index.js';
 
 connectRouter(router);
 
@@ -25,8 +34,8 @@ export function useNative(): Native {
 }
 
 /**
- * The chrome the app draws natively, so a layout hides its own header or sidebar only when the
- * app replaces it. In a browser, both are false. It follows the page as Inertia visits.
+ * The chrome the app draws natively on the current page, so a layout hides its own header or
+ * sidebar only where the app replaces it. In a browser, all are false. It follows the page as Inertia visits.
  *
  * ```vue
  * <script setup lang="ts">
@@ -62,6 +71,45 @@ export const WebOnly = defineComponent({
         const page = usePage();
 
         return () => (nativeProp(page.props)?.is_app ? null : slots.default?.());
+    },
+});
+
+/**
+ * Puts the page's buttons in the app's native header. Its slot shows where the app doesn't draw the
+ * buttons: in a browser, on the desktop, in an older app, and on a page without a native header.
+ * Use one on a page.
+ *
+ * ```vue
+ * <NativeHeader
+ *     :actions="[{ label: 'Save', icon: 'check', onClick: save, disabled: processing }]"
+ *     :menu="[{ label: 'Edit', href: `/notes/${note.id}/edit` }]"
+ * >
+ *     <button @click="save">Save</button>
+ * </NativeHeader>
+ * ```
+ */
+export const NativeHeader = defineComponent({
+    name: 'NativeHeader',
+    props: {
+        /** The buttons. The header has room for two, and the others go first in its menu. */
+        actions: Array as PropType<HeaderItem[]>,
+        /** The items of the header's menu, above those of [[menu]] in lairport.toml. */
+        menu: Array as PropType<HeaderItem[]>,
+    },
+    setup(props, { slots }) {
+        const chrome = useNativeChrome();
+        const header = headerButtons();
+
+        watchPostEffect(() => {
+            if (chrome.value.actions) {
+                header.show(props);
+            } else {
+                header.remove();
+            }
+        });
+        onUnmounted(header.remove);
+
+        return () => (chrome.value.actions ? null : slots.default?.());
     },
 });
 

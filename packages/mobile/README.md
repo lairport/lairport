@@ -18,6 +18,29 @@ if (await native.biometrics.authenticate('Unlock your wallet')) {
 
 In React or Vue components, use `useNative()` from `@lairport/core/react` or `@lairport/core/vue`.
 
+## Components
+
+`@lairport/core/react` and `@lairport/core/vue` also export these. They read the `native` prop your server shares, so nothing flashes.
+
+| Name | What it does |
+| --- | --- |
+| `<AppOnly>`, `<WebOnly>` | Show their children only in the app, or only in a browser. |
+| `useNativeChrome()` | `{ header, tabs, actions }`: what the app draws natively on the current page, so your layout can hide its own. |
+| `<NativeHeader actions={[...]} menu={[...]}>` | Puts the page's buttons in the app's native header. Its children show wherever the app doesn't draw them, such as in a browser. |
+
+```tsx
+import { NativeHeader } from '@lairport/core/react';
+
+<NativeHeader
+    actions={[{ label: 'Save', icon: 'check', onClick: save, disabled: processing }]}
+    menu={[{ label: 'Edit', href: `/notes/${note.id}/edit` }, { label: 'Delete', destructive: true, onClick: remove }]}
+>
+    <button onClick={save}>Save</button>
+</NativeHeader>
+```
+
+Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`, `disabled`, and `destructive` are optional. The header has room for two buttons, and the others go first in its menu. Use one `<NativeHeader>` on a page.
+
 ## API
 
 | Call | In the app | In a browser |

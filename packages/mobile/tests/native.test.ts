@@ -1324,16 +1324,17 @@ describe('push notifications', () => {
 
 describe('native chrome, from the native prop', () => {
     it('is none in a browser', () => {
-        expect(nativeChrome({ is_app: false })).toEqual({ header: false, tabs: false });
-        expect(nativeChrome(undefined)).toEqual({ header: false, tabs: false });
+        expect(nativeChrome({ is_app: false })).toEqual({ header: false, tabs: false, actions: false });
+        expect(nativeChrome(undefined)).toEqual({ header: false, tabs: false, actions: false });
     });
 
     it('is the tab bar alone in apps that do not report their chrome', () => {
-        expect(nativeChrome({ is_app: true, platform: 'android' })).toEqual({ header: false, tabs: true });
+        expect(nativeChrome({ is_app: true, platform: 'android' })).toEqual({ header: false, tabs: true, actions: false });
     });
 
     it('is what the app reports when it does', () => {
-        expect(nativeChrome({ is_app: true, chrome: { header: true, tabs: false } })).toEqual({ header: true, tabs: false });
+        expect(nativeChrome({ is_app: true, chrome: { header: true, tabs: true, actions: true } }).actions).toBe(true);
+        expect(nativeChrome({ is_app: true, chrome: { header: true, tabs: false } })).toEqual({ header: true, tabs: false, actions: false });
     });
 });
 
@@ -1718,16 +1719,16 @@ describe('Vue layout helpers', () => {
             });
 
         expect(await render(layout())).toBe('Sidebar');
-        expect(chrome?.value).toEqual({ header: false, tabs: false });
+        expect(chrome?.value).toEqual({ header: false, tabs: false, actions: false });
 
         page.props = { native: { is_app: true, chrome: { header: true, tabs: false } } };
         expect(await render(layout())).toBe('Log out');
-        expect(chrome?.value).toEqual({ header: true, tabs: false });
+        expect(chrome?.value).toEqual({ header: true, tabs: false, actions: false });
 
         // The 0.4 name, `mobile`, is no longer read.
         page.props = { mobile: { is_app: true } };
         await nextTick();
-        expect(chrome?.value).toEqual({ header: false, tabs: false });
+        expect(chrome?.value).toEqual({ header: false, tabs: false, actions: false });
         expect(await render(layout())).toBe('Sidebar');
         vi.doUnmock('@inertiajs/vue3');
     });
