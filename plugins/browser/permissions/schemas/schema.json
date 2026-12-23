@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-close",
+          "markdownDescription": "Enables the close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-close",
+          "markdownDescription": "Denies the close command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open",
@@ -307,10 +319,10 @@
           "markdownDescription": "Denies the open command without any pre-configured scope."
         },
         {
-          "description": "Open web pages in the in-app browser.\n#### This default permission set includes:\n\n- `allow-open`",
+          "description": "Open web pages in the in-app browser, and close them.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Open web pages in the in-app browser.\n#### This default permission set includes:\n\n- `allow-open`"
+          "markdownDescription": "Open web pages in the in-app browser, and close them.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`"
         }
       ]
     }

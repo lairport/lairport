@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the in-app browser check page on a running Android emulator or phone: opens a page in a
-# Custom Tab and closes it with Back, twice, then checks a file URL is refused. Takes a screenshot
-# of each page into out/, and exits non-zero unless every check passes. With tests/visual in the
+# Custom Tab and closes it with Back, twice, then once more with a red toolbar. It also checks that
+# a file URL and a bad color are refused, and that `close` answers false. Takes a screenshot of
+# each page into out/, and exits non-zero unless every check passes. With tests/visual in the
 # tree, `results.mjs` then compares done.png with its reference for the public screenshot runs.
 #
 #   plugins/browser/tests/check-android out/browser.apk
@@ -107,6 +108,9 @@ open_and_close 1 page
 
 wait_for_step 'open another'
 open_and_close 2 page-again
+
+wait_for_step 'open in color'
+open_and_close 3 page-in-color
 
 for _ in $(seq 1 60); do
     grep -q '^PASS done' "$log" && break

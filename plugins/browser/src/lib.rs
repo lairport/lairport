@@ -3,11 +3,12 @@
 //!
 //! Pages call it through `native.browser` in `@lairport/core`. Android opens a Custom Tab and iOS
 //! a Safari view, so the page has the browser's own cookies, password autofill, and reader mode,
-//! and the app never sees what the user types there. The call resolves once the user closes it.
+//! and the app never sees what the user types there. The call resolves once the page closes.
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::Runtime;
+use tauri::{Runtime, Url};
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_browser);
@@ -18,7 +19,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     let builder = Builder::new("browser");
 
     #[cfg(mobile)]
-    let builder = builder.invoke_handler(tauri::generate_handler![phone::open]).setup(|app, api| {
+    let builder = builder.invoke_handler(tauri::generate_handler![phone::open, phone::close]).setup(|app, api| {
         use tauri::Manager;
 
         #[cfg(target_os = "android")]
@@ -58,18 +59,62 @@ fn refused(code: Option<&str>, message: Option<String>) -> Value {
     }
 }
 
-/// Checks `url` is a web page the browser can show. Other schemes, such as `javascript:` or
-/// `file:`, would run in or read from the app rather than show a page.
+/// The address of a web page the browser can show, encoded as the phones need it: iOS refuses one
+/// with a space. Other schemes, such as `javascript:` or `file:`, would run in or read from the app
+/// rather than show a page.
 #[cfg_attr(not(mobile), allow(dead_code))]
-fn web_page(url: &str) -> Result<&str, Value> {
-    let url = url.trim();
-    match url.split_once("://") {
-        Some((scheme, rest))
-            if ["http", "https"].contains(&scheme.to_ascii_lowercase().as_str()) && !rest.is_empty() =>
-        {
-            Ok(url)
-        }
+fn web_page(url: &str) -> Result<String, Value> {
+    match Url::parse(url) {
+        Ok(page) if ["http", "https"].contains(&page.scheme()) && page.has_host() => Ok(page.into()),
         _ => Err(refusal("notAllowed", format!("The in-app browser opens http and https pages, not \"{url}\"."))),
+    }
+}
+
+/// The browser's colors around the page. A key this version doesn't know is ignored, as a page may
+/// be newer than the app, and `null` counts as missing.
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Look {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toolbar_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_scheme: Option<&'static str>,
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+impl Look {
+    fn read(options: &Value) -> Result<Self, Value> {
+        let toolbar_color = match &options["toolbarColor"] {
+            Value::Null => None,
+            color => Some(color.as_str().and_then(hex_color).ok_or_else(|| {
+                refusal(
+                    "notAllowed",
+                    format!("The toolbarColor option must be a hex color such as \"#0f172a\", but it was {color}."),
+                )
+            })?),
+        };
+        let color_scheme = match &options["colorScheme"] {
+            Value::Null => None,
+            scheme => Some(*["light", "dark", "system"].iter().find(|known| scheme == **known).ok_or_else(|| {
+                refusal(
+                    "notAllowed",
+                    format!("The colorScheme option must be \"light\", \"dark\", or \"system\", but it was {scheme}."),
+                )
+            })?),
+        };
+        Ok(Self { toolbar_color, color_scheme })
+    }
+}
+
+/// `#rgb` or `#rrggbb`, as the `#rrggbb` that both phones read.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn hex_color(color: &str) -> Option<String> {
+    let digits = color.strip_prefix('#').filter(|digits| digits.chars().all(|digit| digit.is_ascii_hexdigit()))?;
+    match digits.len() {
+        3 => Some(format!("#{}", digits.chars().flat_map(|digit| [digit, digit]).collect::<String>())),
+        6 => Some(color.to_owned()),
+        _ => None,
     }
 }
 
@@ -79,34 +124,51 @@ mod phone {
     use serde_json::Value;
     use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
-    use tauri::{Manager, Runtime, Webview};
+    use tauri::{AppHandle, Manager, Runtime, Webview};
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
     #[derive(Serialize)]
-    struct Open<'a> {
-        url: &'a str,
+    struct Open {
+        url: String,
+        #[serde(flatten)]
+        look: super::Look,
     }
 
     #[derive(Deserialize)]
-    struct Closed {}
+    struct Finished {}
 
-    /// Opens `url` over the app, resolving once the user closes it.
+    #[derive(Deserialize)]
+    struct Close {
+        closed: bool,
+    }
+
+    /// Opens `url` over the app, resolving once the user or `close` closes it.
     ///
     /// The call names its webview, so Tauri refuses it while another plugin's screen is open. A call
     /// without one would take that screen's result, and the other call would never settle.
     ///
     /// Upstream: https://github.com/tauri-apps/tauri/issues/16122. Remove when Tauri 3 has only contextual calls.
     #[tauri::command]
-    pub async fn open<R: Runtime>(webview: Webview<R>, url: String) -> Result<(), Value> {
-        let url = super::web_page(&url)?;
+    pub async fn open<R: Runtime>(webview: Webview<R>, url: String, options: Option<Value>) -> Result<(), Value> {
+        let page = Open { url: super::web_page(&url)?, look: super::Look::read(&options.unwrap_or_default())? };
         webview
             .state::<Native<R>>()
             .0
-            .run_mobile_plugin_with_webview_async::<Closed>(&webview, "open", Open { url })
+            .run_mobile_plugin_with_webview_async::<Finished>(&webview, "open", page)
             .await
             .map(|_| ())
             .map_err(rejected)
+    }
+
+    /// Closes the open page, answering whether it did. Android has no call that closes a Custom Tab.
+    #[tauri::command]
+    pub async fn close<R: Runtime>(app: AppHandle<R>) -> Result<bool, Value> {
+        if cfg!(target_os = "android") {
+            return Ok(false);
+        }
+        let native = app.state::<Native<R>>();
+        native.0.run_mobile_plugin_async::<Close>("close", ()).await.map(|page| page.closed).map_err(rejected)
     }
 
     fn rejected(error: PluginInvokeError) -> Value {
@@ -119,7 +181,9 @@ mod phone {
 
 #[cfg(test)]
 mod tests {
-    use super::{refused, web_page};
+    use serde_json::json;
+
+    use super::{refused, web_page, Look};
 
     #[test]
     fn gives_tauri_s_own_refusals_a_code_the_page_knows() {
@@ -133,18 +197,61 @@ mod tests {
 
     #[test]
     fn opens_web_pages() {
-        assert_eq!(web_page("https://acme.com/terms"), Ok("https://acme.com/terms"));
-        assert_eq!(web_page(" HTTP://acme.com "), Ok("HTTP://acme.com"));
+        for (url, page) in [
+            ("https://acme.com/terms?a=1#b", "https://acme.com/terms?a=1#b"),
+            (" HTTP://acme.com ", "http://acme.com/"),
+            ("https://acme.com/a b", "https://acme.com/a%20b"),
+            ("https://acme.com/a%20b", "https://acme.com/a%20b"),
+            ("https://acme.com/café", "https://acme.com/caf%C3%A9"),
+        ] {
+            assert_eq!(web_page(url).as_deref(), Ok(page));
+        }
     }
 
     #[test]
     fn refuses_anything_that_is_not_a_web_page() {
-        for url in
-            ["javascript:alert(1)", "file:///data/data/app/secrets.xml", "acme.com", "https://", "", "intent://x"]
-        {
+        for url in [
+            "javascript:alert(1)",
+            "file:///data/data/app/secrets.xml",
+            "acme.com",
+            "/terms",
+            "https://",
+            "",
+            "intent://x",
+        ] {
             let error = web_page(url).expect_err(url);
             assert_eq!(error["code"], "notAllowed");
             assert!(error["message"].as_str().unwrap().contains("http and https"), "{error}");
+        }
+    }
+
+    #[test]
+    fn reads_the_color_and_the_scheme() {
+        let look = Look::read(&json!({ "toolbarColor": "#0F172a", "colorScheme": "dark" })).unwrap();
+        assert_eq!(json!(look), json!({ "toolbarColor": "#0F172a", "colorScheme": "dark" }));
+        assert_eq!(Look::read(&json!({ "toolbarColor": "#1af" })).unwrap().toolbar_color.unwrap(), "#11aaff");
+
+        for none in [json!(null), json!({}), json!({ "toolbarColor": null, "colorScheme": null, "title": "Terms" })] {
+            assert_eq!(json!(Look::read(&none).unwrap()), json!({}));
+        }
+    }
+
+    #[test]
+    fn refuses_a_color_or_scheme_the_phones_cannot_show() {
+        for (name, value) in [
+            ("toolbarColor", json!("red")),
+            ("toolbarColor", json!("0f172a")),
+            ("toolbarColor", json!("#0f172a80")),
+            ("toolbarColor", json!("#ggg")),
+            ("toolbarColor", json!("#é0")),
+            ("toolbarColor", json!(255)),
+            ("colorScheme", json!("Dark")),
+            ("colorScheme", json!(true)),
+        ] {
+            let error = Look::read(&json!({ name: value })).expect_err(name);
+            assert_eq!(error["code"], "notAllowed");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains(name) && message.contains(&value.to_string()), "{message}");
         }
     }
 }

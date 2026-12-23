@@ -47,19 +47,38 @@ async function visits() {
 }
 
 /** Opens the terms page, passing once it closes after the browser loaded it. */
-async function openTerms() {
+async function openTerms(open = (url) => native.browser.open(url)) {
     const before = await visits();
-    await native.browser.open(`${location.origin}/terms`);
+    await open(`${location.origin}/terms`);
     const after = await visits();
     return [after > before, `loaded ${after - before} time(s)`];
 }
 
 await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
 
-await step('open a page', openTerms);
+await step('open a page', () => openTerms());
 
 // A second page after the first closed: the plugin must know the first one has gone.
-await step('open another', openTerms);
+await step('open another', () => openTerms());
+
+// The address has a space, which the plugin encodes.
+await step('open in color', () =>
+    openTerms((url) => native.invoke('plugin:browser|open', { url: `${url}?from=the app`, options: { toolbarColor: '#b91c1c', colorScheme: 'dark' } })),
+);
+
+await step('refuse a color', async () => {
+    try {
+        await native.invoke('plugin:browser|open', { url: `${location.origin}/terms`, options: { toolbarColor: 'red' } });
+        return [false, 'opened'];
+    } catch (error) {
+        return [error?.code === 'notAllowed', String(error?.message ?? error)];
+    }
+});
+
+await step('close with nothing open', async () => {
+    const closed = await native.invoke('plugin:browser|close');
+    return [closed === false, String(closed)];
+});
 
 await step('refuse a file', async () => {
     try {

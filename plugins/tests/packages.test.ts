@@ -23,6 +23,16 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:browser|open', { url: 'https://acme.com/terms' });
     });
 
+    it('opens a page in the browser in your colors, and closes it', async () => {
+        core.invoke.mockResolvedValue(true);
+        const options = { toolbarColor: '#0f172a', colorScheme: 'dark' } as const;
+
+        await browser.open('https://acme.com/terms', options);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:browser|open', { url: 'https://acme.com/terms', options });
+        expect(await browser.close()).toBe(true);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:browser|close', undefined);
+    });
+
     it('reads each photo the camera saved as a File, once', async () => {
         core.invoke.mockImplementation(async (command: string) =>
             command === 'plugin:camera|pick'

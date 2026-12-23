@@ -1,10 +1,11 @@
 ## Default Permission
 
-Open web pages in the in-app browser.
+Open web pages in the in-app browser, and close them.
 
 #### This default permission set includes the following:
 
 - `allow-open`
+- `allow-close`
 
 ## Permission Table
 
@@ -14,6 +15,32 @@ Open web pages in the in-app browser.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`lairport-browser:allow-close`
+
+</td>
+<td>
+
+Enables the close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-browser:deny-close`
+
+</td>
+<td>
+
+Denies the close command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

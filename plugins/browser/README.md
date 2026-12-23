@@ -42,13 +42,29 @@ import { open } from '@lairport/plugin-browser';
 await open('https://acme.com/terms');
 ```
 
+Give the browser your app's colors with a second argument. `toolbarColor` is a hex color. `colorScheme` is `light`, `dark`, or `system`, which follows the phone:
+
+```js
+await open('https://acme.com/terms', { toolbarColor: '#0f172a', colorScheme: 'dark' });
+```
+
+`open` resolves once the page closes. To close it yourself, such as after a payment, call `close`:
+
+```js
+import { close } from '@lairport/plugin-browser';
+
+const closed = await close();
+```
+
+It resolves `true` when it closed a page. On Android it always resolves `false`, since only your user can close a Custom Tab.
+
 When the plugin refuses, `open` throws a `BrowserError` whose `code` says why:
 
 | Code | Why |
 | --- | --- |
 | `busy` | A page, or another plugin's screen, is already open. |
 | `closed` | The app's screen closed while the page was open. |
-| `notAllowed` | The address isn't an `http` or `https` page. |
+| `notAllowed` | The address isn't an `http` or `https` page, or `toolbarColor` or `colorScheme` has a value the browser can't use. |
 | `unavailable` | The in-app browser can't open. |
 
 The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.browser.open()` opens the page in a new tab.

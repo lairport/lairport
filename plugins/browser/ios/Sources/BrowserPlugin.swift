@@ -6,11 +6,15 @@ import WebKit
 
 struct OpenArgs: Decodable {
   let url: String
+  /// `#rrggbb`.
+  let toolbarColor: String?
+  let colorScheme: String?
 }
 
-class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
-  /// The open page's call, resolved when the user closes it. Only touched on the main thread.
+class BrowserPlugin: Plugin, SFSafariViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+  /// The open page's call, resolved when the page closes. Only touched on the main thread.
   private var pending: Invoke?
+  private weak var page: SFSafariViewController?
   private weak var webview: WKWebView?
 
   public override func load(webview: WKWebView) {
@@ -37,8 +41,54 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
       let page = SFSafariViewController(url: url)
       page.delegate = self
       page.dismissButtonStyle = .done
+      self.color(page, args)
+      page.presentationController?.delegate = self
       self.pending = invoke
+      self.page = page
       presenter.present(page, animated: true)
+    }
+  }
+
+  /// Closes the open page, answering whether it did.
+  @objc func close(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      // UIKit ignores a dismissal while the page still slides in, so wait until it is there.
+      if let page = self.page, page.isBeingPresented, let opening = page.transitionCoordinator {
+        opening.animate(alongsideTransition: nil) { _ in self.dismiss(for: invoke) }
+      } else {
+        self.dismiss(for: invoke)
+      }
+    }
+  }
+
+  private func dismiss(for invoke: Invoke) {
+    guard pending != nil, let page = page, !page.isBeingDismissed, let presenter = page.presentingViewController else {
+      invoke.resolve(["closed": false])
+      return
+    }
+    // From the presenter, as the page itself would only close a sheet that is open over it.
+    presenter.dismiss(animated: true) {
+      self.settle(page)
+      invoke.resolve(["closed": true])
+    }
+  }
+
+  private func color(_ page: SFSafariViewController, _ args: OpenArgs) {
+    if let color = args.toolbarColor, let rgb = Int(color.dropFirst(), radix: 16) {
+      let red = CGFloat(rgb >> 16 & 0xff) / 255
+      let green = CGFloat(rgb >> 8 & 0xff) / 255
+      let blue = CGFloat(rgb & 0xff) / 255
+      page.preferredBarTintColor = UIColor(red: red, green: green, blue: blue, alpha: 1)
+      // Buttons that show on the color, as Android picks them by itself.
+      let brightness = 0.299 * red + 0.587 * green + 0.114 * blue
+      page.preferredControlTintColor = brightness > 0.5 ? .black : .white
+    }
+    switch args.colorScheme {
+    case "light": page.overrideUserInterfaceStyle = .light
+    case "dark": page.overrideUserInterfaceStyle = .dark
+    // The phone's own, as the app's window may have a theme that the page would take.
+    case "system": page.overrideUserInterfaceStyle = UIScreen.main.traitCollection.userInterfaceStyle
+    default: break
     }
   }
 
@@ -54,8 +104,21 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate {
   }
 
   func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+    settle(controller)
+  }
+
+  /// The user swiped the page away.
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    settle(presentationController.presentedViewController)
+  }
+
+  /// Resolves the call that opened `controller`, once: iOS may report one closing twice, and by
+  /// then another page may be open.
+  private func settle(_ controller: UIViewController) {
+    guard controller === page else { return }
     pending?.resolve()
     pending = nil
+    page = nil
   }
 }
 
