@@ -6,7 +6,7 @@
 // screenshot check in tests/visual does, so the run can move from page to page and know when each
 // has settled. Needs Node 22 or newer and nothing from npm.
 import { spawn, spawnSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,9 +14,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const settings = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const { root, out, port, target, device } = settings;
+// Read once and removed, so the server, the app, and Chrome don't inherit it.
+const password = process.env.LAIRPORT_VERIFY_PASSWORD;
+delete process.env.LAIRPORT_VERIFY_PASSWORD;
 const appUrl = `http://127.0.0.1:${port}`;
 const serverPort = port + 1;
-mkdirSync(out, { recursive: true });
 
 const emit = (event, message, extra = {}) => process.stdout.write(`${JSON.stringify({ event, message, ...extra })}\n`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -53,6 +55,35 @@ async function stop(child) {
     try {
         process.kill(-child.pid, 'SIGKILL');
     } catch {}
+}
+
+// An interrupt stops everything this run started. The run itself waits for that in `interrupted`,
+// which never resolves, so it doesn't report the stopped server as a failure or exit first.
+let interrupted = null;
+async function interrupt() {
+    while (children.length) await Promise.all(children.splice(0).map(stop));
+    userWindow?.();
+    rmSync(join(out, 'chrome-profile'), { recursive: true, force: true });
+    process.exit(130);
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => (interrupted ??= interrupt()));
+
+// Builds the assets without blocking, so an interrupt can stop the build too.
+async function buildAssets() {
+    const build = spawn(settings.packageManager, ['run', 'build'], { cwd: root, shell: windows, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] });
+    build.exited = new Promise((done) => build.on('exit', done));
+    children.push(build);
+    let output = '';
+    for (const stream of [build.stdout, build.stderr]) stream.setEncoding('utf8').on('data', (text) => (output += text));
+    const status = await new Promise((done) => {
+        build.on('error', (error) => {
+            output += `${error}\n`;
+            done(1);
+        });
+        build.on('close', (code) => done(code ?? 1));
+    });
+    writeFileSync(join(out, 'build.log'), output);
+    return status;
 }
 
 const results = { ok: false, target, device, url: appUrl, out, pages: [], problems: [], logs: {} };
@@ -615,9 +646,9 @@ try {
     const viteRunning = existsSync(hot) && (await fetch(readFileSync(hot, 'utf8').trim()).then(() => true, () => false));
     if (!viteRunning && settings.hasBuildScript !== false) {
         emit('step', `Building the app's assets with \`${settings.packageManager} run build\`...`);
-        const build = run(settings.packageManager, ['run', 'build'], { shell: windows });
-        writeFileSync(join(out, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
-        if (build.status !== 0) throw new Error(`\`${settings.packageManager} run build\` failed:\n${tail(join(out, 'build.log'))}`);
+        const status = await buildAssets();
+        if (interrupted) await interrupted;
+        if (status !== 0) throw new Error(`\`${settings.packageManager} run build\` failed:\n${tail(join(out, 'build.log'))}`);
     }
 
     emit('step', `Starting the Laravel Rust server on port ${serverPort}...`);
@@ -648,7 +679,7 @@ try {
         if (login?.type === 'ready' && login.path !== settings.loginPath) {
             emit('info', `The app is already logged in: ${settings.loginPath} sent it to ${login.path}.`);
         } else {
-            const landed = await command({ type: 'fill', fields: { email: settings.login.email, password: settings.login.password } });
+            const landed = await command({ type: 'fill', fields: { email: settings.login.email, password } });
             learn(landed?.path);
             if (!landed || landed.type !== 'ready') {
                 problem('fail', `The login page at ${settings.loginPath} never finished submitting${landed?.message ? `: ${landed.message}` : ''}.`);
@@ -680,10 +711,12 @@ try {
         if (dark) await opened.dark(false);
     }
 } catch (error) {
+    if (interrupted) await interrupted;
     problem('fail', String(error.message ?? error));
 } finally {
     if (target === 'android' && device) writeFileSync(join(out, 'device.log'), adb('logcat', '-d', '-t', '3000').stdout ?? '');
     for (const child of children.reverse()) await stop(child);
+    if (interrupted) await interrupted;
     userWindow?.();
     proxy.close();
     proxy.closeAllConnections?.();

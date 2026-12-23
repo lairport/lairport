@@ -4,7 +4,9 @@
 //! tests/visual uses.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
 use miette::{Result, miette};
@@ -15,10 +17,16 @@ use crate::commands::sync;
 use crate::process::read_lines;
 use crate::project::{Project, cannot_remove, cannot_write};
 use crate::tauri::PackageManager;
-use crate::{Platform, VerifyArgs, android, ios, ui};
+use crate::{Platform, VerifyArgs, android, ios, signals, ui};
 
 const RUNNER: &str = include_str!("../../verify/verify.mjs");
 const DRIVER: &str = include_str!("../../verify/driver.js");
+
+/// Marks a folder of screenshots as `verify`'s own, which the next run replaces.
+const MARKER: &str = ".lairport-verify";
+
+/// The variable `--password` reads, and the only way the password reaches the runner.
+const PASSWORD: &str = "LAIRPORT_VERIFY_PASSWORD";
 
 /// Where `verify` opens the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -61,9 +69,15 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         sync::write(&plan)?;
         ui::success(format!("Regenerated {} native files from {}.", plan.writes.len(), project.config_file()));
     }
+    let runner = project.path("target/lairport/verify-runner");
+    let settings_file = runner.join("settings.json");
+    // Lairport 0.13 and older wrote the --login password here, and an interrupt left it behind.
+    std::fs::remove_file(&settings_file).ok();
     check_node()?;
 
     let (target, device) = pick(&args)?;
+    let out = project.root.join(&args.output).join(target.name());
+    check_output(&out, &project.root)?;
     let chrome = match target {
         Target::Browser => Some(chrome().ok_or_else(|| {
             miette!(
@@ -92,11 +106,13 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         }
     });
 
-    let out = project.root.join(&args.output).join(target.name());
     if out.exists() {
         std::fs::remove_dir_all(&out).map_err(cannot_remove(&out))?;
     }
-    let runner = project.path("target/lairport/verify-runner");
+    std::fs::create_dir_all(&out).map_err(cannot_write(&out))?;
+    let marker = out.join(MARKER);
+    std::fs::write(&marker, "`lairport verify` wrote this folder, and its next run replaces it.\n")
+        .map_err(cannot_write(&marker))?;
     std::fs::create_dir_all(&runner).map_err(cannot_write(&runner))?;
     for (name, contents) in [("verify.mjs", RUNNER), ("driver.js", DRIVER)] {
         let file = runner.join(name);
@@ -127,7 +143,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "bare": args.bare,
         "nativeChrome": config.chrome_preview(),
         "rules": config.path_configuration()["rules"],
-        "login": args.login.as_ref().map(|email| json!({ "email": email, "password": args.password })),
+        "login": args.login.as_ref().map(|email| json!({ "email": email })),
         "loginPath": args.login_path,
         "startPath": config.server.start_path,
         "appName": config.app.name,
@@ -138,18 +154,33 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
             config.user_agent_marker(platform)
         ),
     });
-    // The settings hold the --login password, so they stay in target/ and are deleted after.
-    let settings_file = runner.join("settings.json");
+    let _settings = signals::finally({
+        let settings_file = settings_file.clone();
+        move || drop(std::fs::remove_file(settings_file))
+    })?;
     std::fs::write(&settings_file, settings.to_string()).map_err(cannot_write(&settings_file))?;
 
-    let mut child = Command::new("node")
+    let mut command = Command::new("node");
+    command
         .arg(runner.join("verify.mjs"))
         .arg(&settings_file)
         .current_dir(&project.root)
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(stopped)?;
-    read_lines(child.stdout.take().expect("piped"), |line| {
+        .env_remove(PASSWORD)
+        .stdout(Stdio::piped());
+    if let (Some(_), Some(password)) = (&args.login, &args.password) {
+        command.env(PASSWORD, password);
+    }
+    // Registered before the runner starts, and locked while it does, so an interrupt can't miss it.
+    let node = Arc::new(Mutex::new(None));
+    let _stop = signals::on_exit({
+        let node = node.clone();
+        move || lock(&node).as_mut().into_iter().for_each(stop)
+    })?;
+    let stdout = {
+        let mut node = lock(&node);
+        node.insert(command.spawn().map_err(stopped)?).stdout.take().expect("piped")
+    };
+    read_lines(stdout, |line| {
         let event: Value = serde_json::from_str(&line).unwrap_or_else(|_| json!({ "event": "info", "message": line }));
         let message = event["message"].as_str().unwrap_or_default();
         match (event["event"].as_str(), event["status"].as_str()) {
@@ -163,8 +194,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         }
         true
     });
-    let status = child.wait().map_err(stopped)?;
-    std::fs::remove_file(&settings_file).ok();
+    let status = lock(&node).as_mut().expect("started above").wait().map_err(stopped)?;
     let results: Value = std::fs::read_to_string(out.join("results.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -177,6 +207,45 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         })?;
     report(&results, &project.root);
     Ok(u8::from(results["ok"] != true))
+}
+
+fn lock(node: &Mutex<Option<Child>>) -> MutexGuard<'_, Option<Child>> {
+    node.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Passes an interrupt on to the runner, and waits while it stops the server, the app, and Chrome,
+/// which lead process groups of their own. It gives them 15 seconds.
+fn stop(node: &mut Child) {
+    // On Windows, Ctrl+C has already reached the runner through the console.
+    #[cfg(unix)]
+    // SAFETY: the runner is not waited for yet, so its ID is its own.
+    unsafe {
+        libc::kill(node.id() as i32, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while matches!(node.try_wait(), Ok(None)) {
+        if Instant::now() > deadline {
+            let _ = node.kill();
+            let _ = node.wait();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Fails unless `out` can be replaced: it's missing, empty, or from an earlier run. Before
+/// 0.14, a run left results.json and no marker.
+fn check_output(out: &Path, root: &Path) -> Result<()> {
+    let empty = || std::fs::read_dir(out).is_ok_and(|mut files| files.next().is_none());
+    if !out.exists() || empty() || out.join(MARKER).exists() || out.join("results.json").exists() {
+        return Ok(());
+    }
+    let shown = ui::relative(out, root);
+    Err(miette!(
+        code = "verify::output_not_empty",
+        help = "pass another folder, such as `--output target/lairport/verify`, or move this one away",
+        "verify replaces {shown}, which holds files it didn't write"
+    ))
 }
 
 /// Prints each page's problems and screenshot, then the outcome.

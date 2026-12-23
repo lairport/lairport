@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::process::Process;
-use crate::project::{Project, cannot_write};
-use crate::{AndroidCredentialsCommand, CredentialsCommand, IosCredentialsCommand, ui};
+use crate::project::{Project, cannot_remove, cannot_write};
+use crate::{AndroidCredentialsCommand, CredentialsCommand, IosCredentialsCommand, signals, ui};
 
 /// The alias of the key inside the upload keystore.
 const ALIAS: &str = "upload";
@@ -110,8 +110,8 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     let shown = |path: &Path| format!("~/{}", path.strip_prefix(&home).unwrap_or(path).display());
 
     // Google Play pins the first upload key it sees; a new one needs a reset through Play support.
-    for existing in [&properties, &keystore] {
-        if existing.exists() {
+    match (keystore.exists(), properties.exists()) {
+        (true, true) => {
             return Err(miette!(
                 code = "credentials::exists",
                 help = format!(
@@ -122,11 +122,16 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
                 ),
                 "{} already has an upload key at {}",
                 config.app.id,
-                shown(existing)
+                shown(&keystore)
             ));
         }
+        (true, false) => return Err(incomplete(&config.app.id, &shown(&keystore), &shown(&properties))),
+        (false, true) => return Err(incomplete(&config.app.id, &shown(&properties), &shown(&keystore))),
+        (false, false) => {}
     }
 
+    // Made under another name, so the key exists only once it is whole and its password is saved.
+    let unfinished = keystore.with_extension("jks.tmp");
     let keytool = keytool();
     let name = config.app.name.replace(['\\', ',', '"', '=', '+', '<', '>', ';', '#'], " ");
     let process = Process::new(
@@ -136,7 +141,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             "-genkeypair",
             "-noprompt",
             "-keystore",
-            &keystore.display().to_string(),
+            &unfinished.display().to_string(),
             "-storetype",
             "PKCS12",
             "-alias",
@@ -159,7 +164,11 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     );
 
     if dry_run {
-        let steps = [process.display(), format!("write {} with a new random password", shown(&properties))];
+        let steps = [
+            format!("write {} with a new random password", shown(&properties)),
+            process.display(),
+            format!("rename {} to {}", shown(&unfinished), shown(&keystore)),
+        ];
         ui::plan("lairport credentials android create would:", &steps);
         return Ok(0);
     }
@@ -168,49 +177,70 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     let dir = properties.parent().expect("the key file is inside a directory");
     std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
     restrict(dir, 0o700)?;
-    // Not through `Process::run`, which shows the command with its environment.
-    ui::step(format!("Running {}...", ui::cyan(process.display())));
-    let output =
-        process.command(&project).env("LAIRPORT_KEYSTORE_PASSWORD", &password).output().map_err(|error| match error
-            .kind()
-        {
-            std::io::ErrorKind::NotFound => miette!(
-                code = "credentials::no_keytool",
-                help = "install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME",
-                "keytool, which creates the key, is not installed"
-            ),
-            _ => miette!(code = "credentials::no_keytool", help = "install a JDK, such as the one Android Studio ships; `lairport doctor --platform android` checks it", "cannot run keytool: {error}"),
-        })?;
-    if !output.status.success() {
-        eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
-        return Err(miette!(
-            code = "credentials::keytool_failed",
-            help = "the output above shows why",
-            "keytool could not create the upload key ({})",
-            output.status
-        ));
+    // A failure or an interrupt before the rename leaves neither file. Never removes a finished key.
+    let undo = signals::on_exit({
+        let (keystore, properties, unfinished) = (keystore.clone(), properties.clone(), unfinished.clone());
+        move || {
+            if !keystore.exists() {
+                std::fs::remove_file(unfinished).ok();
+                std::fs::remove_file(properties).ok();
+            }
+        }
+    })?;
+    let create = || -> Result<()> {
+        // One left by a run that was killed: keytool would try to open it with the new password.
+        if unfinished.exists() {
+            std::fs::remove_file(&unfinished).map_err(cannot_remove(&unfinished))?;
+        }
+        let contents = format!(
+            "# The Android upload key for {id}, created by `lairport credentials android create`.\n\
+             # Back up this file and {keystore}: Google Play needs the same key for every update.\n\
+             storeFile={store}\nstorePassword={password}\nkeyAlias={ALIAS}\nkeyPassword={password}\n",
+            id = config.app.id,
+            keystore = keystore.file_name().expect("named").to_string_lossy(),
+            // Properties files treat `\` as an escape, as in a Windows path.
+            store = keystore.display().to_string().replace('\\', "\\\\"),
+        );
+        // Created readable only by you, so the password is never readable by others, even briefly.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+            .open(&properties)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, contents.as_bytes()))
+            .map_err(cannot_write(&properties))?;
+        restrict(&properties, 0o600)?;
+        // Not through `Process::run`, which shows the command with its environment.
+        ui::step(format!("Running {}...", ui::cyan(process.display())));
+        let output =
+            process.command(&project).env("LAIRPORT_KEYSTORE_PASSWORD", &password).output().map_err(|error| match error
+                .kind()
+            {
+                std::io::ErrorKind::NotFound => miette!(
+                    code = "credentials::no_keytool",
+                    help = "install JDK 17, such as the one bundled with Android Studio, and set JAVA_HOME",
+                    "keytool, which creates the key, is not installed"
+                ),
+                _ => miette!(code = "credentials::no_keytool", help = "install a JDK, such as the one Android Studio ships; `lairport doctor --platform android` checks it", "cannot run keytool: {error}"),
+            })?;
+        if !output.status.success() {
+            eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
+            return Err(miette!(
+                code = "credentials::keytool_failed",
+                help = "the output above shows why",
+                "keytool could not create the upload key ({})",
+                output.status
+            ));
+        }
+        restrict(&unfinished, 0o600)?;
+        let _whole = signals::hold();
+        std::fs::rename(&unfinished, &keystore).map_err(cannot_write(&keystore))
+    };
+    if let Err(error) = create() {
+        undo.run();
+        return Err(error);
     }
-    restrict(&keystore, 0o600)?;
-
-    let contents = format!(
-        "# The Android upload key for {id}, created by `lairport credentials android create`.\n\
-         # Back up this file and {keystore}: Google Play needs the same key for every update.\n\
-         storeFile={store}\nstorePassword={password}\nkeyAlias={ALIAS}\nkeyPassword={password}\n",
-        id = config.app.id,
-        keystore = keystore.file_name().expect("named").to_string_lossy(),
-        // Properties files treat `\` as an escape, as in a Windows path.
-        store = keystore.display().to_string().replace('\\', "\\\\"),
-    );
-    // Created readable only by you, so the password is never readable by others, even briefly.
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(&properties)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, contents.as_bytes()))
-        .map_err(cannot_write(&properties))?;
-    restrict(&properties, 0o600)?;
 
     ui::data("keystore", keystore.display().to_string());
     ui::data("password_file", properties.display().to_string());
@@ -225,6 +255,18 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         ("lairport credentials android push", "or send the key to Lairport Cloud, for cloud builds"),
     ]);
     Ok(0)
+}
+
+/// The error for an upload key with only one of its two files.
+fn incomplete(app: &str, found: &str, missing: &str) -> Report {
+    miette!(
+        code = "credentials::incomplete",
+        help = format!(
+            "restore {missing} from a backup, or move {found} away if Google Play has never seen the key, \
+             then run `lairport credentials android create`"
+        ),
+        "{app} has {found} but not {missing}"
+    )
 }
 
 fn home() -> Result<PathBuf> {

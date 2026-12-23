@@ -2456,6 +2456,179 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
         .stderr(predicate::str::contains("build::local_server_url"));
 }
 
+#[cfg(unix)]
+#[test]
+fn credentials_android_create_never_leaves_half_a_key() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let keys = home.join(".lairport/keystores");
+    let (keystore, properties) = (keys.join("com.acme.app.jks"), keys.join("com.acme.app.properties"));
+    let bin = root.join("bin");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let create = || {
+        let mut command = cli(root);
+        crate::home(command.args(["credentials", "android", "create"]), &home)
+            .env("PATH", &path)
+            .env_remove("JAVA_HOME");
+        command
+    };
+    let files = || std::fs::read_dir(&keys).unwrap().count();
+    // The password file is there before keytool starts, and the key is not under its own name yet.
+    let write = format!(
+        "[ -s '{}' ] || exit 3\nwhile [ $# -gt 0 ]; do [ \"$1\" = -keystore ] && file=$2; shift; done\n\
+         case \"$file\" in *.jks) exit 4 ;; esac\necho key > \"$file\"\n",
+        properties.display()
+    );
+
+    fake_program(&bin.join("keytool"), &format!("{write}echo 'keytool error' >&2\nexit 1\n"));
+    create().assert().code(1).stderr(
+        predicate::str::contains("credentials::keytool_failed").and(predicate::str::contains("(exit status: 1)")),
+    );
+    assert_eq!(files(), 0, "a failing keytool left a file");
+
+    let pid = root.join("keytool.pid");
+    fake_program(&bin.join("keytool"), &format!("{write}echo $$ > '{}'\nexec sleep 300\n", pid.display()));
+    let mut child = in_background(&create()).spawn().unwrap();
+    let keytool = process_id(&pid);
+    assert_eq!(files(), 2);
+    assert_eq!(interrupt(&mut child, libc::SIGINT), Some(130));
+    // SAFETY: the fake keytool this test started, which only a terminal's Ctrl+C reaches.
+    unsafe { libc::kill(keytool, libc::SIGKILL) };
+    assert_eq!(files(), 0, "an interrupt left a file");
+
+    // Half a key from an older version, or a lost password file, is never replaced or removed.
+    for (found, missing) in [(&keystore, &properties), (&properties, &keystore)] {
+        std::fs::write(found, "half").unwrap();
+        let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+        create().assert().code(1).stderr(
+            predicate::str::contains("credentials::incomplete")
+                .and(predicate::str::contains(name(found)))
+                .and(predicate::str::contains(name(missing))),
+        );
+        assert_eq!(std::fs::read_to_string(found).unwrap(), "half");
+        assert_eq!(files(), 1);
+        std::fs::remove_file(found).unwrap();
+    }
+
+    // One a killed run left behind doesn't stop the next.
+    std::fs::write(keys.join("com.acme.app.jks.tmp"), "old").unwrap();
+    fake_program(&bin.join("keytool"), &write);
+    create().assert().success();
+    assert_eq!(std::fs::read_to_string(&keystore).unwrap(), "key\n");
+    assert_eq!(files(), 2);
+}
+
+#[test]
+fn verify_never_deletes_a_folder_it_did_not_write() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let notes = root.join("docs/browser/keep.md");
+    std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    std::fs::write(&notes, "keep").unwrap();
+    cli(root)
+        .args(["verify", "browser", "--output", "docs"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("verify::output_not_empty"))
+        .stderr(predicate::str::contains("docs/browser"));
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "keep");
+}
+
+/// `lairport verify browser` with a login, where `node` and the other programs come from `bin`.
+#[cfg(unix)]
+fn verify_with_login(root: &Path, bin: &Path) -> Command {
+    fake_program(&bin.join("chrome"), "exec sleep 300\n");
+    let mut command = cli(root);
+    command
+        .args(["verify", "browser", "--login", "taylor@example.com"])
+        .env("LAIRPORT_VERIFY_PASSWORD", "correct-horse")
+        .env("CHROME_PATH", bin.join("chrome"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_keeps_the_password_off_the_disk() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (bin, pid, seen) = (root.join("bin"), root.join("node.pid"), root.join("seen"));
+    fake_program(
+        &bin.join("node"),
+        &format!(
+            "[ \"$1\" = --version ] && {{ echo v22.0.0; exit; }}\ncp \"$2\" '{seen}.json'\n\
+             echo \"$LAIRPORT_VERIFY_PASSWORD\" > '{seen}.env'\necho $$ > '{pid}'\nexec sleep 300\n",
+            seen = seen.display(),
+            pid = pid.display()
+        ),
+    );
+    let settings = root.join("target/lairport/verify-runner/settings.json");
+    let out = root.join("target/lairport/verify/browser");
+    let verify = verify_with_login(root, &bin);
+
+    let mut child = in_background(&verify).spawn().unwrap();
+    let node = process_id(&pid);
+    let copy = std::fs::read_to_string(seen.with_extension("json")).unwrap();
+    assert!(copy.contains("taylor@example.com") && !copy.contains("correct-horse"), "{copy}");
+    assert_eq!(std::fs::read_to_string(seen.with_extension("env")).unwrap(), "correct-horse\n");
+    assert!(settings.exists());
+    assert_eq!(interrupt(&mut child, libc::SIGINT), Some(130));
+    assert!(!settings.exists(), "an interrupt left settings.json");
+    assert!(!runs(node), "an interrupt left the runner going");
+
+    // The interrupted run marked its folder, so the next one replaces it. That one's runner fails.
+    std::fs::write(out.join("old.png"), "old").unwrap();
+    fake_program(&bin.join("node"), "[ \"$1\" = --version ] && { echo v22.0.0; exit; }\nexit 1\n");
+    let mut verify = verify_with_login(root, &bin);
+    verify.assert().code(1).stderr(predicate::str::contains("verify::runner_failed"));
+    assert!(!out.join("old.png").exists());
+    assert!(!settings.exists());
+
+    // Settings an older version left, with the password, go before anything can fail.
+    std::fs::write(&settings, "correct-horse").unwrap();
+    fake_program(&bin.join("node"), "exit 1\n");
+    verify.assert().code(1).stderr(predicate::str::contains("verify::no_node"));
+    assert!(!settings.exists(), "a password from an older version stayed");
+}
+
+/// The runner itself, on a real Node: an interrupt stops the build or the server it started, and
+/// neither inherits the password.
+#[cfg(unix)]
+#[test]
+fn an_interrupt_stops_what_verify_started() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bin = root.join("bin");
+    // Hot assets are only used while Vite answers, so verify runs `npm run build` first.
+    std::fs::write(root.join("package.json"), r#"{ "scripts": { "build": "vite build" } }"#).unwrap();
+    let waits = |pid: &Path| {
+        format!("echo \"[$LAIRPORT_VERIFY_PASSWORD]\" > '{0}.env'\necho $$ > '{0}'\nexec sleep 300\n", pid.display())
+    };
+    let (build, server) = (root.join("build.pid"), root.join("server.pid"));
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    fake_program(
+        &bin.join("cargo"),
+        &format!("[ \"$1 $2\" = 'run --quiet' ] || exec '{cargo}' \"$@\"\n{}", waits(&server)),
+    );
+    let mut verify = verify_with_login(root, &bin);
+    verify.args(["--port", "18431"]);
+
+    for (npm, pid) in [(waits(&build), &build), ("exit 0\n".to_owned(), &server)] {
+        fake_program(&bin.join("npm"), &npm);
+        let mut child = in_background(&verify).spawn().unwrap();
+        let started = process_id(pid);
+        assert_eq!(std::fs::read_to_string(format!("{}.env", pid.display())).unwrap(), "[]\n");
+        assert_eq!(interrupt(&mut child, libc::SIGTERM), Some(130));
+        assert!(!runs(-started), "an interrupt left {} running", pid.display());
+        assert!(!root.join("target/lairport/verify/browser/results.json").exists());
+    }
+}
+
 /// A finished Android build as `lairport build android --release --build-number <number>` keeps it,
 /// with its record changed by `change`. Returns the bundle's path.
 fn kept_build(root: &Path, number: u32, bundle: &[u8], change: impl Fn(&mut serde_json::Value)) -> PathBuf {

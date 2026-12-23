@@ -636,11 +636,11 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 * `--login-path <PATH>` — The path of the login page for --login
 
   Default value: `/login`
-* `--password <PASSWORD>` — The password for --login
+* `--password <PASSWORD>` — The password for --login. Set LAIRPORT_VERIFY_PASSWORD instead to keep it out of the process list and your shell history
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one
 
   Default value: `8400`
-* `--output <DIR>` — Where to write the screenshots and results.json
+* `--output <DIR>` — Where to write the screenshots and results.json, in a folder named after the target. Replaces the last run
 
   Default value: `target/lairport/verify`
 

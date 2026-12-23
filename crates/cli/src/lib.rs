@@ -780,7 +780,8 @@ pub struct VerifyArgs {
     #[arg(long, value_name = "PATH", default_value = "/login")]
     pub login_path: String,
 
-    /// The password for --login.
+    /// The password for --login. Set LAIRPORT_VERIFY_PASSWORD instead to keep it out of the process
+    /// list and your shell history.
     #[arg(long, env = "LAIRPORT_VERIFY_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,
 
@@ -788,7 +789,8 @@ pub struct VerifyArgs {
     #[arg(long, default_value_t = 8400)]
     pub port: u16,
 
-    /// Where to write the screenshots and results.json.
+    /// Where to write the screenshots and results.json, in a folder named after the target.
+    /// Replaces the last run.
     #[arg(long, value_name = "DIR", default_value = "target/lairport/verify")]
     pub output: PathBuf,
 }
