@@ -25,6 +25,7 @@ mod app_files;
 mod diagnostic;
 mod generate;
 mod icons;
+mod json_schema;
 mod parse;
 mod plugins;
 mod properties;
@@ -37,6 +38,7 @@ pub use generate::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_NOTIFICATION_ICON,
     ANDROID_ROOT_GRADLE, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW, OFFLINE_PAGE_PATH,
 };
+pub use json_schema::json_schema;
 pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Stage};
 pub use properties::parse_properties;
 pub use schema::*;
@@ -51,8 +53,3 @@ pub const LEGACY_FILE_NAME: &str = "mobile.toml";
 
 /// The default `app.icon`.
 pub const DEFAULT_ICON: &str = "resources/native/icon.png";
-
-/// The JSON Schema of `lairport.toml`, for editor completion through Taplo or Even Better TOML.
-pub fn json_schema() -> serde_json::Value {
-    schemars::schema_for!(Config).to_value()
-}

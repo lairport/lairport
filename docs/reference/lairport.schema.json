@@ -161,8 +161,7 @@
         "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
       },
       "additionalProperties": {
-        "type": "object",
-        "description": "The keys this profile changes, written as in the rest of lairport.toml, such as `server.url = \"https://staging.acme.com\"`."
+        "$ref": "#/$defs/Profile"
       },
       "description": "Build profiles, such as `[profiles.staging]`. Each changes any of the keys above for the\nbuilds that name it with `--profile`, such as `server.url`, `app.id`, and `app.name`, so\na staging app installs beside the production one. Name them in lowercase letters, digits,\nand dashes."
     }
@@ -180,15 +179,23 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The name shown under the app icon, 1 to 30 characters."
+          "description": "The name shown under the app icon, 1 to 30 characters.",
+          "examples": [
+            "Acme"
+          ]
         },
         "id": {
           "type": "string",
-          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`."
+          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`.",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$",
+          "examples": [
+            "com.acme.app"
+          ]
         },
         "version": {
           "type": "string",
           "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "default": "1.0.0"
         },
         "build": {
@@ -216,7 +223,11 @@
             "string",
             "null"
           ],
-          "description": "The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux\npackages list it, and list `unknown` without it."
+          "description": "The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux\npackages list it, and list `unknown` without it.",
+          "pattern": "^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$",
+          "examples": [
+            "MIT"
+          ]
         },
         "orientation": {
           "$ref": "#/$defs/Orientation",
@@ -227,7 +238,8 @@
       "required": [
         "name",
         "id"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Category": {
       "type": "string",
@@ -281,7 +293,10 @@
       "properties": {
         "url": {
           "type": "string",
-          "description": "The production URL the app loads. Must use `https`, except `localhost`."
+          "description": "The production URL the app loads. Must use `https`, except `localhost`.",
+          "examples": [
+            "https://acme.com"
+          ]
         },
         "start_path": {
           "type": "string",
@@ -291,10 +306,16 @@
         "allowed_hosts": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
           },
           "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
-          "default": []
+          "default": [],
+          "examples": [
+            [
+              "auth.acme.com"
+            ]
+          ]
         },
         "preview": {
           "type": "boolean",
@@ -304,7 +325,8 @@
       },
       "required": [
         "url"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Dev": {
       "type": "object",
@@ -320,14 +342,17 @@
             "null"
           ],
           "format": "uint16",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 65535,
-          "description": "The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000."
+          "description": "The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000.",
+          "examples": [
+            8000
+          ]
         },
         "vite_port": {
           "type": "integer",
           "format": "uint16",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 65535,
           "description": "The Vite dev server's port.",
           "default": 5173
@@ -346,7 +371,8 @@
           ],
           "description": "The Android emulator `dev android --device emulator` starts when none is running, by its\nAVD name, such as `lairport_pixel`. Without it, `dev` starts your only emulator, or asks\nwhich one."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Ios": {
       "type": "object",
@@ -354,6 +380,7 @@
         "minimum_version": {
           "type": "string",
           "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest\nversion current Xcode builds for. Tailwind CSS 4 needs `16.4`.",
+          "pattern": "^(\\d+)\\.(\\d+)$",
           "default": "15.0"
         },
         "team_id": {
@@ -361,7 +388,11 @@
             "string",
             "null"
           ],
-          "description": "The 10-character Apple Developer team ID. Needed to run on a device."
+          "description": "The 10-character Apple Developer team ID. Needed to run on a device.",
+          "pattern": "^[A-Z0-9]{10}$",
+          "examples": [
+            "ABCDE12345"
+          ]
         },
         "info_plist": {
           "type": "object",
@@ -385,7 +416,8 @@
             "tracking": false
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Privacy": {
       "type": "object",
@@ -420,14 +452,18 @@
           "description": "The data the app or its server collects, one `[[ios.privacy.collected_data]]` for each\ntype. Give the same answers under App Privacy in App Store Connect."
         }
       },
-      "description": "The app's own entries in its iOS privacy manifest. Names are Apple's, without the\n`NSPrivacy...` prefix, such as `DiskSpace` for `NSPrivacyAccessedAPICategoryDiskSpace`."
+      "description": "The app's own entries in its iOS privacy manifest. Names are Apple's, without the\n`NSPrivacy...` prefix, such as `DiskSpace` for `NSPrivacyAccessedAPICategoryDiskSpace`.",
+      "additionalProperties": false
     },
     "CollectedData": {
       "type": "object",
       "properties": {
         "type": {
           "type": "string",
-          "description": "Apple's name for the data, such as `EmailAddress` or `CrashData`."
+          "description": "Apple's name for the data, such as `EmailAddress` or `CrashData`.",
+          "examples": [
+            "EmailAddress"
+          ]
         },
         "linked": {
           "type": "boolean",
@@ -444,14 +480,20 @@
           "items": {
             "type": "string"
           },
-          "description": "Why the app collects it: `AppFunctionality`, `Analytics`, `ProductPersonalization`,\n`DeveloperAdvertising`, `ThirdPartyAdvertising`, or `Other`."
+          "description": "Why the app collects it: `AppFunctionality`, `Analytics`, `ProductPersonalization`,\n`DeveloperAdvertising`, `ThirdPartyAdvertising`, or `Other`.",
+          "examples": [
+            [
+              "AppFunctionality"
+            ]
+          ]
         }
       },
       "required": [
         "type",
         "purposes"
       ],
-      "description": "One type of data the app collects."
+      "description": "One type of data the app collects.",
+      "additionalProperties": false
     },
     "Android": {
       "type": "object",
@@ -459,7 +501,7 @@
         "min_sdk": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0,
+          "minimum": 24,
           "description": "The oldest Android API level the app runs on, at least 24.",
           "default": 24
         },
@@ -469,8 +511,11 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0,
-          "description": "The Android API level the app targets. Google Play requires a recent one for new uploads\n(36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks."
+          "minimum": 24,
+          "description": "The Android API level the app targets. Google Play requires a recent one for new uploads\n(36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks.",
+          "examples": [
+            36
+          ]
         },
         "compile_sdk": {
           "type": [
@@ -478,7 +523,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0,
+          "minimum": 36,
           "description": "The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's\nAndroid libraries need. Without it, the app uses Tauri's."
         },
         "meta_data": {
@@ -488,7 +533,8 @@
           },
           "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"${GOOGLE_MAPS_KEY}\"`. `${NAME}` comes from the\nenvironment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,\nsuch as `@xml/config`, refers to a resource."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Icon": {
       "type": "object",
@@ -498,7 +544,8 @@
           "description": "A square PNG of at least 1024×1024, relative to the project root.",
           "default": "resources/native/icon.png"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Splash": {
       "type": "object",
@@ -506,6 +553,7 @@
         "background": {
           "type": "string",
           "description": "The launch screen color, as `#RRGGBB`. On Android it also colors the tab bar and the strips\nbehind the status and navigation bars.",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
           "default": "#FFFFFF"
         },
         "dark_background": {
@@ -513,9 +561,14 @@
             "string",
             "null"
           ],
-          "description": "The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and\nAndroid strips'. Without it, the launch screen keeps `background` in dark mode, and the\nheader, tab bar, and strips take the system's dark colors."
+          "description": "The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and\nAndroid strips'. Without it, the launch screen keeps `background` in dark mode, and the\nheader, tab bar, and strips take the system's dark colors.",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "examples": [
+            "#0B0B0F"
+          ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "DeepLinks": {
       "type": "object",
@@ -523,18 +576,30 @@
         "schemes": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9+.-]*$"
           },
           "description": "Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42`\non `/receipts/42` of `server.url`.",
-          "default": []
+          "default": [],
+          "examples": [
+            [
+              "acme"
+            ]
+          ]
         },
         "hosts": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
           },
           "description": "Hosts whose `https` links open the app (iOS universal links, Android app links), on the\nlink's path of `server.url`.",
-          "default": []
+          "default": [],
+          "examples": [
+            [
+              "acme.com"
+            ]
+          ]
         },
         "android_fingerprints": {
           "type": "array",
@@ -544,7 +609,8 @@
           "description": "SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from\nPlay Console under Test and release, App integrity. The Laravel package serves them in\n`/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app\nand before the app's pages sign in with the site's passkeys.",
           "default": []
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Permissions": {
       "type": "object",
@@ -554,49 +620,70 @@
             "string",
             "null"
           ],
-          "description": "Why the app uses the camera."
+          "description": "Why the app uses the camera.",
+          "examples": [
+            "Scan receipts to attach them to expenses."
+          ]
         },
         "microphone": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app uses the microphone."
+          "description": "Why the app uses the microphone.",
+          "examples": [
+            "Record voice notes."
+          ]
         },
         "photos": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app reads the photo library."
+          "description": "Why the app reads the photo library.",
+          "examples": [
+            "Attach photos to expenses."
+          ]
         },
         "save_photos": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS\nasks only to add, so the app never sees the user's other photos. Android 9 and earlier ask\nfor storage, and later versions ask for nothing."
+          "description": "Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS\nasks only to add, so the app never sees the user's other photos. Android 9 and earlier ask\nfor storage, and later versions ask for nothing.",
+          "examples": [
+            "Save receipts to your photos."
+          ]
         },
         "location": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app uses the device's location while it is open."
+          "description": "Why the app uses the device's location while it is open.",
+          "examples": [
+            "Fill in where you spent."
+          ]
         },
         "contacts": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app reads contacts."
+          "description": "Why the app reads contacts.",
+          "examples": [
+            "Share expenses with people you know."
+          ]
         },
         "biometrics": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the app uses Face ID or fingerprint unlock."
+          "description": "Why the app uses Face ID or fingerprint unlock.",
+          "examples": [
+            "Unlock Acme with Face ID."
+          ]
         },
         "notifications": {
           "type": "boolean",
@@ -604,7 +691,8 @@
           "default": false
         }
       },
-      "description": "Each text permission is the reason iOS shows in its permission prompt. Setting one also\nadds the matching Android permission."
+      "description": "Each text permission is the reason iOS shows in its permission prompt. Setting one also\nadds the matching Android permission.",
+      "additionalProperties": false
     },
     "Plugins": {
       "type": "object",
@@ -745,18 +833,25 @@
           "default": false
         }
       },
-      "description": "Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants\nits permissions."
+      "description": "Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants\nits permissions.",
+      "additionalProperties": false
     },
     "Tab": {
       "type": "object",
       "properties": {
         "title": {
           "type": "string",
-          "description": "The tab's label."
+          "description": "The tab's label.",
+          "examples": [
+            "Home"
+          ]
         },
         "path": {
           "type": "string",
-          "description": "The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages\nunder it. A segment in braces, such as `/{household}/lists`, is a route parameter: it\nmatches any value, and the tab opens with the value from the last page that had one."
+          "description": "The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages\nunder it. A segment in braces, such as `/{household}/lists`, is a route parameter: it\nmatches any value, and the tab opens with the value from the last page that had one.",
+          "examples": [
+            "/dashboard"
+          ]
         },
         "icon": {
           "$ref": "#/$defs/TabIcon",
@@ -781,7 +876,8 @@
         "title",
         "path",
         "icon"
-      ]
+      ],
+      "additionalProperties": false
     },
     "TabIcon": {
       "type": "string",
@@ -812,18 +908,26 @@
     },
     "Header": {
       "type": "object",
-      "description": "The native header. It has no settings yet: its title comes from each page, and its colors\nfrom `[splash]`."
+      "description": "The native header. It has no settings yet: its title comes from each page, and its colors\nfrom `[splash]`.",
+      "properties": {},
+      "additionalProperties": false
     },
     "MenuItem": {
       "type": "object",
       "properties": {
         "title": {
           "type": "string",
-          "description": "The link's label."
+          "description": "The link's label.",
+          "examples": [
+            "Help"
+          ]
         },
         "path": {
           "type": "string",
-          "description": "The page it opens, such as `/help`."
+          "description": "The page it opens, such as `/help`.",
+          "examples": [
+            "/help"
+          ]
         },
         "icon": {
           "$ref": "#/$defs/TabIcon",
@@ -835,7 +939,8 @@
         "path",
         "icon"
       ],
-      "description": "A link in the native header's menu."
+      "description": "A link in the native header's menu.",
+      "additionalProperties": false
     },
     "Rule": {
       "type": "object",
@@ -845,7 +950,12 @@
           "items": {
             "type": "string"
           },
-          "description": "Regular expressions matched against the URL path, such as `/edit$`."
+          "description": "Regular expressions matched against the URL path, such as `/edit$`.",
+          "examples": [
+            [
+              "/edit$"
+            ]
+          ]
         },
         "presentation": {
           "$ref": "#/$defs/Presentation",
@@ -870,7 +980,8 @@
       },
       "required": [
         "patterns"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Presentation": {
       "oneOf": [
@@ -919,7 +1030,8 @@
           "description": "TestFlight groups that get each build `lairport submit ios` uploads.",
           "default": []
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AndroidTarget": {
       "oneOf": [
@@ -976,7 +1088,11 @@
       "properties": {
         "repo": {
           "type": "string",
-          "description": "The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`."
+          "description": "The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`.",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "examples": [
+            "acme/notes"
+          ]
         },
         "branch": {
           "type": [
@@ -1002,18 +1118,25 @@
       },
       "required": [
         "repo"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Automation": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "The name the dashboard shows, such as `Staging builds`. Each automation has its own."
+          "description": "The name the dashboard shows, such as `Staging builds`. Each automation has its own.",
+          "examples": [
+            "Staging builds"
+          ]
         },
         "branch": {
           "type": "string",
-          "description": "The branch whose pushes start a build. `*` matches anything, as in `release/*`."
+          "description": "The branch whose pushes start a build. `*` matches anything, as in `release/*`.",
+          "examples": [
+            "main"
+          ]
         },
         "platform": {
           "$ref": "#/$defs/AutomationPlatform",
@@ -1044,7 +1167,8 @@
       "required": [
         "name",
         "branch"
-      ]
+      ],
+      "additionalProperties": false
     },
     "AutomationPlatform": {
       "type": "string",
@@ -1059,18 +1183,276 @@
         "variables": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,99}$"
           },
-          "description": "Names of the variables a build gets, such as `[\"SENTRY_DSN\"]`. Set their values in the\ndashboard or with `lairport environments set`."
+          "description": "Names of the variables a build gets, such as `[\"SENTRY_DSN\"]`. Set their values in the\ndashboard or with `lairport environments set`.",
+          "examples": [
+            [
+              "SENTRY_DSN"
+            ]
+          ]
         },
         "secrets": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,99}$"
           },
-          "description": "Names of the secrets a build gets, such as `[\"STRIPE_SECRET\"]`. Their values are sealed in\nLairport Cloud and never read back."
+          "description": "Names of the secrets a build gets, such as `[\"STRIPE_SECRET\"]`. Their values are sealed in\nLairport Cloud and never read back.",
+          "examples": [
+            [
+              "STRIPE_SECRET"
+            ]
+          ]
         }
-      }
+      },
+      "additionalProperties": false
+    },
+    "Profile": {
+      "description": "The keys this profile changes, written as in the rest of lairport.toml, such as `server.url = \"https://staging.acme.com\"`.",
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The name shown under the app icon, 1 to 30 characters.",
+              "examples": [
+                "Acme"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`.",
+              "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$",
+              "examples": [
+                "com.acme.app"
+              ]
+            },
+            "version": {
+              "type": "string",
+              "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "default": "1.0.0"
+            },
+            "build": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1,
+              "description": "The build number. Raise it for every store upload.",
+              "maximum": 2100000000,
+              "default": 1
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "One line about the app, at most 80 characters, such as `Keep every receipt with a photo.`\nLinux shows it under the app's name in menus and package managers."
+            },
+            "category": {
+              "$ref": "#/$defs/Category",
+              "description": "Where the desktop app is filed: the Linux menu section and the macOS app category.",
+              "default": "productivity"
+            },
+            "license": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux\npackages list it, and list `unknown` without it.",
+              "pattern": "^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$",
+              "examples": [
+                "MIT"
+              ]
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation",
+              "description": "Which way the app turns on a phone: `portrait`, `landscape`, or `any`, which turns with the\nphone. iPads always turn with the iPad, as iPadOS expects. A page can lock it further with\n`native.screen.lock()`, within the ways this allows.",
+              "default": "any"
+            }
+          },
+          "description": "The app's name, identifier, and version.",
+          "additionalProperties": false
+        },
+        "server": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The production URL the app loads. Must use `https`, except `localhost`.",
+              "examples": [
+                "https://acme.com"
+              ]
+            },
+            "start_path": {
+              "type": "string",
+              "description": "The first page the app opens, such as `/dashboard`.",
+              "default": "/"
+            },
+            "allowed_hosts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
+              },
+              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
+              "default": [],
+              "examples": [
+                [
+                  "auth.acme.com"
+                ]
+              ]
+            },
+            "preview": {
+              "type": "boolean",
+              "description": "Keeps the pages of any server the app opens inside it, with that server's own tabs and\n`[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as\nLairport Preview that opens other developers' apps. Defaults to `false`.",
+              "default": false
+            }
+          },
+          "description": "The Laravel Rust server the app loads.",
+          "additionalProperties": false
+        },
+        "dev": {
+          "$ref": "#/$defs/Dev",
+          "description": "How `lairport dev` serves the app to phones and simulators.",
+          "default": {
+            "host": "auto",
+            "vite_port": 5173
+          }
+        },
+        "ios": {
+          "$ref": "#/$defs/Ios",
+          "description": "iOS settings.",
+          "default": {
+            "minimum_version": "15.0",
+            "ipad": true,
+            "privacy": {
+              "tracking": false
+            }
+          }
+        },
+        "android": {
+          "$ref": "#/$defs/Android",
+          "description": "Android settings.",
+          "default": {
+            "min_sdk": 24
+          }
+        },
+        "icon": {
+          "$ref": "#/$defs/Icon",
+          "description": "The app icon.",
+          "default": {
+            "source": "resources/native/icon.png"
+          }
+        },
+        "splash": {
+          "$ref": "#/$defs/Splash",
+          "description": "The launch screen shown while the first page loads.",
+          "default": {
+            "background": "#FFFFFF"
+          }
+        },
+        "deep_links": {
+          "$ref": "#/$defs/DeepLinks",
+          "description": "Custom URL schemes and universal or app links that open the app.",
+          "default": {
+            "schemes": [],
+            "hosts": [],
+            "android_fingerprints": []
+          }
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions",
+          "description": "Device permissions the app asks for.",
+          "default": {
+            "notifications": false
+          }
+        },
+        "plugins": {
+          "$ref": "#/$defs/Plugins",
+          "description": "Plugins to install, such as `haptics = true`.",
+          "default": {
+            "barcode-scanner": false,
+            "biometric": false,
+            "biometric-login": false,
+            "browser": false,
+            "camera": false,
+            "clipboard-manager": false,
+            "deep-link": false,
+            "device": false,
+            "dialog": false,
+            "geolocation": false,
+            "haptics": false,
+            "keyboard": false,
+            "media": false,
+            "microphone": false,
+            "notification": false,
+            "push-notifications": false,
+            "offline": false,
+            "oauth": false,
+            "opener": false,
+            "os": false,
+            "privacy-screen": false,
+            "review": false,
+            "secure-storage": false,
+            "share": false,
+            "sqlite": false,
+            "store": false,
+            "transfer": false
+          }
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tab"
+          },
+          "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open.",
+          "default": []
+        },
+        "header": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Header"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`."
+        },
+        "menu": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MenuItem"
+          },
+          "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`."
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off.",
+          "default": []
+        },
+        "release": {
+          "$ref": "#/$defs/Release",
+          "description": "How `lairport build --release` builds for the stores. Secrets never go here.",
+          "default": {
+            "android_targets": [
+              "aarch64",
+              "armv7"
+            ],
+            "play_track": "internal",
+            "testflight_groups": []
+          }
+        }
+      },
+      "additionalProperties": false
     }
-  }
+  },
+  "additionalProperties": false
 }

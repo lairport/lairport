@@ -148,9 +148,15 @@ fn every_unknown_key_is_reported_with_its_line_and_a_suggestion() {
                 "unknown key `tabs[0].colour`".into(),
                 Some("valid keys here: title, path, icon, sf_symbol, material_icon".into())
             ),
+            (
+                "tabs[0]".into(),
+                Some(12),
+                "a tab bar needs 2 to 5 tabs, but lairport.toml has 1".into(),
+                Some("add another [[tabs]] entry, or remove the tab bar".into())
+            ),
         ]
     );
-    assert_eq!(error.to_string(), "lairport.toml has 3 problems");
+    assert_eq!(error.to_string(), "lairport.toml has 4 problems");
 }
 
 #[test]
@@ -196,7 +202,174 @@ fn a_missing_required_key_is_reported() {
     let error = errors("[app]\nname = \"Acme\"\n\n[server]\nurl = \"https://acme.com\"\n");
 
     assert_eq!(error.issues()[0].code(), "lairport_toml::invalid_type");
-    assert!(error.issues()[0].message().contains("missing field `id`"), "{error:?}");
+    let missing = |path: &str, line, help: &str| (path.into(), line, format!("`{path}` is missing"), Some(help.into()));
+    assert_eq!(summary(&error), [missing("app.id", Some(1), "add it, such as `id = \"com.acme.app\"`")]);
+
+    // Each missing key is listed, and one that is only misspelled is listed once.
+    let error = errors("[app]\nnme = \"Acme\"\n\n[[tabs]]\ntitle = \"Home\"\nicon = \"home\"\n");
+    assert_eq!(
+        summary(&error),
+        [
+            ("app.nme".into(), Some(2), "unknown key `app.nme`".into(), Some("did you mean `name`?".into())),
+            missing("app.id", Some(1), "add it, such as `id = \"com.acme.app\"`"),
+            missing("tabs[0].path", Some(4), "add it, such as `path = \"/dashboard\"`"),
+            missing("server", None, "add `[server]` to lairport.toml"),
+        ]
+    );
+}
+
+#[test]
+fn every_problem_is_reported_in_one_run() {
+    let error = errors(indoc! {r##"
+        [app]
+        name = "Acme"
+        id = "com.acme.app"
+        version = 1.2
+
+        [server]
+        url = "https://acme.com"
+        allowed_hosts = "auth.acme.com"
+
+        [plugins]
+        haptic = true
+
+        [splash]
+        background = "white"
+    "##});
+
+    assert_eq!(
+        summary(&error),
+        [
+            (
+                "app.version".into(),
+                Some(4),
+                "`app.version` must be text".into(),
+                Some("write it in quotes, as `version = \"1.2\"`".into())
+            ),
+            (
+                "server.allowed_hosts".into(),
+                Some(8),
+                "`server.allowed_hosts` must be a list of text".into(),
+                Some("write it as a list, as `allowed_hosts = [\"auth.acme.com\"]`".into())
+            ),
+            (
+                "plugins.haptic".into(),
+                Some(11),
+                "unknown key `plugins.haptic`".into(),
+                Some("did you mean `haptics`?".into())
+            ),
+            (
+                "splash.background".into(),
+                Some(14),
+                "`white` is not a color".into(),
+                Some("use six hex digits, such as `#0B0B0F`".into())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn each_wrong_type_says_what_to_write() {
+    let cases = [
+        (
+            "[dev]\nport = \"8000\"",
+            "`dev.port` must be a whole number from 1 to 65535",
+            "write it without quotes, as `port = 8000`",
+        ),
+        (
+            "[dev]\nport = 70000",
+            "`dev.port` must be a whole number from 1 to 65535",
+            "write a number without quotes, such as `port = 8000`",
+        ),
+        (
+            "[android]\nmin_sdk = -1",
+            "`android.min_sdk` must be a whole number of 24 or more",
+            "write a number without quotes, such as `min_sdk = 24`",
+        ),
+        (
+            "[plugins]\nhaptics = \"yes\"",
+            "`plugins.haptics` must be `true` or `false`",
+            "use `haptics = true` or `haptics = false`, without quotes",
+        ),
+        (
+            "[permissions]\ncamera = true",
+            "`permissions.camera` must be text",
+            "write text in quotes, such as `camera = \"Scan receipts to attach them to expenses.\"`",
+        ),
+        (
+            "[server.allowed_hosts]",
+            "`server.allowed_hosts` must be a list of text",
+            "write a list in square brackets, such as `allowed_hosts = [\"auth.acme.com\"]`",
+        ),
+        (
+            "[deep_links]\nschemes = [\"acme\", 5]",
+            "`deep_links.schemes[1]` must be text",
+            "write it in quotes, as `\"5\"`",
+        ),
+        ("[tabs]\ntitle = \"Home\"", "`tabs` must be a list of tables", "write each one under its own `[[tabs]]`"),
+        (
+            "[android.meta_data]\n\"com.acme.KEY\" = 5",
+            "`android.meta_data.com.acme.KEY` must be text",
+            "write it in quotes, as `\"com.acme.KEY\" = \"5\"`",
+        ),
+        (
+            "[release]\nplay_track = 1",
+            "`release.play_track` must be text",
+            "use one of: internal, alpha, beta, production",
+        ),
+        (
+            "[release]\nplay_track = \"zzz\"",
+            "`release.play_track` can't be `zzz`",
+            "use one of: internal, alpha, beta, production",
+        ),
+        ("[header]\ntitle = 1", "unknown key `header.title`", "`[header]` takes no keys; remove it"),
+        (
+            "[cloud]\nrepo = \"acme/notes\"\n[cloud.environments.qa]\nsecret = []",
+            "unknown key `cloud.environments.qa.secret`",
+            "did you mean `secrets`?",
+        ),
+        (
+            "[profiles]\nstaging = 1",
+            "`profiles.staging` must be a table",
+            "write it as `[profiles.staging]`, on a line of its own",
+        ),
+    ];
+    for (table, message, help) in cases {
+        let issues = summary(&errors(&format!("{MINIMAL}\n{table}\n")));
+        assert_eq!(issues.len(), 1, "{table}: {issues:#?}");
+        assert_eq!((issues[0].2.as_str(), issues[0].3.as_deref()), (message, Some(help)), "{table}");
+        assert!(issues[0].1.is_some(), "{table}");
+    }
+
+    // `header = true` is a table too, and needs no second error about the menu it opens.
+    let error =
+        errors(&format!("header = true\n{MINIMAL}\n[[menu]]\ntitle = \"Help\"\npath = \"/help\"\nicon = \"book\"\n"));
+    let issues = summary(&error);
+    assert_eq!(issues.len(), 1, "{issues:#?}");
+    assert_eq!(issues[0].3.as_deref(), Some("write it as `[header]`, on a line of its own"));
+}
+
+#[test]
+fn a_broken_key_brings_no_errors_about_the_keys_that_need_it() {
+    // Each plugin has what it needs, in a key that can't be read.
+    let error = errors(&format!(
+        "{MINIMAL}\n[deep_links]\nscheme = [\"acme\"]\n\n[permissions]\ncamera = true\n\n\
+         [plugins]\nbarcode-scanner = true\noauth = true\nbiometric = true\n"
+    ));
+    let paths: Vec<String> = error.issues().iter().map(|issue| issue.path()).collect();
+    assert_eq!(paths, ["deep_links.scheme", "permissions.camera", "plugins.biometric"]);
+}
+
+#[test]
+fn wrong_types_in_a_profile_point_at_its_line() {
+    let error = errors(&format!(
+        "{MINIMAL}\n[profiles.staging]\napp.build = \"7\"\ntabs = [{{ title = \"Home\", path = \"/\" }}]\n"
+    ));
+    let issues = summary(&error);
+    assert_eq!(issues.len(), 2, "{issues:#?}");
+    assert_eq!((issues[0].0.as_str(), issues[0].1), ("profiles.staging.app.build", Some(9)));
+    // A profile replaces the whole list, so its entries need every key.
+    assert_eq!((issues[1].0.as_str(), issues[1].1), ("profiles.staging.tabs[0].icon", Some(10)));
 }
 
 #[test]
@@ -708,6 +881,63 @@ fn the_schema_documents_every_table() {
         ]
     );
     assert_eq!(schema["required"], json!(["app", "server"]));
+}
+
+/// Every table in the schema, by its place, such as `#/$defs/App`.
+fn schema_tables<'a>(node: &'a serde_json::Value, at: String, tables: &mut Vec<(String, &'a serde_json::Value)>) {
+    if node["properties"].is_object() {
+        tables.push((at.clone(), node));
+    }
+    for (key, child) in node.as_object().into_iter().flatten() {
+        schema_tables(child, format!("{at}/{key}"), tables);
+    }
+}
+
+#[test]
+fn the_schema_refuses_unknown_keys_and_bad_values() {
+    let schema = lairport_config::json_schema();
+    let mut tables = Vec::new();
+    schema_tables(&schema, "#".into(), &mut tables);
+    let names: Vec<&str> = tables.iter().map(|(at, _)| at.as_str()).collect();
+    for name in ["#", "#/$defs/App", "#/$defs/Header", "#/$defs/Profile", "#/$defs/CloudEnvironment"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    for (at, table) in tables {
+        assert_eq!(table["additionalProperties"], false, "{at}");
+    }
+
+    // Tables whose keys the developer names stay open.
+    let defs = &schema["$defs"];
+    assert_eq!(defs["Ios"]["properties"]["info_plist"]["additionalProperties"], true);
+    assert_eq!(defs["Android"]["properties"]["meta_data"]["additionalProperties"]["type"], "string");
+
+    // Bad values.
+    for (table, key) in [
+        ("App", "id"),
+        ("App", "version"),
+        ("App", "license"),
+        ("Ios", "team_id"),
+        ("Ios", "minimum_version"),
+        ("Splash", "background"),
+        ("Splash", "dark_background"),
+        ("CloudSettings", "repo"),
+    ] {
+        assert!(defs[table]["properties"][key]["pattern"].is_string(), "{table}.{key}");
+    }
+    for (table, key) in [("Server", "allowed_hosts"), ("DeepLinks", "hosts"), ("DeepLinks", "schemes")] {
+        assert!(defs[table]["properties"][key]["items"]["pattern"].is_string(), "{table}.{key}");
+    }
+    assert_eq!(defs["Android"]["properties"]["min_sdk"]["minimum"], 24);
+    assert_eq!(defs["Android"]["properties"]["compile_sdk"]["minimum"], 36);
+
+    // A profile takes the file's keys, and needs none of them.
+    assert_eq!(schema["properties"]["profiles"]["additionalProperties"], json!({ "$ref": "#/$defs/Profile" }));
+    let profile = &defs["Profile"];
+    let keys = profile["properties"].as_object().unwrap();
+    assert!(keys.contains_key("server") && !keys.contains_key("profiles") && !keys.contains_key("cloud"));
+    assert!(!profile.to_string().contains("\"required\""));
+    assert_eq!(profile["properties"]["app"]["properties"]["id"]["type"], "string");
+    assert_eq!(defs["App"]["required"], json!(["name", "id"]));
 }
 
 #[test]

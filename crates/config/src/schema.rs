@@ -4,6 +4,12 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::validate::{
+    APP_ID_PATTERN, COLOR_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, MAJOR_MINOR_PATTERN,
+    PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
+    VARIABLE_PATTERN,
+};
+
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
 /// `lairport.toml` at the project root.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -98,25 +104,26 @@ pub struct NativeScreens {
 fn profiles_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
-        "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
-        "additionalProperties": {
-            "type": "object",
-            "description": "The keys this profile changes, written as in the rest of lairport.toml, such as `server.url = \"https://staging.acme.com\"`."
-        }
+        "propertyNames": { "pattern": PROFILE_NAME_PATTERN },
+        // `json_schema` adds the definition, which it makes from the keys of the file.
+        "additionalProperties": { "$ref": "#/$defs/Profile" }
     })
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct App {
     /// The name shown under the app icon, 1 to 30 characters.
+    #[schemars(extend("examples" = ["Acme"]))]
     pub name: String,
     /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment
     /// starts with a letter and uses only letters and digits, because Android rejects `-` and
     /// Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in
     /// `java` or `kotlin`.
+    #[schemars(regex(pattern = APP_ID_PATTERN), extend("examples" = ["com.acme.app"]))]
     pub id: String,
     /// The version users see, as `MAJOR.MINOR.PATCH`.
     #[serde(default = "default_version")]
+    #[schemars(regex(pattern = SEMVER_PATTERN))]
     pub version: String,
     /// The build number. Raise it for every store upload.
     #[serde(default = "default_build")]
@@ -132,6 +139,7 @@ pub struct App {
     /// The app's license as an SPDX expression, such as `MIT` or `LicenseRef-Proprietary`. Linux
     /// packages list it, and list `unknown` without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = SPDX_EXPRESSION_PATTERN), extend("examples" = ["MIT"]))]
     pub license: Option<String>,
     /// Which way the app turns on a phone: `portrait`, `landscape`, or `any`, which turns with the
     /// phone. iPads always turn with the iPad, as iPadOS expects. A page can lock it further with
@@ -184,6 +192,7 @@ pub enum Category {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Server {
     /// The production URL the app loads. Must use `https`, except `localhost`.
+    #[schemars(extend("examples" = ["https://acme.com"]))]
     pub url: String,
     /// The first page the app opens, such as `/dashboard`.
     #[serde(default = "default_start_path")]
@@ -193,6 +202,7 @@ pub struct Server {
     /// and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also
     /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
     #[serde(default)]
+    #[schemars(inner(regex(pattern = HOST_PATTERN)), extend("examples" = [["auth.acme.com"]]))]
     pub allowed_hosts: Vec<String>,
     /// Set by the CLI for a build with the built-in `development` profile, never in the file: the
     /// app opens on a connect screen and picks its server on the phone, offering these first.
@@ -216,9 +226,11 @@ pub struct Dev {
     pub host: String,
     /// The Laravel Rust server's port. Defaults to `SERVER_PORT` in `.env`, else 8000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1), extend("examples" = [8000]))]
     pub port: Option<u16>,
     /// The Vite dev server's port.
     #[serde(default = "default_vite_port")]
+    #[schemars(range(min = 1))]
     pub vite_port: u16,
     /// Your own tunnel's lasting HTTPS address, such as `https://dev.acme.com` from a Cloudflare
     /// named tunnel, Tailscale Funnel, or an ngrok static domain, forwarding to the server's
@@ -244,9 +256,11 @@ pub struct Ios {
     /// The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest
     /// version current Xcode builds for. Tailwind CSS 4 needs `16.4`.
     #[serde(default = "default_ios_minimum")]
+    #[schemars(regex(pattern = MAJOR_MINOR_PATTERN))]
     pub minimum_version: String,
     /// The 10-character Apple Developer team ID. Needed to run on a device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = TEAM_ID_PATTERN), extend("examples" = ["ABCDE12345"]))]
     pub team_id: Option<String>,
     /// Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or
     /// `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work.
@@ -312,6 +326,7 @@ pub struct Privacy {
 pub struct CollectedData {
     /// Apple's name for the data, such as `EmailAddress` or `CrashData`.
     #[serde(rename = "type")]
+    #[schemars(extend("examples" = ["EmailAddress"]))]
     pub kind: String,
     /// Whether the data is linked to the person's identity, such as their account. `false` by
     /// default.
@@ -322,6 +337,7 @@ pub struct CollectedData {
     pub tracking: bool,
     /// Why the app collects it: `AppFunctionality`, `Analytics`, `ProductPersonalization`,
     /// `DeveloperAdvertising`, `ThirdPartyAdvertising`, or `Other`.
+    #[schemars(extend("examples" = [["AppFunctionality"]]))]
     pub purposes: Vec<String>,
 }
 
@@ -329,14 +345,17 @@ pub struct CollectedData {
 pub struct Android {
     /// The oldest Android API level the app runs on, at least 24.
     #[serde(default = "default_min_sdk")]
+    #[schemars(range(min = LOWEST_MIN_SDK))]
     pub min_sdk: u32,
     /// The Android API level the app targets. Google Play requires a recent one for new uploads
     /// (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = LOWEST_MIN_SDK), extend("examples" = [36]))]
     pub target_sdk: Option<u32>,
     /// The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's
     /// Android libraries need. Without it, the app uses Tauri's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = LOWEST_COMPILE_SDK))]
     pub compile_sdk: Option<u32>,
     /// `<meta-data>` entries for the app's manifest, such as
     /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
@@ -370,11 +389,13 @@ pub struct Splash {
     /// The launch screen color, as `#RRGGBB`. On Android it also colors the tab bar and the strips
     /// behind the status and navigation bars.
     #[serde(default = "default_background")]
+    #[schemars(regex(pattern = COLOR_PATTERN))]
     pub background: String,
     /// The launch screen color in dark mode, as `#RRGGBB`, and the header's, tab bar's, and
     /// Android strips'. Without it, the launch screen keeps `background` in dark mode, and the
     /// header, tab bar, and strips take the system's dark colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = COLOR_PATTERN), extend("examples" = ["#0B0B0F"]))]
     pub dark_background: Option<String>,
 }
 
@@ -389,10 +410,12 @@ pub struct DeepLinks {
     /// Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42`
     /// on `/receipts/42` of `server.url`.
     #[serde(default)]
+    #[schemars(inner(regex(pattern = SCHEME_PATTERN)), extend("examples" = [["acme"]]))]
     pub schemes: Vec<String>,
     /// Hosts whose `https` links open the app (iOS universal links, Android app links), on the
     /// link's path of `server.url`.
     #[serde(default)]
+    #[schemars(inner(regex(pattern = HOST_PATTERN)), extend("examples" = [["acme.com"]]))]
     pub hosts: Vec<String>,
     /// SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from
     /// Play Console under Test and release, App integrity. The Laravel package serves them in
@@ -414,26 +437,33 @@ impl DeepLinks {
 pub struct Permissions {
     /// Why the app uses the camera.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Scan receipts to attach them to expenses."]))]
     pub camera: Option<String>,
     /// Why the app uses the microphone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Record voice notes."]))]
     pub microphone: Option<String>,
     /// Why the app reads the photo library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Attach photos to expenses."]))]
     pub photos: Option<String>,
     /// Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS
     /// asks only to add, so the app never sees the user's other photos. Android 9 and earlier ask
     /// for storage, and later versions ask for nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Save receipts to your photos."]))]
     pub save_photos: Option<String>,
     /// Why the app uses the device's location while it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Fill in where you spent."]))]
     pub location: Option<String>,
     /// Why the app reads contacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Share expenses with people you know."]))]
     pub contacts: Option<String>,
     /// Why the app uses Face ID or fingerprint unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Unlock Acme with Face ID."]))]
     pub biometrics: Option<String>,
     /// Whether the app shows notifications (POST_NOTIFICATIONS on Android).
     #[serde(default)]
@@ -558,10 +588,12 @@ pub struct Plugins {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Tab {
     /// The tab's label.
+    #[schemars(extend("examples" = ["Home"]))]
     pub title: String,
     /// The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages
     /// under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it
     /// matches any value, and the tab opens with the value from the last page that had one.
+    #[schemars(extend("examples" = ["/dashboard"]))]
     pub path: String,
     /// A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android.
     pub icon: TabIcon,
@@ -633,6 +665,7 @@ impl TabIcon {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Rule {
     /// Regular expressions matched against the URL path, such as `/edit$`.
+    #[schemars(extend("examples" = [["/edit$"]]))]
     pub patterns: Vec<String>,
     /// How matching pages open: `push`, the default; `modal`, which opens them in a sheet over the
     /// page before, such as a form for a new record; or `native`, which shows the app's own
@@ -660,14 +693,17 @@ pub struct Rule {
 /// The native header. It has no settings yet: its title comes from each page, and its colors
 /// from `[splash]`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[schemars(extend("properties" = {}))]
 pub struct Header {}
 
 /// A link in the native header's menu.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct MenuItem {
     /// The link's label.
+    #[schemars(extend("examples" = ["Help"]))]
     pub title: String,
     /// The page it opens, such as `/help`.
+    #[schemars(extend("examples" = ["/help"]))]
     pub path: String,
     /// A built-in icon, the same names as `[[tabs]]`.
     pub icon: TabIcon,
@@ -705,6 +741,7 @@ impl Presentation {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct CloudSettings {
     /// The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`.
+    #[schemars(regex(pattern = REPO_PATTERN), extend("examples" = ["acme/notes"]))]
     pub repo: String,
     /// The branch whose pushes apply this section and that the dashboard's builds use. Defaults to
     /// the repo's default branch.
@@ -722,8 +759,10 @@ pub struct CloudSettings {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Automation {
     /// The name the dashboard shows, such as `Staging builds`. Each automation has its own.
+    #[schemars(extend("examples" = ["Staging builds"]))]
     pub name: String,
     /// The branch whose pushes start a build. `*` matches anything, as in `release/*`.
+    #[schemars(extend("examples" = ["main"]))]
     pub branch: String,
     /// What it builds: `android` (the default) or `desktop`.
     #[serde(default, skip_serializing_if = "AutomationPlatform::is_android")]
@@ -759,10 +798,12 @@ pub struct CloudEnvironment {
     /// Names of the variables a build gets, such as `["SENTRY_DSN"]`. Set their values in the
     /// dashboard or with `lairport environments set`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = VARIABLE_PATTERN)), extend("examples" = [["SENTRY_DSN"]]))]
     pub variables: Vec<String>,
     /// Names of the secrets a build gets, such as `["STRIPE_SECRET"]`. Their values are sealed in
     /// Lairport Cloud and never read back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = VARIABLE_PATTERN)), extend("examples" = [["STRIPE_SECRET"]]))]
     pub secrets: Vec<String>,
 }
 

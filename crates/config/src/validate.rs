@@ -14,17 +14,35 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
 }
 
-static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$"));
-static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(r"^\d+\.\d+\.\d+$"));
-static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d+)\.(\d+)$"));
-static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z0-9]{10}$"));
-static COLOR: LazyLock<Regex> = LazyLock::new(|| re(r"^#[0-9A-Fa-f]{6}$"));
-static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z][a-z0-9+.-]*$"));
-static HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"));
+// The patterns below also go in the JSON Schema, so editors flag a bad value as it is typed.
+pub(crate) const APP_ID_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$";
+pub(crate) const SEMVER_PATTERN: &str = r"^\d+\.\d+\.\d+$";
+pub(crate) const MAJOR_MINOR_PATTERN: &str = r"^(\d+)\.(\d+)$";
+pub(crate) const TEAM_ID_PATTERN: &str = r"^[A-Z0-9]{10}$";
+pub(crate) const COLOR_PATTERN: &str = r"^#[0-9A-Fa-f]{6}$";
+pub(crate) const SCHEME_PATTERN: &str = r"^[a-z][a-z0-9+.-]*$";
+pub(crate) const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$";
 /// The characters of an SPDX expression: identifiers, `+`, `:`, parentheses, and `AND`, `OR`, `WITH`.
-static SPDX_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$"));
+pub(crate) const SPDX_EXPRESSION_PATTERN: &str = r"^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$";
+pub(crate) const REPO_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
+pub(crate) const PROFILE_NAME_PATTERN: &str = r"^[a-z0-9][a-z0-9-]{0,39}$";
+pub(crate) const VARIABLE_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$";
+
+static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_ID_PATTERN));
+static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(SEMVER_PATTERN));
+static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(MAJOR_MINOR_PATTERN));
+static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(TEAM_ID_PATTERN));
+static COLOR: LazyLock<Regex> = LazyLock::new(|| re(COLOR_PATTERN));
+static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(SCHEME_PATTERN));
+static HOST: LazyLock<Regex> = LazyLock::new(|| re(HOST_PATTERN));
+static SPDX_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| re(SPDX_EXPRESSION_PATTERN));
 /// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
 pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
+
+/// The oldest Android API level Tauri runs on.
+pub(crate) const LOWEST_MIN_SDK: u32 = 24;
+/// androidx.core 1.17 and Tauri's Android libraries refuse to build against less (hardening run).
+pub(crate) const LOWEST_COMPILE_SDK: u32 = 36;
 
 /// Whether `url` is this machine: `localhost` or a loopback address.
 pub(crate) fn is_local(url: &Url) -> bool {
@@ -279,7 +297,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         );
     }
 
-    if config.android.min_sdk < 24 {
+    if config.android.min_sdk < LOWEST_MIN_SDK {
         invalid(
             path("android.min_sdk"),
             format!("Android API {} is older than Tauri supports", config.android.min_sdk),
@@ -289,8 +307,6 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     }
 
     let android = &config.android;
-    // androidx.core 1.17 and Tauri's Android libraries refuse to build against less (hardening run).
-    const MIN_COMPILE_SDK: u32 = 36;
     if let Some(target) = android.target_sdk.filter(|&target| target < android.min_sdk) {
         invalid(
             path("android.target_sdk"),
@@ -312,12 +328,12 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             "too low",
             Some(format!("set it to at least {floor}, or remove it to use Tauri's")),
         );
-    } else if let Some(compile) = android.compile_sdk.filter(|&compile| compile < MIN_COMPILE_SDK) {
+    } else if let Some(compile) = android.compile_sdk.filter(|&compile| compile < LOWEST_COMPILE_SDK) {
         invalid(
             path("android.compile_sdk"),
-            format!("`android.compile_sdk` is {compile}, but Tauri and AndroidX need {MIN_COMPILE_SDK} or higher"),
+            format!("`android.compile_sdk` is {compile}, but Tauri and AndroidX need {LOWEST_COMPILE_SDK} or higher"),
             "too low",
-            Some(format!("set it to {MIN_COMPILE_SDK}, or remove it to use Tauri's")),
+            Some(format!("set it to {LOWEST_COMPILE_SDK}, or remove it to use Tauri's")),
         );
     }
 
@@ -951,9 +967,9 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
     }
 }
 
-static REPO: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"));
-static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z0-9][a-z0-9-]{0,39}$"));
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$"));
+static REPO: LazyLock<Regex> = LazyLock::new(|| re(REPO_PATTERN));
+pub(crate) static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| re(PROFILE_NAME_PATTERN));
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(VARIABLE_PATTERN));
 /// Names a cloud build sets itself, or that its image depends on, as Lairport Cloud refuses them.
 static RESERVED_VARIABLE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(LRM_|SCCACHE_|ANDROID_|NDK_|JAVA_|RUSTUP_|CARGO_|GRADLE_)|^(PATH|HOME|RUSTC_WRAPPER|CI)$"));

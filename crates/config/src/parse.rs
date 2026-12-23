@@ -1,25 +1,25 @@
 use std::ops::Range;
-use std::sync::LazyLock;
 
 use miette::NamedSource;
-use regex::Regex;
 use serde_json::Value;
 use toml_edit::{Document, Item, TableLike};
 
 use crate::diagnostic::{ConfigError, Issue, KeyPath, Segment, closest};
+use crate::json_schema::resolve;
+use crate::validate::PROFILE_NAME;
 use crate::{Config, validate};
 
 impl Config {
     /// Parses and validates `lairport.toml`. `name` labels the file in error output.
     ///
-    /// The error lists every problem it finds, not only the first: every unknown key, or else
-    /// the first type error, or else every rule the values break.
+    /// The error lists every problem it finds, not only the first: unknown and missing keys, values
+    /// of the wrong type, and every rule the other values break.
     pub fn parse(source: &str, name: &str) -> Result<Self, ConfigError> {
         Self::parse_profile(source, name, None)
     }
 
     /// Parses and validates `lairport.toml` with the keys of `[profiles.<profile>]` laid over it.
-    /// Every profile is checked for unknown keys, whichever one is used. The result has no
+    /// Every profile's keys and types are checked, whichever one is used. The result has no
     /// profiles left.
     pub fn parse_profile(source: &str, name: &str, profile: Option<&str>) -> Result<Self, ConfigError> {
         let named = NamedSource::new(name, source.to_owned()).with_language("toml");
@@ -46,17 +46,21 @@ impl Config {
         };
 
         let schema = crate::json_schema();
-        let mut issues = Vec::new();
-        check_keys(document.as_table(), &schema, &schema, &mut KeyPath::default(), &mut issues);
-        check_profiles(&document, &schema, &mut issues);
-        if !issues.is_empty() {
-            return Err(fail(issues, Some(&document)));
+        let mut check = Check { schema: &schema, issues: Vec::new(), dropped: Vec::new() };
+        let readable = check.table(document.as_table(), &schema, &mut KeyPath::default());
+        check_profile_names(&document, &mut check.issues);
+        if !check.issues.is_empty() {
+            if readable {
+                check.issues.extend(value_issues(source, &check.dropped));
+            }
+            return Err(fail(check.issues, Some(&document)));
         }
 
         let config: Config = match toml::from_str(source) {
             Ok(config) => config,
             Err(error) => {
-                let mut issue = type_issue(error.message());
+                let message = error.message().trim();
+                let mut issue = Issue::new("lairport_toml::invalid_type", KeyPath::default(), message).label(message);
                 issue.span = error.span();
                 return Err(fail(vec![issue], Some(&document)));
             }
@@ -111,34 +115,48 @@ impl Config {
     }
 }
 
-/// Checks each profile's name, and its keys against the file's own keys.
-fn check_profiles(document: &Document<String>, schema: &Value, issues: &mut Vec<Issue>) {
-    let Some(profiles) = document.get("profiles").and_then(Item::as_table_like) else { return };
-    let mut keys = schema.clone();
-    // A profile changes how the app builds, not where Lairport Cloud builds it from.
-    for key in ["profiles", "cloud"] {
-        keys["properties"].as_object_mut().expect("the schema has properties").remove(key);
+/// The rules that the values break in a file with other problems, read without the `dropped` keys.
+fn value_issues(source: &str, dropped: &[KeyPath]) -> Vec<Issue> {
+    let mut file = toml::Value::Table(toml::from_str(source).expect("parsed above"));
+    for path in dropped {
+        remove(&mut file, path);
     }
-    for (name, item) in profiles.iter() {
-        let mut path = KeyPath::default().key("profiles").key(name);
-        if !PROFILE_NAME.is_match(name) {
-            let mut issue = Issue::new(
-                "lairport_toml::invalid_value",
-                path.clone(),
-                format!("`{name}` is not a valid profile name"),
-            )
-            .label("invalid profile name")
-            .help("use lowercase letters, digits, and dashes, such as `staging`");
-            issue.span = profiles.get_key_value(name).and_then(|(key, _)| key.span());
-            issues.push(issue);
-        }
-        if let Some(table) = item.as_table_like() {
-            check_keys(table, &keys, schema, &mut path, issues);
-        }
+    let Ok(config) = file.try_into::<Config>() else { return Vec::new() };
+    // A message that names a dropped key comes from dropping it, such as a plugin that needs a
+    // permission whose reason is not text.
+    let dropped: Vec<String> = dropped.iter().map(KeyPath::to_string).collect();
+    let names_dropped = |text: &str| dropped.iter().any(|key| text.contains(key.as_str()));
+    let mut issues = validate::validate(&config);
+    issues.retain(|issue| !names_dropped(&issue.message) && !issue.help.as_deref().is_some_and(names_dropped));
+    issues
+}
+
+/// Removes the key at `path`, when the file has it.
+fn remove(file: &mut toml::Value, path: &KeyPath) {
+    let Some((Segment::Key(key), parents)) = path.0.split_last() else { return };
+    let parent = parents.iter().try_fold(file, |value, segment| match segment {
+        Segment::Key(key) => value.get_mut(key.as_str()),
+        Segment::Index(index) => value.get_mut(*index),
+    });
+    if let Some(table) = parent.and_then(toml::Value::as_table_mut) {
+        table.remove(key);
     }
 }
 
-static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,39}$").unwrap());
+fn check_profile_names(document: &Document<String>, issues: &mut Vec<Issue>) {
+    let Some(profiles) = document.get("profiles").and_then(Item::as_table_like) else { return };
+    for (name, _) in profiles.iter().filter(|(name, _)| !PROFILE_NAME.is_match(name)) {
+        let mut issue = Issue::new(
+            "lairport_toml::invalid_value",
+            KeyPath::default().key("profiles").key(name),
+            format!("`{name}` is not a valid profile name"),
+        )
+        .label("invalid profile name")
+        .help("use lowercase letters, digits, and dashes, such as `staging`");
+        issue.span = profiles.get_key_value(name).and_then(|(key, _)| key.span());
+        issues.push(issue);
+    }
+}
 
 /// Lays `overrides` over `table`: tables merge key by key, and anything else replaces.
 fn overlay(table: &mut toml::Table, overrides: &toml::Table) {
@@ -166,63 +184,239 @@ fn sets(overrides: &toml::Table, path: &KeyPath) -> bool {
     true
 }
 
-/// Reports keys the schema does not define, with the closest valid key as a suggestion.
-fn check_keys(table: &dyn TableLike, node: &Value, root: &Value, path: &mut KeyPath, issues: &mut Vec<Issue>) {
-    let node = resolve(node, root);
-    let Some(properties) = node.get("properties").and_then(Value::as_object) else {
-        return;
-    };
+/// Compares the file with the JSON Schema: its keys, and the type of each value.
+struct Check<'a> {
+    schema: &'a Value,
+    issues: Vec<Issue>,
+    /// Keys to leave out to read the rest of the file: each optional one with a value it can't
+    /// take, and each one that is missing because its name is misspelled.
+    dropped: Vec<KeyPath>,
+}
 
-    for (key, item) in table.iter() {
-        let Some(child) = properties.get(key) else {
-            let known: Vec<&str> = properties.keys().map(String::as_str).collect();
-            let full = path.clone().key(key);
-            let mut issue = Issue::new("lairport_toml::unknown_key", full.clone(), format!("unknown key `{full}`"))
-                .label("not a lairport.toml key");
-            issue = match closest(key, known.iter().copied()) {
-                Some(suggestion) => issue.help(format!("did you mean `{suggestion}`?")),
-                None => issue.help(format!("valid keys here: {}", known.join(", "))),
-            };
-            issue.span = table.get_key_value(key).and_then(|(key, _)| key.span());
-            issues.push(issue);
-            continue;
+impl Check<'_> {
+    /// Checks each key of a table. `false` when a required key is missing or can't be read, so the
+    /// table can't be read either.
+    fn table(&mut self, table: &dyn TableLike, node: &Value, path: &mut KeyPath) -> bool {
+        let no_properties = serde_json::Map::new();
+        let properties = node["properties"].as_object().unwrap_or(&no_properties);
+        let required: Vec<&str> = node["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let mut readable = true;
+        let mut misspelled = Vec::new();
+
+        for (key, item) in table.iter() {
+            let Some(child) = properties.get(key).or_else(|| node.get("additionalProperties")) else { continue };
+            if *child == Value::Bool(false) {
+                let known = properties.keys().map(String::as_str);
+                let meant = closest(key, known.clone());
+                self.unknown_key(table, key, meant, &known.collect::<Vec<_>>(), path);
+                misspelled.extend(meant.filter(|meant| !table.contains_key(meant)));
+                continue;
+            }
+            path.0.push(Segment::Key(key.to_owned()));
+            if !self.item(item, child, path) {
+                match required.contains(&key) {
+                    true => readable = false,
+                    false => self.dropped.push(path.clone()),
+                }
+            }
+            path.0.pop();
+        }
+
+        for key in required.into_iter().filter(|key| !table.contains_key(key)) {
+            readable = false;
+            if !misspelled.contains(&key) {
+                let at = path.clone().key(key);
+                let help = missing_help(resolve(&properties[key], self.schema), &at);
+                self.issues.push(
+                    Issue::new("lairport_toml::invalid_type", at.clone(), format!("`{at}` is missing"))
+                        .label(format!("needs `{key}`"))
+                        .help(help),
+                );
+            }
+        }
+        self.dropped.extend(misspelled.into_iter().map(|key| path.clone().key(key)));
+        readable
+    }
+
+    fn unknown_key(&mut self, table: &dyn TableLike, key: &str, meant: Option<&str>, known: &[&str], path: &KeyPath) {
+        let at = path.clone().key(key);
+        let help = match meant {
+            Some(meant) => format!("did you mean `{meant}`?"),
+            None if known.is_empty() => format!("`[{path}]` takes no keys; remove it"),
+            None => format!("valid keys here: {}", known.join(", ")),
         };
+        let mut issue = Issue::new("lairport_toml::unknown_key", at.clone(), format!("unknown key `{at}`"))
+            .label("not a lairport.toml key")
+            .help(help);
+        issue.span = table.get_key_value(key).and_then(|(key, _)| key.span());
+        self.issues.push(issue);
+    }
 
-        path.0.push(Segment::Key(key.to_owned()));
-        check_item(item, child, root, path, issues);
-        path.0.pop();
+    /// Checks a value, and the values in it. `false` when the key can't take it.
+    fn item(&mut self, item: &Item, node: &Value, path: &mut KeyPath) -> bool {
+        let node = resolve(node, self.schema);
+        let choices = choices(node);
+        if let Some(text) = item.as_str()
+            && !choices.is_empty()
+        {
+            if choices.contains(&text) {
+                return true;
+            }
+            let help = match closest(text, choices.iter().copied()) {
+                Some(meant) => format!("did you mean `{meant}`?"),
+                None => format!("use one of: {}", choices.join(", ")),
+            };
+            self.issues.push(
+                Issue::new("lairport_toml::invalid_type", path.clone(), format!("`{path}` can't be `{text}`"))
+                    .label("not a valid value")
+                    .help(help),
+            );
+            return false;
+        }
+        if !takes(node, item) {
+            let expected = expected(node, self.schema);
+            self.issues.push(
+                Issue::new("lairport_toml::invalid_type", path.clone(), format!("`{path}` must be {expected}"))
+                    .label(format!("expected {expected}"))
+                    .help(type_help(node, item, path, self.schema)),
+            );
+            return false;
+        }
+        if let Some(table) = item.as_table_like() {
+            return self.table(table, node, path);
+        }
+
+        let entries: Vec<Item> = match item {
+            Item::ArrayOfTables(tables) => tables.iter().cloned().map(Item::Table).collect(),
+            Item::Value(toml_edit::Value::Array(values)) => values.iter().cloned().map(Item::Value).collect(),
+            _ => Vec::new(),
+        };
+        let mut readable = true;
+        for (index, entry) in entries.iter().enumerate() {
+            path.0.push(Segment::Index(index));
+            readable &= self.item(entry, &node["items"], path);
+            path.0.pop();
+        }
+        readable
     }
 }
 
-fn check_item(item: &Item, node: &Value, root: &Value, path: &mut KeyPath, issues: &mut Vec<Issue>) {
-    let node = resolve(node, root);
-    if let Some(table) = item.as_table_like() {
-        check_keys(table, node, root, path, issues);
-        return;
-    }
-    let Some(items) = node.get("items") else { return };
-    let tables: Vec<&dyn TableLike> = match item {
-        Item::ArrayOfTables(array) => array.iter().map(|table| table as &dyn TableLike).collect(),
-        Item::Value(value) => value
-            .as_array()
-            .map(|array| {
-                array.iter().filter_map(|value| value.as_inline_table()).map(|t| t as &dyn TableLike).collect()
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
-    for (index, table) in tables.into_iter().enumerate() {
-        path.0.push(Segment::Index(index));
-        check_keys(table, items, root, path, issues);
-        path.0.pop();
+/// The values an enum key takes, or none for any other key.
+fn choices(node: &Value) -> Vec<&str> {
+    let options = node["oneOf"].as_array().into_iter().flatten().chain([node]);
+    options
+        .flat_map(|option| option["enum"].as_array().into_iter().flatten().chain(option.get("const")))
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// The JSON type a key takes, or an empty string when it takes any.
+fn type_of(node: &Value) -> &str {
+    match &node["type"] {
+        Value::Array(names) => names.iter().filter_map(Value::as_str).find(|name| *name != "null").unwrap_or_default(),
+        _ if node["oneOf"].is_array() => "string",
+        name => name.as_str().unwrap_or_default(),
     }
 }
 
-/// Follows a `$ref` to the schema it names.
-fn resolve<'a>(node: &'a Value, root: &'a Value) -> &'a Value {
-    match node.get("$ref").and_then(Value::as_str).and_then(|r| r.strip_prefix("#/$defs/")) {
-        Some(name) => &root["$defs"][name],
-        None => node,
+fn takes(node: &Value, item: &Item) -> bool {
+    match type_of(node) {
+        "string" => item.is_str(),
+        "boolean" => item.is_bool(),
+        // Only what the key can hold: `validate` says why a number such as an old API level is refused.
+        "integer" => item.as_integer().is_some_and(|number| match node["format"].as_str() {
+            Some("uint16") => u16::try_from(number).is_ok(),
+            Some("uint32") => u32::try_from(number).is_ok(),
+            _ => true,
+        }),
+        "number" => item.is_integer() || item.is_float(),
+        "array" => item.is_array() || item.is_array_of_tables(),
+        "object" => item.is_table_like(),
+        _ => true,
+    }
+}
+
+/// What a key takes, in words, such as `a list of text`.
+fn expected(node: &Value, root: &Value) -> String {
+    match type_of(node) {
+        "string" => "text".into(),
+        "boolean" => "`true` or `false`".into(),
+        "integer" => match (node["minimum"].as_u64(), node["maximum"].as_u64()) {
+            (Some(min), Some(max)) => format!("a whole number from {min} to {max}"),
+            (Some(min), None) => format!("a whole number of {min} or more"),
+            _ => "a whole number".into(),
+        },
+        "number" => "a number".into(),
+        "array" => match type_of(resolve(&node["items"], root)) {
+            "string" => "a list of text".into(),
+            "object" => "a list of tables".into(),
+            _ => "a list".into(),
+        },
+        _ => "a table".into(),
+    }
+}
+
+/// How to write the value at `path` so that its key takes it.
+fn type_help(node: &Value, item: &Item, path: &KeyPath, root: &Value) -> String {
+    use toml_edit::Value::{Datetime, Float, Integer, String};
+
+    let choices = choices(node);
+    if !choices.is_empty() {
+        return format!("use one of: {}", choices.join(", "));
+    }
+    let written = item.as_value().map(|value| value.clone().decorated("", "").to_string()).unwrap_or_default();
+    let such_as = sample(node).map(|sample| format!(", such as {}", line(path, &sample))).unwrap_or_default();
+    match (type_of(node), item.as_value()) {
+        ("string", Some(Integer(_) | Float(_) | Datetime(_))) => {
+            format!("write it in quotes, as {}", line(path, &format!("\"{written}\"")))
+        }
+        ("string", _) => format!("write text in quotes{such_as}"),
+        ("boolean", _) => format!("use {} or {}, without quotes", line(path, "true"), line(path, "false")),
+        ("integer", Some(String(text)))
+            if text.value().parse().is_ok_and(|n: i64| takes(node, &toml_edit::value(n))) =>
+        {
+            format!("write it without quotes, as {}", line(path, text.value()))
+        }
+        ("integer" | "number", _) => format!("write a number without quotes{such_as}"),
+        ("array", _) if type_of(resolve(&node["items"], root)) == "object" => {
+            format!("write each one under its own `[[{path}]]`")
+        }
+        ("array", Some(String(_))) => format!("write it as a list, as {}", line(path, &format!("[{written}]"))),
+        ("array", _) => format!("write a list in square brackets{such_as}"),
+        _ => match path.0.split_last() {
+            Some((Segment::Index(_), list)) => {
+                format!("write each one under its own `[[{}]]`", KeyPath(list.to_vec()))
+            }
+            _ => format!("write it as `[{path}]`, on a line of its own"),
+        },
+    }
+}
+
+/// How to add the missing key at `path`.
+fn missing_help(node: &Value, path: &KeyPath) -> String {
+    let choices = choices(node);
+    match (type_of(node), sample(node)) {
+        _ if !choices.is_empty() => format!("add it with one of: {}", choices.join(", ")),
+        ("object", _) => format!("add `[{path}]` to lairport.toml"),
+        (_, Some(sample)) => format!("add it, such as {}", line(path, &sample)),
+        _ => "add it".into(),
+    }
+}
+
+/// A value the key takes, as TOML: its example, its default, or its lowest number.
+fn sample(node: &Value) -> Option<String> {
+    let empty = |value: &Value| value.as_array().is_some_and(Vec::is_empty);
+    [&node["examples"][0], &node["default"], &node["minimum"]]
+        .into_iter()
+        .find(|value| !value.is_null() && !empty(value))
+        .map(Value::to_string)
+}
+
+/// `value` as the line of the file that sets the key at `path`, or alone for an entry of a list.
+fn line(path: &KeyPath, value: &str) -> String {
+    match path.0.last() {
+        Some(Segment::Key(key)) => format!("`{} = {value}`", toml_edit::Key::new(key)),
+        _ => format!("`{value}`"),
     }
 }
 
@@ -263,21 +457,4 @@ pub(crate) fn locate(document: &Document<String>, path: &KeyPath) -> Option<Rang
         node = next;
     }
     found
-}
-
-static UNKNOWN_VARIANT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"unknown variant `([^`]*)`, expected (?:one of )?(.*)").unwrap());
-
-fn type_issue(message: &str) -> Issue {
-    let message = message.trim();
-    let mut issue = Issue::new("lairport_toml::invalid_type", KeyPath::default(), message).label(message);
-    if let Some(captures) = UNKNOWN_VARIANT.captures(message) {
-        let expected: Vec<&str> = captures[2].split(", ").map(|v| v.trim_matches(|c| c == '`' || c == ' ')).collect();
-        issue = issue.label(format!("`{}` is not a valid value", &captures[1]));
-        issue = match closest(&captures[1], expected.iter().copied()) {
-            Some(suggestion) => issue.help(format!("did you mean `{suggestion}`?")),
-            None => issue.help(format!("use one of: {}", expected.join(", "))),
-        };
-    }
-    issue
 }
