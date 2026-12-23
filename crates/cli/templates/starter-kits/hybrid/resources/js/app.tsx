@@ -1,5 +1,7 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
+import { createRoot } from 'react-dom/client';
+import { ErrorBoundary, ErrorScreen } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/sonner';
 import { initializeTheme } from '@/hooks/use-appearance';
 import AppLayout from '@/layouts/app-layout';
@@ -23,16 +25,57 @@ void createInertiaApp({
     strictMode: true,
     withApp(app) {
         return (
-            <>
+            <ErrorBoundary>
                 {app}
                 <Toaster />
-            </>
+            </ErrorBoundary>
         );
     },
     progress: {
         color: '#4B5563',
     },
+}).catch((error: unknown) => {
+    // The first page didn't load, so there is no app yet for the error boundary to be in.
+    if (!reloading) {
+        console.error(error);
+        createRoot(document.getElementById('app')!).render(<ErrorScreen />);
+        // Inertia never started, so a tab tap loads its page in full.
+        router.on('before', (event) => {
+            event.preventDefault();
+            location.assign(event.detail.visit.url);
+        });
+    }
 });
+
+// After a deploy, an open page can ask for a script that is gone. Reload once for the new ones, and
+// show the error screen when that didn't help.
+let reloading = false;
+
+function reloadOnce(): boolean {
+    try {
+        if (Date.now() - Number(sessionStorage.getItem('reloaded_at')) < 60_000) {
+            return false;
+        }
+
+        sessionStorage.setItem('reloaded_at', String(Date.now()));
+    } catch {
+        return false;
+    }
+
+    location.reload();
+
+    return true;
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('vite:preloadError', (event) => {
+        reloading ||= reloadOnce();
+
+        if (reloading) {
+            event.preventDefault();
+        }
+    });
+}
 
 // This will set light / dark mode on load...
 initializeTheme();
