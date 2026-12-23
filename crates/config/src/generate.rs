@@ -717,6 +717,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var loadingWait: DispatchWorkItem?
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: URL?
+    // The page whose screen the hidden web page waits for, or that shows as it is for want of one.
+    private var awaited: URL?
+    private var revealLimit: DispatchWorkItem?
     // The page the app was on when the system closed it, until the first page has loaded.
     private var pageToReopen: URL?
     // Whether the last page was for a signed-out user.
@@ -1670,6 +1673,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         guard let screens = screens, let webview = webview, let url = webview.url else { return }
         if url == webPage { return hideScreen() }
         webPage = nil
+        if url != awaited { awaited = nil }
         if url.scheme == "lairport" {
             // Before a page of the server has shown, a saved page is enough, as only the server's are saved.
             if let to = offlinePage(), appOrigin == nil || onServer(to),
@@ -1682,14 +1686,25 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             return
         }
         guard onServer(url), let rule = rule(for: url.path), rule.native else { return hideScreen() }
-        if !screenShown { showLoading() }
+        // Until its screen draws, the web page stays hidden, so it doesn't show for a moment first.
+        if !screenShown && url != awaited { awaitScreen(webview) }
+        awaited = url
         let forgotten = timesForgotten
-        webview.evaluateJavaScript("JSON.stringify(window.__lairportPage ?? null)") { [weak self] result, _ in
-            // A web page without `@lairport/core` has no page object, so no screen is on its way.
-            if result as? String == "null", !webview.isLoading { self?.endLoading() }
+        webview.evaluateJavaScript(
+            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })"
+        ) { [weak self] result, _ in
+            guard let self = self, webview.url == url, let json = result as? String,
+                let answer = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
+            // A page without `@lairport/core`, or with an old one, never reports a page object, so it
+            // shows as it is. The page before can still answer for one on its way.
+            if answer["loaded"] as? Bool == true, answer["hooks"] as? Bool != true {
+                guard let at = (answer["at"] as? String).flatMap({ self.resolve($0) }), self.decoded(at) == self.decoded(url) else { return }
+                self.hideScreen()
+                return self.pageDrew()
+            }
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
-            guard let self = self, webview.url == url, let json = result as? String, let data = json.data(using: .utf8),
+            guard let data = (answer["page"] as? String)?.data(using: .utf8),
                 let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let address = object["url"] as? String else { return }
             guard let pageURL = self.resolve(address, on: url) else {
@@ -1713,7 +1728,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // so it can leave messages such as a form's status toast to the screen.
     private func coverPage(_ webview: WKWebView, pageURL: String? = nil) {
         screenShown = true
-        endLoading()
+        awaited = nil
+        revealPage()
         drawButtons()
         webview.scrollView.refreshControl = nil
         webview.accessibilityElementsHidden = true
@@ -1723,8 +1739,29 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
     }
 
-    private func hideScreen() {
+    // It shows after 3 seconds anyway, for a page that never reports its page object. A page still on
+    // its way then hides again as it arrives.
+    private func awaitScreen(_ webview: WKWebView) {
+        webview.alpha = 0
+        revealLimit?.cancel()
+        let limit = DispatchWorkItem { [weak self] in
+            self?.awaited = nil
+            self?.revealPage()
+        }
+        revealLimit = limit
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: limit)
+        showLoading()
+    }
+
+    private func revealPage() {
+        revealLimit?.cancel()
+        revealLimit = nil
+        webview?.alpha = 1
         endLoading()
+    }
+
+    private func hideScreen() {
+        revealPage()
         guard screenShown else { return }
         screenShown = false
         drawButtons()
@@ -1802,10 +1839,6 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 spinner.centerYAnchor.constraint(equalTo: page.centerYAnchor),
             ])
             spinner.startAnimating()
-            // It gives up after 3 seconds in all, for a page that never reports its page object.
-            let limit = DispatchWorkItem { [weak self] in self?.endLoading() }
-            loadingWait = limit
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: limit)
         }
     }
 
@@ -2645,6 +2678,8 @@ class ScreenActions(
     val fail: (Int) -> Unit,
     val theme: () -> String,
     val setTheme: (String) -> Unit,
+    /// The page's title, which TalkBack says as its screen appears.
+    val title: () -> String,
 )
 
 /// The app's own screens, which `LairportScreens.kt` draws when apps/native/android/screens has them.
@@ -2745,6 +2780,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var loadingSign: View? = null
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: String? = null
+    // The page whose screen the hidden web page waits for, or that shows as it is for want of one.
+    private var awaited: String? = null
     // Saved pages are written, read, and deleted in turn.
     private val pageQueue = java.util.concurrent.Executors.newSingleThreadExecutor()
     // How often the saved pages were forgotten, so a page read before a logout isn't saved after it.
@@ -2763,6 +2800,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         old.removeCallbacks(revealPage)
         old.removeCallbacks(drawLoading)
         loadingSign = null
+        awaited = null
         this.activity = activity
         header = null
         backIcon = null
@@ -3028,13 +3066,18 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             // without the reason.
             if (page == insecure) return
             tauri.onPageFinished(view, url)
-            if (page != busy) return restore(view, url)
+            if (page != busy) return loaded(view, url)
             busy = null
             // A 503 with an Inertia page is the app's own error page, so it stays.
             val offline = org.json.JSONObject.quote(offlineAddress(url, "busy"))
             view.evaluateJavascript(
                 "(() => { if (document.querySelector('script[data-page]')) return false; location.replace($offline); return true; })()",
-            ) { left -> if (left != "true") restore(view, url) }
+            ) { left -> if (left != "true") loaded(view, url) }
+        }
+        // The first question about the page's screen can come before its scripts have run.
+        private fun loaded(view: WebView, url: String) {
+            restore(view, url)
+            view.url?.let { showScreen(view, it) }
         }
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             loads(request)
@@ -3624,6 +3667,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val frame = frame ?: return
         if (url == webPage) return hideScreen()
         webPage = null
+        if (url != awaited) awaited = null
         val page = Uri.parse(url)
         if (page.host == "lairport.localhost") {
             val to = page.getQueryParameter("to")
@@ -3640,20 +3684,30 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val rule = rule(page.path ?: "/")
         if (!onServer(url) || !rule.native) return hideScreen()
         // Until its screen draws, the web page stays hidden, so it doesn't show for a moment first.
-        // It shows after a few seconds anyway, for a page that never reports its page object.
-        if (!screenShown) {
+        // It shows after 3 seconds anyway, for a page that never reports its page object.
+        if (!screenShown && url != awaited) {
             webView.alpha = 0f
             webView.removeCallbacks(revealPage)
             webView.postDelayed(revealPage, 3000)
             showLoading()
         }
+        awaited = url
         val timesForgotten = timesForgotten
-        webView.evaluateJavascript("JSON.stringify(window.__lairportPage ?? null)") { result ->
-            val json = runCatching { org.json.JSONTokener(result).nextValue() as? String }.getOrNull() ?: return@evaluateJavascript
-            val pageUrl = runCatching { org.json.JSONObject(json).getString("url") }.getOrNull()
+        webView.evaluateJavascript(
+            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })",
+        ) { result ->
+            val answer = runCatching { org.json.JSONObject(org.json.JSONTokener(result).nextValue() as String) }.getOrNull()
+            if (answer == null || webView.url != url) return@evaluateJavascript
+            // A page without `@lairport/core`, or with an old one, never reports a page object, so it
+            // shows as it is. The page before can still answer for one on its way.
+            if (answer.getBoolean("loaded") && !answer.getBoolean("hooks")) {
+                if (decoded(answer.getString("at")) == decoded(url)) hideScreen()
+                return@evaluateJavascript
+            }
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
-            if (webView.url != url || pageUrl == null) return@evaluateJavascript
+            val json = answer.getString("page")
+            val pageUrl = runCatching { org.json.JSONObject(json).getString("url") }.getOrNull() ?: return@evaluateJavascript
             val address = resolve(url, pageUrl) ?: return@evaluateJavascript hideScreen()
             if (decoded(address) != decoded(url)) return@evaluateJavascript
             if (screens.show(frame, json, false, rule.pullToRefresh, night(activity.resources.configuration), screenActions)) {
@@ -3673,6 +3727,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // so it can leave messages such as a form's status toast to the screen.
     private fun coverPage(webView: WebView, pageUrl: String? = null) {
         screenShown = true
+        awaited = null
         endLoading()
         drawButtons()
         refresh?.isEnabled = false
@@ -3684,8 +3739,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
     }
 
+    // A page still on its way then hides again as it arrives.
     private val revealPage = Runnable {
         if (!screenShown) {
+            awaited = null
             webView?.alpha = 1f
             endLoading()
         }
@@ -3789,6 +3846,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         fail = { status -> showFailure(status) },
         theme = { preferences.getString("theme", "system") ?: "system" },
         setTheme = { theme -> changeTheme(theme) },
+        title = { webView?.title.orEmpty().ifEmpty { activity.title.toString() } },
     )
 
     private fun sendForm(url: String, data: String, files: String) {

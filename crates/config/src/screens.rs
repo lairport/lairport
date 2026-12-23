@@ -331,6 +331,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -358,6 +359,9 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
     private var navigator: NativeNavigator? = null
     private var shown by mutableStateOf<Shown?>(null)
     private var view: ComposeView? = null
+    // The screen's component and path, which stay the same as a filter changes the query or a form
+    // comes back with errors.
+    private var place: String? = null
 
     // A pull's spinner turns until the page comes back with its props, or gives up after a while.
     private var refreshing by mutableStateOf(false)
@@ -384,10 +388,28 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
             frame.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         view.visibility = View.VISIBLE
+        val place = "$component ${url.substringBefore('?')}"
+        if (place != this.place) {
+            this.place = place
+            moveTalkBack(view, place, actions)
+        }
         return true
     }
 
+    // TalkBack moves to a pane as it appears, and says its title. Compose needs a moment to draw the
+    // screen, and Inertia to set the page's title.
+    private fun moveTalkBack(view: ComposeView, place: String, actions: ScreenActions) {
+        view.postDelayed({
+            if (place == this.place) {
+                ViewCompat.setAccessibilityPaneTitle(view, null)
+                ViewCompat.setAccessibilityPaneTitle(view, actions.title())
+            }
+        }, 100)
+    }
+
     override fun hide() {
+        place = null
+        view?.let { ViewCompat.setAccessibilityPaneTitle(it, null) }
         view?.visibility = View.GONE
         endVisit()
         shown = null
@@ -630,6 +652,9 @@ final class LairportScreens: LairportScreenHost {
     private lazy var host = UIHostingController(rootView: LairportScreenRoot(model: model))
     // One navigator for every page, so a screen that stays sees its form come back with errors.
     private var navigator: NativeNavigator?
+    // The screen's component and path, which stay the same as a filter changes the query or a form
+    // comes back with errors.
+    private var place: String?
 
     // The app calls it on the main thread, where the screens live.
     func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool {
@@ -652,23 +677,45 @@ final class LairportScreens: LairportScreenHost {
             return false
         }
         navigator.show(object)
+        let url = object["url"] as? String ?? ""
         model.shown = LairportShown(
-            url: object["url"] as? String ?? "", screen: screen, saved: saved, refreshable: refreshable, reload: { actions.reload([]) })
+            url: url, screen: screen, saved: saved, refreshable: refreshable, reload: { actions.reload([]) })
         model.settle()
         let view = host.view!
-        if view.superview !== webview.superview, let parent = webview.superview {
-            view.removeFromSuperview()
-            view.translatesAutoresizingMaskIntoConstraints = false
-            parent.insertSubview(view, aboveSubview: webview)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: webview.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: webview.trailingAnchor),
-                view.topAnchor.constraint(equalTo: webview.topAnchor),
-                view.bottomAnchor.constraint(equalTo: webview.bottomAnchor),
-            ])
-        }
+        if let parent = webview.superview { move(to: parent, over: webview) }
         view.isHidden = false
+        let place = "\(component) \(url.prefix { $0 != "?" })"
+        if place != self.place {
+            self.place = place
+            // VoiceOver moves to the screen as it appears. SwiftUI needs a moment to draw it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                if self?.place == place { UIAccessibility.post(notification: .screenChanged, argument: view) }
+            }
+        }
         return true
+    }
+
+    // The WebView moves between the window and a sheet, and the screen with it, as a child of the
+    // controller there. SwiftUI's keyboard, rotation, and dialogs need one.
+    @MainActor
+    private func move(to parent: UIView, over webview: WKWebView) {
+        let view = host.view!
+        let controller = sequence(first: parent as UIResponder, next: { $0.next })
+            .first(where: { $0 is UIViewController }) as? UIViewController
+        if view.superview === parent && host.parent === controller { return }
+        if host.parent != nil { host.willMove(toParent: nil) }
+        view.removeFromSuperview()
+        host.removeFromParent()
+        controller?.addChild(host)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        parent.insertSubview(view, aboveSubview: webview)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: webview.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: webview.trailingAnchor),
+            view.topAnchor.constraint(equalTo: webview.topAnchor),
+            view.bottomAnchor.constraint(equalTo: webview.bottomAnchor),
+        ])
+        if let controller = controller { host.didMove(toParent: controller) }
     }
 
     // The prop that doesn't fit, such as `receipt.total`, and why.
@@ -691,6 +738,7 @@ final class LairportScreens: LairportScreenHost {
     var view: UIView? { host.viewIfLoaded }
 
     func hide() {
+        place = nil
         host.view.isHidden = true
         model.shown = nil
         endVisit()

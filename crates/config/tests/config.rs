@@ -4943,17 +4943,78 @@ fn a_slow_native_page_shows_that_it_is_on_its_way() {
     let wait = between(&ios, "    private func showLoading() {", "\n    }\n");
     assert!(wait.contains("deadline: .now() + 0.4"), "{wait}");
     let show = between(&android, "    private fun showScreen(", "\n    }\n");
-    assert!(between(show, "if (!screenShown) {", "        }\n").contains("showLoading()"), "{show}");
-    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
-    assert!(show.contains("if !screenShown { showLoading() }"), "{show}");
-    for (shell, starts) in [
-        (&android, ["    private fun coverPage(", "    private fun hideScreen() {", "    private val revealPage = "]),
-        (&ios, ["    private func coverPage(", "    private func hideScreen() {", "            let limit = "]),
+    assert!(between(show, "if (!screenShown && url != awaited) {", "        }\n").contains("showLoading()"), "{show}");
+    assert!(between(&ios, "    private func awaitScreen(", "\n    }\n").contains("showLoading()"), "{ios}");
+    for (shell, start) in [
+        (&android, "    private fun coverPage("),
+        (&android, "    private fun hideScreen() {"),
+        (&android, "    private val revealPage = "),
+        (&ios, "    private func revealPage() {"),
     ] {
-        for start in starts {
-            assert!(between(shell, start, "\n    }\n").contains("endLoading()"), "{start}");
-        }
+        assert!(between(shell, start, "\n    }\n").contains("endLoading()"), "{start}");
     }
+}
+
+/// A plain page at a native path stayed blank for three seconds.
+#[test]
+fn a_native_page_hides_until_its_screen_draws_or_none_can() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let question = "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', \
+        hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })";
+
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    let steps = ["webView.alpha = 0f", "postDelayed(revealPage, 3000)", "awaited = url", question];
+    assert!(steps.map(|step| show.find(step).unwrap()).is_sorted(), "{show}");
+    let plain =
+        between(show, r#"if (answer.getBoolean("loaded") && !answer.getBoolean("hooks")) {"#, "            }\n");
+    assert!(plain.contains(r#"if (decoded(answer.getString("at")) == decoded(url)) hideScreen()"#), "{plain}");
+    // It asks again once the page's scripts have run.
+    let finished = between(&android, "override fun onPageFinished(", "\n        }\n");
+    assert_eq!(finished.matches("loaded(view, url)").count(), 2, "{finished}");
+    let loaded = between(&android, "private fun loaded(", "\n        }\n");
+    assert!(loaded.contains("showScreen(view, it)"), "{loaded}");
+
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    let steps = ["if !screenShown && url != awaited { awaitScreen(webview) }", "awaited = url", question];
+    assert!(steps.map(|step| show.find(step).unwrap()).is_sorted(), "{show}");
+    let plain = between(show, r#"answer["hooks"] as? Bool != true {"#, "            }\n");
+    assert!(plain.find("self.decoded(at) == self.decoded(url)") < plain.find("self.hideScreen()"), "{plain}");
+    let hidden = between(&ios, "    private func awaitScreen(", "\n    }\n");
+    assert!(hidden.contains("webview.alpha = 0") && hidden.contains(".now() + 3, execute: limit"), "{hidden}");
+    assert!(between(&ios, "    private func revealPage() {", "\n    }\n").contains("webview?.alpha = 1"));
+    for start in ["    private func coverPage(", "    private func hideScreen() {"] {
+        assert!(between(&ios, start, "\n    }\n").contains("revealPage()"), "{start}");
+    }
+    let finished = between(&ios, "webview.observe(\\.isLoading)", "\n        })");
+    assert!(finished.contains("self?.follow()"), "{finished}");
+}
+
+/// SwiftUI's keyboard, rotation and dialogs need a controller around the screen.
+#[test]
+fn a_native_screen_belongs_to_its_controller_and_takes_the_focus() {
+    let config = with_screens("com.acme.app");
+    let swift = config.ios_screens();
+    let moved = between(&swift, "    private func move(to parent: UIView", "\n    }\n");
+    let steps = [
+        "host.willMove(toParent: nil)",
+        "view.removeFromSuperview()",
+        "host.removeFromParent()",
+        "controller?.addChild(host)",
+        "parent.insertSubview(view, aboveSubview: webview)",
+        "host.didMove(toParent: controller)",
+    ];
+    assert!(steps.map(|step| moved.find(step).unwrap()).is_sorted(), "{moved}");
+
+    // Only for another screen, so a form that comes back with errors leaves the focus alone.
+    let focus = between(&swift, "if place != self.place {", "\n        }\n");
+    assert!(focus.contains("UIAccessibility.post(notification: .screenChanged, argument: view)"), "{focus}");
+    assert!(between(&swift, "    func hide() {", "\n    }\n").contains("place = nil"), "{swift}");
+    let host = config.android_screens();
+    assert!(between(&host, "if (place != this.place) {", "\n        }\n").contains("moveTalkBack("), "{host}");
+    let focus = between(&host, "    private fun moveTalkBack(", "\n    }\n");
+    assert!(focus.contains("ViewCompat.setAccessibilityPaneTitle(view, actions.title())"), "{focus}");
+    assert!(between(&host, "    override fun hide() {", "\n    }\n").contains("place = null"), "{host}");
 }
 
 #[test]
