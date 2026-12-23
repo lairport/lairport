@@ -1,6 +1,7 @@
 //! End-to-end tests of the `lairport` binary against a project shaped like `laravel new --rust`.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -29,10 +30,62 @@ fn laravel_app() -> TempDir {
     dir
 }
 
-fn cli(dir: &Path) -> Command {
+/// The binary on a machine with nothing set up: an empty home folder, and none of your own Android,
+/// Apple, Google Play or Lairport settings. Cargo and rustup stay where they are.
+fn lairport() -> Command {
+    static EMPTY_HOME: LazyLock<TempDir> = LazyLock::new(|| TempDir::new().unwrap());
     let mut command = Command::cargo_bin("lairport").unwrap();
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if ["ANDROID_", "APPLE_", "LAIRPORT_"].iter().any(|prefix| text.starts_with(prefix))
+            || ["NDK_HOME", "GOOGLE_APPLICATION_CREDENTIALS", "XDG_CONFIG_HOME"].contains(&&*text)
+        {
+            command.env_remove(&name);
+        }
+    }
+    for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        if std::env::var_os(name).is_none() {
+            command.env(name, std::env::home_dir().unwrap().join(folder));
+        }
+    }
+    home(&mut command, EMPTY_HOME.path()).env("LOCALAPPDATA", EMPTY_HOME.path());
+    command
+}
+
+/// Gives the command `dir` as its home folder, which Windows reads from `USERPROFILE`. Tests with a
+/// `home` variable of their own call it as `crate::home`.
+fn home<'a>(command: &'a mut Command, dir: &Path) -> &'a mut Command {
+    command.env("HOME", dir).env("USERPROFILE", dir)
+}
+
+fn cli(dir: &Path) -> Command {
+    let mut command = lairport();
     command.current_dir(dir).env("NO_COLOR", "1");
     command
+}
+
+/// A call of the Tauri CLI from `node_modules` in a printed command.
+fn tauri(args: &str) -> String {
+    format!("../../node_modules/.bin/tauri{} {args}", if cfg!(windows) { ".cmd" } else { "" })
+}
+
+/// The same call, right after the `CARGO_BUILD_BUILD_DIR` that gives the app its own build folder.
+fn tauri_in_build_dir(args: &str) -> String {
+    format!("{BUILD_DIR_END} {}", tauri(args))
+}
+
+/// How the app's build folder ends in a printed command, with the closing quote on Windows.
+const BUILD_DIR_END: &str = if cfg!(windows) { r"\target\mobile-build'" } else { "/target/mobile-build" };
+
+/// A path in a printed command. Windows paths have backslashes, so they are quoted.
+fn printed(path: &Path) -> String {
+    if cfg!(windows) { format!("'{}'", path.display()) } else { path.display().to_string() }
+}
+
+/// An upload key's `.properties` file, where a Windows path's backslashes are escaped.
+fn key_properties(keystore: &Path) -> String {
+    let keystore = keystore.display().to_string().replace('\\', r"\\");
+    format!("storeFile={keystore}\nstorePassword=secret\nkeyAlias=upload\n")
 }
 
 fn init(dir: &Path) {
@@ -416,7 +469,7 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
         .assert()
         .success()
         .stderr(predicate::str::contains("npm run").not())
-        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android dev --config"))
+        .stderr(predicate::str::contains(tauri_in_build_dir("android dev --config")))
         // The window opens the LAN URL itself. A `devUrl` would make Tauri proxy every page through
         // its own protocol, where Android and iOS drop Set-Cookie, so sessions and CSRF broke.
         .stderr(predicate::str::contains(r#""url":"http://192.168.1.20:9000/""#))
@@ -458,7 +511,7 @@ fn production_and_development_profiles_set_the_server_url_a_build_loads() {
     let home = TempDir::new().unwrap();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command.args(args).env("HOME", home.path()).env_remove("LAIRPORT_CLOUD_TOKEN").env_remove("LAIRPORT_DEV_URL");
+        crate::home(command.args(args), home.path());
         command
     };
 
@@ -755,11 +808,12 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         // Each app builds in its own Cargo build dir; the skeleton's shared one skips Tauri's
         // build script for the second app on a machine, so TauriActivity.kt goes missing.
         .stderr(predicate::str::contains(format!(
-            "cd apps/native && CARGO_BUILD_BUILD_DIR={}/target/mobile-build ../../node_modules/.bin/tauri android init --ci",
-            resolved.display()
+            "cd apps/native && CARGO_BUILD_BUILD_DIR={} {}",
+            printed(&resolved.join("target").join("mobile-build")),
+            tauri("android init --ci")
         )))
-        .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
-        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri android build --aab"));
+        .stderr(predicate::str::contains(tauri("icon")))
+        .stderr(predicate::str::contains(tauri_in_build_dir("android build --aab")));
 
     // An Android project generated for `cargo tauri` makes Gradle call cargo, which fails where
     // only @tauri-apps/cli is installed, so it is recreated.
@@ -774,7 +828,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .assert()
         .success()
         .stderr(predicate::str::contains("remove apps/native/gen/android, which calls another Tauri CLI"))
-        .stderr(predicate::str::contains("../../node_modules/.bin/tauri android init --ci"));
+        .stderr(predicate::str::contains(tauri("android init --ci")));
     std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"node\"\"\";\n").unwrap();
     cli(root)
         .args(["build", "android", "--dry-run", "--aab"])
@@ -789,7 +843,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
         .args(["build", "android", "--dry-run", "--aab"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("/target/mobile-build cargo tauri android build --aab"));
+        .stderr(predicate::str::contains(format!("{BUILD_DIR_END} cargo tauri android build --aab")));
 }
 
 #[test]
@@ -880,10 +934,7 @@ fn release_builds_target_the_stores() {
     init(root);
     let android = |args: &[&str]| {
         let mut command = cli(root);
-        command.args(["build", "android", "--release", "--dry-run"]).args(args).env("HOME", root);
-        for env in ["ANDROID_KEYSTORE", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"] {
-            command.env_remove(env);
-        }
+        home(command.args(["build", "android", "--release", "--dry-run"]).args(args), root);
         command
     };
 
@@ -895,28 +946,30 @@ fn release_builds_target_the_stores() {
         .stderr(predicate::str::contains("~/.lairport/keystores/com.acme.app.properties"));
     let keys = root.join(".lairport/keystores");
     std::fs::create_dir_all(&keys).unwrap();
-    std::fs::write(keys.join("com.acme.app.properties"), "storeFile=/nowhere/upload.jks\nkeyAlias=upload\n").unwrap();
+    let missing = if cfg!(windows) { r"C:\nowhere\upload.jks" } else { "/nowhere/upload.jks" };
+    let no_password = key_properties(Path::new(missing)).replace("storePassword=secret\n", "");
+    std::fs::write(keys.join("com.acme.app.properties"), no_password).unwrap();
     android(&[])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("the upload keystore /nowhere/upload.jks does not exist"));
+        .stderr(predicate::str::contains(format!("the upload keystore {missing} does not exist")));
     android(&[])
         .env("ANDROID_KEYSTORE", root.join("Cargo.toml"))
         .assert()
         .code(1)
         .stderr(predicate::str::contains("the upload key is missing its storePassword"));
-    std::fs::write(
-        keys.join("com.acme.app.properties"),
-        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", root.join("Cargo.toml").display()),
-    )
-    .unwrap();
+    std::fs::write(keys.join("com.acme.app.properties"), key_properties(&root.join("Cargo.toml"))).unwrap();
 
     android(&["--build-number", "42"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("chmod 600 ~/.lairport/keystores/com.acme.app.properties"))
+        // Windows has no file mode to warn about.
+        .stderr(
+            predicate::str::contains("chmod 600 ~/.lairport/keystores/com.acme.app.properties")
+                .count(usize::from(cfg!(unix))),
+        )
         .stderr(predicate::str::contains(
-            r#"../../node_modules/.bin/tauri android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#,
+            tauri(r#"android build --aab --target aarch64 --target armv7 --config '{"bundle":{"android":{"versionCode":42}}}'"#),
         ));
 
     let path = root.join("lairport.toml");
@@ -925,14 +978,14 @@ fn release_builds_target_the_stores() {
     android(&[])
         .assert()
         .success()
-        .stderr(predicate::str::contains("../../node_modules/.bin/tauri android build --aab --target aarch64 --ci"));
+        .stderr(predicate::str::contains(tauri("android build --aab --target aarch64 --ci")));
 
     cli(root)
         .args(["build", "ios", "--release", "--dry-run"])
         .env("APPLE_DEVELOPMENT_TEAM", "ABCDE12345")
         .assert()
         .success()
-        .stderr(predicate::str::contains("../../node_modules/.bin/tauri ios build --export-method app-store-connect"));
+        .stderr(predicate::str::contains(tauri("ios build --export-method app-store-connect")));
 
     cli(root)
         .args(["build", "ios", "--release", "--simulator", "--dry-run"])
@@ -999,15 +1052,10 @@ fn doctor_finds_emulators_hidden_under_xdg_config_home() {
     std::fs::write(xdg.join(".android/avd/lrm_test.ini"), "").unwrap();
     let doctor = |avd_home: Option<&std::path::Path>| {
         let mut command = cli(root);
-        command
-            .args(["doctor", "--platform", "android"])
-            .env("HOME", root)
-            .env("XDG_CONFIG_HOME", &xdg)
-            .env_remove("ANDROID_USER_HOME");
-        match avd_home {
-            Some(dir) => command.env("ANDROID_AVD_HOME", dir),
-            None => command.env_remove("ANDROID_AVD_HOME"),
-        };
+        home(command.args(["doctor", "--platform", "android"]), root).env("XDG_CONFIG_HOME", &xdg);
+        if let Some(dir) = avd_home {
+            command.env("ANDROID_AVD_HOME", dir);
+        }
         command
     };
 
@@ -1296,7 +1344,7 @@ fn the_desktop_app_runs_and_builds_with_the_same_commands() {
         .assert()
         .success()
         .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
-        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri dev --config"))
+        .stderr(predicate::str::contains(tauri_in_build_dir("dev --config")))
         .stderr(predicate::str::contains(r#""url":"http://127.0.0.1:8080/","width":1200"#))
         .stderr(predicate::str::contains(r#""platforms":["linux","macOS","windows"]"#))
         .stderr(predicate::str::contains("init").not());
@@ -1310,9 +1358,9 @@ fn the_desktop_app_runs_and_builds_with_the_same_commands() {
         .args(["build", "desktop", "--dry-run"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("../../node_modules/.bin/tauri icon"))
+        .stderr(predicate::str::contains(tauri("icon")))
         .stderr(predicate::str::contains("--output icons --png 256 --png 512"))
-        .stderr(predicate::str::contains("/target/mobile-build ../../node_modules/.bin/tauri build"))
+        .stderr(predicate::str::contains(tauri_in_build_dir("build")))
         .stderr(predicate::str::contains("desktop build").not())
         .stderr(predicate::str::contains("init --ci").not());
     cli(root)
@@ -1336,10 +1384,8 @@ fn doctor_finds_rustup_when_cargo_bin_is_not_on_path() {
     // rustup installed Rust, but this shell never sourced ~/.cargo/env.
     std::fs::create_dir_all(root.join(".cargo/bin")).unwrap();
     std::fs::write(root.join(".cargo/bin/rustc"), "").unwrap();
-    cli(root)
-        .args(["doctor", "--platform", "android"])
+    home(cli(root).args(["doctor", "--platform", "android"]), root)
         .env("PATH", "/nonexistent")
-        .env("HOME", root)
         .env_remove("CARGO_HOME")
         .assert()
         .code(1)
@@ -1374,10 +1420,8 @@ fn doctor_catches_a_system_rustc_ahead_of_rustup() {
     );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
 
-    cli(root)
-        .args(["doctor", "--platform", "android"])
+    home(cli(root).args(["doctor", "--platform", "android"]), root)
         .env("PATH", &path)
-        .env("HOME", root)
         .env_remove("RUSTUP_HOME")
         .env_remove("CARGO_HOME")
         .assert()
@@ -1395,10 +1439,8 @@ fn doctor_catches_a_system_rustc_ahead_of_rustup() {
             root.display()
         ),
     );
-    cli(root)
-        .args(["doctor", "--platform", "android"])
+    home(cli(root).args(["doctor", "--platform", "android"]), root)
         .env("PATH", &path)
-        .env("HOME", root)
         .env_remove("RUSTUP_HOME")
         .assert()
         .stderr(predicate::str::contains("is not a rustup toolchain").not());
@@ -1448,13 +1490,9 @@ esac
     let google = server.url();
     let run = || {
         let mut command = cli(root);
-        command
-            .args(["credentials", "android", "setup", "--project", "acme-play"])
-            .env("HOME", &home)
+        crate::home(command.args(["credentials", "android", "setup", "--project", "acme-play"]), &home)
             .env("PATH", &path)
-            .env("LAIRPORT_GOOGLE_API", &google)
-            .env_remove("GOOGLE_APPLICATION_CREDENTIALS")
-            .env_remove("LAIRPORT_CLOUD_TOKEN");
+            .env("LAIRPORT_GOOGLE_API", &google);
         command
     };
     let token = server.mock("POST", "/token").with_body(r#"{"access_token":"ya29.token"}"#).expect(3).create();
@@ -1518,11 +1556,7 @@ fn credentials_android_setup_separate_keeps_an_apps_own_key_beside_the_shared_on
     std::fs::write(&shared, "{}").unwrap();
     let setup = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(["credentials", "android", "setup", "--dry-run"])
-            .args(args)
-            .env("HOME", &home)
-            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        crate::home(command.args(["credentials", "android", "setup", "--dry-run"]).args(args), &home);
         command
     };
 
@@ -1567,10 +1601,7 @@ while [ $# -gt 0 ]; do [ "$1" = -keystore ] && echo key > "$2"; shift; done
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let run = |args: &[&str]| {
         let mut command = cli(root);
-        command.args(args).env("HOME", &home).env("PATH", &path).env_remove("JAVA_HOME");
-        for (env, _) in lairport_config::ANDROID_SIGNING_ENV {
-            command.env_remove(env);
-        }
+        crate::home(command.args(args), &home).env("PATH", &path).env_remove("JAVA_HOME");
         command
     };
 
@@ -1624,11 +1655,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
     std::fs::write(bundles.join("app-universal-release.aab"), b"signed bundle").unwrap();
     let run = |server: &str| {
         let mut command = cli(root);
-        command
-            .args(["submit", "android"])
-            .env("HOME", &home)
-            .env("LAIRPORT_GOOGLE_API", server)
-            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        crate::home(command.args(["submit", "android"]), &home).env("LAIRPORT_GOOGLE_API", server);
         command
     };
 
@@ -1793,14 +1820,10 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
     std::fs::create_dir_all(&keys).unwrap();
     let run = |server: &str| {
         let mut command = cli(root);
-        command
-            .args(["credentials", "ios", "check"])
-            .env("HOME", &home)
+        crate::home(command.args(["credentials", "ios", "check"]), &home)
             .env("LAIRPORT_APPLE_API", server)
             .env("APPLE_API_KEY", "KEY1234567")
-            .env("APPLE_API_ISSUER", "issuer-uuid")
-            .env_remove("APPLE_API_KEY_PATH")
-            .env_remove("APPLE_DEVELOPMENT_TEAM");
+            .env("APPLE_API_ISSUER", "issuer-uuid");
         command
     };
 
@@ -1916,11 +1939,7 @@ fn doctor_release_checks_what_the_stores_need() {
     std::fs::create_dir_all(&home).unwrap();
     let release = |name: &str| {
         let mut command = cli(root);
-        command.args(["doctor", "--json", "--release", "--platform", "android"]).env("HOME", &home);
-        command.env_remove("GOOGLE_APPLICATION_CREDENTIALS");
-        for (env, _) in lairport_config::ANDROID_SIGNING_ENV {
-            command.env_remove(env);
-        }
+        crate::home(command.args(["doctor", "--json", "--release", "--platform", "android"]), &home);
         let output = command.output().unwrap();
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
@@ -1958,11 +1977,7 @@ fn doctor_release_checks_what_the_stores_need() {
     let keys = home.join(".lairport/keystores");
     std::fs::create_dir_all(&keys).unwrap();
     std::fs::write(keys.join("com.acme.app.jks"), "key").unwrap();
-    std::fs::write(
-        keys.join("com.acme.app.properties"),
-        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", keys.join("com.acme.app.jks").display()),
-    )
-    .unwrap();
+    std::fs::write(keys.join("com.acme.app.properties"), key_properties(&keys.join("com.acme.app.jks"))).unwrap();
     std::fs::write(
         home.join(".lairport/google-play.json"),
         r#"{"client_email":"release@acme.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----","token_uri":"https://oauth2.googleapis.com/token"}"#,
@@ -2074,21 +2089,18 @@ fn android_studios_default_sdk_works_without_android_home() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    // Android Studio's default folder on Linux, with an NDK in it (catalog DOC-01).
+    // Android Studio's default folder, in LOCALAPPDATA on Windows, with an NDK in it (catalog DOC-01).
     let home = root.join("home");
     let sdk = home.join(if cfg!(target_os = "macos") { "Library/Android/sdk" } else { "Android/Sdk" });
-    std::fs::create_dir_all(sdk.join("ndk/29.0.13846066")).unwrap();
+    let ndk = sdk.join("ndk").join("29.0.13846066");
+    std::fs::create_dir_all(&ndk).unwrap();
 
-    cli(root)
-        .args(["dev", "android", "--dry-run", "--host", "192.168.1.20"])
-        .env("HOME", &home)
-        .env_remove("ANDROID_HOME")
-        .env_remove("ANDROID_SDK_ROOT")
-        .env_remove("NDK_HOME")
+    crate::home(cli(root).args(["dev", "android", "--dry-run", "--host", "192.168.1.20"]), &home)
+        .env("LOCALAPPDATA", &home)
         .assert()
         .success()
-        .stderr(predicate::str::contains(format!("ANDROID_HOME={}", sdk.display())))
-        .stderr(predicate::str::contains(format!("NDK_HOME={}", sdk.join("ndk/29.0.13846066").display())));
+        .stderr(predicate::str::contains(format!("ANDROID_HOME={}", printed(&sdk))))
+        .stderr(predicate::str::contains(format!("NDK_HOME={}", printed(&ndk))));
 }
 
 #[test]
@@ -2490,7 +2502,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
     let url = server.url();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command.args(args).env("HOME", home.path()).env("LAIRPORT_CLOUD_URL", &url);
+        crate::home(command.args(args), home.path()).env("LAIRPORT_CLOUD_URL", &url);
         command
     };
 
@@ -2601,7 +2613,6 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .stderr(predicate::str::contains("no credits or bonus builds left this month"));
 
     lairport(&["build", "android", "--cloud"])
-        .env_remove("LAIRPORT_CLOUD_TOKEN")
         .assert()
         .failure()
         .stderr(predicate::str::contains("you are not signed in to Lairport Cloud"))
@@ -2617,11 +2628,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
             .android_key_file(),
     );
     std::fs::create_dir_all(key_file.parent().unwrap()).unwrap();
-    std::fs::write(
-        &key_file,
-        format!("storeFile={}\nstorePassword=secret\nkeyAlias=upload\n", keys.join("upload.jks").display()),
-    )
-    .unwrap();
+    std::fs::write(&key_file, key_properties(&keys.join("upload.jks"))).unwrap();
     let mut vault = mockito::Server::new();
     vault
         .mock("PUT", "/v1/projects/com.acme.app/credentials/android")
@@ -2685,9 +2692,7 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
     server.mock("GET", "/v1/builds/d1/artifacts/Acme_1.0.0_x64_en-US.msi").with_body("MSI").create();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(args)
-            .env("HOME", home.path())
+        crate::home(command.args(args), home.path())
             .env("LAIRPORT_CLOUD_URL", server.url())
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -2745,7 +2750,7 @@ fn submit_android_build_sends_that_cloud_build_to_a_destination_without_download
         .create();
     std::fs::write(root.join("notes.txt"), "  Faster sync.\n").unwrap();
 
-    cli(root)
+    crate::home(&mut cli(root), home.path())
         .args([
             "submit",
             "android",
@@ -2758,7 +2763,6 @@ fn submit_android_build_sends_that_cloud_build_to_a_destination_without_download
             "--notes-file",
             "notes.txt",
         ])
-        .env("HOME", home.path())
         .env("LAIRPORT_CLOUD_URL", server.url())
         .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
         .assert()
@@ -2794,9 +2798,7 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
         .create();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(args)
-            .env("HOME", home.path())
+        crate::home(command.args(args), home.path())
             .env("LAIRPORT_CLOUD_URL", server.url())
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -2857,8 +2859,8 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     server.mock("POST", "/v1/auth/device/token").with_body(r#"{"token":"lp_live_123","account":"Acme"}"#).create();
     let url = server.url();
     let lairport = |args: &[&str]| {
-        let mut command = Command::cargo_bin("lairport").unwrap();
-        command.args(args).env("HOME", home.path()).env("LAIRPORT_CLOUD_URL", &url).env_remove("LAIRPORT_CLOUD_TOKEN");
+        let mut command = crate::lairport();
+        crate::home(command.args(args), home.path()).env("LAIRPORT_CLOUD_URL", &url);
         command
     };
 
@@ -2934,9 +2936,7 @@ fn profiles_and_environments_are_managed_from_the_cli() {
         .create();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(args)
-            .env("HOME", home.path())
+        crate::home(command.args(args), home.path())
             .env("LAIRPORT_CLOUD_URL", server.url())
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -3014,9 +3014,7 @@ fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
     let url = server.url();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(args)
-            .env("HOME", home.path())
+        crate::home(command.args(args), home.path())
             .env("LAIRPORT_CLOUD_URL", &url)
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -3142,9 +3140,7 @@ fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
         .create();
     let lairport = |args: &[&str]| {
         let mut command = cli(root);
-        command
-            .args(args)
-            .env("HOME", home.path())
+        crate::home(command.args(args), home.path())
             .env("LAIRPORT_CLOUD_URL", server.url())
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -3192,11 +3188,8 @@ fn auth_status_shows_the_credits_and_bonus_builds_left() {
         )
         .create();
     let status = |json: bool| {
-        let mut command = Command::cargo_bin("lairport").unwrap();
-        command
-            .args(["auth", "status"])
-            .args(json.then_some("--json"))
-            .env("HOME", home.path())
+        let mut command = lairport();
+        crate::home(command.args(["auth", "status"]).args(json.then_some("--json")), home.path())
             .env("LAIRPORT_CLOUD_URL", server.url())
             .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
         command
@@ -3216,10 +3209,7 @@ fn auth_status_shows_the_credits_and_bonus_builds_left() {
 #[test]
 fn login_refuses_a_plain_http_cloud_that_is_not_on_this_machine() {
     let home = TempDir::new().unwrap();
-    Command::cargo_bin("lairport")
-        .unwrap()
-        .arg("login")
-        .env("HOME", home.path())
+    crate::home(lairport().arg("login"), home.path())
         .env("LAIRPORT_CLOUD_URL", "http://cloud.example.com")
         .assert()
         .failure()
@@ -3227,10 +3217,7 @@ fn login_refuses_a_plain_http_cloud_that_is_not_on_this_machine() {
         .stderr(predicate::str::contains("plain http is only for localhost"));
     // A cloud on this machine is fine over plain http, so the request goes out and fails to connect.
     for url in ["http://localhost:9", "http://[::1]:9", "http://cloud.localhost:9"] {
-        Command::cargo_bin("lairport")
-            .unwrap()
-            .arg("login")
-            .env("HOME", home.path())
+        crate::home(lairport().arg("login"), home.path())
             .env("LAIRPORT_CLOUD_URL", url)
             .assert()
             .failure()
@@ -3248,12 +3235,7 @@ fn logout_signs_out_when_the_cloud_cannot_revoke_the_token() {
     for url in [server.url(), "http://127.0.0.1:9".to_owned()] {
         std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
         std::fs::write(&saved, serde_json::json!({ "url": url, "token": "lp_live_123" }).to_string()).unwrap();
-        Command::cargo_bin("lairport")
-            .unwrap()
-            .arg("logout")
-            .env("HOME", home.path())
-            .env_remove("LAIRPORT_CLOUD_URL")
-            .env_remove("LAIRPORT_CLOUD_TOKEN")
+        crate::home(lairport().arg("logout"), home.path())
             .assert()
             .success()
             .stderr(predicate::str::contains("Signed out"))
