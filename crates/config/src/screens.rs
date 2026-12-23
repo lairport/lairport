@@ -264,10 +264,13 @@ internal fun <Props> nativeScreen(type: KSerializer<Props>, content: @Composable
         try {
             propsJson.decodeFromJsonElement(type, props)
             null
-        } catch (error: IllegalArgumentException) {
-            // A SerializationException, or a class that refuses its values with `require`. The lines
-            // after the first repeat the props, which can be private.
-            error.message?.lineSequence()?.first() ?: error.toString()
+        } catch (error: Exception) {
+            // The class's own code can throw anything, such as a serializer that reads a date. Its
+            // message can hold a private value, so the log gets the error's name. A
+            // SerializationException or a `require` says what is wrong in its first line, and the
+            // lines after it repeat the props.
+            val message = if (error is IllegalArgumentException) error.message else null
+            message?.lineSequence()?.first() ?: error.javaClass.name
         }
     },
     content = { props, navigator -> content(remember(props) { propsJson.decodeFromJsonElement(type, props) }, navigator) },

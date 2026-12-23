@@ -567,6 +567,25 @@ class LairportMessageDialogArgs: Decodable {
     let cancelLabel: String?
 }
 
+/// A dialog's one answer. UIKit can close a dialog, or never show it, without running any of its
+/// actions, and the page still waits. The actions hold this, so it goes with them, and `closed`
+/// answers then.
+class LairportDialogAnswer {
+    private var closed: (() -> Void)?
+
+    init(closed: @escaping () -> Void) {
+        self.closed = closed
+    }
+
+    func give(_ answer: () -> Void) {
+        guard closed != nil else { return }
+        closed = nil
+        answer()
+    }
+
+    deinit { closed?() }
+}
+
 class LairportScannerCancelButtonArgs: Decodable {
     let visible: Bool
 }
@@ -1163,7 +1182,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             endMotion()
             forgetPictures()
             if let sheet = sheet {
-                sheet.dismiss(animated: false)
+                sheet.presentingViewController?.dismiss(animated: false)
                 restore(webview)
             }
             currentTab = nil
@@ -1573,16 +1592,17 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // action's index, or none for Cancel.
     @objc public func actionSheet(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportActionSheetArgs.self)
-        DispatchQueue.main.async {
-            guard let webview = self.webview, let host = self.topController() else { return invoke.resolve([:]) }
+        let answer = LairportDialogAnswer { invoke.resolve([:]) }
+        DispatchQueue.main.async { self.onTop { host in
+            guard let webview = self.webview, let host = host else { return }
             let sheet = UIAlertController(title: args.title, message: args.message, preferredStyle: .actionSheet)
             for (index, action) in args.actions.enumerated() {
                 sheet.addAction(UIAlertAction(title: action.label, style: action.destructive == true ? .destructive : .default) { _ in
-                    invoke.resolve(["index": index])
+                    answer.give { invoke.resolve(["index": index]) }
                 })
             }
             // On iPad, a tap outside the popover chooses Cancel too.
-            sheet.addAction(UIAlertAction(title: args.cancelLabel ?? lairportText("Cancel"), style: .cancel) { _ in invoke.resolve([:]) })
+            sheet.addAction(UIAlertAction(title: args.cancelLabel ?? lairportText("Cancel"), style: .cancel) { _ in answer.give { invoke.resolve([:]) } })
             // An iPad shows it as a popover, which needs a place to point at. An iPhone shows it
             // from the bottom of the screen, with Cancel.
             if UIDevice.current.userInterfaceIdiom == .pad, let popover = sheet.popoverPresentationController {
@@ -1591,35 +1611,47 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 popover.permittedArrowDirections = []
             }
             host.present(sheet, animated: true)
-        }
+        } }
     }
 
-    // The controller on top, such as a sheet, which shows the next one.
-    private func topController() -> UIViewController? {
-        var top = webview?.window?.rootViewController
+    // Calls `show` with the controller on top, such as a sheet, which shows the next one. UIKit drops
+    // what shows over a controller that is still coming or going, so this waits for it. While the
+    // page is in a sheet, its backdrop is what stays in the window. Call it on the main thread.
+    private func onTop(_ show: @escaping (UIViewController?) -> Void) {
+        var top = (backdrop ?? webview)?.window?.rootViewController
         while let presented = top?.presentedViewController {
+            if presented.isBeingPresented || presented.isBeingDismissed {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.onTop(show) }
+                return
+            }
             top = presented
         }
-        return top
+        show(top)
     }
 
     // `native.dialog.alert` and `confirm`: the system's alert. Resolves whether the user chose OK.
-    // Without a `cancelLabel` it has only OK.
+    // Without a `cancelLabel` it has only OK. One that closes by itself, such as with the sheet
+    // under it, wasn't OK.
     @objc public func messageDialog(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportMessageDialogArgs.self)
-        DispatchQueue.main.async {
-            guard let host = self.topController() else {
-                return invoke.reject("The app has no window to show the dialog in. Show it once the page is on screen.")
+        let answer = LairportDialogAnswer { invoke.resolve(["ok": false]) }
+        DispatchQueue.main.async { self.onTop { host in
+            guard let host = host else {
+                return answer.give {
+                    invoke.reject("The app has no window to show the dialog in. Show it once the page is on screen.")
+                }
             }
             let alert = UIAlertController(title: args.title, message: args.message, preferredStyle: .alert)
             if let cancelLabel = args.cancelLabel {
-                alert.addAction(UIAlertAction(title: cancelLabel, style: .cancel) { _ in invoke.resolve(["ok": false]) })
+                alert.addAction(UIAlertAction(title: cancelLabel, style: .cancel) { _ in answer.give { invoke.resolve(["ok": false]) } })
             }
-            let ok = UIAlertAction(title: args.okLabel ?? lairportText("OK"), style: .default) { _ in invoke.resolve(["ok": true]) }
+            let ok = UIAlertAction(title: args.okLabel ?? lairportText("OK"), style: .default) { _ in
+                answer.give { invoke.resolve(["ok": true]) }
+            }
             alert.addAction(ok)
             alert.preferredAction = ok
             host.present(alert, animated: true)
-        }
+        } }
     }
 
     // `native.scanner.scan`: the barcode scanner's camera covers the page and has no way out of
@@ -2151,10 +2183,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             sheet.topViewController?.title = webview.title
             return
         }
-        guard let parent = webview.superview, var host = parent.window?.rootViewController else { return }
-        while let presented = host.presentedViewController {
-            host = presented
-        }
+        guard let parent = webview.superview, parent.window?.rootViewController != nil else { return }
         let backdrop = UIView(frame: webview.frame)
         backdrop.backgroundColor = webview.backgroundColor
         if let next = nextBackdrop, next.path == page {
@@ -2179,12 +2208,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let sheet = UINavigationController(rootViewController: content)
         sheet.presentationController?.delegate = self
         self.sheet = sheet
-        host.present(sheet, animated: true)
+        onTop { [weak self] host in
+            // Another visit can close it before it shows.
+            if self?.sheet === sheet { host?.present(sheet, animated: true) }
+        }
     }
 
     // Close, or a swipe down, goes back to the page under the sheet.
     @objc private func closeSheet() {
-        sheet?.dismiss(animated: true) { [weak self] in self?.closed() }
+        sheet?.presentingViewController?.dismiss(animated: true) { [weak self] in self?.closed() }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -2209,10 +2241,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
     }
 
-    // An open sheet closes, and the page it held shows under it.
+    // An open sheet closes, and the page it held shows under it. What presented the sheet dismisses
+    // it, because a sheet with a dialog over it would dismiss only the dialog.
     private func leaveSheet(_ webview: WKWebView) {
         if let sheet = sheet {
-            sheet.dismiss(animated: true)
+            sheet.presentingViewController?.dismiss(animated: true)
             restore(webview)
         }
         backdrop?.removeFromSuperview()

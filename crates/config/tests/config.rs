@@ -4357,6 +4357,28 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
     assert!(kotlin.contains(r#"invoke.reject("Command haptic not found"#));
 }
 
+/// UIKit drops an alert over a sheet that is closing, and closes one with the sheet under it. No
+/// action runs either way, and the page waited forever.
+#[test]
+fn every_dialog_on_ios_answers() {
+    let swift = Config::parse(FULL, "lairport.toml").unwrap().ios_plugin();
+    let top = between(&swift, "    private func onTop(", "\n    }\n");
+    assert!(top.contains("if presented.isBeingPresented || presented.isBeingDismissed {"), "{top}");
+    assert!(between(&swift, "class LairportDialogAnswer {", "\n}\n").contains("deinit { closed?() }"));
+    for (method, closed) in [("actionSheet", "[:]"), ("messageDialog", r#"["ok": false]"#)] {
+        let dialog = between(&swift, &format!("public func {method}("), "\n    }\n");
+        assert!(dialog.contains(&format!("LairportDialogAnswer {{ invoke.resolve({closed}) }}")), "{dialog}");
+        assert!(dialog.contains("self.onTop { host in"), "{dialog}");
+        assert!(!dialog.contains("{ _ in invoke."), "{dialog}");
+    }
+    assert!(between(&swift, "    private func present(", "\n    }\n").contains("onTop {"));
+
+    // A controller that shows a dialog dismisses that, and stays.
+    assert_eq!(swift.matches("sheet.presentingViewController?.dismiss(").count(), 2);
+    assert!(swift.contains("sheet?.presentingViewController?.dismiss("));
+    assert!(!swift.contains("sheet.dismiss(") && !swift.contains("sheet?.dismiss("));
+}
+
 #[test]
 fn haptics_on_ios_run_on_the_main_thread_and_need_the_plugin() {
     let without = Config::parse(MINIMAL, "lairport.toml").unwrap().ios_plugin();
@@ -5425,7 +5447,9 @@ fn the_navigator_is_generated() {
         "fun FormErrors(navigator: NativeNavigator, shown: List<String>)",
         "ignoreUnknownKeys = true\n    explicitNulls = false",
         // The rest of the message repeats the props, which the log must not hold.
-        "error.message?.lineSequence()?.first()",
+        "val message = if (error is IllegalArgumentException) error.message else null\n            message?.lineSequence()?.first()",
+        // A serializer that reads a date throws neither of the errors that kotlinx.serialization does.
+        "} catch (error: Exception) {",
     ] {
         assert!(kotlin.contains(item), "{item} is not in {kotlin}");
     }
