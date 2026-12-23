@@ -1039,7 +1039,7 @@ Work with the Lairport Cloud agent's runs for your app
 
 Write what an agent run applied into this checkout, as uncommitted changes.
 
-Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Refuses to touch a file with uncommitted changes of yours unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Merges them with the commits you made since the run started, and writes nothing when they conflict or when a file has uncommitted changes of yours, unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
 
 **Usage:** `lairport agent pull [OPTIONS] <RUN>`
 
@@ -1049,7 +1049,7 @@ Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its
 
 ###### **Options:**
 
-* `--force` — Overwrite files that have uncommitted changes
+* `--force` — Replace your files with the agent's, uncommitted changes and later commits included
 * `--dry-run` — Show the changes without writing anything
 
 

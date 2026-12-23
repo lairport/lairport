@@ -318,12 +318,13 @@ pub enum AgentCommand {
     ///
     /// Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID.
     /// Adds and replaces the files the agent changed and deletes the ones it removed, relative to
-    /// the app's directory. Refuses to touch a file with uncommitted changes of yours unless you
-    /// pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+    /// the app's directory. Merges them with the commits you made since the run started, and writes
+    /// nothing when they conflict or when a file has uncommitted changes of yours, unless you pass
+    /// --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
     Pull {
         /// The agent run, such as 2.
         run: String,
-        /// Overwrite files that have uncommitted changes.
+        /// Replace your files with the agent's, uncommitted changes and later commits included.
         #[arg(long)]
         force: bool,
         /// Show the changes without writing anything.

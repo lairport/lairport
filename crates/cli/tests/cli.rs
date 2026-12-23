@@ -4546,6 +4546,216 @@ fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
     assert!(!root.join("resources/views/old.html").exists());
 }
 
+/// An app in a Git checkout, and a cloud that holds the agent runs a test gives it.
+struct AgentRuns {
+    app: TempDir,
+    home: TempDir,
+    server: mockito::ServerGuard,
+}
+
+impl AgentRuns {
+    fn new() -> Self {
+        let app = laravel_app();
+        init(app.path());
+        let runs = Self { app, home: TempDir::new().unwrap(), server: mockito::Server::new() };
+        runs.git(&["init", "-q"]);
+        runs
+    }
+
+    fn root(&self) -> &Path {
+        self.app.path()
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::create_dir_all(self.root().join(file).parent().unwrap()).unwrap();
+        std::fs::write(self.root().join(file), text).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.root().join(file)).unwrap()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(self.root())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Commits everything and returns the commit.
+    fn commit(&self) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-qm", "work"]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn applied(&mut self, id: &str, app: &str, sha: &str, files: &[(&str, &str)], deleted: &str) {
+        self.server
+            .mock("GET", format!("/v1/builds/{id}").as_str())
+            .with_body(
+                serde_json::json!({
+                    "id": id, "app_id": app, "number": 2, "kind": "apply", "state": "succeeded",
+                    "agent_ids": ["offline-page"], "git": { "sha": sha }
+                })
+                .to_string(),
+            )
+            .create();
+        self.server
+            .mock("GET", format!("/v1/builds/{id}/changes").as_str())
+            .with_body(agent_changes(files, deleted))
+            .create();
+    }
+
+    fn pull(&self, args: &[&str]) -> Command {
+        let mut command = cli(self.root());
+        crate::home(command.args(["agent", "pull"]).args(args), self.home.path())
+            .env("LAIRPORT_CLOUD_URL", self.server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    }
+}
+
+#[test]
+fn agent_pull_refuses_git_folders_and_symlinked_parents() {
+    let mut runs = AgentRuns::new();
+    runs.write(".gitignore", "/target\n/local/\n");
+    let sha = runs.commit();
+    let outside = TempDir::new().unwrap();
+    std::fs::write(outside.path().join("kept.txt"), "kept").unwrap();
+
+    let mut unsafe_paths = vec![
+        (".git/hooks/pre-commit", "is in Git's own folder"),
+        (".GIT/hooks/pre-commit", "is in Git's own folder"),
+        (".git. /config", "is in Git's own folder"),
+        (".git::$INDEX_ALLOCATION/config", "is in Git's own folder"),
+        ("vendor/GIT~1/config", "is in Git's own folder"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(outside.path(), runs.root().join("linked")).unwrap();
+        symlink(outside.path().join("missing"), runs.root().join("dangling")).unwrap();
+        symlink(".git", runs.root().join("hidden")).unwrap();
+        symlink(outside.path().join("kept.txt"), runs.root().join("link.txt")).unwrap();
+        unsafe_paths.extend([
+            ("linked/new/kept.txt", "leaves the app's directory through a symbolic link"),
+            ("linked/kept.txt", "leaves the app's directory through a symbolic link"),
+            ("dangling/new.txt", "leaves the app's directory through a symbolic link"),
+            ("hidden/hooks/pre-commit", "leaves the app's directory through a symbolic link"),
+            ("link.txt", "is a symbolic link here"),
+        ]);
+    }
+    for (index, (path, why)) in unsafe_paths.iter().enumerate() {
+        let (write, delete) = (format!("write-{index}"), format!("delete-{index}"));
+        runs.applied(&write, "com.acme.app", &sha, &[("ok.txt", "fine"), (path, "no")], "");
+        runs.applied(&delete, "com.acme.app", &sha, &[("ok.txt", "fine")], &format!("{path}\n"));
+        for id in [&write, &delete] {
+            // --force never skips the path rules.
+            runs.pull(&[id, "--force"])
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("agent::unsafe_path"))
+                .stderr(predicate::str::contains(*path))
+                .stderr(predicate::str::contains(*why));
+            assert!(!runs.root().join("ok.txt").exists(), "{path}: nothing is written");
+        }
+    }
+    assert!(!runs.root().join(".git/hooks/pre-commit").exists());
+    assert_eq!(std::fs::read_to_string(outside.path().join("kept.txt")).unwrap(), "kept");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+
+    // Git can't bring an ignored file back, so it counts as uncommitted work.
+    runs.write("local/notes.txt", "mine");
+    runs.applied("ignored", "com.acme.app", &sha, &[("local/notes.txt", "the agent's")], "");
+    runs.pull(&["ignored"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("agent::uncommitted_changes"))
+        .stderr(predicate::str::contains("local/notes.txt"));
+    assert_eq!(runs.read("local/notes.txt"), "mine");
+    runs.pull(&["ignored", "--force"]).assert().success();
+    assert_eq!(runs.read("local/notes.txt"), "the agent's");
+}
+
+#[test]
+fn agent_pull_merges_with_commits_made_since_the_run() {
+    let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    let mut runs = AgentRuns::new();
+    runs.write("both.txt", &lines("1", "9"));
+    runs.write("same.txt", "start\n");
+    runs.write("old.txt", "old\n");
+    runs.write("removed.txt", "start\n");
+    let started = runs.commit();
+    runs.write("both.txt", &lines("mine", "9"));
+    std::fs::remove_file(runs.root().join("removed.txt")).unwrap();
+    runs.commit();
+
+    // Another app's run stops, whatever the flags.
+    runs.applied("other", "com.acme.other", &started, &[("same.txt", "no\n")], "");
+    runs.pull(&["other", "--force"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("agent::wrong_app"))
+        .stderr(predicate::str::contains("com.acme.other"));
+
+    // A conflict in one file writes none of them.
+    let agents = lines("the agent's", "9");
+    let clean = ("same.txt", "the agent's\n");
+    runs.applied("conflict", "com.acme.app", &started, &[clean, ("both.txt", &agents)], "old.txt\n");
+    runs.applied("gone", "com.acme.app", &started, &[clean, ("removed.txt", "the agent's\n")], "");
+    runs.applied("deletes", "com.acme.app", &started, &[clean], "both.txt\n");
+    for (id, file) in [("conflict", "both.txt"), ("gone", "removed.txt"), ("deletes", "both.txt")] {
+        runs.pull(&[id])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("agent::changed_since"))
+            .stderr(predicate::str::contains(file))
+            .stderr(predicate::str::contains(format!("git switch -c agent-changes {}", &started[..7])));
+        assert_eq!(runs.git(&["status", "--porcelain"]), "", "{id} writes nothing");
+    }
+
+    // A commit this checkout doesn't have.
+    runs.applied("unknown", "com.acme.app", &"a".repeat(40), &[clean], "");
+    runs.pull(&["unknown"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("agent::base_missing"))
+        .stderr(predicate::str::contains("git fetch"));
+    assert_eq!(runs.read("same.txt"), "start\n");
+
+    // Changes to other lines merge, and a file unchanged since the run is replaced or deleted.
+    let agents = lines("1", "the agent's");
+    let files = [clean, ("both.txt", agents.as_str()), ("new.txt", "new\n")];
+    runs.applied("clean", "com.acme.app", &started, &files, "old.txt\n");
+    let output = runs.pull(&["clean", "--dry-run", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["steps"],
+        serde_json::json!(["change same.txt", "merge both.txt", "create new.txt", "delete old.txt"])
+    );
+    assert_eq!(report["merged"], serde_json::json!(["both.txt"]));
+    assert_eq!(runs.git(&["status", "--porcelain"]), "", "--dry-run writes nothing");
+    runs.pull(&["clean"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Merged the agent's changes with yours in both.txt."));
+    assert_eq!(runs.read("both.txt"), lines("mine", "the agent's"));
+    assert_eq!(runs.read("same.txt"), "the agent's\n");
+    assert_eq!(runs.read("new.txt"), "new\n");
+    assert!(!runs.root().join("old.txt").exists());
+
+    // --force replaces the file, later commits included.
+    runs.pull(&["clean", "--force"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("the agent's files replace yours"));
+    assert_eq!(runs.read("both.txt"), agents);
+}
+
 #[test]
 fn auth_status_shows_the_credits_and_bonus_builds_left() {
     let home = TempDir::new().unwrap();

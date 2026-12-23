@@ -1,11 +1,11 @@
 //! `lairport agent pull`: what a Lairport Cloud agent run applied, written into this checkout, so
 //! an app built from the CLI gets the agent's work without GitHub.
 
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
@@ -28,6 +28,16 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     let name = format!("Agent #{}", build["number"].as_u64().map_or_else(|| id.clone(), |number| number.to_string()));
     let page = cloud.app_url(&app, &format!("/agent/{id}"));
 
+    if let Some(other) = build["app_id"].as_str().filter(|other| *other != app) {
+        return Err(miette!(
+            code = "agent::wrong_app",
+            help = format!(
+                "run this command in the folder of {other}, or pick one of {app}'s runs at {}",
+                cloud.app_url(&app, "/agent")
+            ),
+            "{name} is a run for {other}, and lairport.toml here is for {app}"
+        ));
+    }
     if build["kind"] != "apply" {
         return Err(miette!(
             code = "agent::not_applied",
@@ -45,17 +55,11 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     }
 
     ui::step(format!("Downloading the changes of {name}..."));
-    let changes = Changes::read(&cloud.fetch(&format!("/v1/builds/{id}/changes"))?)?;
+    let mut changes = Changes::read(&cloud.fetch(&format!("/v1/builds/{id}/changes"))?)?;
     let root = &project.root;
 
-    if let (Some(started), Some(here)) = (build["git"]["sha"].as_str(), git(root, &["rev-parse", "HEAD"]))
-        && here != started
-    {
-        ui::warn(format!(
-            "{name} started from commit {}, and this checkout is at {}. The agent's files replace yours, so check `git diff` for changes you made since.",
-            short(started),
-            short(&here)
-        ));
+    for path in changes.files.iter().map(|(path, ..)| path).chain(&changes.deleted) {
+        resolves_inside(root, path)?;
     }
 
     let touched: Vec<&PathBuf> = changes
@@ -65,8 +69,25 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
         .map(|(path, ..)| path)
         .chain(changes.deleted.iter().filter(|path| root.join(path).exists()))
         .collect();
+    let differs = !touched.is_empty();
     if !force && !dry_run {
         refuse_to_lose_work(root, &touched)?;
+    }
+
+    let mut merged = Vec::new();
+    if let (Some(started), Some(here)) = (build["git"]["sha"].as_str(), git(root, &["rev-parse", "HEAD"]))
+        && here != started
+        && differs
+    {
+        if force {
+            ui::warn(format!(
+                "{name} started from commit {}, and this checkout is at {}. With --force the agent's files replace yours, so check `git diff` for changes you made since.",
+                short(started),
+                short(&here)
+            ));
+        } else {
+            merged = changes.merge(root, started, &name)?;
+        }
     }
 
     let shown = |path: &PathBuf| path.display().to_string();
@@ -75,6 +96,7 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     ui::data("run", json!({ "id": id, "number": build["number"], "suggestions": build["agent_ids"] }));
     ui::data("written", &written);
     ui::data("deleted", &deleted);
+    ui::data("merged", merged.iter().map(shown).collect::<Vec<_>>());
     ui::data("dry_run", dry_run);
     for path in &changes.skipped {
         ui::warn(format!(
@@ -84,8 +106,15 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     }
 
     if dry_run {
-        let write = |path: &String| format!("{} {path}", if root.join(path).exists() { "change" } else { "create" });
-        let mut steps: Vec<String> = written.iter().map(write).collect();
+        let write = |(path, ..): &(PathBuf, Vec<u8>, u32)| {
+            let verb = match root.join(path).exists() {
+                true if merged.contains(path) => "merge",
+                true => "change",
+                false => "create",
+            };
+            format!("{verb} {}", path.display())
+        };
+        let mut steps: Vec<String> = changes.files.iter().map(write).collect();
         steps.extend(deleted.iter().map(|path| format!("delete {path}")));
         ui::plan("lairport agent pull would:", &steps);
         ui::info(format!(
@@ -124,6 +153,9 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
         files(written.len()),
         files(deleted.len())
     ));
+    if !merged.is_empty() {
+        ui::info(format!("Merged the agent's changes with yours in {}.", list(&merged)));
+    }
     ui::next_steps(&[
         ("git diff", "review what the agent changed, then commit it"),
         ("lairport dev", "try it on a phone"),
@@ -161,7 +193,7 @@ fn refuse_to_lose_work(root: &Path, touched: &[&PathBuf]) -> Result<()> {
     let paths: Vec<String> = touched.iter().map(|path| path.display().to_string()).collect();
     let listed = |args: &[&str]| -> Option<Vec<String>> {
         let mut command = Command::new("git");
-        command.args(args).arg("--").args(&paths).current_dir(root);
+        command.arg("--literal-pathspecs").args(args).arg("--").args(&paths).current_dir(root);
         let out = command.output().ok().filter(|out| out.status.success())?;
         Some(
             String::from_utf8_lossy(&out.stdout)
@@ -172,7 +204,8 @@ fn refuse_to_lose_work(root: &Path, touched: &[&PathBuf]) -> Result<()> {
         )
     };
     let uncommitted = listed(&["diff", "--name-only", "--relative", "-z", "HEAD"])
-        .zip(listed(&["ls-files", "--others", "--exclude-standard", "-z"]))
+        // Without --exclude-standard, so it lists ignored files too: Git can't bring those back.
+        .zip(listed(&["ls-files", "--others", "-z"]))
         .map(|(changed, untracked)| [changed, untracked].concat());
     match uncommitted {
         Some(files) if files.is_empty() => Ok(()),
@@ -233,19 +266,132 @@ impl Changes {
         }
         Ok(changes)
     }
+
+    /// Merges the commits made here since `started`, the run's commit, into the agent's files, and
+    /// returns the files where both sides had changes. Fails without writing when one can't merge.
+    fn merge(&mut self, root: &Path, started: &str, name: &str) -> Result<Vec<PathBuf>> {
+        if git(root, &["cat-file", "-e", &format!("{started}^{{commit}}")]).is_none() {
+            return Err(miette!(
+                code = "agent::base_missing",
+                help =
+                    "run `git fetch`, then this command again, or pass --force to replace your files with the agent's",
+                "{name} started from commit {}, which isn't in this checkout, so its changes can't be merged with yours",
+                short(started)
+            ));
+        }
+        let mut merged = Vec::new();
+        let mut conflicts = Vec::new();
+        for (path, theirs, _) in &mut self.files {
+            let ours = read_if_there(&root.join(&*path));
+            let base = at_commit(root, started, path);
+            match (ours, base) {
+                (Ok(ours), base) if ours == base || ours.as_ref() == Some(theirs) => {}
+                (Ok(Some(ours)), Some(base)) => match merge_file(root, &ours, &base, theirs)? {
+                    Some(both) => {
+                        *theirs = both;
+                        merged.push(path.clone());
+                    }
+                    None => conflicts.push(path.clone()),
+                },
+                _ => conflicts.push(path.clone()),
+            }
+        }
+        for path in &self.deleted {
+            match read_if_there(&root.join(path)) {
+                Ok(None) => {}
+                Ok(ours) if ours == at_commit(root, started, path) => {}
+                _ => conflicts.push(path.clone()),
+            }
+        }
+        if conflicts.is_empty() {
+            return Ok(merged);
+        }
+        Err(miette!(
+            code = "agent::changed_since",
+            help = format!(
+                "nothing was written; run `git switch -c agent-changes {}`, pull and commit there, then merge that branch with Git, or pass --force to replace your files with the agent's",
+                short(started)
+            ),
+            "{name} can't be merged with what changed here since it started, in {}",
+            list(&conflicts)
+        ))
+    }
 }
 
-/// The path, if it stays inside the app's directory.
-fn inside(path: &Path) -> Result<PathBuf> {
-    if path.components().all(|part| matches!(part, Component::Normal(_))) {
-        return Ok(path.to_path_buf());
+/// The file's contents, or None when there is no such file.
+fn read_if_there(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
-    Err(miette!(
+}
+
+/// The file as Git would check it out at `commit`, line endings included, or None when the commit
+/// doesn't have it.
+fn at_commit(root: &Path, commit: &str, path: &Path) -> Option<Vec<u8>> {
+    let object = format!("{commit}:./{}", path.display());
+    let out = Command::new("git").args(["cat-file", "--filters", &object]).current_dir(root).output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// Both sides' changes to `base` in one file, or None when they conflict or the file isn't text.
+fn merge_file(root: &Path, ours: &[u8], base: &[u8], theirs: &[u8]) -> Result<Option<Vec<u8>>> {
+    let folder = std::env::temp_dir();
+    let dir = tempfile::tempdir().map_err(cannot_write(&folder))?;
+    let mut command = Command::new("git");
+    command.args(["merge-file", "-p", "--quiet"]).current_dir(root);
+    for (name, contents) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, contents).map_err(cannot_write(&file))?;
+        command.arg(file);
+    }
+    Ok(command.output().ok().filter(|out| out.status.success()).map(|out| out.stdout))
+}
+
+/// The path, if it stays inside the app's directory and out of Git's own folder, where a file such
+/// as a hook runs as code.
+fn inside(path: &Path) -> Result<PathBuf> {
+    if !path.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err(unsafe_path(path, "is outside the app's directory"));
+    }
+    if in_git_folder(path) {
+        return Err(unsafe_path(path, "is in Git's own folder"));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// Refuses a path that a symbolic link here would take somewhere else.
+fn resolves_inside(root: &Path, path: &Path) -> Result<()> {
+    let target = root.join(path);
+    if target.is_symlink() {
+        return Err(unsafe_path(path, "is a symbolic link here"));
+    }
+    let parent = target.ancestors().skip(1).find(|parent| parent.symlink_metadata().is_ok()).unwrap_or(root);
+    let stays = parent
+        .canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .is_some_and(|(parent, root)| parent.strip_prefix(root).is_ok_and(|relative| !in_git_folder(relative)));
+    if stays { Ok(()) } else { Err(unsafe_path(path, "leaves the app's directory through a symbolic link")) }
+}
+
+/// Whether part of the path is `.git`, in any spelling that macOS or Windows opens as `.git`.
+fn in_git_folder(path: &Path) -> bool {
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        let name = name.split(':').next().unwrap_or_default().trim_end_matches(['.', ' ']);
+        name == ".git" || name == "git~1"
+    })
+}
+
+fn unsafe_path(path: &Path, why: &str) -> Report {
+    miette!(
         code = "agent::unsafe_path",
         help = "nothing was written; get the files you need from the download on the run's page",
-        "the run's changes include {}, which is outside the app's directory",
+        "the run's changes include {}, which {why}",
         path.display()
-    ))
+    )
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -255,6 +401,10 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
 
 fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
+}
+
+fn list(paths: &[PathBuf]) -> String {
+    paths.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
 }
 
 fn files(count: usize) -> String {
