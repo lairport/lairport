@@ -684,6 +684,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private let picksServer = PICKS_SERVER
     // `server.url`, and `server.next_url` while the site moves there.
     private let serverAddresses: [String] = [SERVER_ADDRESSES]
+    // Folders of the app's plugins, in Application Support, that backups leave out.
+    private let backupExcludes: [String] = [BACKUP_EXCLUDES]
     // `haptics = true` under [plugins].
     private let hasHaptics = HAS_HAPTICS
     private weak var webview: WKWebView?
@@ -767,6 +769,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     override func load(webview: WKWebView) {
         self.webview = webview
+        excludeFromBackups()
         pageQueue.async { self.dropOldPages() }
         loadFailures = LairportLoadFailures(tauri: webview.navigationDelegate, started: { [weak self] in
             // The page that asked for these is gone, and the new one can't take them back.
@@ -2057,14 +2060,28 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // the phone is locked.
     private func keepPage(_ url: URL, _ page: Data) {
         pageQueue.async {
-            guard var dir = self.savedPages(), let file = self.savedPageFile(url) else { return }
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? dir.setResourceValues(values)
+            guard let dir = self.savedPages(), let file = self.savedPageFile(url) else { return }
+            self.makeFolderWithoutBackup(dir)
             try? page.write(to: file, options: [.atomic, .completeFileProtection])
             self.dropOldPages()
         }
+    }
+
+    private func excludeFromBackups() {
+        guard let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return }
+        for path in backupExcludes {
+            makeFolderWithoutBackup(support.appendingPathComponent(path, isDirectory: true))
+        }
+    }
+
+    // The mark on a folder covers every file in it.
+    private func makeFolderWithoutBackup(_ url: URL) {
+        var folder = url
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
 
     private func savedPage(_ url: URL) -> Data? {
@@ -5343,7 +5360,8 @@ impl Config {
     }
 
     /// Every entitlement the iOS app needs: `[ios.entitlements]`, those of its plugins, push
-    /// notifications, and the `deep_links.hosts` whose links open the app.
+    /// notifications, and the `deep_links.hosts` whose links open the app and, with `oauth`, end a
+    /// sign-in over https.
     pub fn ios_entitlements(&self) -> BTreeMap<String, Value> {
         let mut entitlements = self.ios.entitlements.clone();
         for (key, values) in self.enabled_plugins().iter().flat_map(|plugin| plugin.entitlements) {
@@ -5360,7 +5378,13 @@ impl Config {
         if !self.deep_links.hosts.is_empty()
             && let Some(domains) = list_in(&mut entitlements, "com.apple.developer.associated-domains")
         {
-            domains.splice(0..0, self.deep_links.hosts.iter().map(|host| json!(format!("applinks:{host}"))));
+            let hosts = &self.deep_links.hosts;
+            if self.plugins.oauth {
+                let sign_in: Vec<Value> = hosts.iter().map(|host| json!(format!("webcredentials:{host}"))).collect();
+                domains.retain(|domain| !sign_in.contains(domain));
+                domains.splice(0..0, sign_in);
+            }
+            domains.splice(0..0, hosts.iter().map(|host| json!(format!("applinks:{host}"))));
         }
         entitlements
     }
@@ -5492,17 +5516,18 @@ impl Config {
     }
 
     /// `/.well-known/apple-app-site-association`, which iOS fetches from each `deep_links.hosts`
-    /// domain before letting its links open the app. `None` without hosts or `ios.team_id`.
+    /// domain before letting its links open the app and, with the `oauth` plugin, before handing it
+    /// an https redirect. `None` without hosts or `ios.team_id`.
     pub fn apple_app_site_association(&self) -> Option<Value> {
         let team_id = self.ios.team_id.as_ref().filter(|_| !self.deep_links.hosts.is_empty())?;
-        Some(json!({
-            "applinks": {
-                "details": [{
-                    "appIDs": [format!("{team_id}.{}", self.app.id)],
-                    "components": [{ "/": "/*" }],
-                }],
-            },
-        }))
+        let app_id = format!("{team_id}.{}", self.app.id);
+        let mut association = json!({
+            "applinks": { "details": [{ "appIDs": [&app_id], "components": [{ "/": "/*" }] }] },
+        });
+        if self.plugins.oauth {
+            association["webcredentials"] = json!({ "apps": [&app_id] });
+        }
+        Some(association)
     }
 
     /// `path-configuration.json`, which the native tab bar and the JS adapter read, with the rules
@@ -6205,7 +6230,15 @@ dependencies {{
                 format!("        {case}: return lairportText({})\n", quote(text))
             })
             .collect();
+        // Tauri keeps the app's data in a folder named after `app.id`.
+        let backup_excludes: Vec<String> = self
+            .enabled_plugins()
+            .iter()
+            .flat_map(|plugin| plugin.ios_backup_excludes)
+            .map(|folder| quote(&format!("{}/{folder}", self.app.id)))
+            .collect();
         IOS_PLUGIN
+            .replace("BACKUP_EXCLUDES", &backup_excludes.join(", "))
             .replace("        ICONS\n", &icons)
             .replace("        FAILURES\n", &failures)
             .replace("SCREENS", if self.native_screens.ios { "LairportScreens()" } else { "nil" })
@@ -6539,6 +6572,7 @@ dependencies {{
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
             source.push_str(
                 &DEEP_LINKS_RS
+                    .replace("        OAUTH_REDIRECT\n", if self.plugins.oauth { OAUTH_REDIRECT } else { "" })
                     .replace("SCHEMES_PLACEHOLDER", &list(&self.deep_links.schemes))
                     .replace("LINK_HOSTS_PLACEHOLDER", &list(&self.deep_links.hosts)),
             );
@@ -6871,6 +6905,7 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
         (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
+        OAUTH_REDIRECT
         ("https", Some(host)) if app_link(host) => link.path().to_owned(),
         (scheme, host) if ours(scheme) => match host {
             Some(host) => format!("/{host}{}", link.path()),
@@ -6883,6 +6918,11 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     page.set_fragment(link.fragment());
     Some(page)
 }
+"#;
+
+/// The arm of `page_for` that leaves an https redirect to the `oauth` plugin.
+const OAUTH_REDIRECT: &str = r#"        // The same, for a provider that only sends people back to an https address.
+        ("https", Some(host)) if app_link(host) && link.path() == "/lairport/oauth" => return None,
 "#;
 
 /// The page the app shows when it can't reach the server, which `sync` writes and `plugins.rs`
@@ -7372,7 +7412,7 @@ const OFFLINE_RS: &str = r##"
 /// again when asked, and on its own as soon as the server answers. Inertia visits that fail the
 /// same way, such as a tapped link, go there too.
 fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("lairport-offline")
+    tauri::plugin::Builder::new("lairport-offline-page")
         .js_init_script(OFFLINE_SCRIPT.replace("OFFLINE_PAGE", offline_page()))
         .register_asynchronous_uri_scheme_protocol("lairport", |context, request, responder| {
             let empty = |status| tauri::http::Response::builder().status(status).body(Vec::new());

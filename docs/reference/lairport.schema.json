@@ -776,7 +776,7 @@
         },
         "credentials": {
           "type": "boolean",
-          "description": "Lets the Android app use the site's passkeys and saved passwords. With `false`,\n`/.well-known/assetlinks.json` only lets `hosts` links open the app. Defaults to `true`.",
+          "description": "Lets the Android app use the site's passkeys and saved passwords. With `false`,\n`/.well-known/assetlinks.json` only lets `hosts` links open the app. An iOS app with the\n`oauth` plugin may always use the site's saved passwords, because iOS returns a sign-in\nover `https` only to such an app. Defaults to `true`.",
           "default": true
         }
       },

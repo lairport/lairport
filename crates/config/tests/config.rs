@@ -2915,6 +2915,85 @@ fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="lairport-outbox" />"#), "{}", rules.contents);
     }
+    // iOS has no such file, so the shell marks the folder before the plugin first writes to it.
+    let swift = config.ios_plugin();
+    assert!(swift.contains(r#"private let backupExcludes: [String] = ["com.acme.app/lairport-outbox"]"#), "{swift}");
+    let load = between(&swift, "    override func load(webview: WKWebView) {\n", "\n    }\n");
+    assert!(load.contains("excludeFromBackups()"), "{load}");
+    let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(minimal.ios_plugin().contains("private let backupExcludes: [String] = []"));
+}
+
+const OAUTH: &str = indoc! {r#"
+    [ios]
+    team_id = "ABCDE12345"
+
+    [deep_links]
+    schemes = ["acme"]
+    hosts = ["acme.com"]
+
+    [plugins]
+    oauth = true
+"#};
+
+#[test]
+fn an_open_sign_in_stays_out_of_backups() {
+    let config = Config::parse(&format!("{MINIMAL}{OAUTH}"), "lairport.toml").unwrap();
+    for rules in config.android_backup_rules() {
+        let exclude = r#"<exclude domain="sharedpref" path="lairport_oauth.xml" />"#;
+        assert!(rules.contents.contains(exclude), "{}", rules.contents);
+    }
+}
+
+#[test]
+fn oauth_takes_its_https_redirect_from_the_app_link_hosts() {
+    let toml = format!("{MINIMAL}{OAUTH}");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let without = Config::parse(&toml.replace("oauth = true\n", ""), "lairport.toml").unwrap();
+
+    // The plugin reads the redirect, so it opens no page. The arm comes before the one for app links.
+    let redirect = r#"("https", Some(host)) if app_link(host) && link.path() == "/lairport/oauth" => return None,"#;
+    let plugins = config.plugins_rs();
+    let (_, after) = plugins.split_once(redirect).unwrap_or_else(|| panic!("no redirect arm in:\n{plugins}"));
+    assert!(after.contains(r#"("https", Some(host)) if app_link(host) => link.path().to_owned(),"#));
+    assert!(!without.plugins_rs().contains("/lairport/oauth"));
+
+    // iOS hands an https redirect only to an app that shares the site's `webcredentials`.
+    let association = config.apple_app_site_association().unwrap();
+    assert_eq!(association["webcredentials"], json!({ "apps": ["ABCDE12345.com.acme.app"] }));
+    assert_eq!(without.apple_app_site_association().unwrap().get("webcredentials"), None);
+    let domains = |config: &Config| config.ios_entitlements()["com.apple.developer.associated-domains"].clone();
+    assert_eq!(domains(&config), json!(["applinks:acme.com", "webcredentials:acme.com"]));
+    assert_eq!(domains(&without), json!(["applinks:acme.com"]));
+
+    // An app that already lists the domain keeps one entry for it.
+    let own = "[ios.entitlements]\n\"com.apple.developer.associated-domains\" = [\"webcredentials:acme.com\"]\n";
+    let own = Config::parse(&format!("{toml}\n{own}"), "lairport.toml").unwrap();
+    assert_eq!(domains(&own), json!(["applinks:acme.com", "webcredentials:acme.com"]));
+}
+
+/// Tauri keeps only the last of two plugins with one name, and says nothing about the other.
+#[test]
+fn every_plugin_name_is_unique() {
+    let mut names: Vec<(String, &str)> = Vec::new();
+    let plugins_rs = Config::parse(&every_plugin(), "lairport.toml").unwrap().plugins_rs();
+    for rest in plugins_rs.split("tauri::plugin::Builder::new(\"").skip(1) {
+        names.push((rest.split('"').next().unwrap().to_owned(), "src/plugins.rs"));
+    }
+    assert!(names.len() >= 4, "{names:?}");
+    for plugin in PLUGINS {
+        // A plugin's permissions start with its name. Lairport's own plugins are named after their crate.
+        let granted = plugin.permissions.iter().filter_map(|permission| permission.split(':').next());
+        let mut own: Vec<&str> = granted.collect();
+        own.push(plugin.crate_name.trim_start_matches("tauri-plugin-"));
+        own.sort_unstable();
+        own.dedup();
+        names.extend(own.into_iter().map(|name| (name.to_owned(), plugin.key)));
+    }
+    names.sort();
+    for pair in names.windows(2) {
+        assert_ne!(pair[0].0, pair[1].0, "{} and {} share a plugin name", pair[0].1, pair[1].1);
+    }
 }
 
 #[test]

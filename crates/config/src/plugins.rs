@@ -126,6 +126,9 @@ pub struct Plugin {
     /// Paths in the app's private storage, as `domain:path`, that Android backups leave out
     /// because they only decrypt on this device, such as `sharedpref:secrets.xml`.
     pub backup_excludes: &'static [&'static str],
+    /// Folders in the app's data folder that iOS backups leave out, because what they hold must not
+    /// come back on another phone, such as requests that were sent since.
+    pub ios_backup_excludes: &'static [&'static str],
     /// The crate's version requirement. For Tauri's plugins it is the lowest version tested with
     /// Lairport. A pre-release or a community crate is pinned with `=`, so an app never gets a
     /// release that nobody tested.
@@ -183,6 +186,7 @@ const fn plugin(
         stage: Stage::Stable,
         registry: None,
         backup_excludes: &[],
+        ios_backup_excludes: &[],
         version,
         features: &[],
         required_reasons: &[],
@@ -475,10 +479,11 @@ pub const PLUGINS: &[Plugin] = &[
             PHONES,
         )
     },
-    paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &[]),
+    paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &["sharedpref:lairport_oauth.xml"]),
     Plugin {
         stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
+        ios_backup_excludes: &["lairport-outbox"],
         ..paid(
             "offline",
             "lairport-offline",

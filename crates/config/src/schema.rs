@@ -532,7 +532,9 @@ pub struct DeepLinks {
     #[serde(default)]
     pub android_fingerprints: Vec<String>,
     /// Lets the Android app use the site's passkeys and saved passwords. With `false`,
-    /// `/.well-known/assetlinks.json` only lets `hosts` links open the app. Defaults to `true`.
+    /// `/.well-known/assetlinks.json` only lets `hosts` links open the app. An iOS app with the
+    /// `oauth` plugin may always use the site's saved passwords, because iOS returns a sign-in
+    /// over `https` only to such an app. Defaults to `true`.
     #[serde(default = "default_credentials")]
     pub credentials: bool,
 }
