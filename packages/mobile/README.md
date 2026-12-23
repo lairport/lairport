@@ -26,6 +26,9 @@ In React or Vue components, use `useNative()` from `@lairport/core/react` or `@l
 | `native.platform()` | `'ios'`, `'android'`, `'macos'`, `'windows'`, or `'linux'` | `'web'` |
 | `native.isDesktop()` | `true` in the desktop app | `false` |
 | `native.isMobile()` | `true` in the app on iOS and Android | `false` |
+| `native.supports(feature)` | Whether the installed app has a plugin such as `'camera'`, a method such as `'gallery.save'`, or one of your own commands. `false` in an app built before Lairport 0.14. | `false` |
+| `native.app.info()` | `{ platform, version, lairport, plugins }`. What an older app doesn't say is `null`. | `null` |
+| `native.app.atLeast(version)` | Whether the installed app is this version or newer, such as `'1.4.0'`. | `false` |
 | `native.haptics.impact(style?)`, `.success()`, `.warning()`, `.error()`, `.selection()`, `.vibrate(ms)` | Haptic feedback. Needs `haptics = true`. | Nothing. |
 | `native.biometrics.method()` | `'face'`, `'fingerprint'`, `'iris'`, or `'passcode'`, or `null` when there is none. Needs `biometric = true`. | `null` |
 | `native.biometrics.available()` | Whether `authenticate` can check it's the user. Needs `biometric = true`. | `false` |

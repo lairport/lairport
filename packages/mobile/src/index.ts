@@ -93,19 +93,135 @@ export class UnsupportedError extends NativeError {
 /** The plugins whose Tauri name isn't their key under [plugins]. */
 const PLUGIN_KEYS: Record<string, string> = { upload: 'transfer', notifications: 'push-notifications' };
 
-/** The method behind each command that every app has, unless the app is older than the page. */
-const BUILT_IN: Record<string, string> = {
-    'plugin:lairport|action_sheet': 'dialog.actionSheet',
-    'plugin:lairport|device_secure': 'biometrics.method',
-    'plugin:lairport|lock_orientation': 'screen.lock',
-    'plugin:lairport|set_theme': 'setTheme',
-    'plugin:lairport|share': 'share',
-    'plugin:lairport|toast': 'toast',
-    'plugin:lairport-files|copy_file': 'files.copy',
-    'plugin:lairport-files|list': 'files.list',
-    'plugin:lairport-files|move_file': 'files.move',
-    'plugin:path|resolve_directory': 'files.download',
+/** What a method needs from the app, for `native.supports()`. */
+interface Method {
+    /** The plugin's key under [plugins], or the keys of which it needs one. Every app has the methods without. */
+    plugin?: string | string[];
+    /** The Lairport version that added the method, when that came after 0.14.0. */
+    since?: string;
+    /** The command of the app's own plugins behind the method, to name the method when an app lacks it. */
+    command?: string;
+}
+
+/** Every method of `native` that depends on the app. Add a line with each new method. */
+const METHODS: Record<string, Method> = {
+    setTheme: { command: 'plugin:lairport|set_theme' },
+    toast: { command: 'plugin:lairport|toast' },
+    share: { plugin: 'share', command: 'plugin:lairport|share' },
+    'app.onPause': { command: 'plugin:lairport|register_listener' },
+    'app.onResume': {},
+    'app.onBack': {},
+    'screen.lock': { command: 'plugin:lairport|lock_orientation' },
+    'screen.unlock': {},
+    'haptics.impact': { plugin: 'haptics' },
+    'haptics.success': { plugin: 'haptics' },
+    'haptics.warning': { plugin: 'haptics' },
+    'haptics.error': { plugin: 'haptics' },
+    'haptics.selection': { plugin: 'haptics' },
+    'haptics.vibrate': { plugin: 'haptics' },
+    'biometrics.method': { plugin: 'biometric', command: 'plugin:lairport|device_secure' },
+    'biometrics.available': { plugin: 'biometric' },
+    'biometrics.authenticate': { plugin: 'biometric' },
+    'browser.open': { plugin: 'browser' },
+    'deepLink.onOpen': { plugin: 'deep-link' },
+    'device.installId': { plugin: 'device' },
+    'device.model': { plugin: 'device' },
+    'device.battery': { plugin: 'device' },
+    'device.flashlight': { plugin: 'device' },
+    'device.openSettings': { plugin: 'device' },
+    'files.download': { plugin: 'transfer', command: 'plugin:path|resolve_directory' },
+    'files.upload': { plugin: 'transfer' },
+    'files.move': { command: 'plugin:lairport-files|move_file' },
+    'files.copy': { command: 'plugin:lairport-files|copy_file' },
+    'files.list': { command: 'plugin:lairport-files|list' },
+    'keyboard.hide': { plugin: 'keyboard' },
+    'keyboard.onChange': { plugin: 'keyboard' },
+    'keyboard.accessoryBar': { plugin: 'keyboard' },
+    'media.play': { plugin: 'media' },
+    'media.pause': { plugin: 'media' },
+    'media.resume': { plugin: 'media' },
+    'media.stop': { plugin: 'media' },
+    'media.seek': { plugin: 'media' },
+    'media.state': { plugin: 'media' },
+    'media.onChange': { plugin: 'media' },
+    'microphone.start': { plugin: 'microphone' },
+    'microphone.pause': { plugin: 'microphone' },
+    'microphone.resume': { plugin: 'microphone' },
+    'microphone.stop': { plugin: 'microphone' },
+    'microphone.onLevel': { plugin: 'microphone' },
+    'microphone.onInterrupt': { plugin: 'microphone' },
+    'notifications.granted': { plugin: ['notification', 'push-notifications'] },
+    'notifications.requestPermission': { plugin: ['notification', 'push-notifications'] },
+    'notifications.send': { plugin: ['notification', 'push-notifications'] },
+    'push.register': { plugin: 'push-notifications' },
+    'push.unregister': { plugin: 'push-notifications' },
+    'push.onTap': { plugin: 'push-notifications' },
+    'push.onReceive': { plugin: 'push-notifications' },
+    'review.request': { plugin: 'review' },
+    'storage.get': { plugin: 'store' },
+    'storage.put': { plugin: 'store' },
+    'storage.has': { plugin: 'store' },
+    'storage.forget': { plugin: 'store' },
+    'clipboard.copy': { plugin: 'clipboard-manager' },
+    'clipboard.read': { plugin: 'clipboard-manager' },
+    'dialog.alert': { plugin: 'dialog' },
+    'dialog.confirm': { plugin: 'dialog' },
+    'dialog.actionSheet': { command: 'plugin:lairport|action_sheet' },
+    'opener.open': { plugin: 'opener' },
+    'os.version': { plugin: 'os' },
+    'os.arch': { plugin: 'os' },
+    'os.locale': { plugin: 'os' },
+    'location.current': { plugin: 'geolocation' },
+    'location.watch': { plugin: 'geolocation' },
+    'scanner.scan': { plugin: 'barcode-scanner' },
+    'scanner.cancel': { plugin: 'barcode-scanner' },
+    'camera.takePhoto': { plugin: 'camera' },
+    'camera.recordVideo': { plugin: 'camera' },
+    'gallery.pickOne': { plugin: 'camera' },
+    'gallery.pick': { plugin: 'camera' },
+    'gallery.save': { plugin: 'camera' },
+    'network.online': {},
+    'network.onChange': {},
+    'secureStorage.get': { plugin: 'secure-storage' },
+    'secureStorage.put': { plugin: 'secure-storage' },
+    'secureStorage.has': { plugin: 'secure-storage' },
+    'secureStorage.forget': { plugin: 'secure-storage' },
+    'biometricLogin.available': { plugin: 'biometric-login' },
+    'biometricLogin.enabled': { plugin: 'biometric-login' },
+    'biometricLogin.enable': { plugin: 'biometric-login' },
+    'biometricLogin.login': { plugin: 'biometric-login' },
+    'biometricLogin.disable': { plugin: 'biometric-login' },
+    'privacyScreen.enable': { plugin: 'privacy-screen' },
+    'privacyScreen.disable': { plugin: 'privacy-screen' },
+    'privacyScreen.lockAfter': { plugin: 'privacy-screen' },
+    'privacyScreen.lockAfterIdle': { plugin: 'privacy-screen' },
+    'privacyScreen.status': { plugin: 'privacy-screen' },
+    'privacyScreen.unlock': { plugin: 'privacy-screen' },
+    'privacyScreen.onLock': { plugin: 'privacy-screen' },
+    'privacyScreen.onUnlock': { plugin: 'privacy-screen' },
+    'oauth.redirectUri': { plugin: 'oauth' },
+    'oauth.signIn': { plugin: 'oauth' },
+    'oauth.refresh': { plugin: 'oauth' },
+    'db.select': { plugin: 'sqlite' },
+    'db.selectOne': { plugin: 'sqlite' },
+    'db.insert': { plugin: 'sqlite' },
+    'db.update': { plugin: 'sqlite' },
+    'db.delete': { plugin: 'sqlite' },
+    'db.statement': { plugin: 'sqlite' },
+    'db.transaction': { plugin: 'sqlite' },
+    'db.migrate': { plugin: 'sqlite' },
+    'offline.post': { plugin: 'offline' },
+    'offline.put': { plugin: 'offline' },
+    'offline.patch': { plugin: 'offline' },
+    'offline.delete': { plugin: 'offline' },
+    'offline.queued': { plugin: 'offline' },
+    'offline.sync': { plugin: 'offline' },
+    'offline.onSync': { plugin: 'offline' },
+    'offline.forget': { plugin: 'offline' },
 };
+
+/** The keys under [plugins] that the methods use. */
+const KNOWN_PLUGINS = new Set(Object.values(METHODS).flatMap((method) => method.plugin ?? []));
 
 /** The code a plugin gave its refusal, if any. */
 function pluginCode(error: unknown): string | undefined {
@@ -159,8 +275,10 @@ function unsupported(command: string, key: string | null, cause: unknown): Unsup
         );
     }
 
-    if (command in BUILT_IN || key === 'lairport' || key === 'lairport-files') {
-        const feature = BUILT_IN[command] ?? command.split('|')[1];
+    const method = Object.keys(METHODS).find((name) => METHODS[name].command === command);
+
+    if (method || key === 'lairport' || key === 'lairport-files') {
+        const feature = method ?? command.split('|')[1];
 
         return new UnsupportedError(
             `This app is too old for \`native.${feature}\`. Check \`native.supports('${feature}')\` before you call it.`,
@@ -187,6 +305,14 @@ function unreachable(error: unknown): boolean {
 
 const warned = new Set<string>();
 
+/** Warns once about `feature`, in debug builds only. */
+function warnOnce(feature: string, message: string): void {
+    if (appDetails()?.debug && !warned.has(feature)) {
+        warned.add(feature);
+        console.warn(message);
+    }
+}
+
 /** Waits for `call`, or for `fallback` in an app without the feature, as an extra must not break the page. */
 async function orElse<T>(call: Promise<T>, fallback: () => T | Promise<T>): Promise<T> {
     try {
@@ -196,10 +322,7 @@ async function orElse<T>(call: Promise<T>, fallback: () => T | Promise<T>): Prom
             throw error;
         }
 
-        if (appDetails()?.debug && !warned.has(error.feature)) {
-            warned.add(error.feature);
-            console.warn(error.message);
-        }
+        warnOnce(error.feature, error.message);
 
         return fallback();
     }
@@ -273,9 +396,41 @@ function phone(): TauriInternals | undefined {
     return native.isDesktop() ? undefined : internals();
 }
 
-/** What the app says about itself. Older apps leave out parts of it. */
-function appDetails(): { platform?: string; plugins?: string[]; debug?: boolean } | undefined {
-    return (window as unknown as { __LAIRPORT__?: { platform?: string; plugins?: string[]; debug?: boolean } }).__LAIRPORT__;
+/** What the app says about itself, in `window.__LAIRPORT__`. Apps from before 0.14 name only their platform. */
+interface AppDetails {
+    platform?: string;
+    /** The app's own version, `version` under [app]. */
+    version?: string;
+    /** The Lairport version that generated the app. */
+    lairport?: string;
+    /** The keys of the plugins on this platform. Empty at an address that may not call native code. */
+    plugins?: string[];
+    /** Your own commands that pages may call. */
+    commands?: string[];
+    /** Whether this is a debug build. */
+    debug?: boolean;
+}
+
+function appDetails(): AppDetails | undefined {
+    return (window as unknown as { __LAIRPORT__?: AppDetails }).__LAIRPORT__;
+}
+
+/** The app's version from the `Lairport/1.2.0 (` marker in the user agent, which every released app sends. */
+function markedVersion(): string | null {
+    return (typeof navigator !== 'undefined' && navigator.userAgent?.match(/\bLairport\/(\S+) \(/)?.[1]) || null;
+}
+
+/** Whether `version` is `minimum` or newer, by its three numbers. `false` when either can't be read. */
+function isAtLeast(version: string | null | undefined, minimum: string): boolean {
+    const [have, want] = [version ?? '', minimum].map((text) => text.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)?.slice(1).map(Number));
+
+    if (!have || !want) {
+        return false;
+    }
+
+    const differs = have.findIndex((number, at) => number !== want[at]);
+
+    return differs === -1 || have[differs] > want[differs];
 }
 
 /** Whether the app says it has the plugin with this key under [plugins]. */
@@ -817,11 +972,52 @@ function handleBack(): boolean {
     return false;
 }
 
+/** The installed app, as `native.app.info()` describes it. */
+export interface AppInfo {
+    platform: Exclude<Platform, 'web'>;
+    /** The app's own version, such as `'1.2.0'`. */
+    version: string | null;
+    /** The Lairport version the app was built with, or `null` in an app from before 0.14. */
+    lairport: string | null;
+    /** The keys of its plugins under [plugins], or `null` in an app from before 0.14. */
+    plugins: string[] | null;
+}
+
 /**
- * The app's lifecycle and the Back button. A browser and the desktop app have no app lifecycle,
- * so there `onPause` and `onResume` follow the page's visibility, and `onBack` never calls back.
+ * The installed app, its lifecycle, and the Back button. A browser and the desktop app have no app
+ * lifecycle, so there `onPause` and `onResume` follow the page's visibility, and `onBack` never
+ * calls back.
  */
 const app = {
+    /** The installed app's platform, versions, and plugins, such as for a support form. `null` in a browser. */
+    info(): AppInfo | null {
+        if (!native.isNative()) {
+            return null;
+        }
+
+        const { version, lairport, plugins } = appDetails() ?? {};
+
+        return {
+            platform: nativePlatform() as AppInfo['platform'],
+            version: version ?? markedVersion(),
+            lairport: lairport ?? null,
+            plugins: plugins ? [...plugins] : null,
+        };
+    },
+
+    /**
+     * Whether the installed app is `version` or newer, such as to ask people to update. It works in
+     * every app you have released. `false` in a browser. To check for one feature, use
+     * `native.supports()`.
+     *
+     * ```ts
+     * const outdated = native.isNative() && !native.app.atLeast('1.4.0');
+     * ```
+     */
+    atLeast(version: string): boolean {
+        return isAtLeast(markedVersion(), version);
+    },
+
     /** Calls `callback` each time the app leaves the screen. Returns a function that stops calling it. */
     onPause(callback: () => void): () => void {
         return onLifecycle('pause', callback);
@@ -3575,6 +3771,50 @@ export const native = {
         const platform = native.platform();
 
         return platform === 'ios' || platform === 'android';
+    },
+
+    /**
+     * Whether the installed app has `feature`: a plugin's key under [plugins], a method of
+     * `native`, or one of your own commands. Your pages change with each deploy, but an app keeps
+     * the plugins it was built with, so check before you use one you added later. `false` in a
+     * browser, and in an app built before Lairport 0.14, which doesn't say what it has.
+     *
+     * ```ts
+     * native.supports('camera');
+     * native.supports('gallery.save');
+     * native.supports('check_amount');
+     * ```
+     */
+    supports(feature: string): boolean {
+        const { lairport, plugins = [], commands = [] } = (native.isNative() && appDetails()) || {};
+
+        // Every app has a few plugins, so an empty list means this address may not call native code.
+        if (!lairport || plugins.length === 0) {
+            return false;
+        }
+
+        if (plugins.includes(feature)) {
+            return true;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(METHODS, feature)) {
+            const { plugin, since } = METHODS[feature];
+
+            return (!plugin || [plugin].flat().some((key) => plugins.includes(key))) && (!since || isAtLeast(lairport, since));
+        }
+
+        if (commands.includes(feature)) {
+            return true;
+        }
+
+        if (!KNOWN_PLUGINS.has(feature)) {
+            warnOnce(
+                feature,
+                `This app has no plugin, method, or command named \`${feature}\`. Pass \`native.supports()\` a key under [plugins] such as \`camera\`, a method such as \`gallery.save\`, or the name of your own command.`,
+            );
+        }
+
+        return false;
     },
 
     /**
