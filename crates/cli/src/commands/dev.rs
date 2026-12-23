@@ -796,7 +796,8 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         return Ok(0);
     };
 
-    let plan = sync::plan(&project, &config)?;
+    let android = args.platforms.iter().copied().find(|platform| *platform == Platform::Android);
+    let plan = sync::plan(&project, &config, android)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
         let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.path(""))).collect();

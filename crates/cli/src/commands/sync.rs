@@ -11,14 +11,13 @@ use miette::{Result, miette};
 use semver::Version;
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::SyncArgs;
 use crate::commands::upgrade;
 use crate::paid;
 use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cannot_write, cli_version, lowest_version, refuse_older_cli,
     skips_version_check, write_atomic,
 };
-use crate::{signals, source, split, ui};
+use crate::{Platform, SyncArgs, signals, skill, source, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -99,16 +98,18 @@ pub struct Plan {
     pub moved_from: Option<Version>,
 }
 
-pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
-    plan_with(project, config, project.recorded_version()?, Vec::new())
+/// What `sync` would write. A variable that only the Android app needs stops the plan when
+/// `platform` is Android, and is a warning otherwise.
+pub fn plan(project: &Project, config: &Config, platform: Option<Platform>) -> Result<Plan> {
+    plan_from(project, config, platform, project.recorded_version()?)
 }
 
-/// The plan for an app whose files come from the `recorded` version, with `others` to write too.
-pub fn plan_with(
+/// The plan for an app whose files come from the `recorded` version.
+fn plan_from(
     project: &Project,
     config: &Config,
+    platform: Option<Platform>,
     recorded: Option<Version>,
-    others: Vec<(PathBuf, Vec<u8>)>,
 ) -> Result<Plan> {
     if let Some(recorded) = &recorded {
         refuse_older_cli(recorded)?;
@@ -162,21 +163,14 @@ pub fn plan_with(
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
     let manifest = dir.join(ANDROID_MANIFEST);
     if let Ok(current) = std::fs::read_to_string(&manifest) {
-        let dotenv = project.env();
-        let mut filled = config.clone();
-        let missing = filled.fill_env(|name| std::env::var(name).ok().or_else(|| dotenv.get(name).cloned()));
-        if !missing.is_empty() {
-            let names = missing.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
-            let lines = missing.iter().map(|name| format!("{name}=")).collect::<Vec<_>>().join(" and ");
-            return Err(miette!(
-                code = "env::missing",
-                help = format!("add `{lines}` to .env, or set it in the environment"),
-                "`android.meta_data` in {} uses {names}, which {} not set",
-                project.config_file(),
-                if missing.len() == 1 { "is" } else { "are" }
-            ));
+        match with_android_variables(project, config) {
+            Ok(filled) => files.push((manifest, filled.patch_android_manifest(&current).into_bytes())),
+            Err(error) if platform == Some(Platform::Android) => return Err(error),
+            Err(error) => {
+                let fix = error.help().map(|help| help.to_string()).unwrap_or_default();
+                warnings.push(format!("{error}. The Android app won't build until you {fix}."));
+            }
         }
-        files.push((manifest, filled.patch_android_manifest(&current).into_bytes()));
         files.extend(
             config
                 .android_backup_rules()
@@ -298,9 +292,9 @@ pub fn plan_with(
     }
 
     files.extend(paid::configure(project, config, split.is_some() || project.native_workspace())?);
+    files.extend(skill::files().into_iter().map(|(path, text)| (project.path(&path), text.to_vec())));
 
     let mut writes: Vec<_> = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
-    writes.extend(others);
 
     // A patch release that changes no file leaves the record alone, so teammates on the patch
     // before it can go on.
@@ -313,6 +307,25 @@ pub fn plan_with(
         moved_from = recorded;
     }
     Ok(Plan { writes, removals, changes, warnings, split, moved_from })
+}
+
+/// `config` with the variables of `android.meta_data` filled in from the environment and `.env`.
+pub fn with_android_variables(project: &Project, config: &Config) -> Result<Config> {
+    let dotenv = project.env();
+    let mut filled = config.clone();
+    let missing = filled.fill_env(|name| std::env::var(name).ok().or_else(|| dotenv.get(name).cloned()));
+    if missing.is_empty() {
+        return Ok(filled);
+    }
+    let names = missing.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+    let lines = missing.iter().map(|name| format!("{name}=")).collect::<Vec<_>>().join(" and ");
+    Err(miette!(
+        code = "env::missing",
+        help = format!("add `{lines}` to .env, or set it in the environment"),
+        "`android.meta_data` in {} uses {names}, which {} not set",
+        project.config_file(),
+        if missing.len() == 1 { "is" } else { "are" }
+    ))
 }
 
 /// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
@@ -873,8 +886,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let config = project.config()?;
     // Only `sync` writes a damaged record again, so here it counts as none.
     let recorded = project.recorded_version().unwrap_or_default();
-    // The agent skill, refreshed to this version's along with the native files.
-    let plan = plan_with(&project, &config, recorded, crate::skill::outdated(&project))?;
+    let plan = plan_from(&project, &config, None, recorded)?;
     for warning in &plan.warnings {
         ui::warn(warning);
     }
@@ -910,7 +922,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     }
 
     write(&plan)?;
-    crate::skill::remove_old_files(&project);
+    skill::remove_old_files(&project);
     if plan.writes.is_empty() {
         ui::success("Native files are already up to date.");
     }

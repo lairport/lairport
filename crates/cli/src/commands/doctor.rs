@@ -155,20 +155,24 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     if let Ok(config) = project.config()
         && project.native_dir().join("Cargo.toml").exists()
     {
-        match sync::plan(&project, &config) {
+        match sync::plan(&project, &config, None) {
             Ok(plan) if plan.writes.is_empty() => {
                 checks.push(Check::ok(G, "Native files", format!("up to date with {config_file}")))
             }
             Ok(plan) => {
                 let names: Vec<String> =
-                    plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.native_dir())).collect();
+                    plan.writes.iter().map(|(path, _)| crate::ui::relative(path, &project.root)).collect();
                 let detail = match names.as_slice() {
-                    [one] => format!("{one} is out of date with {config_file}"),
-                    many => format!("{} are out of date with {config_file}", many.join(", ")),
+                    [one] => format!("{one} is out of date"),
+                    many => format!("{} are out of date", many.join(", ")),
                 };
                 checks.push(Check::warn(G, "Native files", detail).fix("lairport sync"));
             }
             Err(error) => checks.push(Check::fail(G, "Native files", error.to_string())),
+        }
+        if let Err(error) = sync::with_android_variables(&project, &config) {
+            let fix = error.help().map(|help| help.to_string()).unwrap_or_default();
+            checks.push(Check::warn(G, "Android variables", error.to_string()).hint(fix));
         }
     }
 

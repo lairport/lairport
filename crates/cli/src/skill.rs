@@ -3,14 +3,15 @@
 //! App Store. `init` installs them where agents look for skills, next to the ones a Laravel Rust
 //! app ships with, and `sync` keeps them in step with this version of the CLI.
 
-use std::path::PathBuf;
-
 use crate::project::Project;
 
-/// One skill: its name, its SKILL.md, and its line in the `## Skills` list of `AGENTS.md`.
+/// One skill: its name, its SKILL.md, the files it links to, and its line in the `## Skills` list
+/// of `AGENTS.md`.
 struct Skill {
     name: &'static str,
     text: &'static str,
+    /// The name and text of each file in the skill's `references` folder.
+    references: &'static [(&'static str, &'static str)],
     line: &'static str,
 }
 
@@ -18,11 +19,13 @@ const SKILLS: [Skill; 2] = [
     Skill {
         name: "building-native-apps",
         text: include_str!("../templates/skill.md"),
+        references: &[],
         line: "- `building-native-apps` — The iOS, Android, and desktop apps: `lairport.toml`, native pages, plugins and permissions, `apps/native`, `crates/shared`, and `lairport` commands.",
     },
     Skill {
         name: "releasing-to-the-stores",
         text: include_str!("../templates/releasing-skill.md"),
+        references: &[],
         line: "- `releasing-to-the-stores` — Taking the app to Google Play and the App Store: store accounts, keys, the first upload, and `build --cloud --submit`.",
     },
 ];
@@ -37,26 +40,22 @@ const OLD_DIRS: [&str; 2] = [".agents/skills/building-mobile-apps", ".claude/ski
 /// The start of the skill's line before Lairport 0.5.
 const OLD_LINE: &str = "- `building-mobile-apps`";
 
-/// Every copy of every skill, to write on `init`.
+/// Every copy of every skill, by its path in the app.
 pub fn files() -> Vec<(String, &'static [u8])> {
-    SKILLS
-        .iter()
-        .flat_map(|skill| DIRS.iter().map(move |dir| (format!("{dir}/{}/SKILL.md", skill.name), skill.text.as_bytes())))
-        .collect()
+    SKILLS.iter().flat_map(|skill| DIRS.iter().flat_map(|dir| skill.files(dir))).collect()
 }
 
-/// The copies that are missing or differ from this version's, as `sync` plans its writes.
-pub fn outdated(project: &Project) -> Vec<(PathBuf, Vec<u8>)> {
-    files()
-        .into_iter()
-        .map(|(path, text)| (project.path(&path), text))
-        .filter(|(path, text)| std::fs::read(path).ok().as_deref() != Some(*text))
-        .map(|(path, text)| (path, text.to_vec()))
-        .collect()
+impl Skill {
+    fn files(&self, dir: &str) -> Vec<(String, &'static [u8])> {
+        let folder = format!("{dir}/{}", self.name);
+        let references =
+            self.references.iter().map(|(name, text)| (format!("{folder}/references/{name}"), text.as_bytes()));
+        std::iter::once((format!("{folder}/SKILL.md"), self.text.as_bytes())).chain(references).collect()
+    }
 }
 
-/// Deletes the skill's copies from before Lairport 0.5, which `outdated` replaces with the
-/// current ones.
+/// Deletes the skill's copies from before Lairport 0.5, which `sync` replaces with the current
+/// ones.
 pub fn remove_old_files(project: &Project) {
     for dir in OLD_DIRS {
         std::fs::remove_dir_all(project.path(dir)).ok();
@@ -102,7 +101,81 @@ fn list_one(agents: &str, skill: &Skill) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use clap::CommandFactory;
+
     use super::*;
+
+    #[test]
+    fn a_skills_references_sit_beside_it() {
+        let skill = Skill { name: "a", text: "A", references: &[("b.md", "B")], line: "" };
+        let expected = [("dir/a/SKILL.md".to_owned(), &b"A"[..]), ("dir/a/references/b.md".to_owned(), &b"B"[..])];
+        assert_eq!(skill.files("dir"), expected);
+    }
+
+    #[test]
+    fn the_skills_name_only_real_commands_and_flags() {
+        let mut cli = crate::Cli::command();
+        cli.build();
+        assert_eq!(unknown_word(&cli, "lairport deploy android").as_deref(), Some("deploy"));
+        assert_eq!(unknown_word(&cli, "lairport credentials android make").as_deref(), Some("make"));
+        assert_eq!(unknown_word(&cli, "lairport build ios --fast=1").as_deref(), Some("--fast"));
+        assert_eq!(unknown_word(&cli, "lairport build ios [--simulator] -- --verbose"), None);
+
+        let mut wrong = Vec::new();
+        for (path, text) in files() {
+            let commands = lairport_commands(std::str::from_utf8(text).unwrap());
+            assert!(!path.ends_with("SKILL.md") || !commands.is_empty(), "{path} names no command");
+            wrong.extend(commands.into_iter().filter_map(|command| {
+                unknown_word(&cli, command).map(|word| format!("{path}: `{word}` in `{command}`"))
+            }));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The `lairport ...` commands in code spans and at the start of a line in code blocks.
+    fn lairport_commands(text: &str) -> Vec<&str> {
+        let mut in_block = false;
+        let mut commands = Vec::new();
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                in_block = !in_block;
+            } else if in_block {
+                commands.push(line.split(" #").next().unwrap_or_default().trim());
+            } else {
+                commands.extend(line.split('`').skip(1).step_by(2));
+            }
+        }
+        commands.retain(|command| command.starts_with("lairport "));
+        commands
+    }
+
+    /// The first subcommand or flag in `command` that the CLI doesn't have.
+    fn unknown_word(cli: &clap::Command, command: &str) -> Option<String> {
+        let mut current = cli;
+        for word in command.split_whitespace().skip(1).map(|word| word.trim_matches(['[', ']'])) {
+            if word == "--" {
+                return None;
+            }
+            if word.starts_with('-') {
+                let flag = word.split('=').next().unwrap_or(word);
+                let known = current.get_arguments().any(|arg| {
+                    let long = arg.get_long_and_visible_aliases().unwrap_or_default();
+                    let short = arg.get_short_and_visible_aliases().unwrap_or_default();
+                    long.iter().any(|name| flag == format!("--{name}"))
+                        || short.iter().any(|name| flag == format!("-{name}"))
+                });
+                if !known {
+                    return Some(flag.to_owned());
+                }
+            } else if let Some(subcommand) = current.find_subcommand(word) {
+                current = subcommand;
+            } else if current.has_subcommands() && current.get_positionals().next().is_none() && !word.starts_with('<')
+            {
+                return Some(word.to_owned());
+            }
+        }
+        None
+    }
 
     #[test]
     fn the_skill_is_listed_once_after_the_last_skill_or_in_a_new_list() {

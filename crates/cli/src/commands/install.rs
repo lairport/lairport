@@ -315,7 +315,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     }
     if results.iter().any(|(_, installed)| installed.added) {
         let config = project.config()?;
-        sync::write(&sync::plan(project, &config)?)?;
+        sync::write(&sync::plan(project, &config, None)?)?;
     }
 
     for (feature, installed) in &results {

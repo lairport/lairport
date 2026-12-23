@@ -64,7 +64,7 @@ impl Target {
 pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let plan = sync::plan(&project, &config)?;
+    let plan = sync::plan(&project, &config, None)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
         ui::success(format!("Regenerated {} native files from {}.", plan.writes.len(), project.config_file()));

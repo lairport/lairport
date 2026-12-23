@@ -107,7 +107,7 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
     if platform == Platform::Ios {
         flatten_ios_icons(project, config)?;
     }
-    let plan = sync::plan(project, config)?;
+    let plan = sync::plan(project, config, Some(platform))?;
     sync::write(&plan)?;
     Ok(())
 }

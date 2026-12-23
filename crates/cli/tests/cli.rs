@@ -533,6 +533,34 @@ fn a_newer_patch_with_no_changes_writes_nothing() {
 }
 
 #[test]
+fn a_changed_skill_is_out_of_date() {
+    const SKILL: &str = ".claude/skills/building-native-apps/SKILL.md";
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let native_files = || {
+        let output = cli(root).args(["doctor", "--json"]).assert().get_output().stdout.clone();
+        let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "Native files").unwrap().clone()
+    };
+    let text = std::fs::read_to_string(root.join(SKILL)).unwrap();
+
+    // Git for Windows checks it out with other line endings, which is no change.
+    std::fs::write(root.join(SKILL), text.replace('\n', "\r\n")).unwrap();
+    assert_eq!(native_files()["status"], "ok");
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    std::fs::write(root.join(SKILL), "old").unwrap();
+    let check = native_files();
+    assert_eq!(check["status"], "warn", "{check}");
+    assert_eq!(check["detail"], format!("{SKILL} is out of date"));
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains(SKILL));
+
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(root.join(SKILL)).unwrap(), text);
+}
+
+#[test]
 fn a_bad_version_file_is_named() {
     let app = laravel_app();
     let root = app.path();
@@ -4619,15 +4647,34 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     )
     .unwrap();
 
+    // Without the variable, only Android work stops. `sync` leaves the manifest alone, and writes the rest.
+    let before = std::fs::read_to_string(&manifest).unwrap();
     cli(root)
         .arg("sync")
         .env_remove("GOOGLE_MAPS_KEY")
         .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "`android.meta_data` in lairport.toml uses `GOOGLE_MAPS_KEY`, which is not set. The Android app won't build until you add `GOOGLE_MAPS_KEY=` to .env, or set it in the environment.",
+        ));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), before);
+    cli(root).args(["sync", "--check"]).env_remove("GOOGLE_MAPS_KEY").assert().success();
+    let doctor =
+        cli(root).args(["doctor", "--json"]).env_remove("GOOGLE_MAPS_KEY").assert().get_output().stdout.clone();
+    let doctor: serde_json::Value = serde_json::from_slice(&doctor).unwrap();
+    let check = doctor["checks"].as_array().unwrap().iter().find(|check| check["name"] == "Android variables").unwrap();
+    assert_eq!(check["status"], "warn", "{check}");
+    cli(root)
+        .args(["build", "android"])
+        .env_remove("GOOGLE_MAPS_KEY")
+        .assert()
         .failure()
+        .stderr(predicate::str::contains("env::missing"))
         .stderr(predicate::str::contains(
             "`android.meta_data` in lairport.toml uses `GOOGLE_MAPS_KEY`, which is not set",
         ))
         .stderr(predicate::str::contains("add `GOOGLE_MAPS_KEY=` to .env"));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), before);
 
     let env = std::fs::read_to_string(root.join(".env")).unwrap();
     std::fs::write(root.join(".env"), format!("{env}GOOGLE_MAPS_KEY=from-dotenv\n")).unwrap();

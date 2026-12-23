@@ -106,7 +106,7 @@ impl StarterKit {
         let updated = document.to_string();
         Config::parse(&updated, project.config_file())?;
         project.write(project.config_file(), &updated)?;
-        sync::write(&sync::plan(project, &project.config()?)?)
+        sync::write(&sync::plan(project, &project.config()?, None)?)
     }
 
     fn packages(self) -> &'static [(&'static str, &'static str, &'static str)] {

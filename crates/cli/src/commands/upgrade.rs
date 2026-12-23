@@ -844,7 +844,7 @@ fn apply(project: &Project, changes: &[Change]) -> Result<()> {
 
 /// What `lairport sync` would write.
 fn native_files(project: &Project) -> Result<sync::Plan> {
-    sync::plan_with(project, &project.config()?, project.recorded_version()?, skill::outdated(project))
+    sync::plan(project, &project.config()?, None)
 }
 
 /// The crates of Lairport and its plugins that `Cargo.lock` holds below the version this CLI

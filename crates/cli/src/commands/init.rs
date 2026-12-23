@@ -293,7 +293,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
 
     let config = project.config()?;
-    let plan = sync::plan(&project, &config)?;
+    let plan = sync::plan(&project, &config, None)?;
     sync::write(&plan)?;
 
     ui::success(format!("Created {FILE_NAME}, {NATIVE_DIR}, and {SHARED_DIR}."));
