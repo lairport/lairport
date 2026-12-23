@@ -128,6 +128,12 @@ describe('the table behind supports()', () => {
         'db.migrate': [{}],
     };
 
+    /** Where the methods run that do nothing on Android. */
+    const agents: Record<string, string> = {
+        'keyboard.accessoryBar': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+        'updates.check': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15',
+    };
+
     /** What each native call answers, for the methods that ask twice. */
     const answers: Record<string, unknown> = {
         'plugin:geolocation|check_permissions': { location: 'granted' },
@@ -139,7 +145,7 @@ describe('the table behind supports()', () => {
     /** The keys under [plugins] that `method` calls in the app. */
     async function pluginsCalled(method: string): Promise<string[]> {
         const called = new Set<string>();
-        const invoke = inApp(method === 'keyboard.accessoryBar' ? undefined : android, (command, sent) => {
+        const invoke = inApp(method in agents ? agents[method] : android, (command, sent) => {
             // Lairport's own plugins are called `lairport-<key>`, except the app's own `lairport-files`.
             const plugin = command.match(/^plugin:(?:lairport-(?!files\|))?([^|]+)\|/)?.[1] ?? command;
             const event = String(sent?.event ?? '').match(/^([a-z-]+):\/\//)?.[1];

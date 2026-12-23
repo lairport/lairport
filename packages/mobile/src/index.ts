@@ -301,6 +301,9 @@ const METHODS: Record<string, Method> = {
     'db.migrate': { plugin: 'sqlite' },
     'db.use': { plugin: 'sqlite' },
     'db.wipe': { plugin: 'sqlite' },
+    'sql.open': { plugin: 'sql' },
+    'vault.open': { plugin: 'stronghold' },
+    'updates.check': { plugin: 'updater' },
     'offline.post': { plugin: 'offline' },
     'offline.put': { plugin: 'offline' },
     'offline.patch': { plugin: 'offline' },
@@ -397,6 +400,15 @@ function unsupported(command: string, key: string | null, cause: unknown): Unsup
         key,
         key,
         cause,
+    );
+}
+
+/** What `method` rejects with where nothing can answer it, such as in a browser. */
+function needsApp(method: string, plugin: string, app = 'app'): UnsupportedError {
+    return new UnsupportedError(
+        `\`native.${method}\` needs the ${app}. Check \`native.supports('${plugin}')\` before you call it.`,
+        plugin,
+        plugin,
     );
 }
 
@@ -2724,6 +2736,13 @@ async function database<T>(command: string, args: Record<string, unknown>): Prom
     return (await callPaid<T>('SQLite', `plugin:sqlite|${command}`, args)) as T;
 }
 
+/** Refuses a name that could lead out of the app's folder. The app refuses it too. */
+function refuseUnsafeName(kind: 'database' | 'vault', name: string): void {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+$/.test(name)) {
+        throw new Error(`A ${kind} name may have letters, digits, dashes, and underscores, not \`${name}\`.`);
+    }
+}
+
 /** The migrations recorded in the current database. A new one has no table for them yet. */
 async function recordedMigrations(): Promise<string[]> {
     try {
@@ -2841,8 +2860,8 @@ const db = {
             );
         }
 
-        if (name !== null && !/^[A-Za-z0-9_-]+$/.test(name)) {
-            throw new Error(`A database name may have letters, digits, dashes, and underscores, not \`${name}\`.`);
+        if (name !== null) {
+            refuseUnsafeName('database', name);
         }
 
         await database('use_database', { name });
@@ -2855,6 +2874,191 @@ const db = {
      */
     async wipe(): Promise<void> {
         await database('wipe', {});
+    },
+};
+
+/** What a statement on a `SqlDatabase` did. */
+export interface SqlResult {
+    rowsAffected: number;
+    /** The ID of the row last inserted. */
+    lastInsertId: number;
+}
+
+/** A database that `native.sql.open` opened. */
+export interface SqlDatabase {
+    /** The rows a query returns, each an object keyed by column name. */
+    select<T = Record<string, unknown>>(sql: string, bindings?: unknown[]): Promise<T[]>;
+    /** Runs any other statement, such as an insert or `CREATE TABLE`. */
+    execute(sql: string, bindings?: unknown[]): Promise<SqlResult>;
+    /** Closes the database, for everyone on the page who opened it. Open it again before the next query. */
+    close(): Promise<void>;
+}
+
+/** The values as SQLite keeps them. The plugin would store `true` as the text "true". */
+function sqlValues(bindings: unknown[]): unknown[] {
+    return bindings.map((value) => (typeof value === 'boolean' ? Number(value) : value));
+}
+
+/**
+ * SQLite databases in the app's own folder, on phones and the desktop, through Tauri's SQL plugin.
+ * `native.db` is the paid one for phones, with migrations and transactions.
+ *
+ * The database file is not encrypted, and every script on your pages can read its rows. The app
+ * refuses `ATTACH` and `VACUUM`, which can reach other files.
+ *
+ * ```ts
+ * const notes = await native.sql.open('notes');
+ *
+ * await notes.execute('CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)');
+ * await notes.execute('INSERT INTO notes (title) VALUES (?)', ['Lunch']);
+ * const rows = await notes.select<Note>('SELECT * FROM notes');
+ * ```
+ *
+ * Needs `sql = true` under [plugins]. In a browser it throws an `UnsupportedError`.
+ */
+const sql = {
+    /**
+     * Opens the database called `name`, creating it the first time. A name may have letters,
+     * digits, `-`, and `_`, and `notes` is kept in `notes.db`.
+     */
+    async open(name: string): Promise<SqlDatabase> {
+        refuseUnsafeName('database', name);
+
+        if (!internals()) {
+            throw needsApp('sql.open', 'sql');
+        }
+
+        const db = `sqlite:${name}.db`;
+        await call('plugin:sql|load', { db });
+
+        return {
+            async select<T>(query: string, bindings: unknown[] = []): Promise<T[]> {
+                return (await call<T[]>('plugin:sql|select', { db, query, values: sqlValues(bindings) })) as T[];
+            },
+
+            async execute(query: string, bindings: unknown[] = []): Promise<SqlResult> {
+                const [rowsAffected, lastInsertId] = (await call<[number, number]>('plugin:sql|execute', {
+                    db,
+                    query,
+                    values: sqlValues(bindings),
+                })) as [number, number];
+
+                return { rowsAffected, lastInsertId };
+            },
+
+            async close(): Promise<void> {
+                await call('plugin:sql|close', { db });
+            },
+        };
+    },
+};
+
+/** A vault that `native.vault.open` opened. */
+export interface Vault {
+    /** The value stored under `key`, or `undefined` when there is none. */
+    get<T>(key: string): Promise<T | undefined>;
+    /** Stores `value`, which must be JSON, under `key`. It reaches the disk with `save`. */
+    put(key: string, value: unknown): Promise<void>;
+    /** Removes `key`. It leaves the disk with `save`. */
+    forget(key: string): Promise<void>;
+    /** Writes the vault to the disk, encrypted. */
+    save(): Promise<void>;
+}
+
+/** Tauri's number for the app's local data folder, the only one where the app opens a vault. */
+const LOCAL_DATA_DIRECTORY = 15;
+
+/** The part of the vault's file that holds the page's values. */
+const VAULT_CLIENT = 'lairport';
+
+/** The last vault to open. The next waits for it, as two at once would undo each other's work. */
+let vaultOpening: Promise<unknown> = Promise.resolve();
+
+/** Unlocks the vault in the file at `snapshotPath`, or starts a new one. */
+async function unlockVault(snapshotPath: string, password: string): Promise<void> {
+    await call('plugin:stronghold|initialize', { snapshotPath, password });
+
+    try {
+        await call('plugin:stronghold|load_client', { snapshotPath, client: VAULT_CLIENT });
+    } catch (error) {
+        // Only a new vault has no data. After any other error, starting one would replace what is there.
+        if (!(error instanceof NativeError && error.message.startsWith('error loading client data; no data present'))) {
+            throw error;
+        }
+
+        await call('plugin:stronghold|create_client', { snapshotPath, client: VAULT_CLIENT });
+    }
+}
+
+/**
+ * Encrypted files of small values, on phones and the desktop, through Tauri's Stronghold plugin.
+ * Values are JSON, like `native.storage`.
+ *
+ * Your page supplies the password, so a vault protects what is on a lost or copied disk. It does
+ * not protect against a script on your pages, which can read the password as your page does, and
+ * every value while the vault is open. Ask the user for the password, and don't write it in your
+ * page's code. A forgotten password can't be reset.
+ *
+ * ```ts
+ * const vault = await native.vault.open('secrets', password);
+ *
+ * await vault.put('recovery_codes', codes);
+ * await vault.save();
+ * ```
+ *
+ * Needs `stronghold = true` under [plugins]. In a browser it throws an `UnsupportedError`.
+ */
+const vault = {
+    /**
+     * Opens the vault called `name`, starting an empty one the first time. A name may have
+     * letters, digits, `-`, and `_`. Rejects when the password is wrong. Opening a vault again
+     * reads its file again, so values that you didn't `save` are gone.
+     */
+    async open(name: string, password: string): Promise<Vault> {
+        refuseUnsafeName('vault', name);
+
+        if (!internals()) {
+            throw needsApp('vault.open', 'stronghold');
+        }
+
+        // The plugin opens the path as given, so it has to be a full one.
+        const snapshotPath = (await call<string>('plugin:path|resolve_directory', {
+            directory: LOCAL_DATA_DIRECTORY,
+            path: `${name}.hold`,
+        })) as string;
+        const opened = vaultOpening.then(() => unlockVault(snapshotPath, password));
+        vaultOpening = opened.catch(() => {});
+        await opened;
+
+        return {
+            async get<T>(key: string): Promise<T | undefined> {
+                const bytes = await call<number[] | null>('plugin:stronghold|get_store_record', { snapshotPath, client: VAULT_CLIENT, key });
+
+                if (!bytes) {
+                    return undefined;
+                }
+
+                // A value stored by other native code may not be JSON; it reads as missing.
+                try {
+                    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes))) as T;
+                } catch {
+                    return undefined;
+                }
+            },
+
+            async put(key: string, value: unknown): Promise<void> {
+                const bytes = Array.from(new TextEncoder().encode(JSON.stringify(value)));
+                await call('plugin:stronghold|save_store_record', { snapshotPath, client: VAULT_CLIENT, key, value: bytes });
+            },
+
+            async forget(key: string): Promise<void> {
+                await call('plugin:stronghold|remove_store_record', { snapshotPath, client: VAULT_CLIENT, key });
+            },
+
+            async save(): Promise<void> {
+                await call('plugin:stronghold|save', { snapshotPath });
+            },
+        };
     },
 };
 
@@ -3807,7 +4011,7 @@ const gallery = {
     },
 };
 
-/** How far an upload or download has got, as `onProgress` hears it. */
+/** How far an upload, download, or update has got, as `onProgress` hears it. */
 export interface TransferProgress {
     /** The bytes sent or received so far. */
     loaded: number;
@@ -3894,14 +4098,20 @@ function downloadName(url: string, name?: string): string {
     return safe === '' || safe === '.' || safe === '..' ? 'download' : safe;
 }
 
+/** A channel on which a plugin sends the page messages, to pass as an argument. */
+function channel(hear: (message: unknown) => void): string {
+    const tauri = internals() as TauriInternals & { transformCallback(callback: (raw: unknown) => void): number };
+    const id = tauri.transformCallback((raw) => hear(raw && typeof raw === 'object' && 'index' in raw ? (raw as ChannelMessage).message : raw));
+
+    return `__CHANNEL__:${id}`;
+}
+
 /** A channel for the upload plugin's progress, which reports each chunk as it goes. */
 function progressChannel(onProgress: (progress: TransferProgress) => void): string {
-    const tauri = internals() as TauriInternals & { transformCallback(callback: (raw: unknown) => void): number };
     let loaded = 0;
-    const id = tauri.transformCallback((raw) => {
-        const message = (raw && typeof raw === 'object' && 'index' in raw ? (raw as ChannelMessage).message : raw) as
-            | { progressTotal?: number; total?: number }
-            | undefined;
+
+    return channel((raw) => {
+        const message = raw as { progressTotal?: number; total?: number } | undefined;
 
         // Messages may arrive out of order; progress only moves forward.
         if (typeof message?.progressTotal === 'number' && message.progressTotal > loaded) {
@@ -3909,8 +4119,6 @@ function progressChannel(onProgress: (progress: TransferProgress) => void): stri
             onProgress({ loaded, total: message.total || null });
         }
     });
-
-    return `__CHANNEL__:${id}`;
 }
 
 /** The upload plugin's error, such as "request failed with status code 422: {...}", as a `TransferError`. */
@@ -5410,6 +5618,82 @@ export function connectRouter(router: InertiaRouter): void {
     startSyncing().catch(() => {});
 }
 
+/** A newer version of the desktop app, which `native.updates.check` found. */
+export interface AppUpdate {
+    /** The new version, such as `1.1.0`. */
+    version: string;
+    /** The release's notes, or `null` when it has none. */
+    notes: string | null;
+    /**
+     * Downloads the update, checks its signature, and installs it. On Windows the installer closes
+     * the app and opens the new one. On macOS and Linux the new version runs from the next start.
+     */
+    install(onProgress?: (progress: TransferProgress) => void): Promise<void>;
+}
+
+/** How long a check for an update waits for your server, in milliseconds. The download has no limit. */
+const UPDATE_CHECK_TIMEOUT = 30_000;
+
+/** What the updater reports as it downloads. It gives the size of each chunk, not the sum. */
+interface UpdateMessage {
+    event?: 'Started' | 'Progress' | 'Finished';
+    data?: { contentLength?: number | null; chunkLength?: number };
+}
+
+/**
+ * Updates for the desktop app, from the address in your app's `[updater]` settings. Phones get
+ * theirs from the App Store and Google Play.
+ *
+ * ```ts
+ * const update = native.supports('updater') ? await native.updates.check() : null;
+ *
+ * if (update && (await native.dialog.confirm(`Install version ${update.version}?`))) {
+ *     await update.install(({ loaded, total }) => setProgress(total ? loaded / total : null));
+ * }
+ * ```
+ *
+ * Needs `updater = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const updates = {
+    /** The update waiting for this app, or `null` when it has the newest version. Rejects when your server doesn't answer. */
+    async check(): Promise<AppUpdate | null> {
+        if (!native.isDesktop()) {
+            throw needsApp('updates.check', 'updater', 'desktop app');
+        }
+
+        const found = await call<{ rid: number; version: string; body: string | null } | null>('plugin:updater|check', {
+            timeout: UPDATE_CHECK_TIMEOUT,
+        });
+
+        if (!found) {
+            return null;
+        }
+
+        return {
+            version: found.version,
+            notes: found.body ?? null,
+
+            async install(onProgress?: (progress: TransferProgress) => void): Promise<void> {
+                let loaded = 0;
+                let total: number | null = null;
+                const onEvent = channel((raw) => {
+                    const { event, data } = (raw ?? {}) as UpdateMessage;
+
+                    if (event === 'Started') {
+                        total = data?.contentLength || null;
+                    } else if (event === 'Progress') {
+                        loaded += data?.chunkLength ?? 0;
+                        onProgress?.({ loaded, total });
+                    }
+                });
+
+                await call('plugin:updater|download_and_install', { rid: found.rid, onEvent });
+            },
+        };
+    },
+};
+
 export const native = {
     /** Whether this page is running inside the native app, on a phone or the desktop. */
     isNative(): boolean {
@@ -5547,6 +5831,9 @@ export const native = {
     privacyScreen,
     oauth,
     db,
+    sql,
+    vault,
+    updates,
     offline,
 
     /**
