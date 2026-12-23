@@ -258,11 +258,20 @@ fn server_needs(key: &KeyPath, profile: Option<&str>) -> bool {
 /// The config of `file`, with the keys of `profile` over the file's own. It keeps the profiles,
 /// because `[cloud]` names them.
 fn merge(file: &toml::Table, profile: Option<&str>) -> Result<Config, toml::de::Error> {
+    with_profile(file, profile).try_into()
+}
+
+/// `file` with the keys of `profile` over its own. A profile on another server doesn't move with
+/// the file's, so it takes no `next_url` from there.
+fn with_profile(file: &toml::Table, profile: Option<&str>) -> toml::Table {
     let mut merged = file.clone();
-    if let Some(overrides) = profile.and_then(|profile| overrides(file, profile)) {
-        overlay(&mut merged, overrides);
+    let Some(overrides) = profile.and_then(|profile| overrides(file, profile)) else { return merged };
+    overlay(&mut merged, overrides);
+    let (url, next_url) = (path("server.url"), path("server.next_url"));
+    if get(&merged, &url) != get(file, &url) && !sets(overrides, &next_url) {
+        merged = without(merged, [&next_url]);
     }
-    merged.try_into()
+    merged
 }
 
 /// Why [`merge`] could not read the file, or the file with `profile` over it.
@@ -278,10 +287,7 @@ fn unreadable(error: &toml::de::Error, profile: Option<&str>) -> Issue {
 /// The keys that a table needs and doesn't have once `profile` is over the file, each with its path
 /// under the profile, and what to leave out of the profile to read the rest.
 fn incomplete(file: &toml::Table, profile: &str, schema: &Value) -> (Vec<(Issue, KeyPath)>, Vec<KeyPath>) {
-    let mut merged = file.clone();
-    if let Some(overrides) = overrides(file, profile) {
-        overlay(&mut merged, overrides);
-    }
+    let mut merged = with_profile(file, Some(profile));
     // Checked with the file, where none of their keys are required.
     merged.remove("profiles");
     let Ok(merged) = File::read(&merged.to_string(), "") else { return Default::default() };

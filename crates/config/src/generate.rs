@@ -68,6 +68,13 @@ const GRADLE_BLOCK_END: &str = "// end lairport";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
 const ACTIVITY_BLOCK_START: &str =
     "// lairport: keep pages clear of the system bars and keyboard. Written by `lairport sync`; do not edit.";
+const USER_AGENT_BLOCK_START: &str =
+    "// lairport: mark requests from the app. Written by `lairport sync`; do not edit.";
+
+/// The lines that open and close the blocks `sync` writes in Android project files. A line of the
+/// app's own, such as `// lairport: keep this`, is neither.
+const BLOCK_STARTS: [&str; 4] = [ANDROID_BLOCK_START, GRADLE_BLOCK_START, ACTIVITY_BLOCK_START, USER_AGENT_BLOCK_START];
+const BLOCK_ENDS: [&str; 2] = [ANDROID_BLOCK_END, GRADLE_BLOCK_END];
 
 /// Where `sync` patches the files that `cargo tauri android init` wrote.
 const APPLICATION_TAG: &str = "<application";
@@ -85,26 +92,26 @@ const TV_FEATURE: &str = "android.software.leanback";
 pub fn unclosed_block(contents: &str) -> bool {
     let mut open = false;
     for line in contents.lines().map(str::trim) {
-        if line == ANDROID_BLOCK_START || line.starts_with("// lairport:") {
+        if BLOCK_STARTS.contains(&line) {
             if open {
                 return true;
             }
             open = true;
-        } else if line == ANDROID_BLOCK_END || line == GRADLE_BLOCK_END {
+        } else if BLOCK_ENDS.contains(&line) {
             open = false;
         }
     }
     open
 }
 
-/// The lines of `manifest` outside the blocks that `sync` wrote.
-fn outside_android_blocks(manifest: &str) -> Vec<&str> {
+/// The lines of `contents`, an Android project file, outside the blocks that `sync` wrote.
+fn outside_blocks(contents: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut in_block = false;
-    for line in manifest.lines() {
+    for line in contents.lines() {
         match line.trim() {
-            ANDROID_BLOCK_START => in_block = true,
-            ANDROID_BLOCK_END => in_block = false,
+            start if BLOCK_STARTS.contains(&start) => in_block = true,
+            end if in_block && BLOCK_ENDS.contains(&end) => in_block = false,
             _ if !in_block => lines.push(line),
             _ => {}
         }
@@ -2168,14 +2175,19 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return (origin(url)?.absoluteString ?? "") + url.path + query
     }
 
-    // The `save_offline` pages as they were last shown, by their URL. Call these on `pageQueue`.
+    // The `save_offline` pages as they were last shown, by their URL. Read and write them on `pageQueue`.
     private func savedPages() -> URL? {
         try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("lairport-pages", isDirectory: true)
     }
 
+    // Every address of one server gives the same file, so a page that a redirect led to, such as on
+    // `server.next_url`, is found by the address the app opened. Call it on the main thread.
     private func savedPageFile(_ url: URL) -> URL? {
-        let digest = SHA256.hash(data: Data(decoded(url).utf8))
+        let server = origin(url)?.absoluteString ?? ""
+        let address = [serverAddresses, pickedAddresses].first { $0.contains(server) }?.first ?? server
+        let page = address + String(decoded(url).dropFirst(server.count))
+        let digest = SHA256.hash(data: Data(page.utf8))
         return savedPages()?.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined() + ".json")
     }
 
@@ -2198,8 +2210,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The folder stays out of backups, as the WebView's data does, and nobody can read a page while
     // the phone is locked.
     private func keepPage(_ url: URL, _ page: Data) {
+        guard let dir = savedPages(), let file = savedPageFile(url) else { return }
         pageQueue.async {
-            guard let dir = self.savedPages(), let file = self.savedPageFile(url) else { return }
             self.makeFolderWithoutBackup(dir)
             try? page.write(to: file, options: [.atomic, .completeFileProtection])
             self.dropOldPages()
@@ -2224,10 +2236,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     private func savedPage(_ url: URL) -> Data? {
-        pageQueue.sync {
-            guard let file = savedPageFile(url), savedPageAge(file) != nil else { return nil }
-            return try? Data(contentsOf: file)
-        }
+        guard let file = savedPageFile(url) else { return nil }
+        return pageQueue.sync { savedPageAge(file) == nil ? nil : try? Data(contentsOf: file) }
     }
 
     // The page moves into a sheet, and a picture of the page before it takes its place.
@@ -4324,8 +4334,13 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // out, as they leave out the WebView's. Call these on `pageQueue`.
     private fun savedPages() = java.io.File(activity.noBackupFilesDir, "lairport-pages")
 
+    // Every address of one server gives the same file, so a page that a redirect led to, such as on
+    // `server.next_url`, is found by the address the app opened.
     private fun savedPageFile(url: String): java.io.File {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(decoded(url).toByteArray())
+        val server = origin(url).orEmpty()
+        val address = listOf(serverAddresses, pickedAddresses).firstOrNull { server in it }?.first() ?: server
+        val page = address + decoded(url).removePrefix(server)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(page.toByteArray())
         return java.io.File(savedPages(), digest.joinToString("") { "%02x".format(it) } + ".json")
     }
 
@@ -5917,8 +5932,16 @@ impl Config {
     /// `android_overlay`. Replaces the blocks from an earlier sync, so running it again changes
     /// nothing.
     pub fn patch_android_manifest(&self, manifest: &str) -> String {
-        let lines = outside_android_blocks(manifest);
+        let lines = outside_blocks(manifest);
         let outside = lines.join("\n");
+        // Gradle refuses a manifest that names a feature twice, so an entry for TVs of the app's own
+        // sets Tauri's instead of standing beside it.
+        let (own_elements, own_tv) = match features_in(&outside).contains(&TV_FEATURE) {
+            true => without_tv_feature(&self.android_overlay.manifest),
+            false => (self.android_overlay.manifest.clone(), None),
+        };
+        let needs_tv =
+            own_tv.unwrap_or_else(|| self.android.required_features.iter().any(|feature| feature == TV_FEATURE));
 
         // Changing the system font, bold text, or display size would otherwise recreate the
         // activity and lose the page, anything typed into it (catalog EDGE-06), and the header,
@@ -5928,7 +5951,7 @@ impl Config {
             .filter(|line| !APPLICATION_ATTRIBUTES.contains(&line.trim()))
             .map(|line| {
                 let line = with_config_changes(line, &["fontScale", "density", "fontWeightAdjustment"]);
-                self.with_tv_feature(&with_orientation(&line, self.app.orientation))
+                with_tv_feature(&with_orientation(&line, self.app.orientation), needs_tv)
             })
             .collect();
         // Point the application at the backup rules from `android_backup_rules`, and mirror its
@@ -5986,10 +6009,9 @@ impl Config {
         }
         let lines: Vec<&str> = handled.iter().map(String::as_str).collect();
 
-        // Gradle refuses a manifest that names a feature twice, so the app's own entry, or the one
-        // for TVs in Tauri's template, stands alone.
-        let own = own_lines(&self.android_overlay.manifest);
-        let taken = [features_in(&self.android_overlay.manifest), features_in(&outside)].concat();
+        // The app's own entry for a feature, or Tauri's for TVs, stands alone too.
+        let own = own_lines(&own_elements);
+        let taken = [features_in(&own_elements), features_in(&outside)].concat();
         let mut permissions = self.android_permissions();
         permissions.retain(|element| !features_in(element).iter().any(|feature| taken.contains(feature)));
         let application = lines.iter().position(|line| line.trim_start().starts_with(APPLICATION_TAG));
@@ -6007,16 +6029,6 @@ impl Config {
         lines.join("\n") + "\n"
     }
 
-    /// The manifest's `line`, with whether the app requires a TV when it is Tauri's entry for them.
-    fn with_tv_feature(&self, line: &str) -> String {
-        if !(line.contains("<uses-feature ") && line.contains(TV_FEATURE)) {
-            return line.to_owned();
-        }
-        let required = |value: bool| format!("android:required=\"{value}\"");
-        let wanted = self.android.required_features.iter().any(|feature| feature == TV_FEATURE);
-        line.replace(&required(!wanted), &required(wanted))
-    }
-
     /// Where a patch adds to `file`, the path of an Android project file inside `apps/native`, but
     /// `contents` has no such place, because Tauri's template changed. The places for Firebase and
     /// Compose count only in an app that uses them.
@@ -6029,7 +6041,7 @@ impl Config {
         };
         match file {
             ANDROID_MANIFEST => {
-                let lines = outside_android_blocks(contents);
+                let lines = outside_blocks(contents);
                 need(APPLICATION_TAG, lines.iter().any(|line| line.trim_start().starts_with(APPLICATION_TAG)));
                 need(CONFIG_CHANGES, lines.iter().any(|line| line.contains(CONFIG_CHANGES)));
             }
@@ -6153,15 +6165,7 @@ impl Config {
     /// signing lives here rather than in a hand edit. The block ends with the app's own
     /// `android_overlay`. Patching again changes nothing.
     pub fn patch_android_gradle(&self, gradle: &str) -> String {
-        let kept = match gradle.find(GRADLE_BLOCK_START) {
-            Some(start) => {
-                let end = gradle[start..]
-                    .find(GRADLE_BLOCK_END)
-                    .map_or(gradle.len(), |end| start + end + GRADLE_BLOCK_END.len());
-                format!("{}{}", &gradle[..start], gradle[end..].trim_start_matches('\n'))
-            }
-            None => gradle.to_owned(),
-        };
+        let kept = outside_blocks(gradle).join("\n");
         // Inside build.gradle.kts, `java.` names the project's `java` extension, not the package,
         // so the block uses `Properties` through this import (Tauri's template already has it)
         // and `File`, which Gradle imports by default.
@@ -6676,16 +6680,7 @@ dependencies {{
     /// clock and the keyboard covers inputs. iOS already keeps the WebView in the safe area.
     /// Patching again changes nothing; an unrecognized file is left as is.
     pub fn patch_android_activity(&self, activity: &str) -> String {
-        let mut lines: Vec<&str> = Vec::new();
-        let mut in_block = false;
-        for line in activity.lines() {
-            match line.trim() {
-                l if l.starts_with("// lairport:") => in_block = true,
-                GRADLE_BLOCK_END if in_block => in_block = false,
-                _ if !in_block => lines.push(line),
-                _ => {}
-            }
-        }
+        let lines = outside_blocks(activity);
         let Some(index) = lines.iter().position(|line| line.contains(ACTIVITY_ON_CREATE)) else {
             return activity.to_owned();
         };
@@ -6733,7 +6728,7 @@ dependencies {{
                 None => "    ".to_owned(),
             };
             let marker = [
-                "// lairport: mark requests from the app. Written by `lairport sync`; do not edit.".to_owned(),
+                USER_AGENT_BLOCK_START.to_owned(),
                 "override fun onWebViewCreate(webView: android.webkit.WebView) {".to_owned(),
                 "  super.onWebViewCreate(webView)".to_owned(),
                 "  // A recreated activity's WebView gets the header, tabs, and native screens again.".to_owned(),
@@ -8435,9 +8430,11 @@ fn text_on(background: &str) -> &'static str {
     if luminance > 0.5 { "#18181B" } else { "#FAFAFA" }
 }
 
-/// The lines of a part of `android_overlay`, without the blank ones around them.
+/// The lines of a part of `android_overlay`, without the blank ones around them, and without the
+/// comments that open and close a block, which would end its own block early.
 fn own_lines(text: &str) -> Vec<String> {
-    let lines: Vec<&str> = text.lines().collect();
+    let marker = |line: &str| BLOCK_STARTS.contains(&line) || BLOCK_ENDS.contains(&line);
+    let lines: Vec<&str> = text.lines().filter(|line| !marker(line.trim())).collect();
     let filled = |line: &&str| !line.trim().is_empty();
     let Some(start) = lines.iter().position(filled) else { return Vec::new() };
     let end = lines.iter().rposition(filled).unwrap_or(start);
@@ -8450,6 +8447,35 @@ fn features_in(xml: &str) -> Vec<&str> {
         Regex::new(r#"(?s)<!--.*?-->|<uses-feature\s[^>]*?\bandroid:name\s*=\s*["']([^"']+)"#).expect("a valid pattern")
     });
     NAME.captures_iter(xml).filter_map(|found| found.get(1)).map(|name| name.as_str()).collect()
+}
+
+/// The elements of `xml` without its entry for TVs, and whether that entry requires one, as an entry
+/// that doesn't say does.
+fn without_tv_feature(xml: &str) -> (String, Option<bool>) {
+    static ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)<!--.*?-->|[ \t]*<uses-feature\s[^>]*?(?:/>|>\s*</uses-feature\s*>)[ \t]*\n?")
+            .expect("a valid pattern")
+    });
+    static OPTIONAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\bandroid:required\s*=\s*["']false["']"#).expect("a valid pattern"));
+    let mut required = None;
+    let kept = ELEMENT.replace_all(xml, |found: &regex::Captures| {
+        if features_in(&found[0]).contains(&TV_FEATURE) {
+            required = Some(!OPTIONAL.is_match(&found[0]));
+            return String::new();
+        }
+        found[0].to_owned()
+    });
+    (kept.into_owned(), required)
+}
+
+/// The manifest's `line`, with whether the app requires a TV when it is Tauri's entry for them.
+fn with_tv_feature(line: &str, wanted: bool) -> String {
+    if !(line.contains("<uses-feature ") && line.contains(TV_FEATURE)) {
+        return line.to_owned();
+    }
+    let required = |value: bool| format!("android:required=\"{value}\"");
+    line.replace(&required(!wanted), &required(wanted))
 }
 
 /// `line` with `changes` added to the `android:configChanges` it sets, if it sets one.

@@ -3379,6 +3379,35 @@ fn a_block_without_its_end_is_found() {
 }
 
 #[test]
+fn comments_of_the_apps_own_never_open_or_close_a_block() {
+    let none = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let mut config = none.clone();
+    let start = "<!-- lairport: permissions from lairport.toml. Edit lairport.toml, not this block. -->";
+    config.android_overlay = AndroidOverlay {
+        manifest: format!("{start}\n<uses-permission android:name=\"a.B\" />\n<!-- end lairport -->\n<!-- mine -->"),
+        application: "<!-- end lairport -->\n<service android:name=\".Sync\" />".into(),
+        gradle: "// lairport: mine\nfoo()\n// end lairport\nbar()\n".into(),
+    };
+    let (manifest, gradle) = (include_str!("AndroidManifest.xml"), "// lairport: keep\nandroid {\n}\n");
+    let patched = config.patch_android_manifest(manifest);
+    assert!(!unclosed_block(&patched), "{patched}");
+    assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    assert_eq!(none.patch_android_manifest(&patched), none.patch_android_manifest(manifest));
+
+    let built = config.patch_android_gradle(gradle);
+    assert!(built.contains("// lairport: keep\nandroid {") && built.contains("// lairport: mine\nfoo()\nbar()\n"));
+    assert!(!unclosed_block(&built), "{built}");
+    assert_eq!(config.patch_android_gradle(&built), built, "patching again changes nothing");
+    assert_eq!(none.patch_android_gradle(&built), none.patch_android_gradle(gradle));
+
+    let activity = "// lairport: mine\nclass MainActivity : TauriActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n  }\n}\n";
+    let patched = none.patch_android_activity(activity);
+    assert!(patched.starts_with("// lairport: mine\nclass MainActivity"), "{patched}");
+    assert!(patched.contains("userAgentString") && !unclosed_block(&patched), "{patched}");
+    assert_eq!(none.patch_android_activity(&patched), patched, "patching again changes nothing");
+}
+
+#[test]
 fn the_apps_own_android_entries_come_and_go_with_its_files() {
     let manifest = include_str!("AndroidManifest.xml");
     let gradle = "import java.util.Properties\nandroid {\n}\n";
@@ -3455,6 +3484,22 @@ fn android_features_are_optional_unless_the_app_requires_them() {
     assert_eq!(on_tv.matches("android.software.leanback").count(), 1, "{on_tv}");
     assert!(on_tv.contains(r#"<uses-feature android:name="android.software.leanback" android:required="true" />"#));
     assert_eq!(required.patch_android_manifest(&on_tv), patched);
+    // So does an entry of the app's own for them, which requires one unless it says otherwise.
+    for (attribute, value) in
+        [("", true), (" android:required=\"true\"", true), ("\n        android:required=\"false\"", false)]
+    {
+        let mut own = tv.clone();
+        own.android_overlay.manifest = format!(
+            "    <uses-feature android:name=\"android.software.leanback\"{attribute} />\n    <uses-feature android:name=\"com.acme.dock\" />\n"
+        );
+        let on_tv = own.patch_android_manifest(&patched);
+        assert_eq!(on_tv.matches("android.software.leanback").count(), 1, "{on_tv}");
+        let entry = format!(r#"<uses-feature android:name="android.software.leanback" android:required="{value}" />"#);
+        assert!(on_tv.contains(&entry), "{on_tv}");
+        assert!(on_tv.contains("com.acme.dock"), "{on_tv}");
+        assert_eq!(own.patch_android_manifest(&on_tv), on_tv, "patching again changes nothing");
+        assert_eq!(required.patch_android_manifest(&on_tv), patched, "Tauri's entry comes back");
+    }
 
     let error = errors(&format!("{MINIMAL}[android]\nrequired_features = [\"camera\"]\n"));
     assert_eq!(summary(&error)[0].2, "`camera` is not the name of an Android feature");
@@ -6639,10 +6684,63 @@ fn both_addresses_of_a_site_that_moves_are_the_apps_own() {
     let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
     assert!(rules.contains("val server = rulesServer?.takeIf { sameServer(current, it) } ?: current"), "{rules}");
 
+    // A page saved offline from the new address is found by the old one, which the app opens.
+    for (code, start, address) in [
+        (
+            &ios,
+            "    private func savedPageFile(",
+            "[serverAddresses, pickedAddresses].first { $0.contains(server) }?.first ?? server",
+        ),
+        (
+            &android,
+            "    private fun savedPageFile(",
+            "listOf(serverAddresses, pickedAddresses).firstOrNull { server in it }?.first() ?: server",
+        ),
+    ] {
+        let file = between(code, start, "\n    }\n");
+        assert!(
+            file.contains(&format!("let address = {address}")) || file.contains(&format!("val address = {address}"))
+        );
+        assert!(file.contains("let page = address + ") || file.contains("val page = address + "), "{file}");
+        assert!(file.contains("Data(page.utf8)") || file.contains("digest(page.toByteArray())"), "{file}");
+    }
+
     // Without the key, only `server.url` is.
     let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
     assert_eq!(config.native_origins(), ["https://acme.com/*"]);
     assert!(config.ios_plugin().contains(r#"serverAddresses: [String] = ["https://acme.com"]"#));
+}
+
+/// A profile can't remove a key, so the file's `next_url` goes with the `url` that it belongs to.
+#[test]
+fn a_profile_on_another_server_leaves_next_url_out() {
+    let source = format!(
+        r#"{MINIMAL}next_url = "https://acme.io"
+
+[profiles.qa]
+server.url = "https://acme.io"
+
+[profiles.staging]
+server.url = "https://staging.acme.com"
+
+[profiles.moving]
+server.url = "https://staging.acme.com"
+server.next_url = "https://staging.acme.io"
+
+[profiles.beta]
+app.name = "Beta"
+"#
+    );
+    Config::parse_all(&source, "lairport.toml").unwrap();
+    for (profile, origins) in [
+        ("qa", &["https://acme.io/*"][..]),
+        ("staging", &["https://staging.acme.com/*"]),
+        ("moving", &["https://staging.acme.com/*", "https://staging.acme.io/*"]),
+        ("beta", &["https://acme.com/*", "https://acme.io/*"]),
+    ] {
+        let config = Config::parse_profile(&source, "lairport.toml", Some(profile)).unwrap();
+        assert_eq!(config.native_origins(), origins, "{profile}");
+    }
 }
 
 #[test]

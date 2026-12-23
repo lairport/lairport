@@ -362,7 +362,7 @@
             "string",
             "null"
           ],
-          "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving.",
+          "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving. A profile with another `url` doesn't take it from `[server]`.",
           "examples": [
             "https://acme.io"
           ]
@@ -1966,7 +1966,7 @@
                 "string",
                 "null"
               ],
-              "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving.",
+              "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving. A profile with another `url` doesn't take it from `[server]`.",
               "examples": [
                 "https://acme.io"
               ]

@@ -253,7 +253,7 @@ pub struct Server {
     /// The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages
     /// stay in the app and may call native code, as `url`'s do. Release a build with it, wait until
     /// your users have that build, and only then move the site. Leave it out when you aren't
-    /// moving.
+    /// moving. A profile with another `url` doesn't take it from `[server]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["https://acme.io"]))]
     pub next_url: Option<String>,
