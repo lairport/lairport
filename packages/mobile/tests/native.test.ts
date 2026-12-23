@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaError, MicrophoneError, native, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
-import { fakePage, globals, inApp } from './helpers';
+import { fakePage, globals, inApp, notInApp } from './helpers';
 
 afterEach(() => {
     delete globals.window;
@@ -224,18 +224,18 @@ describe('inside the app', () => {
         });
 
         // An app without the share plugin, whose own share command is refused too.
-        invoke.mockRejectedValueOnce('share.share not allowed. Plugin not found').mockRejectedValueOnce('Command plugin:lairport|share not allowed by ACL');
+        invoke.mockImplementation(notInApp);
         expect(await native.share({ url: 'https://acme.com' })).toBe(false);
     });
 
     it('shares text and files through the share plugin, resolving whether the user shared', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) =>
-            command === 'plugin:share|share' ? { shared: true } : undefined,
+            command === 'plugin:lairport-share|share' ? { shared: true } : undefined,
         );
         const receipt = new File([new Uint8Array([0, 255, 37, 80])], 'Receipt 42.pdf', { type: 'application/pdf' });
 
         expect(await native.share({ title: 'Receipt', url: 'https://acme.com/receipts/42', files: [receipt] })).toBe(true);
-        expect(invoke).toHaveBeenCalledWith('plugin:share|share', {
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-share|share', {
             share: {
                 title: 'Receipt',
                 text: undefined,
@@ -254,8 +254,8 @@ describe('inside the app', () => {
 
     it('shares links as before in apps without the share plugin, and says how to share files', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv', (command) => {
-            if (command === 'plugin:share|share') {
-                throw new Error('plugin share not found');
+            if (command !== 'plugin:lairport|share') {
+                return notInApp(command);
             }
         });
 
@@ -440,9 +440,9 @@ describe('inside the app', () => {
         const invoke = inApp();
 
         await native.browser.open('https://acme.com/terms');
-        expect(invoke).toHaveBeenCalledWith('plugin:browser|open', { url: 'https://acme.com/terms' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-browser|open', { url: 'https://acme.com/terms' });
 
-        invoke.mockRejectedValueOnce('plugin browser not found');
+        invoke.mockImplementation(notInApp);
         await expect(native.browser.open('https://acme.com/terms')).rejects.toThrow(
             '`browser = true` under [plugins] in lairport.toml',
         );
@@ -462,7 +462,7 @@ describe('inside the app', () => {
 
         const stop = native.keyboard.onChange((keyboard) => changes.push(keyboard));
         await Promise.resolve();
-        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|register_listener', { event: 'change', handler: '__CHANNEL__:7' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-keyboard|register_listener', { event: 'change', handler: '__CHANNEL__:7' });
 
         handler({ index: 0, message: { open: true, height: 291 } });
         stop();
@@ -473,13 +473,13 @@ describe('inside the app', () => {
     it('reads the device from the device plugin', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) => {
             switch (command) {
-                case 'plugin:device|install_id':
+                case 'plugin:lairport-device|install_id':
                     return { id: 'b2c1' };
-                case 'plugin:device|model':
+                case 'plugin:lairport-device|model':
                     return { manufacturer: 'Google', model: 'Pixel 8', simulator: false };
-                case 'plugin:device|battery':
+                case 'plugin:lairport-device|battery':
                     return { level: 0.42, charging: true };
-                case 'plugin:device|flashlight':
+                case 'plugin:lairport-device|flashlight':
                     return { available: true };
             }
         });
@@ -488,18 +488,18 @@ describe('inside the app', () => {
         expect(await native.device.model()).toEqual({ manufacturer: 'Google', model: 'Pixel 8', simulator: false });
         expect(await native.device.battery()).toEqual({ level: 0.42, charging: true });
         expect(await native.device.flashlight(true)).toBe(true);
-        expect(invoke).toHaveBeenCalledWith('plugin:device|flashlight', { on: true });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-device|flashlight', { on: true });
         await native.device.openSettings();
-        expect(invoke).toHaveBeenCalledWith('plugin:device|open_settings', undefined);
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-device|open_settings', undefined);
     });
 
     it('records with the microphone plugin and reads the recording as a File', async () => {
         const saved = { path: '/data/cache/lairport-microphone/a1.m4a', name: 'recording-20261216-142501.m4a', type: 'audio/mp4', duration: 12.5, size: 4 };
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) => {
             switch (command) {
-                case 'plugin:microphone|stop':
+                case 'plugin:lairport-microphone|stop':
                     return saved;
-                case 'plugin:microphone|read':
+                case 'plugin:lairport-microphone|read':
                     return [1, 2, 3, 4];
             }
         });
@@ -510,15 +510,15 @@ describe('inside the app', () => {
         const recording = await native.microphone.stop();
 
         expect(invoke.mock.calls.map(([command]) => command)).toEqual([
-            'plugin:microphone|start',
-            'plugin:microphone|pause',
-            'plugin:microphone|resume',
-            'plugin:microphone|stop',
+            'plugin:lairport-microphone|start',
+            'plugin:lairport-microphone|pause',
+            'plugin:lairport-microphone|resume',
+            'plugin:lairport-microphone|stop',
         ]);
         expect({ ...recording, file: undefined }).toEqual({ ...saved, file: undefined });
 
         const file = await recording.file();
-        expect(invoke).toHaveBeenLastCalledWith('plugin:microphone|read', { path: saved.path });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-microphone|read', { path: saved.path });
         expect([file.name, file.type, file.size]).toEqual([saved.name, 'audio/mp4', 4]);
     });
 
@@ -530,7 +530,7 @@ describe('inside the app', () => {
         expect(error).toBeInstanceOf(MicrophoneError);
         expect([error.code, error.message]).toEqual(['permissionDenied', "The microphone isn't allowed."]);
 
-        invoke.mockRejectedValueOnce('plugin microphone not found');
+        invoke.mockImplementation(notInApp);
         await expect(native.microphone.start()).rejects.toThrow('`microphone = true` under [plugins] in lairport.toml');
     });
 
@@ -547,8 +547,8 @@ describe('inside the app', () => {
         const stop = native.microphone.onLevel((level) => levels.push(level));
         native.microphone.onInterrupt(interrupted);
         await Promise.resolve();
-        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'level', handler: '__CHANNEL__:0' });
-        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'interrupted', handler: '__CHANNEL__:1' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-microphone|register_listener', { event: 'level', handler: '__CHANNEL__:0' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-microphone|register_listener', { event: 'interrupted', handler: '__CHANNEL__:1' });
 
         handlers[0]({ index: 0, message: { level: 0.25 } });
         handlers[1]({ index: 0, message: {} });
@@ -561,7 +561,7 @@ describe('inside the app', () => {
     it('plays with the media plugin, sending each command its arguments', async () => {
         const playing = { playing: true, position: 12.5, duration: 1800, url: 'https://cdn.acme.com/42.mp3' };
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) =>
-            command === 'plugin:media|state' ? playing : undefined,
+            command === 'plugin:lairport-media|state' ? playing : undefined,
         );
         const item = { url: 'https://cdn.acme.com/42.mp3', title: 'Episode 42', artist: 'The Acme Show', artwork: '/covers/acme.jpg' };
 
@@ -573,12 +573,12 @@ describe('inside the app', () => {
         await native.media.stop();
 
         expect(invoke.mock.calls).toEqual([
-            ['plugin:media|play', { item }],
-            ['plugin:media|pause', undefined],
-            ['plugin:media|resume', undefined],
-            ['plugin:media|seek', { seconds: 90 }],
-            ['plugin:media|state', undefined],
-            ['plugin:media|stop', undefined],
+            ['plugin:lairport-media|play', { item }],
+            ['plugin:lairport-media|pause', undefined],
+            ['plugin:lairport-media|resume', undefined],
+            ['plugin:lairport-media|seek', { seconds: 90 }],
+            ['plugin:lairport-media|state', undefined],
+            ['plugin:lairport-media|stop', undefined],
         ]);
     });
 
@@ -590,8 +590,9 @@ describe('inside the app', () => {
         expect(error).toBeInstanceOf(MediaError);
         expect(error.code).toBe('notAllowed');
 
-        invoke.mockRejectedValueOnce('plugin media not found');
+        invoke.mockImplementation(notInApp);
         await expect(native.media.pause()).rejects.toThrow('`media = true` under [plugins] in lairport.toml');
+        invoke.mockImplementation(async () => undefined);
 
         const handlers: ((raw: unknown) => void)[] = [];
         (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
@@ -601,7 +602,7 @@ describe('inside the app', () => {
         const events: string[] = [];
         const stop = native.media.onChange((change) => events.push(`${change.event} ${change.position}`));
         await Promise.resolve();
-        expect(invoke).toHaveBeenCalledWith('plugin:media|register_listener', { event: 'change', handler: '__CHANNEL__:0' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-media|register_listener', { event: 'change', handler: '__CHANNEL__:0' });
 
         handlers[0]({ index: 0, message: { event: 'playing', playing: true, position: 0, duration: 60, url: 'a' } });
         handlers[0]({ index: 1, message: { event: 'interrupted', playing: false, position: 3, duration: 60, url: 'a' } });
@@ -612,7 +613,7 @@ describe('inside the app', () => {
 
     it('says how to enable the device plugin when the app lacks it', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('plugin device not found');
+        invoke.mockImplementation(notInApp);
 
         await expect(native.device.installId()).rejects.toThrow('`device = true` under [plugins] in lairport.toml');
     });
@@ -621,9 +622,9 @@ describe('inside the app', () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv');
 
         await native.review.request();
-        expect(invoke).toHaveBeenCalledWith('plugin:review|request', undefined);
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-review|request', undefined);
 
-        invoke.mockRejectedValueOnce('plugin review not found');
+        invoke.mockImplementation(notInApp);
         await expect(native.review.request()).rejects.toThrow('`review = true` under [plugins] in lairport.toml');
     });
 
@@ -709,8 +710,8 @@ describe('inside the app', () => {
 
         await native.keyboard.hide();
         await native.keyboard.accessoryBar(false);
-        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|hide', undefined);
-        expect(invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-keyboard|hide', undefined);
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-keyboard|accessory_bar', { visible: false });
 
         const android = inApp('Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv');
         await native.keyboard.accessoryBar(false);
@@ -783,11 +784,11 @@ describe('secure storage, a paid plugin', () => {
         const invoke = inApp(undefined, (command, args) => {
             const key = args?.key as string;
 
-            if (command === 'plugin:secure-storage|put') {
+            if (command === 'plugin:lairport-secure-storage|put') {
                 secrets.set(key, args?.value as string);
-            } else if (command === 'plugin:secure-storage|forget') {
+            } else if (command === 'plugin:lairport-secure-storage|forget') {
                 secrets.delete(key);
-            } else if (command === 'plugin:secure-storage|get') {
+            } else if (command === 'plugin:lairport-secure-storage|get') {
                 return secrets.has(key) ? { value: secrets.get(key) } : {};
             }
         });
@@ -802,12 +803,12 @@ describe('secure storage, a paid plugin', () => {
         expect(await native.secureStorage.get('broken', 'fallback')).toBe('fallback');
         await native.secureStorage.forget('token');
         expect(await native.secureStorage.has('token')).toBe(false);
-        expect(invoke).toHaveBeenCalledWith('plugin:secure-storage|put', { key: 'token', value: '{"value":"abc","expires":3}' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-secure-storage|put', { key: 'token', value: '{"value":"abc","expires":3}' });
     });
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('plugin secure-storage not found');
+        invoke.mockImplementation(notInApp);
 
         await expect(native.secureStorage.get('token')).rejects.toThrow(
             'Secure storage is a paid plugin. Add `secure-storage = true` under [plugins] in lairport.toml and the `lairport` registry to .cargo/config.toml, then run `lairport sync` and rebuild the app.',
@@ -831,18 +832,18 @@ describe('biometric login, a paid plugin', () => {
     it('enables, logs in with, and disables the protected login', async () => {
         let enabled = false;
         const invoke = inApp(undefined, (command) => {
-            if (command === 'plugin:biometric-login|status') {
+            if (command === 'plugin:lairport-biometric-login|status') {
                 return { available: true, enabled };
             }
-            if (command === 'plugin:biometric-login|enable') {
+            if (command === 'plugin:lairport-biometric-login|enable') {
                 enabled = true;
 
                 return { ok: true };
             }
-            if (command === 'plugin:biometric-login|restore') {
+            if (command === 'plugin:lairport-biometric-login|restore') {
                 return enabled ? { ok: true } : { ok: false, reason: 'notEnabled' };
             }
-            if (command === 'plugin:biometric-login|disable') {
+            if (command === 'plugin:lairport-biometric-login|disable') {
                 enabled = false;
             }
         });
@@ -854,7 +855,7 @@ describe('biometric login, a paid plugin', () => {
         expect(await native.biometricLogin.login('Log in')).toBe(true);
         await native.biometricLogin.disable();
         expect(await native.biometricLogin.enabled()).toBe(false);
-        expect(invoke).toHaveBeenCalledWith('plugin:biometric-login|enable', { reason: 'Stay logged in', title: 'Acme' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-biometric-login|enable', { reason: 'Stay logged in', title: 'Acme' });
     });
 
     it('resolves false when the user cancels', async () => {
@@ -865,7 +866,7 @@ describe('biometric login, a paid plugin', () => {
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('plugin biometric-login not found');
+        invoke.mockImplementation(notInApp);
 
         await expect(native.biometricLogin.enable('Stay logged in')).rejects.toThrow(
             'Biometric login is a paid plugin. Add `biometric-login = true` under [plugins]',
@@ -883,13 +884,13 @@ describe('biometric login, a paid plugin', () => {
 describe('the local database, a paid plugin', () => {
     it('sends queries with their bindings and reads back what the plugin returns', async () => {
         const invoke = inApp(undefined, (command) => {
-            if (command === 'plugin:sqlite|select') {
+            if (command === 'plugin:lairport-sqlite|select') {
                 return [{ id: 7, title: 'Lunch' }];
             }
-            if (command === 'plugin:sqlite|execute') {
+            if (command === 'plugin:lairport-sqlite|execute') {
                 return { changes: 3, lastInsertId: 7 };
             }
-            if (command === 'plugin:sqlite|migrate') {
+            if (command === 'plugin:lairport-sqlite|migrate') {
                 return ['2026_12_04_000000_create_drafts'];
             }
         });
@@ -903,12 +904,12 @@ describe('the local database, a paid plugin', () => {
         await native.db.transaction([['DELETE FROM drafts'], ['INSERT INTO drafts (title) VALUES (?)', ['Bus']]]);
 
         expect(invoke.mock.calls).toEqual([
-            ['plugin:sqlite|migrate', { migrations: [{ name: '2026_12_04_000000_create_drafts', sql: 'CREATE TABLE drafts (title TEXT)' }] }],
-            ['plugin:sqlite|execute', { sql: 'INSERT INTO drafts (title) VALUES (?)', bindings: ['Lunch'] }],
-            ['plugin:sqlite|execute', { sql: 'UPDATE drafts SET title = :title', bindings: { title: 'Taxi' } }],
-            ['plugin:sqlite|select', { sql: 'SELECT * FROM drafts', bindings: undefined }],
+            ['plugin:lairport-sqlite|migrate', { migrations: [{ name: '2026_12_04_000000_create_drafts', sql: 'CREATE TABLE drafts (title TEXT)' }] }],
+            ['plugin:lairport-sqlite|execute', { sql: 'INSERT INTO drafts (title) VALUES (?)', bindings: ['Lunch'] }],
+            ['plugin:lairport-sqlite|execute', { sql: 'UPDATE drafts SET title = :title', bindings: { title: 'Taxi' } }],
+            ['plugin:lairport-sqlite|select', { sql: 'SELECT * FROM drafts', bindings: undefined }],
             [
-                'plugin:sqlite|transaction',
+                'plugin:lairport-sqlite|transaction',
                 {
                     queries: [
                         { sql: 'DELETE FROM drafts', bindings: undefined },
@@ -934,7 +935,7 @@ describe('the local database, a paid plugin', () => {
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('plugin sqlite not found');
+        invoke.mockImplementation(notInApp);
 
         await expect(native.db.select('SELECT 1')).rejects.toThrow('SQLite is a paid plugin. Add `sqlite = true` under [plugins]');
     });
@@ -953,17 +954,17 @@ describe('offline support, a paid plugin', () => {
     function offlineApp(server: (url: string, init: RequestInit) => Response | Promise<Response>) {
         const outbox: Stored[] = [];
         inApp(undefined, (command, args) => {
-            if (command === 'plugin:offline|queue') {
+            if (command === 'plugin:lairport-offline|queue') {
                 const entry = args?.entry as Stored;
                 if (!outbox.some((stored) => stored.id === entry.id)) {
                     outbox.push({ ...entry, queuedAt: 1, attempts: 0, status: 'pending', response: null });
                 }
-            } else if (command === 'plugin:offline|entries') {
+            } else if (command === 'plugin:lairport-offline|entries') {
                 return outbox.map((stored) => ({ ...stored }));
-            } else if (command === 'plugin:offline|record') {
+            } else if (command === 'plugin:lairport-offline|record') {
                 const stored = outbox.find((entry) => entry.id === args?.id)!;
                 Object.assign(stored, { attempts: stored.attempts + 1, status: args?.status, response: args?.response });
-            } else if (command === 'plugin:offline|forget') {
+            } else if (command === 'plugin:lairport-offline|forget') {
                 outbox.splice(outbox.findIndex((entry) => entry.id === args?.id), 1);
             }
         });
@@ -1178,10 +1179,10 @@ describe('offline support, a paid plugin', () => {
         globals.fetch = vi.fn(down);
         const invoke = inApp(undefined, () => []);
         invoke.mockImplementation(async (command: string) => {
-            if (command === 'plugin:offline|entries') {
+            if (command === 'plugin:lairport-offline|entries') {
                 return [];
             }
-            throw 'plugin offline not found';
+            return notInApp(command);
         });
 
         await expect(native.offline.post('/drafts', {})).rejects.toThrow(
@@ -1214,7 +1215,7 @@ describe('inside the desktop app', () => {
 
         await native.browser.open('https://acme.com/terms');
         expect(invoke).toHaveBeenCalledWith('plugin:opener|open_url', { url: 'https://acme.com/terms' });
-        expect(invoke).not.toHaveBeenCalledWith('plugin:browser|open', expect.anything());
+        expect(invoke).not.toHaveBeenCalledWith('plugin:lairport-browser|open', expect.anything());
     });
 
     it('takes the platform the app names over its user agent', () => {
@@ -1621,7 +1622,7 @@ describe('native.privacyScreen', () => {
 
     it('sends whole seconds to the plugin and hears when the app locks', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
-            command === 'plugin:privacy-screen|unlock' ? { unlocked: false } : undefined,
+            command === 'plugin:lairport-privacy-screen|unlock' ? { unlocked: false } : undefined,
         );
         const callbacks: Array<(raw: unknown) => void> = [];
         const window = globals.window as Record<string, Record<string, unknown>>;
@@ -1633,7 +1634,7 @@ describe('native.privacyScreen', () => {
         await native.privacyScreen.lockAfter(null);
         await native.privacyScreen.lockAfterIdle(299.6);
         await native.privacyScreen.lockAfterIdle(null);
-        expect(invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|configure').map(([, args]) => args)).toEqual([
+        expect(invoke.mock.calls.filter(([command]) => command === 'plugin:lairport-privacy-screen|configure').map(([, args]) => args)).toEqual([
             { enabled: true },
             { lockAfter: 90 },
             { lockAfter: 0 },
@@ -1644,13 +1645,13 @@ describe('native.privacyScreen', () => {
 
         // A cancelled prompt leaves the app locked.
         expect(await native.privacyScreen.unlock('Unlock Acme')).toBe(false);
-        expect(invoke).toHaveBeenCalledWith('plugin:privacy-screen|unlock', { reason: 'Unlock Acme' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-privacy-screen|unlock', { reason: 'Unlock Acme' });
 
         const locked = vi.fn();
         const alsoLocked = vi.fn();
         const stop = native.privacyScreen.onLock(locked);
         native.privacyScreen.onLock(alsoLocked);
-        const registered = invoke.mock.calls.filter(([command]) => command === 'plugin:privacy-screen|register_listener');
+        const registered = invoke.mock.calls.filter(([command]) => command === 'plugin:lairport-privacy-screen|register_listener');
         expect(registered.map(([, args]) => args)).toEqual([{ event: 'lock', handler: '__CHANNEL__:0' }]);
         callbacks[0]({ message: { enabled: true, lockAfter: 90, locked: true }, index: 0 });
         expect(locked).toHaveBeenCalledWith({ enabled: true, lockAfter: 90, locked: true });
@@ -1805,8 +1806,8 @@ describe('native.oauth', () => {
 
     it('signs in at the app redirect and passes on the tokens', async () => {
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => {
-            if (command === 'plugin:oauth|redirect_uri') return 'acme://lairport/oauth';
-            if (command === 'plugin:oauth|sign_in') {
+            if (command === 'plugin:lairport-oauth|redirect_uri') return 'acme://lairport/oauth';
+            if (command === 'plugin:lairport-oauth|sign_in') {
                 return { tokens: { access_token: 'at', token_type: 'bearer', id_token: 'id', refresh_token: 'rt', expires_in: '3600' } };
             }
         });
@@ -1818,7 +1819,7 @@ describe('native.oauth', () => {
             refreshToken: 'rt',
             expiresIn: 3600,
         });
-        expect(invoke).toHaveBeenCalledWith('plugin:oauth|sign_in', {
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-oauth|sign_in', {
             ...auth0,
             params: { audience: 'https://api.acme.com' },
             ephemeral: false,
@@ -1827,7 +1828,7 @@ describe('native.oauth', () => {
     });
 
     it('resolves null when the user closes the sheet', async () => {
-        inApp(undefined, (command) => (command === 'plugin:oauth|redirect_uri' ? 'acme://lairport/oauth' : {}));
+        inApp(undefined, (command) => (command === 'plugin:lairport-oauth|redirect_uri' ? 'acme://lairport/oauth' : {}));
 
         expect(await native.oauth.signIn(auth0)).toBeNull();
     });
@@ -1836,12 +1837,12 @@ describe('native.oauth', () => {
         const invoke = inApp(undefined, () => ({ tokens: { access_token: 'at2', expires_in: 60 } }));
 
         expect(await native.oauth.refresh(auth0, 'rt')).toEqual({ accessToken: 'at2', tokenType: 'Bearer', expiresIn: 60 });
-        expect(invoke).toHaveBeenCalledWith('plugin:oauth|refresh', { tokenUrl: auth0.tokenUrl, clientId: 'k3Yb', refreshToken: 'rt' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-oauth|refresh', { tokenUrl: auth0.tokenUrl, clientId: 'k3Yb', refreshToken: 'rt' });
     });
 
     it('says how to install it when the app does not have it', async () => {
         const invoke = inApp();
-        invoke.mockRejectedValueOnce('plugin oauth not found');
+        invoke.mockImplementation(notInApp);
 
         await expect(native.oauth.signIn(auth0)).rejects.toThrow('OAuth sign-in is a paid plugin. Add `oauth = true` under [plugins]');
     });
@@ -1853,7 +1854,7 @@ describe('the camera and the photo library', () => {
         const bytes: Record<string, number[]> = { '1': [1, 2, 3], '2': [4, 5] };
 
         return inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', (command, args) =>
-            command === 'plugin:camera|read' ? new Uint8Array(bytes[args?.id as string]).buffer : saved[command],
+            command === 'plugin:lairport-camera|read' ? new Uint8Array(bytes[args?.id as string]).buffer : saved[command],
         );
     }
 
@@ -1885,26 +1886,26 @@ describe('the camera and the photo library', () => {
     afterEach(() => delete globals.document);
 
     it('hands the page the photo the camera took as a File to upload', async () => {
-        const invoke = withCamera({ 'plugin:camera|take_photo': [{ id: '1', name: 'photo-1.jpg', type: 'image/jpeg' }] });
+        const invoke = withCamera({ 'plugin:lairport-camera|take_photo': [{ id: '1', name: 'photo-1.jpg', type: 'image/jpeg' }] });
 
         const photo = await native.camera.takePhoto({ maxSize: 1600, camera: 'front' });
 
-        expect(invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { maxSize: 1600, camera: 'front' } });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-camera|take_photo', { options: { maxSize: 1600, camera: 'front' } });
         expect(photo).toBeInstanceOf(File);
         expect([photo?.name, photo?.type, photo?.size]).toEqual(['photo-1.jpg', 'image/jpeg', 3]);
         expect([...new Uint8Array(await photo!.arrayBuffer())]).toEqual([1, 2, 3]);
     });
 
     it('resolves null when the user cancels or does not allow the camera', async () => {
-        const invoke = withCamera({ 'plugin:camera|record_video': [] });
+        const invoke = withCamera({ 'plugin:lairport-camera|record_video': [] });
 
         expect(await native.camera.recordVideo({ maxDuration: 30 })).toBeNull();
-        expect(invoke).not.toHaveBeenCalledWith('plugin:camera|read', expect.anything());
+        expect(invoke).not.toHaveBeenCalledWith('plugin:lairport-camera|read', expect.anything());
     });
 
     it('keeps the order the user picked from the library in', async () => {
         const invoke = withCamera({
-            'plugin:camera|pick': [
+            'plugin:lairport-camera|pick': [
                 { id: '2', name: 'Beach.mov', type: 'video/quicktime' },
                 { id: '1', name: 'IMG_0001.jpg', type: 'image/jpeg' },
             ],
@@ -1912,7 +1913,7 @@ describe('the camera and the photo library', () => {
 
         const files = await native.gallery.pick({ type: 'any', limit: 2 });
 
-        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { type: 'any', limit: 2, multiple: true } });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-camera|pick', { options: { type: 'any', limit: 2, multiple: true } });
         expect(files.map((file) => [file.name, file.size])).toEqual([
             ['Beach.mov', 2],
             ['IMG_0001.jpg', 3],
@@ -1920,16 +1921,14 @@ describe('the camera and the photo library', () => {
     });
 
     it('picks a single item with pickOne', async () => {
-        const invoke = withCamera({ 'plugin:camera|pick': [] });
+        const invoke = withCamera({ 'plugin:lairport-camera|pick': [] });
 
         expect(await native.gallery.pickOne()).toBeNull();
-        expect(invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { multiple: false } });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-camera|pick', { options: { multiple: false } });
     });
 
     it('says how to enable the plugin when the app does not have it', async () => {
-        inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', () => {
-            throw new Error('plugin camera not found');
-        });
+        inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', notInApp);
 
         await expect(native.camera.takePhoto()).rejects.toThrow('`camera = true` under [plugins] in lairport.toml');
     });
@@ -1983,14 +1982,14 @@ describe('the camera and the photo library', () => {
 
         const photo = new File([new Uint8Array([255, 216, 255])], 'receipt.jpg', { type: 'image/jpeg' });
         expect(await native.gallery.save(photo)).toEqual({ id: 'content://media/external/images/media/7', name: 'receipt.jpg' });
-        expect(invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'receipt.jpg', type: 'image/jpeg', data: '/9j/' } });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-camera|save', { file: { name: 'receipt.jpg', type: 'image/jpeg', data: '/9j/' } });
 
         // The user didn't allow the photo library. A Blob has no name, so the plugin names it.
         expect(await native.gallery.save(new Blob(['x'], { type: 'image/png' }))).toBeNull();
-        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { name: '', type: 'image/png', data: 'eA==' } });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-camera|save', { file: { name: '', type: 'image/png', data: 'eA==' } });
 
         expect(await native.gallery.save('/data/user/0/app/files/tour.mp4')).toEqual({ id: 'ABC/L0/001', name: 'tour.mp4' });
-        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/user/0/app/files/tour.mp4' } });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-camera|save', { file: { path: '/data/user/0/app/files/tour.mp4' } });
     });
 
     it('downloads the file instead in a browser', async () => {

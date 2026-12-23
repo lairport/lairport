@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MediaError, MicrophoneError, native, NativeError, TransferError, UnsupportedError } from '../src/index';
-import { fakePage, globals, inApp } from './helpers';
+import { fakePage, globals, inApp, notInApp } from './helpers';
 
 const android = 'Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 wv';
 
@@ -93,7 +93,8 @@ describe('a feature the app lacks', () => {
     });
 
     it('throws an UnsupportedError for a paid plugin too', async () => {
-        refusing('plugin sqlite not found', { plugins: ['device'] });
+        inApp(android, notInApp);
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { plugins: ['device'] };
 
         const error = await rejection(native.db.select('SELECT 1'));
         expect(error).toMatchObject({ code: 'unsupported', feature: 'sqlite', cause: 'plugin sqlite not found' });

@@ -16,6 +16,11 @@ export function inApp(
     return invoke;
 }
 
+/** Answers every call as an app without the plugin does, whichever name the page calls it by. */
+export async function notInApp(command: string): Promise<never> {
+    throw `plugin ${command.match(/^plugin:([^|]+)/)?.[1]} not found`;
+}
+
 /** An element of `fakePage()`, with what the package reads and writes on it. */
 interface FakeElement {
     tag: string;

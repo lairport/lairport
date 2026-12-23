@@ -132,14 +132,15 @@ describe('the table behind supports()', () => {
         'plugin:geolocation|check_permissions': { location: 'granted' },
         'plugin:barcode-scanner|check_permissions': { camera: 'granted' },
         'plugin:notifications|is_permission_granted': true,
-        'plugin:oauth|redirect_uri': 'acme://lairport/oauth',
+        'plugin:lairport-oauth|redirect_uri': 'acme://lairport/oauth',
     };
 
     /** The keys under [plugins] that `method` calls in the app. */
     async function pluginsCalled(method: string): Promise<string[]> {
         const called = new Set<string>();
         const invoke = inApp(method === 'keyboard.accessoryBar' ? undefined : android, (command, sent) => {
-            const plugin = command.match(/^plugin:([^|]+)\|/)?.[1] ?? command;
+            // Lairport's own plugins are called `lairport-<key>`, except the app's own `lairport-files`.
+            const plugin = command.match(/^plugin:(?:lairport-(?!files\|))?([^|]+)\|/)?.[1] ?? command;
             const event = String(sent?.event ?? '').match(/^([a-z-]+):\/\//)?.[1];
             const key = plugin === 'event' && event ? event : plugin;
             // The app's own plugins, which have no key.

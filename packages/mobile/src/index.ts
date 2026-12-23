@@ -93,6 +93,30 @@ export class UnsupportedError extends NativeError {
 /** The plugins whose Tauri name isn't their key under [plugins]. */
 const PLUGIN_KEYS: Record<string, string> = { upload: 'transfer', notifications: 'push-notifications' };
 
+/**
+ * Lairport's own plugins, by key. Tauri knows them as `lairport-<key>` in apps from 0.14, and as
+ * `<key>` in the apps before. The source writes the key, and `call` finds the name.
+ */
+const RENAMED = new Set([
+    'browser',
+    'camera',
+    'device',
+    'keyboard',
+    'media',
+    'microphone',
+    'review',
+    'share',
+    'biometric-login',
+    'oauth',
+    'offline',
+    'privacy-screen',
+    'secure-storage',
+    'sqlite',
+]);
+
+/** The Tauri name of each plugin in `RENAMED` that has answered a call in this app. */
+const answeredAs = new Map<string, string>();
+
 /** What a method needs from the app, for `native.supports()`. */
 interface Method {
     /** The plugin's key under [plugins], or the keys of which it needs one. Every app has the methods without. */
@@ -223,6 +247,13 @@ const METHODS: Record<string, Method> = {
 /** The keys under [plugins] that the methods use. */
 const KNOWN_PLUGINS = new Set(Object.values(METHODS).flatMap((method) => method.plugin ?? []));
 
+/** The key under [plugins] of the plugin that Tauri knows as `name`. */
+function pluginKey(name: string): string {
+    const key = name.replace(/^lairport-/, '');
+
+    return RENAMED.has(key) ? key : (PLUGIN_KEYS[name] ?? name);
+}
+
 /** The code a plugin gave its refusal, if any. */
 function pluginCode(error: unknown): string | undefined {
     const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -231,13 +262,14 @@ function pluginCode(error: unknown): string | undefined {
 }
 
 /**
- * What `command` rejected with, as a `NativeError`. This is the only place that reads Tauri's own
- * refusals. A release build says only "not allowed by ACL", for a missing command and a wrong
- * address alike, so there both read as unsupported.
+ * What the command `sent` rejected with, as a `NativeError` that names the plugin by its key. This
+ * is the only place that reads Tauri's own refusals. A release build says only "not allowed by
+ * ACL", for a missing command and a wrong address alike, so there both read as unsupported.
  */
-function nativeError(error: unknown, command: string): NativeError {
-    const [, plugin, name] = command.match(/^plugin:([^|]+)\|(.*)$/) ?? [undefined, undefined, command];
-    const key = plugin === undefined ? null : (PLUGIN_KEYS[plugin] ?? plugin);
+function nativeError(error: unknown, sent: string): NativeError {
+    const [, plugin, name] = sent.match(/^plugin:([^|]+)\|(.*)$/) ?? [undefined, undefined, sent];
+    const key = plugin === undefined ? null : pluginKey(plugin);
+    const command = key && RENAMED.has(key) ? `plugin:${key}|${name}` : sent;
     const said = error && typeof error === 'object' && 'message' in error ? error.message : error;
     const message = typeof said === 'string' && said !== '' ? said : `The native command \`${command}\` failed.`;
     const refused = `${plugin === undefined ? '' : `${plugin}.`}${name} not allowed`;
@@ -256,7 +288,7 @@ function nativeError(error: unknown, command: string): NativeError {
             `${refused}. Plugin not found`,
             `${refused}. Command not found`,
             `${refused}. Permissions associated`,
-            `Command ${command} not allowed by ACL`,
+            `Command ${sent} not allowed by ACL`,
             `plugin ${plugin} not found`,
             `Command ${name} not found`,
         ].some((refusal) => message.startsWith(refusal)) || /^No command \S+ found for plugin /.test(message);
@@ -473,10 +505,50 @@ async function callPhone<T>(command: string, args?: Record<string, unknown>): Pr
     return phone() ? call<T>(command, args) : undefined;
 }
 
-/** Calls a native plugin command, or does nothing outside the app. Rejects with a `NativeError`. */
+/**
+ * Calls a native plugin command, or does nothing outside the app. Rejects with a `NativeError`.
+ * A plugin in `RENAMED` is called by its new name first, and by its old one in an app without that.
+ */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    const tauri = internals();
+
+    if (!tauri) {
+        return undefined;
+    }
+
+    const key = command.match(/^plugin:([^|]+)\|/)?.[1];
+
+    if (key === undefined || !RENAMED.has(key)) {
+        return sendCommand<T>(tauri, command, args);
+    }
+
+    const callAs = async (name: string) => {
+        const result = await sendCommand<T>(tauri, command.replace(`plugin:${key}|`, `plugin:${name}|`), args);
+        answeredAs.set(key, name);
+
+        return result;
+    };
+    const known = answeredAs.get(key);
+
+    if (known) {
+        return callAs(known);
+    }
+
     try {
-        return await internals()?.invoke<T>(command, args);
+        return await callAs(`lairport-${key}`);
+    } catch (error) {
+        if (!(error instanceof UnsupportedError)) {
+            throw error;
+        }
+
+        return callAs(key);
+    }
+}
+
+/** Sends `command` to the app as it is, turning a refusal into a `NativeError`. */
+async function sendCommand<T>(tauri: TauriInternals, command: string, args?: Record<string, unknown>): Promise<T> {
+    try {
+        return await tauri.invoke<T>(command, args);
     } catch (error) {
         throw nativeError(error, command);
     }
@@ -1541,7 +1613,7 @@ async function listen<T>(plugin: string, event: string, callback: (payload: T) =
             callback(raw as T);
         }
     });
-    await tauri.invoke(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
+    await call(`plugin:${plugin}|register_listener`, { event, handler: `__CHANNEL__:${id}` });
 }
 
 /**
@@ -1625,9 +1697,7 @@ const keyboard = {
 
         if (phone()) {
             listen<KeyboardState>('keyboard', 'change', (state) => listening && callback(state)).catch((error) =>
-                console.error(
-                    `${error instanceof Error ? error.message : String(error)}. The keyboard needs \`keyboard = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
-                ),
+                console.error(error instanceof Error ? error.message : String(error)),
             );
         }
 
@@ -3224,9 +3294,7 @@ function listenToMicrophone<T>(event: string, callback: (payload: T) => void): (
     let listening = true;
 
     listen<T>('microphone', event, (payload) => listening && callback(payload)).catch((error) =>
-        console.error(
-            `${error instanceof Error ? error.message : String(error)}. The microphone needs \`microphone = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
-        ),
+        console.error(error instanceof Error ? error.message : String(error)),
     );
 
     return () => {
@@ -3587,9 +3655,7 @@ function listenToMedia(callback: (change: MediaChange) => void): () => void {
     let listening = true;
 
     listen<MediaChange>('media', 'change', (change) => listening && callback(change)).catch((error) =>
-        console.error(
-            `${error instanceof Error ? error.message : String(error)}. The player needs \`media = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
-        ),
+        console.error(error instanceof Error ? error.message : String(error)),
     );
 
     return () => {
@@ -3934,11 +4000,7 @@ export const native = {
             throw new Error(`Cannot invoke "${command}" outside the native app. Check native.isNative() first.`);
         }
 
-        try {
-            return await tauri.invoke<T>(command, args);
-        } catch (error) {
-            throw nativeError(error, command);
-        }
+        return sendCommand<T>(tauri, command, args);
     },
 };
 
