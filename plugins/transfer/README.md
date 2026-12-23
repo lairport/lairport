@@ -1,0 +1,92 @@
+# Lairport Transfer
+
+Downloads to a file and uploads from one for [Lairport](https://lairport.app) apps, with progress. A page reaches only the app's own folders, never its cookies or the user's other files. In alpha.
+
+You don't add this crate yourself. Enable it in your app's `lairport.toml`, and `lairport sync` adds it:
+
+```toml
+[plugins]
+transfer = true
+```
+
+Then call `native.files` from `@lairport/core` in your Inertia pages. Read the [Transfers](https://docs.lairport.app/transfers/) guide.
+
+## In Any Tauri App
+
+The plugin works in any Tauri 2 app, without Lairport, on iOS, Android, macOS, Windows and Linux. Add the crate:
+
+```sh
+cargo add lairport-transfer@0.1.0-alpha.1
+```
+
+Register the plugin with your app's builder:
+
+```rust
+tauri::Builder::default().plugin(lairport_transfer::init())
+```
+
+Then grant `lairport-transfer:default` in your capability, such as `src-tauri/capabilities/default.json`. There is no JavaScript package. Call the commands with `invoke`:
+
+```js
+import { Channel, invoke } from '@tauri-apps/api/core';
+
+const onProgress = new Channel(({ loaded, total }) => console.log(loaded, total));
+
+const { path, name, size } = await invoke('plugin:lairport-transfer|download', {
+    url: 'https://acme.com/invoices/42.pdf',
+    name: 'invoice-42.pdf',
+    headers: { Authorization: `Bearer ${token}` },
+    onProgress,
+});
+
+const answer = await invoke('plugin:lairport-transfer|upload', {
+    url: 'https://acme.com/recordings',
+    path: 'tour.mp4',
+    method: 'PUT',
+    headers: { 'Content-Type': 'video/mp4' },
+    onProgress,
+});
+```
+
+`total` is `null` when the server gives no length.
+
+### Download
+
+`download` takes a file name, never a path, and answers the `path`, `name` and `size` of the file it saved. The file gets its name only once it is complete, so a download that fails leaves an older copy whole.
+
+A name that is taken gets a number, such as `invoice-42 (1).pdf`, so use the `name` in the answer. Pass `overwrite: true` to replace the file instead. That is the default on phones, where the folder is the app's own. On the desktop the folder is the user's, so `init()` refuses to replace a file there.
+
+Store the `name`, not the `path`: iOS can move the app's folder in an update. Downloads on iOS are left out of backups, so your app must be able to fetch them again.
+
+### Upload
+
+`upload` sends the file as the body of the request and answers the server's response as text. `path` is a full path or a bare name. `method` is `POST` by default, or `PUT` or `PATCH`.
+
+### Folders
+
+| | Phones | Desktop |
+| --- | --- | --- |
+| Downloads are saved in | The documents folder | A new file in Downloads |
+| Uploads may come from | The documents folder and `lairport-files` | `lairport-files` |
+| A bare name to upload is in | The documents folder | `lairport-files` in the app's data folder |
+
+`lairport-files` is a folder in the app's data folder, and another in its cache folder. Save a file there from Rust to let a page upload it.
+
+To choose the folders yourself, pass your own functions to `lairport_transfer::with_rules(Rules { upload, download, saved })`.
+
+### Errors
+
+A call that fails rejects with `{ message, code }`:
+
+| Code | Meaning |
+| --- | --- |
+| `http` | The server refused. The error also has its `status` and `body`. |
+| `incomplete` | The server sent only part of the file. |
+| `network` | The server could not be reached, or the connection was lost. |
+| `notAllowed` | The app may not use that file, address, header or method. |
+
+A problem with the disk, such as no free space, has a `message` and no `code`.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

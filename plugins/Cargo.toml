@@ -2,4 +2,4 @@
 # so the CLI's tests don't build Tauri.
 [workspace]
 resolver = "3"
-members = ["browser", "camera", "device", "keyboard", "media", "microphone", "review", "share"]
+members = ["browser", "camera", "device", "keyboard", "media", "microphone", "review", "share", "transfer"]

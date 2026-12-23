@@ -1,0 +1,35 @@
+[package]
+name = "lairport-transfer"
+description = "Downloads to a file and uploads from one for Lairport apps, only in the app's own folders."
+version = "0.1.0-alpha.1"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/lairport/lairport"
+homepage = "https://lairport.app"
+documentation = "https://docs.lairport.app/transfers/"
+readme = "README.md"
+keywords = ["laravel", "mobile", "tauri", "download", "upload"]
+categories = ["gui"]
+# Tauri names the permissions after this: `lairport-transfer:default`.
+links = "tauri-plugin-lairport-transfer"
+include = ["src/", "permissions/", "build.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+# The version and TLS that tauri-plugin-upload uses, so an app with both builds one copy.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2.13", default-features = false }
+tokio = { version = "1", features = ["fs", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+serde_json = "1"
+tauri = { version = "2.13", default-features = false, features = ["test"] }
