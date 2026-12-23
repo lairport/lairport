@@ -32,8 +32,8 @@ describe('transfers, and moving files', () => {
     it('downloads into the documents folder, reporting progress as the plugin sends it', async () => {
         let channel: (raw: unknown) => void = () => {};
         const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command, args) => {
-            if (command === 'plugin:path|resolve_directory') {
-                return `/data/user/0/app.acme/files/Documents/${args?.path}`;
+            if (command === 'plugin:lairport-files|destination') {
+                return `/data/user/0/app.acme/files/Documents/${args?.name}`;
             }
             if (command === 'plugin:upload|download') {
                 channel({ index: 1, message: { progress: 6, progressTotal: 10, total: 10, transferSpeed: 0 } });
@@ -52,7 +52,8 @@ describe('transfers, and moving files', () => {
 
         const file = await native.files.download('/reports/march%202026.pdf?signature=abc', { onProgress: (p) => progress.push(p) });
 
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'march 2026.pdf' });
+        expect(invoke.mock.calls.map(([command]) => command)).toEqual(['plugin:lairport-files|destination', 'plugin:upload|download']);
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-files|destination', { name: 'march 2026.pdf' });
         expect(invoke).toHaveBeenCalledWith('plugin:upload|download', {
             url: 'https://acme.com/reports/march%202026.pdf?signature=abc',
             filePath: '/data/user/0/app.acme/files/Documents/march 2026.pdf',
@@ -66,13 +67,63 @@ describe('transfers, and moving files', () => {
     });
 
     it('keeps a download inside its folder, whatever the URL or name says', async () => {
-        const invoke = inApp(undefined, (command, args) => (command === 'plugin:path|resolve_directory' ? `/docs/${args?.path}` : undefined));
+        const invoke = inApp(undefined, (command, args) => (command === 'plugin:lairport-files|destination' ? `/docs/${args?.name}` : undefined));
         (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
 
         await native.files.download('https://acme.com/files/..%2F..%2Fsecrets');
         await native.files.download('https://acme.com/', { name: '..' });
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: '..-..-secrets' });
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'download' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-files|destination', { name: '..-..-secrets' });
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-files|destination', { name: 'download' });
+    });
+
+    it.each([
+        [mac, '/Users/ada/Downloads/report (1).pdf'],
+        ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'C:\\Users\\ada\\Downloads\\report (1).pdf'],
+    ])('gives the free name the desktop app chose, in %s', async (userAgent, path) => {
+        const invoke = inApp(userAgent, (command) => (command === 'plugin:lairport-files|destination' ? path : undefined));
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+
+        expect(await native.files.download('https://acme.com/report.pdf')).toMatchObject({ path, name: 'report (1).pdf' });
+        expect(invoke).toHaveBeenCalledWith('plugin:upload|download', expect.objectContaining({ filePath: path }));
+    });
+
+    it.each([
+        ['a phone', android, 6, 'Command plugin:lairport-files|destination not allowed by ACL'],
+        ['a phone, in a debug build', android, 6, 'lairport-files.destination not allowed. Command not found'],
+        ['the desktop', mac, 7, 'plugin lairport-files not found'],
+    ])('finds the folder itself in an app from before 0.14 on %s', async (_, userAgent, directory, refusal) => {
+        const invoke = inApp(userAgent, (command, args) => {
+            if (command === 'plugin:lairport-files|destination') {
+                throw refusal;
+            }
+
+            return command === 'plugin:path|resolve_directory' ? `/docs/${args?.path}` : undefined;
+        });
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+
+        expect(await native.files.download('https://acme.com/a.txt')).toMatchObject({ path: '/docs/a.txt', name: 'a.txt' });
+        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory, path: 'a.txt' });
+        expect(invoke).toHaveBeenCalledWith('plugin:upload|download', expect.objectContaining({ filePath: '/docs/a.txt' }));
+    });
+
+    it('passes on why the app refused the place, without another call', async () => {
+        const refusal = "report.pdf already exists in Downloads, and this app didn't save it. Choose another name.";
+        const invoke = inApp(mac, () => {
+            throw refusal;
+        });
+
+        await expect(native.files.download('https://acme.com/report.pdf')).rejects.toThrow(refusal);
+        expect(invoke.mock.calls).toEqual([['plugin:lairport-files|destination', { name: 'report.pdf' }]]);
+    });
+
+    it('passes on why the app refused the download', async () => {
+        const refusal = "/etc/a.txt is outside the app's own folders, so the app can't reach it.";
+        const invoke = inApp(mac);
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+        invoke.mockResolvedValueOnce('/etc/a.txt').mockRejectedValueOnce(refusal);
+
+        await expect(native.files.download('https://acme.com/a.txt')).rejects.toThrow(refusal);
+        expect(invoke).toHaveBeenCalledTimes(2);
     });
 
     it('turns a refused transfer into a TransferError with the status and answer', async () => {

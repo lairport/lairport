@@ -982,7 +982,7 @@ export interface ScanOptions {
     timeout?: number;
 }
 
-/** The file the app's key-value storage lives in. */
+/** The file the app's key-value storage lives in. The app opens a store only by one plain name that ends in `.json`. */
 const STORE = 'lairport.json';
 let store: Promise<number> | undefined;
 
@@ -4355,7 +4355,10 @@ export interface TransferProgress {
 }
 
 export interface DownloadOptions {
-    /** The file's name on the device. Defaults to the last part of the URL, such as `report.pdf`. */
+    /**
+     * The file's name on the device. Defaults to the last part of the URL, such as `report.pdf`.
+     * When the user's Downloads has a file of that name, the desktop app saves `report (1).pdf`.
+     */
     name?: string;
     /** Headers to send, such as an `Authorization` token. */
     headers?: Record<string, string>;
@@ -4367,6 +4370,7 @@ export interface DownloadOptions {
 export interface DownloadedFile {
     /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which saves it to its own downloads. */
     path: string | null;
+    /** The name the app saved it under, which can be `report (1).pdf` on the desktop. */
     name: string;
     /** Its size in bytes. */
     size: number;
@@ -4471,6 +4475,22 @@ function downloadName(url: string, name?: string): string {
     const safe = last.replace(/[/\\]/g, '-').trim();
 
     return safe === '' || safe === '.' || safe === '..' ? 'download' : safe;
+}
+
+/** Where the app saves a download called `name`, as a full path. */
+async function downloadPath(name: string): Promise<string> {
+    try {
+        return await callFiles<string>('destination', { name });
+    } catch (error) {
+        if (!(error instanceof UnsupportedError)) {
+            throw error;
+        }
+
+        // An app from before 0.14 doesn't choose the place, so the page does.
+        const directory = native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY;
+
+        return (await call<string>('plugin:path|resolve_directory', { directory, path: name })) as string;
+    }
 }
 
 /** A channel on which a plugin sends the page messages, to pass as an argument. */
@@ -4579,7 +4599,12 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
 /**
  * The app's own files. Downloads and uploads show progress, for files too big to wait on without a
  * progress bar, and need `transfer = true` under [plugins]. Moving, copying, and listing work in
- * every app, inside its own folders: documents, data, cache, and Downloads on the desktop. Alpha.
+ * every app. Alpha.
+ *
+ * The app reaches only files of its own, and refuses every other path. On a phone they are in its
+ * documents folder and in the microphone's recordings. On the desktop they are the files this app
+ * saved in the user's Downloads. Everywhere, they are also in a `lairport-files` folder in the
+ * app's data and one in its cache, but the rest of its data and cache is out of reach.
  *
  * Reading and writing need `fs = true` under [plugins], and throw an `UnsupportedError` in a
  * browser. They take a bare name, such as `notes.txt`, for a file in the app's own
@@ -4596,9 +4621,10 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
 const files = {
     /**
      * Downloads `url` into the app's own documents folder (Downloads on the desktop), resolving
-     * where it saved the file. The app sends no session cookie, so download your own routes
-     * through a signed URL, as you would link from an email. In a browser, the file goes to the
-     * browser's downloads.
+     * where it saved the file. On a phone it replaces a file of the same name, and on the desktop
+     * it takes a free name, such as `report (1).pdf`. The app sends no session cookie, so download
+     * your own routes through a signed URL, as you would link from an email. In a browser, the file
+     * goes to the browser's downloads.
      *
      * `read` and `write` don't reach Downloads. To read a download on the desktop, move it into
      * the app's own folder first:
@@ -4616,8 +4642,7 @@ const files = {
             return downloadInBrowser(url, name, options);
         }
 
-        const directory = native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY;
-        const path = (await call<string>('plugin:path|resolve_directory', { directory, path: name })) as string;
+        const path = await downloadPath(name);
         let size = 0;
         const onProgress = progressChannel((progress) => {
             size = progress.loaded;
@@ -4630,7 +4655,7 @@ const files = {
             throw transferError(error, url);
         }
 
-        return { path, name, size };
+        return { path, name: path.split(/[/\\]/).pop() as string, size };
     },
 
     /**
@@ -4670,8 +4695,9 @@ const files = {
 
     /**
      * Moves a file, resolving its new path. `from` and `to` are paths from `native.files`, or
-     * bare names such as `report.pdf` in the documents folder, where `download` saves. A file
-     * already at `to` is kept unless you pass `{ overwrite: true }`.
+     * bare names such as `report.pdf`, in the documents folder on a phone and in the app's own
+     * `lairport-files` folder on the desktop. A file already at `to` is kept unless you pass
+     * `{ overwrite: true }`, and one in Downloads that this app didn't save is always kept.
      */
     async move(from: string, to: string, options: MoveOptions = {}): Promise<string> {
         return callFiles<string>('move_file', { from, to, overwrite: options.overwrite ?? false });
@@ -4683,8 +4709,10 @@ const files = {
     },
 
     /**
-     * Lists a folder's files and folders by name: the documents folder, where `download` saves,
-     * unless you name another of the app's folders. Resolves `[]` in a browser, which has none.
+     * Lists a folder's files and folders by name. Without a `folder`, that is the documents folder
+     * on a phone, and on the desktop the app's own `lairport-files` folder with the files this app
+     * saved in Downloads. `folder` can be another of the app's folders, but not Downloads.
+     * Resolves `[]` in a browser, which has none.
      */
     async list(folder?: string): Promise<ListedFile[]> {
         if (!internals()) {

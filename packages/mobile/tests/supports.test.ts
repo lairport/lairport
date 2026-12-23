@@ -156,6 +156,7 @@ describe('the table behind supports()', () => {
         'plugin:geolocation|check_permissions': { location: 'granted' },
         'plugin:barcode-scanner|check_permissions': { camera: 'granted' },
         'plugin:notifications|is_permission_granted': true,
+        'plugin:lairport-files|destination': '/docs/x',
         'plugin:lairport-oauth|redirect_uri': 'acme://lairport/oauth',
     };
 
