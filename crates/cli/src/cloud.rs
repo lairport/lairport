@@ -315,6 +315,7 @@ pub fn build(
     wait: bool,
     submit: Option<&str>,
     allow_dirty: bool,
+    mut allow_unsigned: bool,
     release: &Release,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
@@ -328,7 +329,7 @@ pub fn build(
     let format = kind.format();
     let format = format.as_str();
     if let Kind::Android(format) = kind {
-        check_signing(&cloud, config, format)?;
+        allow_unsigned = check_signing(&cloud, config, format, submit.is_some(), allow_unsigned)?;
     }
     if submit.is_some() {
         check_submission(&cloud, config)?;
@@ -463,7 +464,7 @@ pub fn build(
     }
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
     let finished = follow_log(&cloud, &id)?;
-    save(&cloud, project, &id, &finished, format, submit.is_some())?;
+    save(&cloud, project, &id, &finished, format, submit.is_some(), allow_unsigned)?;
     match submit {
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(0),
@@ -502,7 +503,8 @@ pub(crate) fn follow_build(project: &Project, config: &Config, number: u32, plat
     ui::info(format!("Its page is {}.", cloud.build_url(id)));
     let build = follow_log(&cloud, id)?;
     let submitted = has_submission(&build);
-    save(&cloud, project, id, &build, format_of(&build), submitted)?;
+    // An unsigned bundle that was built was allowed when it started, so it only warns here.
+    save(&cloud, project, id, &build, format_of(&build), submitted, true)?;
     if submitted { follow_submission(&cloud, config, id) } else { Ok(0) }
 }
 
@@ -530,7 +532,7 @@ pub(crate) fn download_build(
     }
     let build = cloud.get_retrying(&format!("/v1/builds/{id}"))?;
     cloud.report_build(id, &build);
-    save(&cloud, project, id, &build, format_of(&build), has_submission(&build))?;
+    save(&cloud, project, id, &build, format_of(&build), has_submission(&build), true)?;
     Ok(0)
 }
 
@@ -680,12 +682,7 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
         .filter_map(|credential| credential["kind"].as_str().map(str::to_owned))
         .collect();
     if !kinds.iter().any(|kind| kind == "android-upload-key") {
-        return Err(miette!(
-            code = "cloud::no_upload_key",
-            help = "run `lairport credentials android push` to send this machine's upload key, or `lairport credentials android create --cloud` for an app Google Play hasn't seen",
-            "Google Play only takes bundles signed with the app's upload key, and Lairport Cloud has none for {}",
-            config.app.id
-        ));
+        return Err(no_upload_key(config, ""));
     }
     if kinds.iter().any(|kind| kind == "play-service-account") {
         return Ok(());
@@ -845,12 +842,28 @@ pub(crate) fn push_play_key(cloud: &Cloud, config: &Config, path: &Path) -> Resu
     Ok(())
 }
 
+/// A Google Play bundle that Lairport Cloud has no key to sign. `otherwise` ends the help.
+fn no_upload_key(config: &Config, otherwise: &str) -> miette::Report {
+    miette!(
+        code = "cloud::no_upload_key",
+        help = format!(
+            "run `lairport credentials android push` to send this machine's upload key, or `lairport credentials \
+             android create --cloud` for an app Google Play hasn't seen{otherwise}"
+        ),
+        "Google Play only takes bundles signed with the app's upload key, and Lairport Cloud has none for {}",
+        config.app.id
+    )
+}
+
 /// Before an Android build, says so when Lairport Cloud has no upload key for the app and offers
 /// to set one up. Without one, the app's test key signs an APK, which installs on phones but not
-/// on Google Play, and an AAB stays unsigned.
-fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
+/// on Google Play, and an AAB stays unsigned, so it stops where nobody can answer. Returns whether
+/// the developer accepts an unsigned build.
+// The cloud signs with the key of the app the build is filed under: lairport.toml's own app.id,
+// also when the profile sets another.
+fn check_signing(cloud: &Cloud, config: &Config, format: &str, submitting: bool, allow_unsigned: bool) -> Result<bool> {
     // A cloud that can't say goes on; the build itself reports how it was signed.
-    let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return Ok(()) };
+    let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return Ok(allow_unsigned) };
     let has_key = projects
         .as_array()
         .into_iter()
@@ -859,7 +872,11 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
         .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
         .any(|credential| credential["kind"] == "android-upload-key");
     if has_key {
-        return Ok(());
+        return Ok(allow_unsigned);
+    }
+    if format == "aab" && !allow_unsigned && !ui::interactive() {
+        let otherwise = if submitting { "" } else { "; to build it unsigned, pass `--allow-unsigned`" };
+        return Err(no_upload_key(config, otherwise));
     }
     let without = if format == "apk" {
         "A test key signs this APK, so it installs on phones, but Google Play won't take it."
@@ -874,7 +891,10 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
         } else {
             "Run `lairport credentials android create --cloud` to create one first."
         });
-        return Ok(());
+        return Ok(allow_unsigned);
+    }
+    if allow_unsigned {
+        return Ok(true);
     }
     let mut choice = cliclack::select("Set up an upload key before this build?");
     if local {
@@ -885,9 +905,9 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str) -> Result<()> {
         .item("create", "Create one in Lairport Cloud", "for an app Google Play hasn't seen yet")
         .item("skip", skip, "set up a key later");
     match ui::answer(choice.interact())? {
-        "push" => push_android_key(config).map(drop),
-        "create" => create_android_key(config).map(drop),
-        _ => Ok(()),
+        "push" => push_android_key(config).map(|_| false),
+        "create" => create_android_key(config).map(|_| false),
+        _ => Ok(true),
     }
 }
 
@@ -1107,8 +1127,17 @@ fn follow_log(cloud: &Cloud, id: &str) -> Result<Value> {
     Ok(build)
 }
 
-/// Downloads what a finished build made to target/mobile-cloud, and says what to do with it.
-fn save(cloud: &Cloud, project: &Project, id: &str, build: &Value, format: &str, submitting: bool) -> Result<()> {
+/// Downloads what a finished build made to target/mobile-cloud, and says what to do with it. An
+/// unsigned AAB is an error, unless the developer accepted one.
+fn save(
+    cloud: &Cloud,
+    project: &Project,
+    id: &str,
+    build: &Value,
+    format: &str,
+    submitting: bool,
+    allow_unsigned: bool,
+) -> Result<()> {
     let number = build["number"].as_u64().map_or_else(|| id.chars().take(8).collect(), |n| n.to_string());
     let dir = project.root.join(OUTPUT_DIR);
     std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
@@ -1135,6 +1164,15 @@ fn save(cloud: &Cloud, project: &Project, id: &str, build: &Value, format: &str,
         ("lairport credentials android push", "send this machine's upload key, if you have one"),
         ("lairport credentials android create --cloud", "or create one that never leaves the cloud"),
     ];
+    if !signed && format == "aab" && !allow_unsigned {
+        return Err(miette!(
+            code = "cloud::unsigned",
+            help = "run `lairport credentials android push` to send this machine's upload key, or `lairport \
+                    credentials android create --cloud` for an app Google Play hasn't seen, then build again",
+            "Lairport Cloud built {shown}, but it is unsigned, because the cloud has no upload key for {}",
+            project_id(build.get("app_id"), project)
+        ));
+    }
     if !signed {
         ui::warn(format!(
             "Built {shown}, unsigned because Lairport Cloud has no upload key for {}, so phones and Google Play won't take it.",

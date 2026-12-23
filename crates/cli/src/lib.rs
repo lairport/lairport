@@ -932,6 +932,12 @@ pub struct BuildArgs {
     #[arg(long, requires = "cloud")]
     pub allow_dirty: bool,
 
+    /// Android with --cloud: build even when the app has no upload key in the cloud. Google Play
+    /// won't take the unsigned AAB. Without it, an AAB build asks first, or stops where nobody can
+    /// answer, such as in CI.
+    #[arg(long, requires = "cloud", conflicts_with = "submit")]
+    pub allow_unsigned: bool,
+
     /// With --submit: the staged rollout and release notes.
     #[command(flatten)]
     pub store_release: ReleaseArgs,

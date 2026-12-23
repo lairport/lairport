@@ -5111,6 +5111,130 @@ fn cloud_with_build_7() -> mockito::ServerGuard {
     server
 }
 
+/// A cloud with an upload key for `key_for` only, which takes `builds` builds and returns b1 as an
+/// unsigned AAB.
+fn cloud_that_leaves_bundles_unsigned(key_for: &str, builds: usize) -> (mockito::ServerGuard, mockito::Mock) {
+    let mut server = mockito::Server::new();
+    let projects = serde_json::json!([{ "app_id": key_for, "credentials": [{ "kind": "android-upload-key" }] }]);
+    server.mock("GET", "/v1/projects").with_body(projects.to_string()).create();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "app_id": "com.acme.app", "format": "aab" })))
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .expect(builds)
+        .create();
+    server.mock("PUT", "/v1/builds/b1/source/1").create();
+    server.mock("POST", "/v1/builds/b1/start").with_body(r#"{"state":"queued"}"#).create();
+    finished_log(&mut server, "succeeded");
+    server
+        .mock("GET", "/v1/builds/b1")
+        .with_body(r#"{"number":7,"app_id":"com.acme.app","format":"aab","signed":false}"#)
+        .create();
+    server.mock("GET", "/v1/builds/b1/artifact").with_body("AAB BYTES").create();
+    (server, create)
+}
+
+#[test]
+fn cloud_aab_without_a_key_stops_before_uploading() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.other.app", 0);
+    for store in ["--aab", "--release"] {
+        cloud_build(root, &server.url())
+            .arg(store)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("cloud::no_upload_key"))
+            .stderr(predicate::str::contains("Lairport Cloud has none for com.acme.app"))
+            .stderr(predicate::str::contains("lairport credentials android push"))
+            .stderr(predicate::str::contains("--allow-unsigned"))
+            .stderr(predicate::str::contains("Packing the app").not());
+    }
+    // Google Play never takes an unsigned bundle, so --submit doesn't offer the flag, or take it.
+    cloud_build(root, &server.url())
+        .args(["--submit", "--allow-dirty"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::no_upload_key"))
+        .stderr(predicate::str::contains("--allow-unsigned").not());
+    cloud_build(root, &server.url()).args(["--submit", "--allow-unsigned"]).assert().code(2);
+    create.assert();
+}
+
+#[test]
+fn allow_unsigned_builds_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.other.app", 1);
+    cloud_build(root, &server.url())
+        .args(["--aab", "--allow-unsigned"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("This AAB will be unsigned, so Google Play won't take it."))
+        .stderr(predicate::str::contains("Built target/mobile-cloud/build-7-unsigned.aab, unsigned because"));
+    create.assert();
+    assert_eq!(cloud_downloads(root), ["build-7-unsigned.aab"]);
+
+    cli(root)
+        .args(["build", "android", "--aab", "--allow-unsigned"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--cloud"));
+}
+
+#[test]
+fn an_unsigned_cloud_aab_is_downloaded_then_fails() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    // The app had its key when the build started, and not when it was signed.
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.acme.app", 1);
+    let output = cloud_build(root, &server.url())
+        .args(["--aab", "--json"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("lairport submit android").not())
+        .get_output()
+        .stdout
+        .clone();
+    create.assert();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["error"]["code"], "cloud::unsigned", "{report}");
+    assert_eq!(report["artifacts"][0], "target/mobile-cloud/build-7-unsigned.aab");
+    assert_eq!(cloud_downloads(root), ["build-7-unsigned.aab"]);
+}
+
+#[test]
+fn the_key_check_uses_the_app_the_cloud_signs_for() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let mobile = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(&mobile, config + "\n[profiles.staging]\napp.id = \"com.acme.staging\"\n").unwrap();
+    // The cloud files a build under lairport.toml's own app ID, whatever ID its profile sets, and
+    // signs it with that app's key.
+    let staging = ["--aab", "--profile", "staging", "--no-wait"];
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.acme.app", 1);
+    cloud_build(root, &server.url()).args(staging).assert().success();
+    create.assert();
+
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.acme.staging", 0);
+    cloud_build(root, &server.url())
+        .args(staging)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Lairport Cloud has none for com.acme.app"));
+    create.assert();
+}
+
 /// The names of the files in the app's folder of cloud downloads.
 fn cloud_downloads(root: &Path) -> Vec<String> {
     let files = std::fs::read_dir(root.join("target/mobile-cloud")).unwrap();
