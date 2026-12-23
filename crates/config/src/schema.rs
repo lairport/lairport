@@ -978,6 +978,40 @@ pub enum TabIcon {
 }
 
 impl TabIcon {
+    pub(crate) const ALL: [Self; 26] = [
+        Self::Bell,
+        Self::Book,
+        Self::Bookmark,
+        Self::Calendar,
+        Self::Camera,
+        Self::Cart,
+        Self::Chart,
+        Self::Chat,
+        Self::Check,
+        Self::Edit,
+        Self::Filter,
+        Self::Folder,
+        Self::Heart,
+        Self::Home,
+        Self::Inbox,
+        Self::List,
+        Self::Map,
+        Self::Money,
+        Self::Plus,
+        Self::Search,
+        Self::Settings,
+        Self::Share,
+        Self::Star,
+        Self::Trash,
+        Self::User,
+        Self::Wallet,
+    ];
+
+    /// The icon's name in lairport.toml, such as `home`.
+    pub(crate) fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|name| name.as_str().map(str::to_owned)).expect("an icon is a string")
+    }
+
     /// The SF Symbol (iOS) and Material Symbol (Android) names for this icon.
     pub fn platform_names(self) -> (&'static str, &'static str) {
         match self {

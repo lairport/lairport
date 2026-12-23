@@ -1240,7 +1240,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(themed.ios_plugin().contains("dark ? lairportColor(\"#FAFAFA\") : lairportColor(\"#18181B\")"));
     // Android only tells Tauri a page's title, so pages send it to the header themselves.
     assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
-    assert!(config.user_agent_marker("android").contains("(android; header; lairport/"));
+    assert!(config.user_agent_marker("android").contains("(android; header; actions; lairport/"));
 
     // Without [header], there is no header, but titles are still sent: a page that opens in a
     // sheet shows its title in the sheet's bar, which kept the page before's (Moto, Dec 2026).
@@ -3147,7 +3147,7 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
         assert_eq!(window["url"], config.tauri_config()["app"]["windows"][0]["url"]);
         assert_eq!(window["dragDropEnabled"], false);
     }
-    assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; lairport/"));
+    assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; actions; lairport/"));
 }
 
 /// iOS knew six errors, so a bad certificate left a blank page, and neither phone told a broken
@@ -3272,7 +3272,7 @@ fn a_replaced_page_leaves_its_tabs_stack() {
     // The page of a sheet counts as the last page too, so its place is noted before the sheet opens.
     let noted = follow.find("if !arriving { lastPage = (history.backList.count, url) }").unwrap();
     assert!(follow.find("replacedPage(url, in: history)").unwrap() < noted, "{follow}");
-    assert!(noted < follow.find("return present(").unwrap(), "{follow}");
+    assert!(noted < follow.find("present(webview, page: page)").unwrap(), "{follow}");
     let dropped = follow.find("stacks[tab]?.removeLast()").unwrap();
     assert!(dropped < follow.find("currentTab = current\n").unwrap(), "the tab it was under: {follow}");
     assert!(follow.contains("if let current = current, !arriving {"), "{follow}");
@@ -3285,7 +3285,7 @@ fn a_replaced_page_leaves_its_tabs_stack() {
     let follow = between(&android, "    private fun follow(", "\n    }\n");
     let noted = follow.find("if (!arriving) lastPage = history.currentIndex to page").unwrap();
     assert!(follow.find("replacedPage(page, history)").unwrap() < noted, "{follow}");
-    assert!(noted < follow.find("return present(").unwrap(), "{follow}");
+    assert!(noted < follow.find("present(webView, path)").unwrap(), "{follow}");
     let dropped = follow.find("stacks[left] = stacks[left].orEmpty().dropLast(1)").unwrap();
     assert!(dropped < follow.find("currentTab = current\n").unwrap(), "{follow}");
     // The WebView of a new activity has a history of its own.
@@ -3436,13 +3436,13 @@ fn another_hosts_page_is_under_no_tab() {
     assert!(ios.contains("if appOrigin == nil { appOrigin = origin(url) }"), "{ios}");
     assert!(ios.contains("let elsewhere = origin(url) != appOrigin"), "{ios}");
     assert!(ios.contains("let current = elsewhere ? nil : tab(for: page)"), "{ios}");
-    assert!(ios.contains("headerItem.rightBarButtonItem = elsewhere ? nil : menuButton"), "{ios}");
+    assert!(ios.contains("barItems(buttons, menu: onOtherHost ? [] : menuItems)"), "{ios}");
     assert!(ios.contains("let shown = elsewhere || (rule?.header ?? true)"), "{ios}");
     let android = config.android_plugin();
     assert!(android.contains("if (appOrigin == null) appOrigin = origin(page)"), "{android}");
     assert!(android.contains("val elsewhere = origin(page) != appOrigin"), "{android}");
     assert!(android.contains("val current = if (elsewhere) null else tabFor(path)"), "{android}");
-    assert!(android.contains("header.menu.setGroupVisible(Menu.NONE, !elsewhere)"), "{android}");
+    assert!(android.contains("fillBar(it, buttons, !onOtherHost)"), "{android}");
     assert!(android.contains("if (elsewhere || rule.header) View.VISIBLE"), "{android}");
     // The connect page starts over, as the next server may be another.
     let connect = between(&ios, "        if onConnectPage(", "            return\n");
@@ -3465,7 +3465,7 @@ fn the_app_reports_its_lairport_version_to_the_server() {
     config.app.version = "1.2.0".into();
     assert_eq!(
         config.user_agent_marker("android"),
-        format!("Lairport/1.2.0 (android; header; tabs; lairport/{version})")
+        format!("Lairport/1.2.0 (android; header; tabs; actions; lairport/{version})")
     );
     assert_eq!(config.user_agent_marker("linux"), format!("Lairport/1.2.0 (linux; none; lairport/{version})"));
 
@@ -3587,6 +3587,7 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
         ("haptic", "haptic"),
         ("keep_awake", "keepAwake"),
         ("reset_navigation", "resetNavigation"),
+        ("header_actions", "headerActions"),
     ] {
         assert!(own.contains(&format!("{command:?}")), "{command}");
         assert!(swift.contains(&format!("@objc public func {method}(_ invoke: Invoke) throws {{")), "{command}");
@@ -4714,4 +4715,70 @@ fn kotlin_keywords_in_the_app_id_are_escaped() {
     // Folders and Java class names keep the plain ID.
     assert_eq!(config.android_screens_path(), "gen/android/app/src/main/java/in/acme/app/LairportScreens.kt");
     assert!(config.plugins_rs().contains(r#"register_android_plugin("in.acme.app", "LairportPlugin")"#));
+}
+
+/// `<NativeHeader>`: a page puts its own buttons in the header, or in the bar of its sheet.
+#[test]
+fn a_page_puts_its_own_buttons_in_the_header() {
+    let config = Config::parse(&format!("{FULL}\n[header]\n"), "lairport.toml").unwrap();
+    let (ios, android) = (config.ios_plugin(), config.android_plugin());
+
+    // A tap goes back to the page by the item's ID.
+    assert!(ios.contains(r"window.__lairportHeaderAction && window.__lairportHeaderAction(\(quoted)[0])"), "{ios}");
+    assert!(android.contains("window.__lairportHeaderAction && window.__lairportHeaderAction($id)"), "{android}");
+
+    // They show only on their own page, whatever its query, and not under a native screen.
+    let shown = between(&ios, "    private func buttonsOnScreen()", "\n    }\n");
+    assert!(shown.contains("!screenShown") && shown.contains("page.path == url.path"), "{shown}");
+    let shown = between(&android, "    private fun buttonsOnScreen()", "\n    }\n");
+    assert!(shown.contains("!screenShown"), "{shown}");
+    assert!(shown.contains("Uri.parse(url).path == Uri.parse(buttons.url).path"), "{shown}");
+
+    // A full load takes them away, and each change of what shows draws them again.
+    let started = between(&ios, "started: { [weak self] in", "\n        })");
+    assert!(started.contains("self?.pageButtons = nil\n            self?.drawButtons()"), "{started}");
+    let started = between(&android, "override fun onPageStarted(", "\n        }\n");
+    assert!(started.contains("pageButtons = null\n            drawButtons()"), "{started}");
+    for (shell, starts) in [
+        (&ios, ["    private func drawHeader(", "    private func coverPage(", "    private func hideScreen()"]),
+        (&android, ["    private fun drawHeader(", "    private fun coverPage(", "    private fun hideScreen()"]),
+    ] {
+        for start in starts {
+            assert!(between(shell, start, "\n    }\n").contains("drawButtons()"), "{start}");
+        }
+    }
+
+    // A sheet's bar has them too.
+    let draws = between(&ios, "    private func drawButtons()", "\n    }\n");
+    assert!(draws.contains("navigationItem.rightBarButtonItems = barItems(buttons, menu: [])"), "{draws}");
+    let draws = between(&android, "    private fun drawButtons()", "\n    }\n");
+    assert!(draws.contains("if (sheetBar != null) fillBar(sheetBar, buttons, false)"), "{draws}");
+
+    // Two at most, and the others first in the menu.
+    let items = between(&ios, "    private func barItems(", "\n    }\n");
+    assert!(items.contains("actions.prefix(2)"), "{items}");
+    assert!(items.contains("actions.dropFirst(2) + (buttons?.menu ?? [])"), "{items}");
+    let items = between(&android, "    private fun fillBar(", "\n    }\n");
+    assert!(items.contains("actions.take(2)"), "{items}");
+    assert!(items.contains("actions.drop(2) + buttons?.menu.orEmpty()"), "{items}");
+
+    // Every icon in the schema has its symbol and its drawing, whichever ones the tabs use.
+    let drawings = config.android_tab_icons();
+    let icons = lairport_config::json_schema()["$defs"]["TabIcon"]["enum"].as_array().unwrap().clone();
+    assert_eq!(drawings.len(), icons.len());
+    let symbols = between(&ios, "private let symbols: [String: String] = [\n", "    ]\n");
+    let named = between(&android, "private val icons = mapOf<String, Int>(\n", "    )\n");
+    assert_eq!((symbols.lines().count(), named.lines().count()), (icons.len(), icons.len()));
+    for icon in icons {
+        assert!(symbols.contains(&format!("        {icon}: \"")), "{icon}: {symbols}");
+        let (_, drawing) = named.split_once(&format!("        {icon} to R.drawable.")).unwrap();
+        let file = format!("/{}.xml", drawing.split_once(',').unwrap().0);
+        assert!(drawings.iter().any(|drawing| drawing.path.ends_with(&file)), "{icon}: {file}");
+    }
+
+    // Without a header, an app draws none, and has only its tabs' drawings.
+    let without = Config::parse(FULL, "lairport.toml").unwrap();
+    assert!(!without.user_agent_marker("ios").contains("actions"));
+    assert!(without.android_plugin().contains("private val icons = mapOf<String, Int>(\n    )"));
+    assert_eq!(without.android_tab_icons().len(), 2);
 }
