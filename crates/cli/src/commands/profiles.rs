@@ -322,3 +322,23 @@ pub fn confirm_delete(what: &str, force: bool) -> Result<bool> {
     }
     ui::answer(cliclack::confirm(format!("Delete {what}? This can't be undone.")).initial_value(false).interact())
 }
+
+/// Shows `about`, then asks before `release`, such as `Acme 1.4.0 (build 12) to everyone`, goes out
+/// on the production track, or needs --force where nobody can answer.
+pub fn confirm_production(release: &str, help: &str, force: bool, about: &[String]) -> Result<bool> {
+    for line in about {
+        ui::err_line(format_args!("  {line}"));
+    }
+    if force {
+        return Ok(true);
+    }
+    if !ui::interactive() {
+        return Err(miette!(code = "submit::needs_force", help = help, "this releases {release} on Google Play"));
+    }
+    let question = format!("Release {release} on Google Play?");
+    let release = ui::answer(cliclack::confirm(question).initial_value(false).interact())?;
+    if !release {
+        ui::info("Stopped. Nothing was released.");
+    }
+    Ok(release)
+}

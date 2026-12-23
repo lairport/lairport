@@ -7,7 +7,9 @@ use miette::Result;
 use serde_json::json;
 
 use crate::cloud::Cloud;
-use crate::project::Project;
+use crate::commands::profiles::confirm_production;
+use crate::commands::submit::{PASS_FORCE, confirm_release, release_steps};
+use crate::project::{PRODUCTION, Project};
 use crate::{PromoteArgs, RolloutArgs, ui};
 
 pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
@@ -15,6 +17,20 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
     let app = config.app.id.clone();
     let release = args.release.release()?;
     let cloud = Cloud::connect()?;
+    let track = cloud.track(&app, &args.to)?;
+    let mut steps = vec![
+        format!("release version code {} of {app} to {} on Google Play", args.version_code, args.to),
+        format!("the {track} track"),
+    ];
+    steps.extend(release_steps(&release));
+    if args.dry_run {
+        ui::plan("lairport promote would:", &steps);
+        return Ok(0);
+    }
+    let what = format!("{} version code {}", config.app.name, args.version_code);
+    if track == PRODUCTION && !confirm_release(&what, &release, args.force, &steps)? {
+        return Ok(1);
+    }
     ui::step(format!("Promoting version code {} to {}...", args.version_code, args.to));
     let promoted = cloud.call(
         "POST",
@@ -55,14 +71,36 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
 }
 
 pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
-    let app = Project::find(cwd)?.config()?.app.id;
+    let config = Project::find(cwd)?.config()?;
+    let app = &config.app.id;
     let cloud = Cloud::connect()?;
-    let body = match (args.percent, args.halt, args.resume) {
-        (Some(percent), ..) => json!({ "rollout": percent }),
-        (_, true, _) => json!({ "action": "halt" }),
-        (_, _, true) => json!({ "action": "resume" }),
-        _ => json!({ "action": "complete" }),
+    let rollout = format!("the rollout of {app} on {}", args.destination);
+    let everyone = (format!("complete {rollout}, which releases it to everyone"), "everyone".to_owned());
+    // What to send, what it does, and who gets the release.
+    let (body, (step, reach)) = match (args.percent, args.halt, args.resume) {
+        (Some(percent), ..) if percent == 100.0 => (json!({ "rollout": percent }), everyone),
+        (Some(percent), ..) => {
+            let users = format!("{percent}% of users");
+            (json!({ "rollout": percent }), (format!("change {rollout} to {users}"), users))
+        }
+        (_, true, _) => (json!({ "action": "halt" }), (format!("halt {rollout}"), String::new())),
+        (_, _, true) => (json!({ "action": "resume" }), (format!("resume {rollout}"), "more users".to_owned())),
+        _ => (json!({ "action": "complete" }), everyone),
     };
+    // Halting never waits for an answer, not even the track's, so a bad release stops at once.
+    let track = if args.halt { None } else { Some(cloud.track(app, &args.destination)?) };
+    let mut steps = vec![step];
+    steps.extend(track.iter().map(|track| format!("the {track} track")));
+    if args.dry_run {
+        ui::plan("lairport rollout would:", &steps);
+        return Ok(0);
+    }
+    if track.is_some_and(|track| track == PRODUCTION) {
+        let release = format!("{} to {reach}", config.app.name);
+        if !confirm_production(&release, PASS_FORCE, args.force, &steps)? {
+            return Ok(1);
+        }
+    }
     let changed = cloud.call(
         "POST",
         &format!("/v1/projects/{app}/destinations/{}/rollout", encode(&args.destination)),

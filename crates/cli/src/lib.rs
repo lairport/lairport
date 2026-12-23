@@ -503,6 +503,15 @@ pub struct PromoteArgs {
 
     #[command(flatten)]
     pub release: ReleaseArgs,
+
+    /// Release to production without asking. Without it, a release to the production track asks
+    /// first, or stops where nobody can answer, such as in CI.
+    #[arg(long)]
+    pub force: bool,
+
+    /// Print what would change on Google Play, then exit.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Args)]
@@ -526,6 +535,15 @@ pub struct RolloutArgs {
     /// Release it to everyone.
     #[arg(long)]
     pub complete: bool,
+
+    /// Release to production without asking. Without it, every change to the production track
+    /// but --halt asks first, or stops where nobody can answer, such as in CI.
+    #[arg(long)]
+    pub force: bool,
+
+    /// Print what would change on Google Play, then exit.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Args)]
@@ -938,6 +956,11 @@ pub struct BuildArgs {
     #[arg(long, requires = "cloud", conflicts_with = "submit")]
     pub allow_unsigned: bool,
 
+    /// With --submit: release to production without asking. Without it, a release to
+    /// the production track asks first, or stops where nobody can answer, such as in CI.
+    #[arg(long, requires = "submit")]
+    pub force: bool,
+
     /// With --submit: the staged rollout and release notes.
     #[command(flatten)]
     pub store_release: ReleaseArgs,
@@ -982,6 +1005,11 @@ pub struct SubmitArgs {
     /// Android only: the staged rollout and release notes.
     #[command(flatten)]
     pub release: ReleaseArgs,
+
+    /// Android only: release to production without asking. Without it, a release to
+    /// the production track asks first, or stops where nobody can answer, such as in CI.
+    #[arg(long)]
+    pub force: bool,
 
     /// Print what would be uploaded, then exit.
     #[arg(long)]

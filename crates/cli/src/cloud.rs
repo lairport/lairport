@@ -19,8 +19,9 @@ use miette::{Result, miette};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use crate::commands::submit::{confirm_release, release_steps};
 use crate::play::Release;
-use crate::project::{Project, cannot_read, cannot_write};
+use crate::project::{PRODUCTION, Project, cannot_read, cannot_write};
 use crate::{DesktopTarget, Platform, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
@@ -176,6 +177,24 @@ impl Cloud {
         self.call("GET", &format!("/v1/builds?project={app_id}{platform}&limit=50"), None)
     }
 
+    /// The Google Play track `to` sends to: a track's own name, or a saved destination's track.
+    pub(crate) fn track(&self, app_id: &str, to: &str) -> Result<String> {
+        let to = to.trim();
+        if ["internal", "alpha", "beta", PRODUCTION].contains(&to) {
+            return Ok(to.to_owned());
+        }
+        let destinations = self.call("GET", &format!("/v1/projects/{app_id}/destinations"), None)?;
+        let saved = destinations.as_array().into_iter().flatten().find(|each| each["name"] == to);
+        saved.and_then(|each| each["track"].as_str()).map(str::to_owned).ok_or_else(|| {
+            miette!(
+                code = "cloud::no_such_destination",
+                help =
+                    "run `lairport destinations` to list them, or name a track: internal, alpha, beta, or production",
+                "{app_id} has no destination named \"{to}\""
+            )
+        })
+    }
+
     /// The app's cloud build with this number, as the list of builds has it.
     fn find_build(&self, app_id: &str, number: u32, platform: Option<Platform>) -> Result<Value> {
         let builds = self.builds(app_id, platform)?;
@@ -316,6 +335,7 @@ pub fn build(
     submit: Option<&str>,
     allow_dirty: bool,
     mut allow_unsigned: bool,
+    force: bool,
     release: &Release,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
@@ -336,6 +356,12 @@ pub fn build(
     }
     // Read before packing, which can take long enough for another commit.
     let git = commit(root);
+    if let Some(to) = submit
+        && cloud.track(&config.app.id, to)? == PRODUCTION
+        && !confirm_build(project, config, to, profile, build_number, &git, force, release)?
+    {
+        return Ok(1);
+    }
     let dir = root.join(OUTPUT_DIR);
     std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
     let tarball = dir.join("source.tar.gz");
@@ -469,6 +495,37 @@ pub fn build(
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(0),
     }
+}
+
+/// Asks before a build with --submit goes to the production track, while nothing is uploaded yet.
+#[allow(clippy::too_many_arguments)]
+fn confirm_build(
+    project: &Project,
+    config: &Config,
+    to: &str,
+    profile: Option<&str>,
+    build_number: Option<u32>,
+    git: &Value,
+    force: bool,
+    release: &Release,
+) -> Result<bool> {
+    // Only the cloud knows what a dashboard profile changes, so its version and server aren't shown.
+    let built = project.config_with(profile).ok();
+    let mut what = config.app.name.clone();
+    let mut about = Vec::new();
+    if let Some(built) = &built {
+        what = format!("{} {}", built.app.name, built.app.version);
+        about.push(format!("app ID {}", built.app.id));
+    }
+    about.push(format!("profile {}", profile.unwrap_or(PRODUCTION)));
+    about.extend(built.map(|built| format!("server {}", built.server.url)));
+    if let Some(number) = build_number {
+        what.push_str(&format!(" (build {number})"));
+    }
+    about.extend(git["sha"].as_str().map(|sha| format!("commit {sha}")));
+    about.push(format!("to {to}, the {PRODUCTION} track"));
+    about.extend(release_steps(release));
+    confirm_release(&what, release, force, &about)
 }
 
 /// `build <platform> --cloud --dry-run`: lists the files the upload would have, and sends nothing.
@@ -716,18 +773,36 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
 
 /// `submit android --build <number>`: has Lairport Cloud send a build it already made, without
 /// downloading it, then waits for Google Play's answer. A dry run only looks the build up.
-pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Release, dry_run: bool) -> Result<u8> {
+pub(crate) fn submit_build(
+    config: &Config,
+    number: u32,
+    to: &str,
+    release: &Release,
+    force: bool,
+    dry_run: bool,
+) -> Result<u8> {
     let cloud = Cloud::connect()?;
     let build = cloud.find_build(&config.app.id, number, Some(Platform::Android))?;
+    let track = cloud.track(&config.app.id, to)?;
+    let code = build["build_number"].as_u64();
+    let mut steps = vec![
+        format!("send cloud build {number} of {} to {to} on Google Play", config.app.id),
+        format!("the {track} track"),
+    ];
+    steps.extend(code.map(|code| format!("version code {code}")));
+    steps.push(format!("profile {}", build["settings"]["profile"].as_str().unwrap_or(PRODUCTION)));
+    steps.extend(build["git"]["sha"].as_str().map(|sha| format!("commit {sha}")));
+    steps.extend(release_steps(release));
     if dry_run {
-        let mut steps = vec![format!("send cloud build {number} of {} to {to} on Google Play", config.app.id)];
-        steps.extend(build["build_number"].as_u64().map(|code| format!("version code {code}")));
-        let profile = build["settings"]["profile"].as_str().unwrap_or(crate::project::PRODUCTION);
-        steps.push(format!("profile {profile}"));
-        steps.extend(build["git"]["sha"].as_str().map(|sha| format!("commit {sha}")));
-        steps.extend(crate::commands::submit::release_steps(release));
         ui::plan("lairport submit android would:", &steps);
         return Ok(0);
+    }
+    let what = match code {
+        Some(code) => format!("{} version code {code}", config.app.name),
+        None => format!("{} cloud build {number}", config.app.name),
+    };
+    if track == PRODUCTION && !confirm_release(&what, release, force, &steps)? {
+        return Ok(1);
     }
     let id = build["id"].as_str().unwrap_or_default().to_owned();
     cloud.call(

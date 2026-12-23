@@ -146,6 +146,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         track.as_deref(),
         args.allow_dirty,
         args.allow_unsigned,
+        args.force,
         &args.store_release.release()?,
     )
 }

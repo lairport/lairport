@@ -8,6 +8,7 @@ use miette::{Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord};
+use crate::commands::profiles::confirm_production;
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write, local_url};
@@ -45,7 +46,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
         }
         let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
-        return crate::cloud::submit_build(&config, number, &to, &release, args.dry_run);
+        return crate::cloud::submit_build(&config, number, &to, &release, args.force, args.dry_run);
     }
     let extension = match args.platform {
         Platform::Android => "aab",
@@ -114,9 +115,20 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 ui::plan("lairport submit android would:", &steps);
                 return Ok(0);
             }
+            about.push(format!("track {track}"));
+            about.extend(release_steps(&release));
             ui::info(format!("Submitting {shown}."));
             for line in &about {
                 eprintln!("  {line}");
+            }
+            if track == PRODUCTION {
+                let what = match &record {
+                    Some(record) => format!("{} {} (build {})", config.app.name, record.version, record.build),
+                    None => shown.clone(),
+                };
+                if !confirm_release(&what, &release, args.force, &[])? {
+                    return Ok(1);
+                }
             }
             ui::step(format!("Signing in to Google Play as {}...", account.client_email));
             let play = Play::sign_in(&account)?;
@@ -337,6 +349,21 @@ pub(crate) fn release_steps(release: &Release) -> Vec<String> {
     let rollout = release.rollout.map(|percent| format!("roll it out to {percent}% of users first"));
     let notes = release.notes.as_ref().map(|notes| format!("with the release notes \"{notes}\""));
     rollout.into_iter().chain(notes).collect()
+}
+
+/// What every production release needs where nobody can answer.
+pub(crate) const PASS_FORCE: &str = "pass --force to release it without asking";
+
+/// Asks before `what`, such as `Acme 1.4.0 (build 12)`, reaches everyone, or the rollout's percent
+/// of users. `about` is shown first, unless the command already has.
+pub(crate) fn confirm_release(what: &str, release: &Release, force: bool, about: &[String]) -> Result<bool> {
+    match release.rollout {
+        Some(percent) => confirm_production(&format!("{what} to {percent}% of users"), PASS_FORCE, force, about),
+        None => {
+            let help = format!("{PASS_FORCE}. Add `--rollout 10%` to start with fewer people");
+            confirm_production(&format!("{what} to everyone"), &help, force, about)
+        }
+    }
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.

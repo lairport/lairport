@@ -2989,7 +2989,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .create();
     server.mock("POST", format!("{api}/edits/e:commit").as_str()).with_body("{}").create();
     run(&server.url())
-        .args(["--track", "production", "--rollout", "20%", "--notes", "Plus rapide."])
+        .args(["--track", "production", "--rollout", "20%", "--notes", "Plus rapide.", "--force"])
         .assert()
         .success()
         .stderr(predicate::str::contains(
@@ -3020,7 +3020,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .with_body(r#"{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}"#)
         .create();
     run(&server.url())
-        .args(["--track", "production"])
+        .args(["--track", "production", "--force"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("Apply for production"));
@@ -5502,6 +5502,10 @@ fn submit_android_build_sends_that_cloud_build_to_a_destination_without_download
         ]))
         .with_body(r#"[{"id":"b9","number":9},{"id":"b8","number":8}]"#)
         .create();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/destinations")
+        .with_body(r#"[{"name":"QA testers","track":"alpha"}]"#)
+        .create();
     let submit = server
         .mock("POST", "/v1/builds/b8/submit")
         .match_body(mockito::Matcher::Json(serde_json::json!({
@@ -5557,6 +5561,10 @@ fn submit_android_build_dry_run_sends_nothing() {
                 {"id":"b7","number":7,"build_number":null,"git":null,"settings":{"profile":null}}]"#,
         )
         .create();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/destinations")
+        .with_body(r#"[{"name":"QA testers","track":"alpha"}]"#)
+        .create();
     let sent = server.mock("POST", mockito::Matcher::Any).expect(0).create();
     let submit = |args: &[&str]| {
         let mut command = cli(root);
@@ -5573,6 +5581,7 @@ fn submit_android_build_dry_run_sends_nothing() {
         .success()
         .stderr(predicate::str::contains("lairport submit android would:"))
         .stderr(predicate::str::contains("send cloud build 8 of com.acme.app to QA testers on Google Play"))
+        .stderr(predicate::str::contains("the alpha track"))
         .stderr(predicate::str::contains("version code 42"))
         .stderr(predicate::str::contains("profile staging"))
         .stderr(predicate::str::contains("commit 0a1b2c3d"))
@@ -5594,6 +5603,10 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
     init(root);
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/destinations")
+        .with_body(r#"[{"name":"Google Play production","track":"production"}]"#)
+        .create();
     let promote = server
         .mock("POST", "/v1/projects/com.acme.app/destinations/Google%20Play%20production/promote")
         .match_body(mockito::Matcher::Json(serde_json::json!({ "version_code": 42, "rollout": 10.0, "notes": null })))
@@ -5618,7 +5631,7 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
         command
     };
 
-    lairport(&["promote", "42", "--to", "Google Play production", "--rollout", "10"])
+    lairport(&["promote", "42", "--to", "Google Play production", "--rollout", "10", "--force"])
         .assert()
         .success()
         .stderr(predicate::str::contains(
@@ -5629,7 +5642,7 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Halted the rollout of version code 42 on production."));
-    lairport(&["rollout", "production", "50%"])
+    lairport(&["rollout", "production", "50%", "--force"])
         .assert()
         .success()
         .stderr(predicate::str::contains("Version code 42 now rolls out to 50% of users on production."));
@@ -5651,6 +5664,183 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("submit::release_android_only"));
+}
+
+/// `lairport <args>` against a cloud with the Android build 8, an upload key, a Play service account,
+/// and two saved destinations: Everyone, on the production track, and QA testers, on alpha.
+fn cloud_with_destinations(root: &Path) -> (mockito::ServerGuard, impl Fn(&str, &[&str]) -> Command) {
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/destinations")
+        .with_body(r#"[{"name":"QA testers","track":"alpha"},{"name":"Everyone","track":"production"}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(
+            r#"[{"app_id":"com.acme.app","credentials":[{"kind":"android-upload-key"},{"kind":"play-service-account"}]}]"#,
+        )
+        .create();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"[{"id":"b8","number":8,"build_number":42,"settings":{"profile":null}}]"#)
+        .create();
+    let root = root.to_owned();
+    let run = move |url: &str, args: &[&str]| {
+        let mut command = cli(&root);
+        command.args(args).env("LAIRPORT_CLOUD_URL", url).env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+    (server, run)
+}
+
+#[test]
+fn production_needs_force_without_a_terminal() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    kept_build(root, 12, b"signed bundle", |_| {});
+    let (mut server, run) = cloud_with_destinations(root);
+    let sent = server.mock("POST", mockito::Matcher::Any).expect(0).create();
+    let url = server.url();
+    let start_smaller = "Add `--rollout 10%` to start with fewer people";
+
+    // A saved destination on the production track counts as much as the track's own name.
+    let everyone: [(&[&str], &str); 7] = [
+        (&["submit", "android", "--build", "8", "--to", "production"], "Acme version code 42"),
+        (&["submit", "android", "--build", "8", "--to", "Everyone"], "Acme version code 42"),
+        (&["build", "android", "--cloud", "--allow-dirty", "--submit=production"], "Acme 1.0.0"),
+        (
+            &["build", "android", "--cloud", "--allow-dirty", "--submit=Everyone", "--build-number", "9"],
+            "Acme 1.0.0 (build 9)",
+        ),
+        (&["promote", "42", "--to", "production"], "Acme version code 42"),
+        (&["promote", "42", "--to", "Everyone"], "Acme version code 42"),
+        (&["rollout", "Everyone", "--complete"], "Acme"),
+    ];
+    for (args, what) in everyone {
+        let refused = run(&url, args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("submit::needs_force"))
+            .stderr(predicate::str::contains(format!("this releases {what} to everyone on Google Play")))
+            .stderr(predicate::str::contains("pass --force to release it without asking"))
+            .stderr(predicate::str::contains("Packing the app").not());
+        // `rollout` has no --rollout to add.
+        refused.stderr(predicate::str::contains(start_smaller).count(usize::from(args[0] != "rollout")));
+    }
+    run(&url, &["promote", "42", "--to", "Everyone", "--rollout", "10%"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("this releases Acme version code 42 to 10% of users on Google Play"))
+        .stderr(predicate::str::contains(start_smaller).not());
+    run(&url, &["rollout", "production", "50%"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("this releases Acme to 50% of users on Google Play"));
+    run(&url, &["rollout", "production", "--resume"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("this releases Acme to more users on Google Play"));
+
+    // From this machine, whether the flag or release.play_track names the track.
+    let key = root.join("google-play.json");
+    let account = serde_json::json!({ "client_email": "a@b.iam.gserviceaccount.com", "private_key": "key", "token_uri": "https://oauth2.googleapis.com/token" });
+    std::fs::write(&key, account.to_string()).unwrap();
+    let submit = |args: &[&str]| {
+        let mut command = run(&url, &["submit", "android"]);
+        command.args(args).env("GOOGLE_APPLICATION_CREDENTIALS", &key).env("LAIRPORT_GOOGLE_API", &url);
+        command.assert().code(1)
+    };
+    let refused = "this releases Acme 1.0.0 (build 12) to everyone on Google Play";
+    submit(&["--track", "production"])
+        .stderr(predicate::str::contains("submit::needs_force"))
+        .stderr(predicate::str::contains("server https://acme.com"))
+        .stderr(predicate::str::contains("track production"))
+        .stderr(predicate::str::contains(refused));
+    cli(root).args(["config", "set", "release.play_track", "production"]).assert().success();
+    submit(&[]).stderr(predicate::str::contains(refused));
+    sent.assert();
+}
+
+#[test]
+fn a_release_to_testers_never_asks() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (mut server, run) = cloud_with_destinations(root);
+    let promoted = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/QA%20testers/promote")
+        .with_body(r#"{"track":"alpha","release_status":"completed"}"#)
+        .create();
+    run(&server.url(), &["promote", "42", "--to", "QA testers"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Promoted version code 42 to the alpha track on Google Play."));
+    promoted.assert();
+}
+
+#[test]
+fn rollout_halt_never_asks() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = mockito::Server::new();
+    // Stopping a bad release waits for nothing else, not even the track's name.
+    let looked = server.mock("GET", mockito::Matcher::Any).expect(0).create();
+    let halt = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/Everyone/rollout")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "action": "halt" })))
+        .with_body(r#"{"version_code":42,"status":"halted","rollout":10}"#)
+        .create();
+    cli(root)
+        .args(["rollout", "Everyone", "--halt"])
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Halted the rollout of version code 42 on Everyone."));
+    halt.assert();
+    looked.assert();
+}
+
+#[test]
+fn promote_dry_run_sends_nothing() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (mut server, run) = cloud_with_destinations(root);
+    let sent = server.mock("POST", mockito::Matcher::Any).expect(0).create();
+    let url = server.url();
+    run(&url, &["promote", "42", "--to", "Everyone", "--rollout", "10%", "--notes", "Faster sync.", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lairport promote would:"))
+        .stderr(predicate::str::contains("release version code 42 of com.acme.app to Everyone on Google Play"))
+        .stderr(predicate::str::contains("the production track"))
+        .stderr(predicate::str::contains("roll it out to 10% of users first"))
+        .stderr(predicate::str::contains("with the release notes \"Faster sync.\""));
+    for (change, step) in [
+        ("50%", "change the rollout of com.acme.app on Everyone to 50% of users"),
+        ("100%", "complete the rollout of com.acme.app on Everyone, which releases it to everyone"),
+        ("--complete", "complete the rollout of com.acme.app on Everyone, which releases it to everyone"),
+        ("--resume", "resume the rollout of com.acme.app on Everyone"),
+        ("--halt", "halt the rollout of com.acme.app on Everyone"),
+    ] {
+        run(&url, &["rollout", "Everyone", change, "--dry-run"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("lairport rollout would:"))
+            .stderr(predicate::str::contains(step));
+    }
+    run(&url, &["promote", "42", "--to", "QA", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::no_such_destination"))
+        .stderr(predicate::str::contains("com.acme.app has no destination named \"QA\""))
+        .stderr(predicate::str::contains("lairport destinations"));
+    sent.assert();
 }
 
 #[test]

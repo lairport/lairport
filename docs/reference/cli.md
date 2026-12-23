@@ -390,6 +390,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--submit <DESTINATION>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this destination, such as --submit="QA testers", or a track, or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android setup` or `push` sends them
 * `--allow-dirty` — With --cloud: build files with uncommitted changes as they are. Without it, --submit asks first, or stops where nobody can answer, such as in CI
 * `--allow-unsigned` — Android with --cloud: build even when the app has no upload key in the cloud. Google Play won't take the unsigned AAB. Without it, an AAB build asks first, or stops where nobody can answer, such as in CI
+* `--force` — With --submit: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
@@ -429,6 +430,7 @@ Uploads the newest store build of the profile, production by default, from targe
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
+* `--force` — Android only: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
 * `--dry-run` — Print what would be uploaded, then exit
 
 
@@ -1027,6 +1029,8 @@ Lairport Cloud moves the release without building or uploading again, so the ver
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
+* `--force` — Release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
+* `--dry-run` — Print what would change on Google Play, then exit
 
 
 
@@ -1036,7 +1040,7 @@ Widen, halt, resume, or complete a staged rollout on Google Play.
 
 Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, then `rollout production 50%` widens it, --halt stops it for new users, --resume carries on, and --complete releases it to everyone. Needs `lairport login`.
 
-**Usage:** `lairport rollout <PERCENT|--halt|--resume|--complete> <DESTINATION>`
+**Usage:** `lairport rollout [OPTIONS] <PERCENT|--halt|--resume|--complete> <DESTINATION>`
 
 ###### **Arguments:**
 
@@ -1048,6 +1052,8 @@ Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, th
 * `--halt` — Stop releasing it to more users. Those who have it keep it
 * `--resume` — Carry on a halted rollout at its percent
 * `--complete` — Release it to everyone
+* `--force` — Release to production without asking. Without it, every change to the production track but --halt asks first, or stops where nobody can answer, such as in CI
+* `--dry-run` — Print what would change on Google Play, then exit
 
 
 
