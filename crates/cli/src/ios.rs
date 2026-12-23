@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::commands::devices::Device;
-use crate::process::output_within;
+use crate::process::{QUERY_LIMIT, output_within};
 use crate::ui;
 
 /// Xcode's `xcrun`, or `None` off a Mac. `LAIRPORT_XCRUN` names a stand-in for the CLI's own tests.
@@ -107,13 +107,32 @@ pub fn mistaken_for<'a>(picked: &Device, phones: &'a [Device]) -> Option<&'a Dev
     })
 }
 
+/// The ID of `app_id`'s process on a booted simulator, or `None` when it doesn't run there.
+pub fn app_process(udid: &str, app_id: &str) -> Option<u32> {
+    let mut simctl = Command::new(xcrun()?);
+    simctl.args(["simctl", "spawn", udid, "launchctl", "list"]);
+    let output = output_within(&mut simctl, QUERY_LIMIT).ok()?;
+    process_in(&String::from_utf8_lossy(&output.stdout), app_id)
+}
+
+/// Each line of `launchctl list` has a process ID, or `-`, an exit status, and a label, which for
+/// an app is `UIKitApplication:com.acme.app[4f1c][rb-legacy]`.
+fn process_in(list: &str, app_id: &str) -> Option<u32> {
+    let label = format!("UIKitApplication:{app_id}[");
+    list.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let process = fields.next()?.parse().ok()?;
+        fields.nth(1)?.starts_with(&label).then_some(process)
+    })
+}
+
 fn plain(name: &str) -> String {
     name.replace('\u{2019}', "'").to_lowercase()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Device, mistaken_for, phones_in, pick};
+    use super::{Device, mistaken_for, phones_in, pick, process_in};
 
     fn device(kind: &'static str, name: &str, id: &str) -> Device {
         Device { platform: "ios", id: id.into(), name: name.into(), kind, state: "connected", os: None }
@@ -136,6 +155,18 @@ mod tests {
         assert!(seen("").is_empty());
         let phone = phones_in(include_str!("../tests/devicectl/xcode-26.json")).remove(0);
         assert_eq!((phone.kind, phone.state, phone.os.as_deref()), ("phone", "connected", Some("iOS 26.1")));
+    }
+
+    #[test]
+    fn an_apps_process_is_read_from_launchctls_list() {
+        let list = "PID\tStatus\tLabel\n\
+                    -\t0\tcom.apple.healthd\n\
+                    611\t0\tUIKitApplication:com.acme.app.staging[1a2b][rb-legacy]\n\
+                    742\t0\tUIKitApplication:com.acme.app[4f1c][rb-legacy]\n\
+                    -\t0\tUIKitApplication:com.acme.stopped[9d3e][rb-legacy]\n";
+        assert_eq!(process_in(list, "com.acme.app"), Some(742));
+        assert_eq!(process_in(list, "com.acme.stopped"), None);
+        assert_eq!(process_in(list, "com.acme"), None);
     }
 
     #[test]

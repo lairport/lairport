@@ -3628,6 +3628,92 @@ fn usb_forwards_come_back_after_a_reconnect() {
     assert_eq!(std::fs::read_to_string(&forwards).unwrap(), "", "the forwards are removed at the end");
 }
 
+/// Runs `dev` until its output has `last` or it exits, for at most 60 seconds, and returns the output.
+#[cfg(unix)]
+fn dev_until(root: &Path, dev: &Command, last: &str) -> String {
+    let log = root.join("dev.log");
+    let mut child = in_background(dev).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
+    let output = || std::fs::read_to_string(&log).unwrap();
+    within(60, || output().contains(last) || child.try_wait().unwrap().is_some());
+    if child.try_wait().unwrap().is_none() {
+        interrupt(&mut child, libc::SIGINT);
+    }
+    output()
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_desktop_says_the_app_runs_only_once_cargo_starts_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        "case \"$*\" in dev*) ;; *) echo 'tauri-cli 2.13.0'; exit ;; esac\n\
+         echo '     Running DevCommand (`cargo  run --no-default-features --color always --`)' >&2\n\
+         sleep 2\n\
+         echo '   Compiling native v0.1.0' >&2\n\
+         echo '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.00s' >&2\n\
+         echo '     Running `target/debug/native`' >&2\n\
+         exec sleep 300\n",
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    drop(listener);
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    for script in ["dev:server", "dev:queue", "dev:vite"] {
+        // The shell ignores the --host and --port that dev adds.
+        package["scripts"][script] = "sh -c 'sleep 300' stub".into();
+    }
+    package["scripts"]["dev:server"] =
+        "node -e 'require(\"net\").createServer().listen(process.env.SERVER_PORT, \"127.0.0.1\")'".into();
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+
+    let name = "Acme";
+    let mut dev = cli(root);
+    dev.args(["dev", "desktop", "--port", &port]).env("APP_KEY", "base64:test");
+    let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+    // Linux needs WebKitGTK for the desktop app, which not every machine that runs the tests has.
+    if output.contains("native::desktop_prerequisites") {
+        return;
+    }
+    let at = |text: &str| output.find(text).unwrap_or_else(|| panic!("no `{text}` in:\n{output}"));
+    let waiting = at(&format!("The server is ready. {name} opens in a window once the build finishes."));
+    assert!(waiting < at("Compiling native"), "{output}");
+    assert!(at("Finished `dev`") < at(&format!("{name} is running in a window.")), "{output}");
+    assert_eq!(output.matches("is running").count(), 1, "{output}");
+
+    // Your own server may not run yet, so dev doesn't say that it is ready.
+    let mut dev = cli(root);
+    dev.args(["dev", "desktop", "--no-server", "--port", &port]);
+    let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+    assert!(output.contains(&format!("{name} opens in a window once the build finishes.")), "{output}");
+    assert!(!output.contains("The server is ready."), "{output}");
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_prints_one_qr_code_and_a_link_for_preview_testers() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut dev = cli(root);
+    dev.args(["dev", "--no-server", "--host", "127.0.0.1", "--port", "18087"]);
+    let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+    let blocks = |line: &str| line.contains(['\u{2580}', '\u{2584}', '\u{2588}']);
+    let lines: Vec<&str> = output.lines().collect();
+    let codes = lines.iter().enumerate().filter(|(at, line)| blocks(line) && !blocks(lines[at - 1])).count();
+    assert_eq!(codes, 1, "{output}");
+    assert!(
+        output.contains(
+            "invited tester of Lairport Preview, open this link on your Android phone: \
+             https://preview.lairport.app/open?url=http%3A%2F%2F127.0.0.1%3A18087"
+        ),
+        "{output}"
+    );
+}
+
 #[test]
 fn port_in_use_on_127_0_0_1_stops_dev_and_names_the_program() {
     let app = laravel_app();

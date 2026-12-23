@@ -2,6 +2,7 @@
 //! code, and stops them all together. They serve on the LAN only when a phone needs it, and on
 //! 127.0.0.1 for the desktop, a phone over USB, an emulator, a simulator, or a tunnel.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -733,30 +734,63 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
-    let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform, args.no_server);
-    // On Android, "running" waits until the app is installed and open on the device, which the
-    // device itself says, not until the server answers.
+    let desktop = args.platform == Some(Platform::Desktop);
+    let place = match &ios {
+        Some(device) if device.is_iphone() => Some(format!("on {}", device.name)),
+        Some(device) => Some(format!("in the {} simulator", device.name)),
+        None => desktop.then(|| "in a window".to_owned()),
+    };
+    let banner = Banner {
+        name: config.app.name.clone(),
+        open,
+        endpoints: endpoints.clone(),
+        platform: args.platform,
+        place,
+        no_server: args.no_server,
+    };
+    // "Running" waits until the app is open, not until the server answers. A phone, an emulator,
+    // and a simulator say so themselves, and on the desktop Cargo does.
     let android = args.platform == Some(Platform::Android);
     let watched = endpoints.android.clone().filter(|_| android);
+    let simulator = ios.as_ref().filter(|device| !device.is_iphone()).map(|device| device.id.clone());
     // Read before the build starts: a quick build can install before the server answers.
-    let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &config.app.id));
+    let app_id = config.app.id.clone();
+    let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &app_id));
+    let process_before = simulator.as_ref().and_then(|udid| ios::app_process(udid, &app_id));
     let stop_watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The desktop app can open before the server is seen to answer.
+    let (waiting, opened) = (Cell::new(false), Cell::new(false));
     let ready = || {
-        match &watched {
-            Some(device) => {
-                ui::step(format!(
-                    "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
-                    config.app.name, device.name
-                ));
-                watch_for_launch(
-                    device.serial.clone(),
-                    config.app.id.clone(),
-                    installed_before.clone(),
-                    stop_watching.clone(),
-                    (config.app.name.clone(), open.clone(), endpoints.clone(), args.no_server),
-                );
+        if let Some(device) = &watched {
+            ui::step(format!(
+                "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
+                config.app.name, device.name
+            ));
+            let serial = device.serial.clone();
+            // Tauri's output isn't a reliable sign, and the app may still be running from an earlier install.
+            let running = move || {
+                let installed = android::last_installed(&serial, &app_id);
+                installed.is_some() && installed != installed_before && android::app_running(&serial, &app_id)
+            };
+            watch_for_launch(running, stop_watching.clone(), banner.clone());
+        } else if let Some(place) = banner.place.as_ref().filter(|_| !opened.get()) {
+            // Nothing says yet when the app opens on an iPhone, so the banner's addresses come now.
+            if ios.as_ref().is_some_and(devices::Device::is_iphone) {
+                ui::err_line("");
+                banner.print_details();
             }
-            None => banner(),
+            let server = if args.no_server { "" } else { "The server is ready. " };
+            ui::step(format!("{server}{} opens {place} once the build finishes.", config.app.name));
+            waiting.set(true);
+            if let Some(udid) = simulator {
+                let running = move || {
+                    let process = ios::app_process(&udid, &app_id);
+                    process.is_some() && process != process_before
+                };
+                watch_for_launch(running, stop_watching.clone(), banner.clone());
+            }
+        } else {
+            banner.print();
         }
         if let Some(own) = own.clone() {
             let port = endpoints.port;
@@ -764,7 +798,14 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         }
     };
     let mut quiet = Quiet::default();
+    let mut built = false;
     let hear = |process: &str, line: &str| {
+        if desktop && process == Platform::Desktop.tauri() && !opened.get() && cargo_opens_app(line, &mut built) {
+            opened.set(true);
+            if waiting.get() {
+                banner.print();
+            }
+        }
         let from_android = android && process == Platform::Android.tauri();
         if from_android && no_device_found(line) {
             return Err(no_android_device());
@@ -870,21 +911,28 @@ fn no_device_found(line: &str) -> bool {
     line.contains("No available Android Emulator detected") || line.contains("Failed to run \"Android Studio\"")
 }
 
-/// Prints the banner once the device has a new install of the app and runs it. Tauri's output
-/// isn't a reliable sign, and the app may still be running from an earlier install.
+/// Whether a line from `tauri dev` is the one Cargo prints as it starts the app it built, such as
+/// ``Running `target/debug/native` ``. With `CARGO_TERM_VERBOSE`, Cargo prints one for each compiler
+/// it runs too, but those come before it has `Finished`, which `built` remembers.
+fn cargo_opens_app(line: &str, built: &mut bool) -> bool {
+    let plain = ui::strip_ansi(line);
+    // Cargo draws its progress bar on the same line, and returns to the start to write over it.
+    let text = plain.rsplit('\r').next().unwrap_or_default().trim_start();
+    *built |= text.starts_with("Finished ");
+    *built && text.starts_with("Running `")
+}
+
+/// Prints the banner once `running` says that the device runs the app this build installed.
 fn watch_for_launch(
-    serial: String,
-    app_id: String,
-    before: Option<String>,
+    running: impl Fn() -> bool + Send + 'static,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    (name, open, endpoints, no_server): (String, String, Endpoints, bool),
+    banner: Banner,
 ) {
     std::thread::spawn(move || {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            let installed = android::last_installed(&serial, &app_id);
-            if installed.is_some() && installed != before && android::app_running(&serial, &app_id) {
-                print_banner(&name, &open, &endpoints, Some(Platform::Android), no_server);
+            if running() {
+                banner.print();
                 return;
             }
         }
@@ -1242,90 +1290,129 @@ fn no_android_device() -> miette::Report {
     )
 }
 
-fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>, no_server: bool) {
-    ui::err_line("");
-    let local = endpoints.host == LOOPBACK;
-    if endpoints.public_url.is_some() {
-        ui::success(format!("{name} is running at a public address, which any phone can open."));
-        ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
-        if !no_server {
-            ui::err_line(format_args!("  {}", ui::dim("Assets rebuild when you save; pull to refresh to see them.")));
-        } else {
-            ui::err_line(format_args!(
-                "  {}",
-                ui::dim(format!("Restart your server with `APP_URL={open}` so links and redirects match."))
-            ));
-        }
-        ui::err_line(format_args!("  {}", ui::dim("Anyone with the address can open it while dev runs.")));
-        if platform.is_none() {
-            print_qr_codes(open);
-        }
-        ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
-        return;
-    }
-    match &endpoints.usb {
-        Some(device) if device.serial.starts_with("emulator-") => {
-            ui::success(format!("{name} is running on the {} emulator.", device.name))
-        }
-        Some(device) => ui::success(format!("{name} is running on {} over USB.", device.name)),
-        None if local => ui::success(format!("{name} is running on this computer.")),
-        None => match &endpoints.interface {
-            Some(interface) => ui::success(format!(
-                "{name} is running on your network at {} ({interface}). Pass --host if your phone cannot reach it.",
-                endpoints.host
-            )),
-            None => ui::success(format!("{name} is running on your network.")),
-        },
-    }
-    ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
-    ui::err_line(format_args!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port));
-    if let Some(reverb) = &endpoints.reverb {
-        ui::err_line(format_args!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port));
-    }
-    if endpoints.usb.is_none() && !local {
-        let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
-        ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
-        let last = ports.pop().expect("at least two ports");
-        ui::err_line(format_args!(
-            "  {}",
-            ui::dim(format!(
-                "If pages time out on the phone, allow ports {} and {last} through this machine's firewall.",
-                ports.join(", ")
-            ))
-        ));
-        ui::err_line(format_args!(
-            "  {}",
-            ui::dim(
-                "Over the network, pages are not a secure context, so camera and microphone streams are off. \
-                 Plug an Android phone in over USB to use them."
-            )
-        ));
-    }
-    if platform.is_none() {
-        print_qr_codes(open);
-        ui::err_line(format_args!(
-            "  {}",
-            ui::dim(
-                "Your phone must be on the same network. Run `lairport dev ios` or `dev android` for the native app."
-            )
-        ));
-    }
-    ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
+/// What `dev` says once the app runs: where, at which addresses, and what to do when it doesn't load.
+#[derive(Clone)]
+struct Banner {
+    name: String,
+    /// The address of the app's first page.
+    open: String,
+    endpoints: Endpoints,
+    platform: Option<Platform>,
+    /// Where the app opens on the desktop and iOS, such as `in the iPhone 17 simulator`.
+    place: Option<String>,
+    no_server: bool,
 }
 
-/// Two QR codes for `open`: one for the phone's browser or a development build's connect screen,
-/// and one that opens it in Lairport Preview, or offers to install Preview first.
-fn print_qr_codes(open: &str) {
+impl Banner {
+    fn print(&self) {
+        let Self { name, endpoints, .. } = self;
+        ui::err_line("");
+        ui::success(match (&endpoints.usb, &self.place, &endpoints.interface) {
+            (_, Some(place), _) => format!("{name} is running {place}."),
+            _ if endpoints.public_url.is_some() => {
+                format!("{name} is running at a public address, which any phone can open.")
+            }
+            (Some(device), ..) if device.serial.starts_with("emulator-") => {
+                format!("{name} is running on the {} emulator.", device.name)
+            }
+            (Some(device), ..) => format!("{name} is running on {} over USB.", device.name),
+            _ if endpoints.host == LOOPBACK => format!("{name} is running on this computer."),
+            (.., Some(interface)) => format!(
+                "{name} is running on your network at {} ({interface}). Pass --host if your phone cannot reach it.",
+                endpoints.host
+            ),
+            _ => format!("{name} is running on your network."),
+        });
+        self.print_details();
+    }
+
+    /// The addresses, and what can keep a phone from them.
+    fn print_details(&self) {
+        let Self { open, endpoints, .. } = self;
+        ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
+        if endpoints.public_url.is_some() {
+            let assets = match self.no_server {
+                false => "Assets rebuild when you save; pull to refresh to see them.".to_owned(),
+                true => format!("Restart your server with `APP_URL={open}` so links and redirects match."),
+            };
+            ui::err_line(format_args!("  {}", ui::dim(assets)));
+            ui::err_line(format_args!("  {}", ui::dim("Anyone with the address can open it while dev runs.")));
+            if self.platform.is_none() {
+                print_qr_code(open);
+            }
+            ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
+            return;
+        }
+        ui::err_line(format_args!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port));
+        if let Some(reverb) = &endpoints.reverb {
+            ui::err_line(format_args!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port));
+        }
+        if endpoints.usb.is_none() && endpoints.host != LOOPBACK {
+            // Without a place, the banner's first line says this.
+            if let (Some(_), Some(interface)) = (&self.place, &endpoints.interface) {
+                let network = format!("Pages load over {interface}. Pass --host if your phone cannot reach it.");
+                ui::err_line(format_args!("  {}", ui::dim(network)));
+            }
+            let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
+            ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
+            let last = ports.pop().expect("at least two ports");
+            ui::err_line(format_args!(
+                "  {}",
+                ui::dim(format!(
+                    "If pages time out on the phone, allow ports {} and {last} through this machine's firewall.",
+                    ports.join(", ")
+                ))
+            ));
+            ui::err_line(format_args!(
+                "  {}",
+                ui::dim(
+                    "Over the network, pages are not a secure context, so camera and microphone streams are off. \
+                     Plug an Android phone in over USB to use them."
+                )
+            ));
+        }
+        if self.platform.is_none() {
+            print_qr_code(open);
+            ui::err_line(format_args!(
+                "  {}",
+                ui::dim(
+                    "Your phone must be on the same network. Run `lairport dev ios` or `dev android` for the native app."
+                )
+            ));
+        }
+        ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
+    }
+}
+
+/// Whether anyone can install Lairport Preview from Google Play. Until then only invited testers
+/// can, so its link gets one line instead of a QR code that leads most people to a missing page.
+const PREVIEW_LISTED: bool = false;
+
+/// The QR code for `open`, which the phone's browser or a development build's connect screen
+/// opens, and the link that opens it in Lairport Preview.
+fn print_qr_code(open: &str) {
     ui::err_line(format_args!(
         "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
     ));
     ui::qr(open);
-    ui::err_line(format_args!("\n  Scan with your phone's camera to open in Lairport Preview:"));
-    ui::qr(&preview_link(open));
+    let preview = preview_link(open);
+    if PREVIEW_LISTED {
+        ui::err_line(format_args!("\n  Scan with your phone's camera to open in Lairport Preview:"));
+        ui::qr(&preview);
+    } else {
+        ui::err_line(format_args!(
+            "  {} {preview}",
+            ui::dim("If you are an invited tester of Lairport Preview, open this link on your Android phone:")
+        ));
+    }
 }
 
 /// The preview.lairport.app link that opens `server` in Lairport Preview, with `server` encoded as
 /// JavaScript's `encodeURIComponent` does, which is how the page reads it.
+///
+/// The address belongs in a `#url=` fragment, which never reaches our server. Change `?url=` only
+/// once the page at preview.lairport.app and the released Preview app both read the fragment: a
+/// Preview that doesn't opens the page on its own server instead.
 fn preview_link(server: &str) -> String {
     let encoded: String = server
         .bytes()
@@ -1564,6 +1651,22 @@ mod tests {
         let port = other.local_addr().unwrap().port();
         assert!(super::ensure_free(port, &super::LOCALHOST, "Laravel Rust server", "--port").is_err());
         assert!(super::ensure_free(port, &super::LOCALHOST[..1], "Vite dev server", "dev.vite_port").is_ok());
+    }
+
+    #[test]
+    fn cargo_opens_the_app_with_its_first_running_line_after_it_finished() {
+        let mut built = false;
+        for line in [
+            "     Running DevCommand (`cargo  run --no-default-features --color always --`)",
+            "\u{1b}[1m\u{1b}[92m     Running\u{1b}[0m `rustc --crate-name native src/main.rs`",
+            "\u{1b}[1m\u{1b}[96m    Building\u{1b}[0m [=====> ] 9/10: native(bin)",
+            "\r\u{1b}[K\u{1b}[1m\u{1b}[92m    Finished\u{1b}[0m `dev` profile [unoptimized] target(s) in 2s",
+            "warning: the following packages contain code that will be rejected",
+        ] {
+            assert!(!super::cargo_opens_app(line, &mut built), "{line}");
+        }
+        let running = "\u{1b}[1m\u{1b}[92m     Running\u{1b}[0m `/home/you/acme/target/debug/native`";
+        assert!(super::cargo_opens_app(running, &mut built));
     }
 
     #[test]
