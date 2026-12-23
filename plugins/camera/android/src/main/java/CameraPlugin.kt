@@ -3,8 +3,12 @@ package app.lairport.camera
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
+import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
@@ -52,7 +56,20 @@ class PickArgs {
     var quality: Double = 0.8
 }
 
-@TauriPlugin(permissions = [Permission(strings = [Manifest.permission.CAMERA], alias = "camera")])
+@InvokeArg
+class SaveArgs {
+    lateinit var path: String
+    lateinit var name: String
+    lateinit var mimeType: String
+}
+
+@TauriPlugin(
+    permissions = [
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+        // Only Android 9 and earlier need it to add to the photo library.
+        Permission(strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE], alias = "storage"),
+    ]
+)
 class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     private val folder: File get() = File(activity.cacheDir, "lairport-camera").apply { mkdirs() }
     private val worker = Executors.newSingleThreadExecutor()
@@ -96,6 +113,46 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             startActivityForResult(invoke, intent, "picked")
         } catch (error: Exception) {
             fail(invoke, "The photo picker could not open: ${error.message}")
+        }
+    }
+
+    /**
+     * Adds a photo or video to the photo library: Pictures or Movies, in a folder named after the
+     * app. Android 10 and later need no permission; earlier versions ask for storage first, which
+     * the app declares with `[permissions] save_photos`. Declared here, in the plugin's manifest,
+     * Gradle would also give every app READ_EXTERNAL_STORAGE on every version.
+     */
+    @Command
+    fun save(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= 29 || getPermissionState("storage") == PermissionState.GRANTED) {
+            saveToLibrary(invoke)
+        } else if (!isPermissionDeclared("storage")) {
+            invoke.reject(
+                "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
+            )
+        } else {
+            requestPermissionForAlias("storage", invoke, "storageAllowed")
+        }
+    }
+
+    @PermissionCallback
+    fun storageAllowed(invoke: Invoke) {
+        if (getPermissionState("storage") == PermissionState.GRANTED) {
+            saveToLibrary(invoke)
+        } else {
+            invoke.resolve(JSObject())
+        }
+    }
+
+    private fun saveToLibrary(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveArgs::class.java)
+        worker.execute {
+            try {
+                val uri = Library.add(activity, File(args.path), args.name, args.mimeType)
+                invoke.resolve(JSObject().put("id", uri.toString()))
+            } catch (error: Throwable) {
+                invoke.reject("The photo or video could not be saved to the photo library: ${error.message ?: error}")
+            }
         }
     }
 
@@ -268,5 +325,56 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         "video" -> PickVisualMedia.VideoOnly
         "any" -> PickVisualMedia.ImageAndVideo
         else -> PickVisualMedia.ImageOnly
+    }
+}
+
+/** The phone's photo library, which the Photos and Gallery apps show. */
+object Library {
+    fun add(activity: Activity, file: File, name: String, mimeType: String): Uri {
+        val video = mimeType.startsWith("video/")
+        val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val album = activity.applicationInfo.loadLabel(activity.packageManager).toString().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val resolver = activity.contentResolver
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            val collection = if (video) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$album")
+                // Hidden from other apps until every byte is written.
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = requireNotNull(resolver.insert(collection, values)) { "the photo library refused it" }
+            try {
+                resolver.openOutputStream(uri).use { output ->
+                    requireNotNull(output) { "the photo library refused it" }
+                    file.inputStream().use { it.copyTo(output) }
+                }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (error: Throwable) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+            return uri
+        }
+
+        // Android 9 and earlier: a file in the shared folder, which the media scanner then adds.
+        @Suppress("DEPRECATION")
+        val directory = File(Environment.getExternalStoragePublicDirectory(folder), album).apply { mkdirs() }
+        var target = File(directory, name)
+        var copy = 1
+        while (target.exists()) {
+            target = File(directory, "${name.substringBeforeLast('.')} ($copy).${name.substringAfterLast('.')}")
+            copy++
+        }
+        file.copyTo(target)
+        val scanned = java.util.concurrent.LinkedBlockingQueue<Uri?>()
+        MediaScannerConnection.scanFile(activity, arrayOf(target.absolutePath), arrayOf(mimeType)) { _, uri -> scanned.put(uri) }
+        return scanned.poll(10, java.util.concurrent.TimeUnit.SECONDS) ?: Uri.fromFile(target)
     }
 }

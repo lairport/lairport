@@ -68,11 +68,11 @@ jobs:
         if: steps.version.outputs.published != 'true'
         run: echo "::notice::Published @lairport/core ${{ steps.version.outputs.version }}."
 
-      # The free plugins' packages, @lairport/plugin-browser, -camera, -keyboard, and -share, keep
-      # their crates' versions and publish whenever theirs is new, as the crates do. They go out as
-      # `latest`: each plugin has only its alpha line. Trusted publishing can't create a package, so
-      # a new one's first version is published by hand, then given this workflow as its trusted
-      # publisher; until then it is skipped here.
+      # The free plugins' packages, @lairport/plugin-browser, -camera, -keyboard, -media,
+      # -microphone, -review, and -share, keep their crates' versions and publish whenever theirs is
+      # new, as the crates do. They go out as `latest`: each plugin has only its alpha line. Trusted
+      # publishing can't create a package, so a new one's first version is published by hand, then
+      # given this workflow as its trusted publisher; until then it is skipped here.
       - name: Publish the plugin packages
         working-directory: plugins
         run: |

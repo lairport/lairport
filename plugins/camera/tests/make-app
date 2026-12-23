@@ -8,7 +8,7 @@ set -euo pipefail
 
 dir="${1:?usage: make-app <dir>}"
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(git -C "$here" rev-parse --show-toplevel)"
+repo="$(cd "$here/../../.." && pwd)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
 [[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
 
@@ -24,7 +24,7 @@ edition = "2024"
 name = "app"
 
 [dependencies]
-laravel-rust = "0.3"
+laravel-rust = "0.5"
 TOML
 touch src/lib.rs
 echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
@@ -42,7 +42,7 @@ fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 '
 npm install --no-audit --no-fund --loglevel=error
 perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true/' lairport.toml
-printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\n' >> lairport.toml
+printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\nsave_photos = "Save photos and videos for the camera check."\n' >> lairport.toml
 grep -q '^camera = true' lairport.toml && grep -q '^camera = "' lairport.toml
 "$lairport" sync
 # Build the plugin from this repository rather than crates.io.

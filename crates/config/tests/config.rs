@@ -408,6 +408,7 @@ fn native_files_carry_the_config() {
             "opener:default",
             "os:default",
             "lairport:default",
+            "lairport-files:default",
             "allow-app-commands"
         ])
     );
@@ -854,6 +855,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
             "opener:default",
             "os:default",
             "lairport:default",
+            "lairport-files:default",
             "allow-app-commands"
         ])
     );
@@ -943,13 +945,30 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "0.1.0-alpha.3"));
+    assert!(!config.info_plist().contains("NSPhotoLibraryAddUsageDescription"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("camera:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
     assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
+
+    // Saving to the library asks iOS for add-only access, and only Android 9 and earlier for storage.
+    let saving = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\ncamera = true\n\n[permissions]\nsave_photos = \"Keep receipts in Photos.\"\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plist = saving.info_plist();
+    assert!(
+        plist.contains("<key>NSPhotoLibraryAddUsageDescription</key>\n    <string>Keep receipts in Photos.</string>")
+    );
+    assert!(!plist.contains("NSPhotoLibraryUsageDescription"), "reading the library is a separate reason");
+    assert_eq!(
+        saving.android_permissions(),
+        [r#"<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />"#]
+    );
 }
 
 #[test]
@@ -1001,6 +1020,79 @@ fn the_device_plugin_comes_from_crates_io_for_phones_only() {
     let capability = config.capability("mobile", &[config.origin_pattern()]);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("device:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_device::init());"));
+}
+
+#[test]
+fn the_review_plugin_comes_from_crates_io_for_phones_only() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nreview = true\n"), "lairport.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "review").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-review", None, None));
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("review:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_review::init());"));
+}
+
+#[test]
+fn the_media_player_comes_from_crates_io_and_plays_in_the_background_on_ios() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nmedia = true\n"), "lairport.toml").unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "media").unwrap();
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-media", None, None));
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("media:default")));
+    assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_media::init());"));
+    assert!(
+        config
+            .info_plist()
+            .contains("    <key>UIBackgroundModes</key>\n    <array>\n        <string>audio</string>\n    </array>\n")
+    );
+
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!plain.info_plist().contains("UIBackgroundModes"));
+
+    // The app's own modes keep theirs, with `audio` added once.
+    let own = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmedia = true\n\n[ios.info_plist]\nUIBackgroundModes = [\"fetch\", \"audio\", \"processing\"]\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plist = own.info_plist();
+    assert_eq!(plist.matches("<key>UIBackgroundModes</key>").count(), 1);
+    assert_eq!(plist.matches("<string>audio</string>").count(), 1);
+    assert!(plist.contains("<string>fetch</string>") && plist.contains("<string>processing</string>"));
+
+    let fetch = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmedia = true\n\n[ios.info_plist]\nUIBackgroundModes = [\"fetch\"]\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    assert!(fetch.info_plist().contains(
+        "    <key>UIBackgroundModes</key>\n    <array>\n        <string>fetch</string>\n        <string>audio</string>\n    </array>\n"
+    ));
+}
+
+#[test]
+fn the_microphone_comes_from_crates_io_and_needs_its_reason() {
+    let without = Config::parse(&format!("{MINIMAL}\n[plugins]\nmicrophone = true\n"), "lairport.toml");
+    assert!(format!("{:?}", without.unwrap_err()).contains("the `microphone` plugin needs `permissions.microphone`"));
+
+    let config = Config::parse(
+        &format!("{MINIMAL}\n[plugins]\nmicrophone = true\n\n[permissions]\nmicrophone = \"Record voice notes.\"\n"),
+        "lairport.toml",
+    )
+    .unwrap();
+    let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "microphone").unwrap();
+    assert_eq!(
+        (plugin.crate_name, plugin.registry, plugin.requires),
+        ("lairport-microphone", None, Some("microphone"))
+    );
+
+    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("microphone:default")));
+    assert!(
+        config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_microphone::init());")
+    );
 }
 
 #[test]
@@ -1413,7 +1505,7 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
         .collect();
     let source = format!(
         "{MINIMAL}\n[plugins]\n{plugins}\n[permissions]\n{}\n[deep_links]\nhosts = [\"acme.com\"]\nschemes = [\"acme\"]\n",
-        ["camera", "microphone", "photos", "location", "contacts", "biometrics"]
+        ["camera", "microphone", "photos", "save_photos", "location", "contacts", "biometrics"]
             .map(|key| format!("{key} = \"Acme uses it.\"\n"))
             .concat()
             + "notifications = true\n"

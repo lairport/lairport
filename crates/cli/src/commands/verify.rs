@@ -123,7 +123,6 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "appName": config.app.name,
         "packageManager": manager.name(),
         "hasBuildScript": scripts.iter().any(|s| s == "build"),
-        "hasDevServer": scripts.iter().any(|s| s == "dev:server"),
         "userAgent": format!(
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 {}",
             config.user_agent_marker(platform)

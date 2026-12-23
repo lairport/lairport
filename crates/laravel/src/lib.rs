@@ -44,7 +44,7 @@ pub struct NativeServiceProvider;
 
 /// The application's `lairport.toml`, or the error that kept it from loading.
 #[derive(Clone)]
-pub struct Manifest(Result<Arc<lairport_config::Config>, String>);
+struct Manifest(Result<Arc<lairport_config::Config>, String>);
 
 #[derive(Clone)]
 struct ConfigState(Option<Manifest>);
@@ -109,18 +109,15 @@ impl ServiceProvider for NativeServiceProvider {
     }
 }
 
-/// `GET /.well-known/lairport/path-configuration.json`: tabs, header, and navigation rules.
-pub async fn path_configuration(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+async fn path_configuration(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.path_configuration()))
 }
 
-/// `GET /.well-known/assetlinks.json`: Android App Links verification.
-pub async fn asset_links(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+async fn asset_links(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.asset_links().unwrap_or_default()))
 }
 
-/// `GET /.well-known/apple-app-site-association`: iOS Universal Links verification.
-pub async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
+async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
     Ok(Json(config(&manifest)?.apple_app_site_association().unwrap_or_default()))
 }
 

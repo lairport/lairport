@@ -49,11 +49,16 @@ impl Saved {
 /// and query gets it back, with an `Idempotent-Replayed: true` header, instead of running your
 /// handler again. The same key with a different body gets a `422`. A request whose first attempt
 /// is still running gets a `409`. Redirects and error responses are not kept, so a retry runs
-/// again. Requests without the header are untouched.
+/// again. Requests without the header, and Precognition checks, are untouched.
 #[middleware]
 pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Response> {
+    // A Precognition check only validates, so its `204` must not stand in for the real submission.
+    let precognitive = request.header("precognition") == Some("true");
     let key = match request.header("idempotency-key") {
-        Some(key) if matches!(*request.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) => {
+        Some(key)
+            if !precognitive
+                && matches!(*request.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE) =>
+        {
             key.to_owned()
         }
         _ => return Ok(next.run(request).await),

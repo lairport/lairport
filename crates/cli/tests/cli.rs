@@ -13,7 +13,7 @@ fn laravel_app() -> TempDir {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"database-postgres\"] }\n",
+        "[package]\nname = \"acme-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n# Keep `app` as the library name.\n[lib]\nname = \"app\"\n\n[dependencies]\nlaravel-rust = { version = \"0.5\", features = [\"database-postgres\"] }\n",
     )
     .unwrap();
     std::fs::write(root.join("src/lib.rs"), "").unwrap();
@@ -110,7 +110,7 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
     let root = dir.path();
     std::fs::write(
         root.join("Cargo.toml"),
-        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.3\", features = [\"reverb\"] }\n",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nlaravel-rust = { version = \"0.5\", features = [\"reverb\"] }\n",
     )
     .unwrap();
     std::fs::create_dir_all(root.join("crates/billing/src")).unwrap();
@@ -637,14 +637,16 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let app = laravel_app();
     let root = app.path();
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.1\"")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.5\"", "version = \"0.1\"")).unwrap();
 
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.1, and lairport works with 0.2 and 0.3"))
-        .stderr(predicate::str::contains("laravel-rust = \"0.3\""))
+        .stderr(predicate::str::contains(
+            "this app uses laravel-rust 0.1, and lairport works with 0.2, 0.3, 0.4 and 0.5",
+        ))
+        .stderr(predicate::str::contains("laravel-rust = \"0.5\""))
         .stderr(predicate::str::contains("cargo update -p laravel-rust"));
     assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.1 app");
 
@@ -656,7 +658,7 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "fail");
-    assert_eq!(check["detail"], "0.1.4; lairport works with 0.2 and 0.3");
+    assert_eq!(check["detail"], "0.1.4; lairport works with 0.2, 0.3, 0.4 and 0.5");
     assert_eq!(output.status.code(), Some(1));
 
     std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.2.0"))).unwrap();
@@ -665,6 +667,14 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "ok");
     assert_eq!(check["detail"], "0.2.0");
+
+    // An app made before laravel-rust 0.5 keeps working without an upgrade.
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.4.0"))).unwrap();
+    let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
+    assert_eq!(check["status"], "ok");
+    assert_eq!(check["detail"], "0.4.0");
 
     // A 0.3 app whose lock still pins lairport to 0.2, as `init` left it before 0.8.1.
     std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}{}", package("0.3.0"), package("0.2.0")))
@@ -678,23 +688,23 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
 
     // A laravel-rust that came out after this lairport: the app's lairport-laravel accepts it, or
     // the lock would hold two versions, so only the CLI needs updating.
-    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.4.0"))).unwrap();
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", package("0.6.0"))).unwrap();
     let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "laravel-rust").unwrap();
     assert_eq!(check["status"], "warn");
-    assert_eq!(check["detail"], "0.4.0, newer than this lairport was tested with (0.2 and 0.3)");
+    assert_eq!(check["detail"], "0.6.0, newer than this lairport was tested with (0.2, 0.3, 0.4 and 0.5)");
 
     // init would add a lairport-laravel that can't take it, so it stops first.
     std::fs::remove_file(root.join("Cargo.lock")).unwrap();
-    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.3\"", "version = \"0.4\"")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.5\"", "version = \"0.6\"")).unwrap();
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.4, which came out after this lairport"))
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.6, which came out after this lairport"))
         .stderr(predicate::str::contains("cargo install lairport"));
-    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.4 app");
+    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.6 app");
 }
 
 #[test]
@@ -1496,6 +1506,41 @@ esac
     }
 }
 
+#[test]
+fn credentials_android_setup_separate_keeps_an_apps_own_key_beside_the_shared_one() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    let shared = home.join(".lairport/google-play.json");
+    let own = home.join(".lairport/google-play/com.acme.app.json");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "{}").unwrap();
+    let setup = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(["credentials", "android", "setup", "--dry-run"])
+            .args(args)
+            .env("HOME", &home)
+            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        command
+    };
+
+    // An app on another Play developer account gets its own key; the shared one stays as it is.
+    setup(&["--separate", "--project", "other-play"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("keys create {}", own.display())));
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), "{}");
+
+    // Once the app has its own key, every later run uses it without the flag.
+    std::fs::write(&own, "{}").unwrap();
+    setup(&[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("check the service account in {} can reach", own.display())));
+}
+
 #[cfg(unix)]
 #[test]
 fn credentials_android_create_makes_the_key_release_builds_use() {
@@ -1722,6 +1767,20 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .code(1)
         .stderr(predicate::str::contains("Google Play could not start an edit (404 Not Found): Package not found"))
         .stderr(predicate::str::contains("create the app in Play Console"));
+
+    // Play's bare FAILED_PRECONDITION, as on a first production release without production access.
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server
+        .mock("POST", format!("{api}/edits").as_str())
+        .with_status(400)
+        .with_body(r#"{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}"#)
+        .create();
+    run(&server.url())
+        .args(["--track", "production"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Apply for production"));
 }
 
 #[test]
@@ -2216,6 +2275,12 @@ route.get("/settings/password", passwords::edit);
     assert!(mobile().contains("biometrics = \"Sign you back in with Face ID.\""));
     cli(root).args(["sync", "--check"]).assert().success();
 
+    // The camera takes two reasons: one for the camera, and one to save to the photo library.
+    cli(root).args(["install", "camera"]).assert().success();
+    assert!(mobile().contains("camera = \"Take photos and videos.\""), "{}", mobile());
+    assert!(mobile().contains("save_photos = \"Save photos and videos to your library.\""), "{}", mobile());
+    cli(root).args(["sync", "--check"]).assert().success();
+
     // The offline page to edit, which sync then bundles instead of its own.
     cli(root).args(["install", "offline-page"]).assert().success();
     let page = std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap();
@@ -2593,7 +2658,7 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
     server
         .mock("GET", "/v1/builds/d1")
         .with_body(
-            r#"{"id":"d1","number":3,"platform":"desktop","artifacts":[
+            r#"{"id":"d1","number":3,"app_id":"com.acme.app","platform":"desktop","artifacts":[
                 {"name":"Acme_1.0.0_x64-setup.exe"},{"name":"Acme_1.0.0_x64_en-US.msi"},{"name":"../escape.exe"}]}"#,
         )
         .create();
@@ -2613,7 +2678,9 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
         .assert()
         .success()
         .stderr(predicate::str::contains("using 1 credit"))
-        .stderr(predicate::str::contains("Built 2 unsigned installers"));
+        .stderr(predicate::str::contains("Built the installers"))
+        .stderr(predicate::str::contains("The Windows installers are unsigned"))
+        .stderr(predicate::str::contains("/apps/com.acme.app/signing"));
     create.assert();
     let dir = root.join("target/mobile-cloud/build-3");
     assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64-setup.exe")).unwrap(), "EXE");
@@ -3318,7 +3385,7 @@ fn init_in_a_nested_workspace_member_and_without_package_json() {
     std::fs::create_dir_all(shop.join("src")).unwrap();
     std::fs::write(
         shop.join("Cargo.toml"),
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel-rust = \"0.3\"\n",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nlaravel-rust = \"0.5\"\n",
     )
     .unwrap();
     std::fs::write(shop.join("src/lib.rs"), "").unwrap();

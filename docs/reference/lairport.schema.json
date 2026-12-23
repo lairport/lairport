@@ -77,6 +77,8 @@
         "geolocation": false,
         "haptics": false,
         "keyboard": false,
+        "media": false,
+        "microphone": false,
         "notification": false,
         "push-notifications": false,
         "offline": false,
@@ -84,6 +86,7 @@
         "opener": false,
         "os": false,
         "privacy-screen": false,
+        "review": false,
         "secure-storage": false,
         "share": false,
         "sqlite": false,
@@ -451,7 +454,7 @@
           "items": {
             "type": "string"
           },
-          "description": "SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from\nPlay Console under Test and release, App integrity. The Laravel package serves them in\n`/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app.",
+          "description": "SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from\nPlay Console under Test and release, App integrity. The Laravel package serves them in\n`/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app\nand before the app's pages sign in with the site's passkeys.",
           "default": []
         }
       }
@@ -479,6 +482,13 @@
             "null"
           ],
           "description": "Why the app reads the photo library."
+        },
+        "save_photos": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS\nasks only to add, so the app never sees the user's other photos. Android 9 and earlier ask\nfor storage, and later versions ask for nothing."
         },
         "location": {
           "type": [
@@ -534,7 +544,7 @@
         },
         "camera": {
           "type": "boolean",
-          "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. The photo library needs no permission. Alpha.",
+          "description": "Photos and videos from the camera and the photo library, for `native.camera` and\n`native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also\n`permissions.microphone`. Picking from the photo library needs no permission, and saving\nto it needs `permissions.save_photos`. Alpha.",
           "default": false
         },
         "clipboard-manager": {
@@ -572,6 +582,16 @@
           "description": "The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding\nit, and the bar above it on iOS. Alpha.",
           "default": false
         },
+        "media": {
+          "type": "boolean",
+          "description": "Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for\n`native.media`, with play, pause, and seek on the lock screen and in the notification.\nAdds the `audio` background mode to the iOS app. Needs no permission. Alpha.",
+          "default": false
+        },
+        "microphone": {
+          "type": "boolean",
+          "description": "Microphone recording for `native.microphone`: start, pause, resume, and stop, with the\nsound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.\nAlpha.",
+          "default": false
+        },
         "notification": {
           "type": "boolean",
           "description": "Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.",
@@ -605,6 +625,11 @@
         "privacy-screen": {
           "type": "boolean",
           "description": "Hides the app in the app switcher, and on Android in screenshots, and locks it after time\naway until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`.\nNeeds `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.",
+          "default": false
+        },
+        "review": {
+          "type": "boolean",
+          "description": "The store's own review prompt, for `native.review`: Google Play's in-app review on\nAndroid and StoreKit's on iOS. Needs no permission. Alpha.",
           "default": false
         },
         "secure-storage": {

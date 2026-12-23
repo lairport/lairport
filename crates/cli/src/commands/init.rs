@@ -80,7 +80,7 @@ impl Answers {
 pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
 
-    // The lairport-laravel that init adds asks for laravel-rust 0.2 or 0.3, so any other version
+    // The lairport-laravel that init adds asks for laravel-rust 0.2 to 0.5, so any other version
     // builds two `laravel` crates and the server stops compiling. Phone-only builds never compile
     // the server, so say it now.
     if let Some(version) = project.outdated_laravel_rust() {
@@ -166,8 +166,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         writes.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
     }
     // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
-    // like the rest of its tooling. If there is no package.json (e.g. a prebuilt renderer),
-    // create a minimal one so Tauri and @lairport/core can still be installed.
+    // like the rest of its tooling. An app without a package.json, such as one that builds its
+    // pages without Vite, gets one to hold them.
     let package = std::fs::read_to_string(project.path("package.json")).ok();
     let new_package = match &package {
         Some(text) => tauri::add_to_package_json(text)?,
@@ -194,7 +194,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  create {path}");
         }
         if new_cargo != cargo {
-            if enclosing.is_some() {
+            if parent_ws.is_some() {
                 eprintln!("  update Cargo.toml: add {PACKAGE}");
             } else {
                 eprintln!("  update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
@@ -213,7 +213,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             eprintln!("  update {inertia_path}: share the native prop");
         }
         if new_package.is_some() {
-            eprintln!("  update package.json: add {added}");
+            let verb = if package.is_some() { "update" } else { "create" };
+            eprintln!("  {verb} package.json: add {added}");
             if !args.no_install {
                 eprintln!("  run {}", manager.install());
             }
@@ -303,11 +304,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         None => {}
     }
     let mut install_failed = false;
-    match (&new_package, package.is_some()) {
-        (Some(_), _) if args.no_install => {
+    match &new_package {
+        Some(_) if args.no_install => {
             ui::success(format!("Added {added} to package.json. Run `{}` to install them.", manager.install()))
         }
-        (Some(_), _) => {
+        Some(_) => {
             ui::step(format!("Running {}...", ui::cyan(manager.install())));
             match manager.install_command(&project.root).output() {
                 Ok(output) if output.status.success() => {
@@ -322,13 +323,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
                 }
             }
         }
-        (None, false) => ui::warn(format!(
-            "This project has no package.json, so {} and the Tauri CLI were not added. Run `{}` and `{}` once it has one.",
-            tauri::CORE_PACKAGE,
-            manager.add(tauri::CORE_PACKAGE),
-            manager.add_dev()
-        )),
-        (None, true) => {}
+        None => {}
     }
     if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
         ui::warn(format!(

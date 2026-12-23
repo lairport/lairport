@@ -103,6 +103,8 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
     QR and barcode scanning with the camera, with `native.scanner`
+  - `microphone`:
+    Recording from the microphone, with pause, resume, and a level meter, with `native.microphone`
   - `biometric`:
     Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:
@@ -121,8 +123,12 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `media`:
+    Audio that keeps playing in the background and on the lock screen, with `native.media`
   - `transfer`:
     Downloads and uploads with progress, with `native.files`
+  - `review`:
+    The store's review prompt, with `native.review`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:
@@ -169,6 +175,8 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
     QR and barcode scanning with the camera, with `native.scanner`
+  - `microphone`:
+    Recording from the microphone, with pause, resume, and a level meter, with `native.microphone`
   - `biometric`:
     Face ID, Touch ID, and fingerprint prompts, with `native.biometrics`
   - `share`:
@@ -187,8 +195,12 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     An install ID, the model, the battery, the flashlight, and the app's settings, with `native.device`
   - `store`:
     A key-value store on the device, with `native.storage`
+  - `media`:
+    Audio that keeps playing in the background and on the lock screen, with `native.media`
   - `transfer`:
     Downloads and uploads with progress, with `native.files`
+  - `review`:
+    The store's review prompt, with `native.review`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:
@@ -292,7 +304,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
-* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's unsigned Linux and Windows installers (alpha). An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
+* `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's Linux and Windows installers (alpha), signed with the keys on the app's Signing page in the dashboard. An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
 * `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon
 
   Possible values:

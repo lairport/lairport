@@ -118,9 +118,10 @@ pub const PLUGINS: &[Plugin] = &[
         )
     },
     // Free, MIT or Apache-2.0, from crates.io. Pages use `native.camera` and `native.gallery`.
-    // The gallery needs no permission, so `[permissions] camera` is checked when a photo is taken.
+    // Picking needs no permission, so `[permissions] camera` is checked when a photo is taken, and
+    // `save_photos` when one is saved on iOS.
     Plugin {
-        version: "0.1.0-alpha.2",
+        version: "0.1.0-alpha.3",
         ..plugin(
             "camera",
             "lairport-camera",
@@ -213,6 +214,26 @@ pub const PLUGINS: &[Plugin] = &[
             false,
         )
     },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.media`. iOS keeps it playing in
+    // the background through `UIBackgroundModes`, which `info_plist` adds.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin("media", "lairport-media", "lairport_media::init()", &["media:default"], "@lairport/core", None, false)
+    },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.microphone`. Every command
+    // records, so `[permissions] microphone` is required up front.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "microphone",
+            "lairport-microphone",
+            "lairport_microphone::init()",
+            &["microphone:default"],
+            "@lairport/core",
+            Some("microphone"),
+            false,
+        )
+    },
     plugin(
         "notification",
         "tauri-plugin-notification",
@@ -258,6 +279,19 @@ pub const PLUGINS: &[Plugin] = &[
             "lairport_privacy_screen::init()",
             &["privacy-screen:default"],
             &[],
+        )
+    },
+    // Free, MIT or Apache-2.0, from crates.io. Pages use `native.review`.
+    Plugin {
+        version: "0.1.0-alpha.1",
+        ..plugin(
+            "review",
+            "lairport-review",
+            "lairport_review::init()",
+            &["review:default"],
+            "@lairport/core",
+            None,
+            false,
         )
     },
     paid(
@@ -309,6 +343,8 @@ impl Plugins {
             "geolocation" => self.geolocation,
             "haptics" => self.haptics,
             "keyboard" => self.keyboard,
+            "media" => self.media,
+            "microphone" => self.microphone,
             "notification" => self.notification,
             "push-notifications" => self.push_notifications,
             "oauth" => self.oauth,
@@ -316,6 +352,7 @@ impl Plugins {
             "opener" => self.opener,
             "os" => self.os,
             "privacy-screen" => self.privacy_screen,
+            "review" => self.review,
             "store" => self.store,
             "secure-storage" => self.secure_storage,
             "share" => self.share,
@@ -358,6 +395,7 @@ impl Config {
             "camera" => p.camera.is_some(),
             "microphone" => p.microphone.is_some(),
             "photos" => p.photos.is_some(),
+            "save_photos" => p.save_photos.is_some(),
             "location" => p.location.is_some(),
             "contacts" => p.contacts.is_some(),
             "biometrics" => p.biometrics.is_some(),

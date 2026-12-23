@@ -196,14 +196,6 @@ impl PackageManager {
         }
     }
 
-    /// The command that adds `package` to `dependencies` and installs it.
-    pub fn add(self, package: &str) -> String {
-        match self {
-            Self::Npm => format!("npm install {package}"),
-            other => format!("{} add {package}", other.name()),
-        }
-    }
-
     /// The arguments that run `script` from `package.json` with `extra` passed on to it. npm
     /// needs `--` before them; pnpm, Yarn, and Bun pass on whatever follows the script's name.
     pub fn run_args(self, script: &str, extra: &[String]) -> Vec<String> {

@@ -118,12 +118,6 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         if !args.target.is_empty() {
             targets.retain(|target| args.target.contains(target));
         }
-        let systems = match targets.as_slice() {
-            [DesktopTarget::Linux] => "Linux installers",
-            [DesktopTarget::Windows] => "Windows installers",
-            _ => "Linux and Windows installers",
-        };
-        ui::info(format!("Lairport Cloud builds the {systems} unsigned."));
         crate::cloud::Kind::Desktop(targets)
     } else {
         crate::cloud::Kind::Android(if args.aab || args.release || args.submit.is_some() { "aab" } else { "apk" })

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { native, nativeChrome } from '../src/index';
+import { MediaError, MicrophoneError, native, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 
@@ -46,6 +46,83 @@ describe('outside the app, including server-side rendering', () => {
         expect(native.network.onChange(() => {})).toBeTypeOf('function');
         expect(native.deepLink.onOpen(() => {})).toBeTypeOf('function');
         expect(native.location.watch(() => {})).toBeTypeOf('function');
+    });
+
+    it('says the browser cannot record where getUserMedia is missing, such as over plain http', async () => {
+        globals.navigator = { userAgent: 'Mozilla/5.0 (iPhone)', mediaDevices: undefined };
+
+        const error = await native.microphone.start().catch((error) => error);
+        expect(error).toBeInstanceOf(MicrophoneError);
+        expect(error.code).toBe('unsupported');
+        await expect(native.microphone.stop()).rejects.toThrow('Start one with native.microphone.start() first.');
+    });
+
+    it('plays audio with an <audio> element and the Media Session API', async () => {
+        await expect(native.media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'One' })).rejects.toMatchObject({
+            code: 'unsupported',
+        });
+        await expect(native.media.pause()).rejects.toThrow('Start something with native.media.play() first.');
+
+        class FakeAudio extends EventTarget {
+            src = '';
+            preload = '';
+            paused = true;
+            ended = false;
+            currentTime = 0;
+            duration = 120;
+            error = null;
+            async play() {
+                this.paused = false;
+                this.dispatchEvent(new Event('playing'));
+            }
+            pause() {
+                if (!this.paused) {
+                    this.paused = true;
+                    this.dispatchEvent(new Event('pause'));
+                }
+            }
+            removeAttribute() {
+                this.src = '';
+            }
+            load() {}
+        }
+        const handlers: Record<string, (details: Record<string, number>) => void> = {};
+        const session = {
+            metadata: null as unknown,
+            setActionHandler: (action: string, handler: (details: Record<string, number>) => void) => (handlers[action] = handler),
+            setPositionState: vi.fn(),
+        };
+        globals.Audio = FakeAudio;
+        globals.MediaMetadata = class {
+            constructor(init: object) {
+                Object.assign(this, init);
+            }
+        };
+        globals.navigator = { userAgent: 'Mozilla/5.0 (Macintosh)', mediaSession: session };
+        const events: string[] = [];
+        const stop = native.media.onChange((change) => events.push(change.event));
+
+        const refused = await native.media.play({ url: 'http://cdn.acme.com/1.mp3', title: 'One' }).catch((error) => error);
+        expect(refused).toBeInstanceOf(MediaError);
+        expect(refused.code).toBe('notAllowed');
+
+        await native.media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'One', artist: 'Acme', artwork: 'https://cdn.acme.com/1.jpg' });
+        expect(session.metadata).toEqual({ title: 'One', artist: 'Acme', album: '', artwork: [{ src: 'https://cdn.acme.com/1.jpg' }] });
+        expect(await native.media.state()).toEqual({ playing: true, position: 0, duration: 120, url: 'https://cdn.acme.com/1.mp3' });
+
+        handlers.seekforward({});
+        expect((await native.media.state()).position).toBe(15);
+        handlers.pause({});
+        await native.media.seek(500);
+        expect(await native.media.state()).toMatchObject({ playing: false, position: 120 });
+        await native.media.stop();
+        expect(session.metadata).toBeNull();
+        expect(await native.media.state()).toEqual({ playing: false, position: 0, duration: null, url: null });
+        expect(events).toEqual(['playing', 'paused', 'stopped']);
+
+        stop();
+        delete globals.Audio;
+        delete globals.MediaMetadata;
     });
 
     it('refuses to invoke an app command, saying how to check', async () => {
@@ -428,11 +505,138 @@ describe('inside the app', () => {
         expect(invoke).toHaveBeenCalledWith('plugin:device|open_settings', undefined);
     });
 
+    it('records with the microphone plugin and reads the recording as a File', async () => {
+        const saved = { path: '/data/cache/lairport-microphone/a1.m4a', name: 'recording-20261216-142501.m4a', type: 'audio/mp4', duration: 12.5, size: 4 };
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) => {
+            switch (command) {
+                case 'plugin:microphone|stop':
+                    return saved;
+                case 'plugin:microphone|read':
+                    return [1, 2, 3, 4];
+            }
+        });
+
+        await native.microphone.start();
+        await native.microphone.pause();
+        await native.microphone.resume();
+        const recording = await native.microphone.stop();
+
+        expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+            'plugin:microphone|start',
+            'plugin:microphone|pause',
+            'plugin:microphone|resume',
+            'plugin:microphone|stop',
+        ]);
+        expect({ ...recording, file: undefined }).toEqual({ ...saved, file: undefined });
+
+        const file = await recording.file();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:microphone|read', { path: saved.path });
+        expect([file.name, file.type, file.size]).toEqual([saved.name, 'audio/mp4', 4]);
+    });
+
+    it('throws the microphone plugin refusal as a MicrophoneError with its code', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce({ message: "The microphone isn't allowed.", code: 'permissionDenied' });
+
+        const error = await native.microphone.start().catch((error) => error);
+        expect(error).toBeInstanceOf(MicrophoneError);
+        expect([error.code, error.message]).toEqual(['permissionDenied', "The microphone isn't allowed."]);
+
+        invoke.mockRejectedValueOnce('plugin microphone not found');
+        await expect(native.microphone.start()).rejects.toThrow('`microphone = true` under [plugins] in lairport.toml');
+    });
+
+    it('hears the microphone level and interruptions until the page stops listening', async () => {
+        const invoke = inApp();
+        const handlers: ((raw: unknown) => void)[] = [];
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => handlers.push(callback) - 1,
+        };
+        const levels: number[] = [];
+        const interrupted = vi.fn();
+
+        const stop = native.microphone.onLevel((level) => levels.push(level));
+        native.microphone.onInterrupt(interrupted);
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'level', handler: '__CHANNEL__:0' });
+        expect(invoke).toHaveBeenCalledWith('plugin:microphone|register_listener', { event: 'interrupted', handler: '__CHANNEL__:1' });
+
+        handlers[0]({ index: 0, message: { level: 0.25 } });
+        handlers[1]({ index: 0, message: {} });
+        stop();
+        handlers[0]({ index: 1, message: { level: 0.75 } });
+        expect(levels).toEqual([0.25]);
+        expect(interrupted).toHaveBeenCalledOnce();
+    });
+
+    it('plays with the media plugin, sending each command its arguments', async () => {
+        const playing = { playing: true, position: 12.5, duration: 1800, url: 'https://cdn.acme.com/42.mp3' };
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command) =>
+            command === 'plugin:media|state' ? playing : undefined,
+        );
+        const item = { url: 'https://cdn.acme.com/42.mp3', title: 'Episode 42', artist: 'The Acme Show', artwork: '/covers/acme.jpg' };
+
+        await native.media.play(item);
+        await native.media.pause();
+        await native.media.resume();
+        await native.media.seek(90);
+        expect(await native.media.state()).toEqual(playing);
+        await native.media.stop();
+
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:media|play', { item }],
+            ['plugin:media|pause', undefined],
+            ['plugin:media|resume', undefined],
+            ['plugin:media|seek', { seconds: 90 }],
+            ['plugin:media|state', undefined],
+            ['plugin:media|stop', undefined],
+        ]);
+    });
+
+    it('throws the media plugin refusal as a MediaError, and hears its changes until the page stops listening', async () => {
+        const invoke = inApp();
+        invoke.mockRejectedValueOnce({ message: '"http://cdn.acme.com/1.mp3" can\'t be played over http://.', code: 'notAllowed' });
+
+        const error = await native.media.play({ url: 'http://cdn.acme.com/1.mp3', title: 'One' }).catch((error) => error);
+        expect(error).toBeInstanceOf(MediaError);
+        expect(error.code).toBe('notAllowed');
+
+        invoke.mockRejectedValueOnce('plugin media not found');
+        await expect(native.media.pause()).rejects.toThrow('`media = true` under [plugins] in lairport.toml');
+
+        const handlers: ((raw: unknown) => void)[] = [];
+        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
+            invoke,
+            transformCallback: (callback: (raw: unknown) => void) => handlers.push(callback) - 1,
+        };
+        const events: string[] = [];
+        const stop = native.media.onChange((change) => events.push(`${change.event} ${change.position}`));
+        await Promise.resolve();
+        expect(invoke).toHaveBeenCalledWith('plugin:media|register_listener', { event: 'change', handler: '__CHANNEL__:0' });
+
+        handlers[0]({ index: 0, message: { event: 'playing', playing: true, position: 0, duration: 60, url: 'a' } });
+        handlers[0]({ index: 1, message: { event: 'interrupted', playing: false, position: 3, duration: 60, url: 'a' } });
+        stop();
+        handlers[0]({ index: 2, message: { event: 'position', playing: true, position: 4, duration: 60, url: 'a' } });
+        expect(events).toEqual(['playing 0', 'interrupted 3']);
+    });
+
     it('says how to enable the device plugin when the app lacks it', async () => {
         const invoke = inApp();
         invoke.mockRejectedValueOnce('plugin device not found');
 
         await expect(native.device.installId()).rejects.toThrow('`device = true` under [plugins] in lairport.toml');
+    });
+
+    it('asks the review plugin for the store prompt, and says how to enable it when the app lacks it', async () => {
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv');
+
+        await native.review.request();
+        expect(invoke).toHaveBeenCalledWith('plugin:review|request', undefined);
+
+        invoke.mockRejectedValueOnce('plugin review not found');
+        await expect(native.review.request()).rejects.toThrow('`review = true` under [plugins] in lairport.toml');
     });
 
     it('downloads into the documents folder, reporting progress as the plugin sends it', async () => {
@@ -491,6 +695,25 @@ describe('inside the app', () => {
 
         invoke.mockRejectedValueOnce('plugin upload not found');
         await expect(native.files.upload('https://acme.com/up', '/docs/a.txt')).rejects.toThrow('`transfer = true` under [plugins]');
+    });
+
+    it('moves, copies, and lists the app’s own files, refusing to replace one unless asked', async () => {
+        const invoke = inApp(undefined, (command, args) => (command === 'plugin:lairport-files|list' ? [] : `/docs/${args?.to}`));
+
+        expect(await native.files.move('a.pdf', 'b.pdf')).toBe('/docs/b.pdf');
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|move_file', { from: 'a.pdf', to: 'b.pdf', overwrite: false });
+        await native.files.copy('/docs/b.pdf', 'c.pdf', { overwrite: true });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|copy_file', { from: '/docs/b.pdf', to: 'c.pdf', overwrite: true });
+        await native.files.list();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|list', {});
+
+        // An app synced before these commands is told to sync, not to turn a plugin on.
+        invoke.mockRejectedValueOnce('plugin lairport-files not found');
+        await expect(native.files.list('/docs')).rejects.toThrow('Run `lairport sync` and rebuild the app');
+
+        delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+        expect(await native.files.list()).toEqual([]);
+        await expect(native.files.move('a.pdf', 'b.pdf')).rejects.toThrow('Only the app has files of its own');
     });
 
     it('hides the keyboard, and its accessory bar only on iOS', async () => {
@@ -1125,6 +1348,14 @@ describe('web APIs the app and browsers share', () => {
         delete globals.localStorage;
     });
 
+    it('resolves a review request without asking anything in a browser or the desktop app', async () => {
+        await expect(native.review.request()).resolves.toBeUndefined();
+
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15');
+        await expect(native.review.request()).resolves.toBeUndefined();
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
     it('uploads a File as a Laravel form, with the CSRF token and progress', async () => {
         const sent: { url?: string; method?: string; headers: Record<string, string>; body?: FormData } = { headers: {} };
         class FakeRequest {
@@ -1750,6 +1981,35 @@ describe('the camera and the photo library', () => {
         await expect(native.camera.takePhoto({ maxSize: 0 })).rejects.toThrow('The maxSize option must be at least 1, but it was 0.');
         await expect(native.gallery.pick({ limit: -2 })).rejects.toThrow('The limit option must be at least 1');
         expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('saves a File, a Blob, or a downloaded path to the photo library', async () => {
+        const answers = [
+            { id: 'content://media/external/images/media/7', name: 'receipt.jpg' },
+            null,
+            { id: 'ABC/L0/001', name: 'tour.mp4' },
+        ];
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14; Pixel 8)', () => answers.shift());
+
+        const photo = new File([new Uint8Array([255, 216, 255])], 'receipt.jpg', { type: 'image/jpeg' });
+        expect(await native.gallery.save(photo)).toEqual({ id: 'content://media/external/images/media/7', name: 'receipt.jpg' });
+        expect(invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'receipt.jpg', type: 'image/jpeg', data: '/9j/' } });
+
+        // The user didn't allow the photo library. A Blob has no name, so the plugin names it.
+        expect(await native.gallery.save(new Blob(['x'], { type: 'image/png' }))).toBeNull();
+        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { name: '', type: 'image/png', data: 'eA==' } });
+
+        expect(await native.gallery.save('/data/user/0/app/files/tour.mp4')).toEqual({ id: 'ABC/L0/001', name: 'tour.mp4' });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/user/0/app/files/tour.mp4' } });
+    });
+
+    it('downloads the file instead in a browser', async () => {
+        const links: Array<Record<string, unknown>> = [];
+        globals.document = { createElement: () => (links.push({ click: vi.fn() }), links.at(-1)) };
+
+        expect(await native.gallery.save(new Blob(['x'], { type: 'video/quicktime' }))).toEqual({ id: null, name: 'video.mov' });
+        expect(links[0]).toMatchObject({ download: 'video.mov' });
+        expect(links[0].click).toHaveBeenCalled();
     });
 
     it('does nothing during server-side rendering', async () => {

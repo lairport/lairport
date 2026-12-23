@@ -101,9 +101,25 @@ try {
 }
 ```
 
+## Moving, Copying, and Listing Files
+
+Once a file is on the phone, you may rename it, keep a copy, or show your user what they have downloaded. These methods work in every app, with no plugin to enable:
+
+```js
+const files = await native.files.list();
+// [{ name: 'episode-12.mp3', path: '/…/Documents/episode-12.mp3', size: 48213004, folder: false, modified: 1766073600000 }]
+
+await native.files.move('episode-12.mp3', 'Show 12 - Launch day.mp3');
+await native.files.copy('report.pdf', 'report-backup.pdf');
+```
+
+A bare name, such as `report.pdf`, means a file in the app's documents folder, where `download` saves. You may also pass a `path` that `download` or `list` gave you. A file that already exists at the destination is kept, and the call throws, unless you pass `{ overwrite: true }`. `move` and `copy` resolve the file's new path.
+
+`list` reads the documents folder unless you name another of the app's folders. The app only reaches its own folders: its documents, data, and cache folders, and Downloads on the desktop. Any other path is refused, so a page can never read or move your user's other files.
+
 ## Running in a Browser and on the Desktop
 
-Your pages keep working outside the phone. In a browser, `download` fetches the file with your session and hands it to the browser's own downloads, resolving a `path` of `null`, and `upload` posts a `File` the same way the app does. Only the app may upload by `path`. The desktop app saves downloads to your user's Downloads folder.
+Your pages keep working outside the phone. In a browser, `download` fetches the file with your session and hands it to the browser's own downloads, resolving a `path` of `null`, and `upload` posts a `File` the same way the app does. Only the app may upload by `path`, and only the app has files to `move` and `copy`; `list` resolves an empty list in a browser. The desktop app saves downloads to your user's Downloads folder.
 
 ## Next Steps
 

@@ -142,7 +142,7 @@ Sessions, login, forms and file uploads all work in `dev` on a device, just as t
 
 > **Caution**
 >
-> On an iPhone, `dev` loads your pages from your computer's network address over plain `http://`, which browsers don't treat as a secure context. So `getUserMedia`, which opens a live camera or microphone stream, is unavailable there. It works in release builds. An Android phone connected over USB doesn't have this limit, and a file input with `capture` works everywhere.
+> On an iPhone, `dev` loads your pages from your computer's network address over plain `http://`, which browsers don't treat as a secure context. So `getUserMedia`, which opens a live camera or microphone stream, is unavailable there. It works in release builds. An Android phone connected over USB doesn't have this limit, and a file input with `capture` works everywhere. To record audio during `dev` on an iPhone, use [`native.microphone`](/microphone/), which records in the app itself.
 
 Changes to your Laravel Rust server work a little differently. When you edit a Rust file, `dev` restarts the server, and the open page reloads through Laravel Rust's own `/_laravel/reload` stream. On a phone over USB, an edited route appeared about five seconds after the restart, without a full reload or a relaunch. If you change `lairport.toml`, such as enabling a plugin or adding a permission, stop `dev` and start it again so the native project picks up the change.
 

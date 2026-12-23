@@ -6,13 +6,118 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ## Unreleased
 
-### Changed
+## [v0.13.1](https://github.com/lairport/lairport/compare/v0.13.0...v0.13.1) - 2026-12-22
 
-- The built-in `preview` profile is now `staging`, so it isn't confused with the Lairport Preview app. Agent runs push their steps to `lairport/staging` and build their APK as `<app.id>.staging`, named `<app.name> Staging`. `preview` still works as its old name in `lairport profiles`, `--profile`, `[profiles.preview]`, and the dashboard. Point your staging server at the `lairport/staging` branch.
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.13.1` in your app.
 
 ### Fixed
 
-- On Android, swiping down a page's own sheet, such as a modal `<dialog>` or a popover from a package like Inertia Modal, no longer also pulls to refresh and reloads the page beneath. Run `lairport sync` to pick it up.
+- Apps made with `laravel new --rust` since `laravel-rust` 0.5.0 came out on 22 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3, 0.4 and 0.5, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.5, which came out after this lairport". Apps on 0.2, 0.3 and 0.4 stay where they are.
+
+## [v0.13.0](https://github.com/lairport/lairport/compare/v0.12.2...v0.13.0) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.13.0. New free plugin `lairport-media` 0.1.0-alpha.1, with its JavaScript package `@lairport/plugin-media`.
+
+### Upgrading
+
+- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.13"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.13.0`. Run `lairport sync` before rebuilding to pick up the new file commands.
+
+### Added
+
+- `native.files.move(from, to)`, `copy(from, to)`, and `list(folder)` move, copy, and list the app's own files: documents (where `download` saves), app data, the cache, and Downloads on the desktop. A bare name means a file in documents, any other path is refused, and an existing file is replaced only with `{ overwrite: true }`. Run `lairport sync` to add it.
+- `native.media` plays audio that keeps playing in the background, such as podcasts, music, and audiobooks, with play, pause, and seek on the lock screen and in the notification. `media = true` adds the new free plugin `lairport-media` (MIT or Apache-2.0), which plays through Media3 on Android and `AVPlayer` on iOS, pauses for phone calls and unplugged headphones, and adds the `audio` background mode to the iOS app. In a browser and the desktop app it plays through an `<audio>` element. Any Tauri 2 app may use it through `@lairport/plugin-media`. See [Playing Media](https://docs.lairport.app/media/).
+- The agent's review in Lairport Cloud gives every page and form in `src/routes/` a verdict: open as a sheet, no header, pull to refresh or not, an offline form, SQLite, leave as is, or a native screen later. Pick rows in the review's Routes table and they apply as one page rules, `offline`, or `sqlite` suggestion. `mobile-suggestions.json` gains a `routes` list and stays version 1.
+
+## [v0.12.2](https://github.com/lairport/lairport/compare/v0.12.1...v0.12.2) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.2.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.12.2` in your app.
+
+### Fixed
+
+- On Android, the bars behind the status bar and the navigation bar take the connect page's own color, so Lairport Preview's navy introduction no longer sits between two white bars. A server's pages get your app's colors back. Run `lairport sync` and rebuild a development build to pick it up.
+
+## [v0.12.1](https://github.com/lairport/lairport/compare/v0.12.0...v0.12.1) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.1, with the new JavaScript packages `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.12.1` in your app.
+
+### Added
+
+- `@lairport/plugin-microphone` and `@lairport/plugin-review` 0.1.0-alpha.1, the microphone and review plugins' own JavaScript packages, so any Tauri 2 app can use them without `@lairport/core`. Each crate's README shows how.
+
+### Changed
+
+- The connect page that Lairport Preview opens counts the live demo's 32 native features, with the microphone, the store review prompt, and saving photos.
+
+## [v0.12.0](https://github.com/lairport/lairport/compare/v0.11.1...v0.12.0) - 2026-12-18
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.12.0. New free plugins `lairport-microphone` and `lairport-review` 0.1.0-alpha.1, and `lairport-camera` 0.1.0-alpha.3.
+
+### Upgrading
+
+- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.12"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.12.0`. Run `lairport sync` before rebuilding to include the new native plugins and photo-saving permission.
+
+### Added
+
+- `native.microphone`, with `microphone = true` under `[plugins]` or `lairport install microphone`, records from the microphone as AAC in an `.m4a` file: `start()`, `pause()`, `resume()`, and `stop()`, which resolves the recording's `path`, `name`, `type`, `duration`, and `size`, and a `file()` to post with Inertia. `onLevel(callback)` hears the level from `0` to `1` for a meter, and `onInterrupt(callback)` hears a phone call or another app pausing the recording, which `resume()` carries on. It needs `[permissions] microphone`, and refusals throw a `MicrophoneError` with a `code`, such as `permissionDenied`. In a browser and the desktop app it records with `getUserMedia` and `MediaRecorder`. It comes from the new free plugin `lairport-microphone` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
+- `native.review.request()`, with `review = true` under `[plugins]` or `lairport install review`, asks the store for its own review prompt: Google Play's in-app review card on Android and StoreKit's rating prompt on iOS. Neither store says whether the prompt appeared, so the call resolves once the app has asked, and in a browser and the desktop app it resolves at once. Both stores limit how often the prompt shows, so ask after a good moment, such as a finished order, never from a button. It comes from the new free plugin `lairport-review` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
+- `native.gallery.save(file)` saves a photo or video to the phone's photo library: a `File` or `Blob` from your page, or the `path` of a file `native.files.download` saved. It resolves where the file went, or `null` when your user doesn't allow it, and in a browser and the desktop app it downloads the file instead. It needs the new `[permissions] save_photos`, which `lairport install camera` now adds: iOS shows it when asking to add photos, never to read them, and Android 9 and earlier ask for storage. Android 10 and later ask for nothing. It comes from `lairport-camera` 0.1.0-alpha.3, which the next `lairport sync` uses.
+
+### Fixed
+
+- The `[deep_links]` check in `doctor --release` and after each send passes when every host's live `assetlinks.json` lists Google Play's keys, whoever serves it, instead of asking for them in `android_fingerprints`. Lairport Cloud keeps every app signing key Google Play reports, and never drops one it read before.
+
+## [v0.11.1](https://github.com/lairport/lairport/compare/v0.11.0...v0.11.1) - 2026-12-16
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.11.1.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.11.1` in your app.
+
+### Fixed
+
+- Apps made with `laravel new --rust` since `laravel-rust` 0.4.0 came out on 16 December work with Lairport again. `lairport-laravel` accepts `laravel-rust` 0.2, 0.3 and 0.4, and `lairport init` and `doctor` accept the same versions. Before, `init` stopped with "this app uses laravel-rust 0.4, which came out after this lairport". Apps on 0.2 and 0.3 stay where they are.
+- `lairport::idempotent` leaves Precognition checks alone. On `laravel-rust` 0.4, a route marked `precognitive()` runs its middleware for a live validation check, and a check that carried the same `Idempotency-Key` as the form's real submission was kept and replayed in its place, so the submission appeared to succeed without saving anything.
+
+## [v0.11.0](https://github.com/lairport/lairport/compare/v0.10.0...v0.11.0) - 2026-12-14
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.11.0.
+
+### Upgrading
+
+- Run `cargo install lairport` for the new CLI. In your app, set the `lairport` dependency's `version` to `"0.11"` in `Cargo.toml`, or in `[workspace.dependencies]` for a virtual workspace, since `cargo update` stays on 0.10. Then run `npm install @lairport/core@^0.11.0` and `lairport sync`.
+- Push notifications in `lairport-laravel` are now its default `push` feature. If your app turns off the crate's default features and sends push, add `features = ["push"]` to its `lairport` dependency.
+
+### Added
+
+- Passkeys work in the Android app: your pages can create and sign in with your site's passkeys, on phones whose WebView supports them. The `assetlinks.json` that `lairport-laravel` serves now lets the app use your site's passkeys and saved passwords, so serve it from your sign-in domain with `[deep_links]`.
+- `lairport init` adds Lairport to an app that is a member of a larger Cargo workspace. It adds `lairport-laravel` to the app's own `Cargo.toml` and `apps/native` and `crates/shared` to the parent workspace's members, and `doctor` reads the parent workspace. An app without a `package.json` gets one with `@lairport/core` and the Tauri CLI.
+- `lairport verify --login-path /auth/sign-in` logs in on a page other than `/login`. `verify` skips `npm run build` when your app has no `build` script, such as one whose pages come prebuilt in a crate.
+
+### Changed
+
+- The built-in `preview` profile is now `staging`, so it isn't confused with the Lairport Preview app. Agent runs push their steps to `lairport/staging` and build their APK as `<app.id>.staging`, named `<app.name> Staging`. `preview` still works as its old name in `lairport profiles`, `--profile`, `[profiles.preview]`, and the dashboard. Point your staging server at the `lairport/staging` branch.
+- The `building-native-apps` skill shows how a page offers its web version of a feature that exists only in the app, since those calls resolve `null` or `false` in a browser. `lairport sync` updates it.
+- `lairport docs` outside an app prints the address of the online docs instead of failing.
+
+### Fixed
+
+- On Android, swiping down a page's own sheet, such as a modal `<dialog>` or a popover from a package like Inertia Modal, no longer also pulls to refresh and reloads the page beneath. A page that opens in a native sheet shows its own title in the sheet's bar.
+- On Android, Back closes the menus and sheets that packages such as Radix open as manual popovers, letting the package animate them closed, and pull to refresh leaves them alone. Toast stacks stay out of the way of both.
+- `lairport dev --tunnel` shows its address only once cloudflared has connected, so the QR code no longer opens a tunnel that isn't ready, and it tries again over HTTP/2 when QUIC is blocked. With `--no-server`, it reminds you to restart your server with the tunnel's `APP_URL`.
+- `lairport build android --apk` warns when the APK is unsigned, which Android won't install, and names the ways to sign it.
 
 ## [v0.10.0](https://github.com/lairport/lairport/compare/v0.9.1...v0.10.0) - 2026-12-11
 

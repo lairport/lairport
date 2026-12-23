@@ -1,5 +1,6 @@
 import AVFoundation
 import Media
+import Photos
 import PhotosUI
 import SwiftRs
 import Tauri
@@ -24,6 +25,12 @@ struct PickArgs: Decodable {
   var multiple: Bool?
   var maxSize: Int?
   var quality: Double?
+}
+
+struct SaveArgs: Decodable {
+  let path: String
+  let name: String
+  let mimeType: String
 }
 
 /// The call the open camera or picker answers, with how to save what it returns.
@@ -89,6 +96,44 @@ class CameraPlugin: Plugin {
       picker.delegate = self
       picker.presentationController?.delegate = self
       self.present(picker, for: call)
+    }
+  }
+
+  /// Adds a photo or video to the photo library with add-only access, which never shows the app
+  /// the user's other photos. Resolves with the asset's local identifier, or none when the user
+  /// doesn't allow it.
+  @objc func save(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SaveArgs.self)
+    // iOS ends an app that asks for the photo library without a reason.
+    guard Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil else {
+      invoke.reject(
+        "Saving to the photo library needs a reason to show your users. Add save_photos = \"...\" under [permissions] in lairport.toml, then run `lairport sync` and rebuild the app."
+      )
+      return
+    }
+    let file = URL(fileURLWithPath: args.path)
+    let video = args.mimeType.hasPrefix("video/")
+
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      guard status == .authorized || status == .limited else {
+        invoke.resolve([String: Any]())
+        return
+      }
+      var id: String?
+      PHPhotoLibrary.shared().performChanges({
+        let request = PHAssetCreationRequest.forAsset()
+        let options = PHAssetResourceCreationOptions()
+        options.originalFilename = args.name
+        request.addResource(with: video ? .video : .photo, fileURL: file, options: options)
+        id = request.placeholderForCreatedAsset?.localIdentifier
+      }) { saved, error in
+        if saved, let id = id {
+          invoke.resolve(["id": id])
+        } else {
+          invoke.reject(
+            "The photo or video could not be saved to the photo library: \(error?.localizedDescription ?? "unknown error")")
+        }
+      }
     }
   }
 

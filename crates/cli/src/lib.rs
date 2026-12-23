@@ -827,7 +827,8 @@ pub struct BuildArgs {
 
     /// Build on Lairport Cloud instead of this machine, then download the build to
     /// target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's
-    /// unsigned Linux and Windows installers (alpha). An APK ends with a QR code that installs it
+    /// Linux and Windows installers (alpha), signed with the keys on the app's Signing page in the
+    /// dashboard. An APK ends with a QR code that installs it
     /// on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`.
     #[arg(long, conflicts_with_all = ["debug", "simulator", "dry_run", "tauri_args"])]
     pub cloud: bool,

@@ -16,21 +16,14 @@ const ONLINE: &str = "https://docs.lairport.app";
 pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
     let project = match Project::find(cwd) {
         Ok(project) => project,
-        Err(error) if error.code().is_some_and(|code| code.to_string() == "project::not_found") => {
+        // Outside an app there are no bundled docs to read, but the same pages are online.
+        Err(error) if !args.path && error.code().is_some_and(|code| code.to_string() == "project::not_found") => {
             let url = match &args.topic {
                 Some(topic) => format!("{ONLINE}/{}/", topic.trim_end_matches(".md").trim_matches('/')),
                 None => ONLINE.to_owned(),
             };
             ui::data("url", &url);
-            if args.path {
-                if !ui::json() {
-                    println!("{url}");
-                }
-                return Ok(0);
-            }
-            ui::info(
-                "Not inside a Laravel Rust project, so reading the online docs URL instead of bundled crate docs.",
-            );
+            ui::info("You're not in a Laravel Rust app, so here are the docs online.");
             if !ui::json() {
                 println!("{url}");
             }

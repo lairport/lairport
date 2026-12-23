@@ -6,6 +6,9 @@ vi.mock('@tauri-apps/api/core', () => core);
 import * as browser from '../browser/guest-js';
 import * as camera from '../camera/guest-js';
 import * as keyboard from '../keyboard/guest-js';
+import * as media from '../media/guest-js';
+import * as microphone from '../microphone/guest-js';
+import * as review from '../review/guest-js';
 import * as share from '../share/guest-js';
 
 beforeEach(() => {
@@ -39,6 +42,16 @@ describe('the plugin packages send the commands the native code takes', () => {
         ]);
     });
 
+    it('saves a photo to the library as base64, or a file by its path', async () => {
+        core.invoke.mockResolvedValue({ id: 'content://media/external/images/media/7', name: 'a.png' });
+
+        await camera.save(new File(['hi'], 'a.png', { type: 'image/png' }));
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'a.png', type: 'image/png', data: 'aGk=' } });
+
+        await camera.save('/data/files/tour.mp4');
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/files/tour.mp4' } });
+    });
+
     it('resolves null when the user cancels the camera', async () => {
         core.invoke.mockResolvedValue([]);
 
@@ -57,6 +70,70 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|hide');
         expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
         expect(core.addPluginListener).toHaveBeenCalledWith('keyboard', 'change', callback);
+    });
+
+    it('records, reads the recording it stopped by its path, and listens for its level', async () => {
+        core.invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:microphone|stop'
+                ? { path: '/data/cache/recording-1.m4a', name: 'recording-1.m4a', type: 'audio/mp4', duration: 2.5, size: 3 }
+                : command === 'plugin:microphone|read'
+                  ? [1, 2, 3]
+                  : null,
+        );
+        core.addPluginListener.mockImplementation(async (_plugin: string, _event: string, handler: (payload: unknown) => void) => {
+            handler({ level: 0.4 });
+            return { unregister: vi.fn() };
+        });
+        const levels: number[] = [];
+
+        await microphone.onLevel((level) => levels.push(level));
+        await microphone.start();
+        const recording = await microphone.stop();
+        const file = await recording.file();
+
+        expect(levels).toEqual([0.4]);
+        expect(core.addPluginListener).toHaveBeenCalledWith('microphone', 'level', expect.any(Function));
+        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|start', undefined);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|read', { path: '/data/cache/recording-1.m4a' });
+        expect(recording.duration).toBe(2.5);
+        expect([file.name, file.type, file.size]).toEqual(['recording-1.m4a', 'audio/mp4', 3]);
+    });
+
+    it("turns the microphone's refusals into a MicrophoneError with their code", async () => {
+        core.invoke.mockRejectedValue({ message: 'The recording was too short to save.', code: 'tooShort' });
+
+        const error = await microphone.stop().catch((error: unknown) => error);
+
+        expect(error).toBeInstanceOf(microphone.MicrophoneError);
+        expect(error).toMatchObject({ code: 'tooShort', message: 'The recording was too short to save.' });
+    });
+
+    it('plays, seeks, and reads the player, turning its refusals into a MediaError', async () => {
+        const playing = { playing: true, position: 12, duration: 1800, url: 'https://cdn.acme.com/1.mp3' };
+        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:media|state' ? playing : null));
+        const listener = { unregister: vi.fn() };
+        core.addPluginListener.mockResolvedValue(listener);
+        const callback = vi.fn();
+
+        expect(await media.onChange(callback)).toBe(listener);
+        await media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' });
+        await media.seek(90);
+        expect(await media.state()).toEqual(playing);
+        expect(core.addPluginListener).toHaveBeenCalledWith('media', 'change', callback);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:media|play', {
+            item: { url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' },
+        });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:media|seek', { seconds: 90 });
+
+        core.invoke.mockRejectedValue({ message: 'Nothing is playing.', code: 'notPlaying' });
+        const error = await media.pause().catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(media.MediaError);
+        expect(error).toMatchObject({ code: 'notPlaying', message: 'Nothing is playing.' });
+    });
+
+    it("asks for the store's review prompt", async () => {
+        await review.request();
+        expect(core.invoke).toHaveBeenCalledWith('plugin:review|request');
     });
 
     it('shares files as base64 under their own names', async () => {

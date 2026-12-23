@@ -1,6 +1,6 @@
 ## Default Permission
 
-Take photos and videos, pick them from the photo library, and read them.
+Take photos and videos, pick them from the photo library, read them, and save photos and videos to the library.
 
 #### This default permission set includes the following:
 
@@ -8,6 +8,7 @@ Take photos and videos, pick them from the photo library, and read them.
 - `allow-record-video`
 - `allow-pick`
 - `allow-read`
+- `allow-save`
 
 ## Permission Table
 
@@ -92,6 +93,32 @@ Enables the record_video command without any pre-configured scope.
 <td>
 
 Denies the record_video command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:allow-save`
+
+</td>
+<td>
+
+Enables the save command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:deny-save`
+
+</td>
+<td>
+
+Denies the save command without any pre-configured scope.
 
 </td>
 </tr>

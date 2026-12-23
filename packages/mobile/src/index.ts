@@ -182,9 +182,9 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
             // Tauri's upload plugin is `transfer` in lairport.toml.
             const key = plugin === 'upload' ? 'transfer' : plugin;
 
-            // The app's own plugin comes with every app, and only an app synced before this
+            // The app's own plugins come with every app, and only an app synced before this
             // version of @lairport/core lacks the command.
-            if (plugin === 'lairport') {
+            if (plugin === 'lairport' || plugin === 'lairport-files') {
                 throw new Error(`${message}. Run \`lairport sync\` and rebuild the app, so it has this version of @lairport/core.`);
             }
 
@@ -868,6 +868,22 @@ const device = {
      */
     async openSettings(): Promise<void> {
         await callPhone('plugin:device|open_settings');
+    },
+};
+
+/**
+ * The store's own review prompt. Needs `review = true` under [plugins]. Alpha. Does nothing in a
+ * browser or the desktop app.
+ */
+const review = {
+    /**
+     * Asks the store to show its review prompt: Google Play's review card on Android, and
+     * StoreKit's prompt on iOS. Both stores limit how often it shows, and neither says whether it
+     * did, so this resolves once the app has asked. Call it after a good moment, such as a
+     * finished order, never from a button.
+     */
+    async request(): Promise<void> {
+        await callPhone('plugin:review|request');
     },
 };
 
@@ -2207,14 +2223,37 @@ const camera = {
     },
 };
 
+/** A photo or video `native.gallery.save` put in the photo library. */
+export interface SavedToGallery {
+    /** Where it went: a `content://` URI on Android and the asset's identifier on iOS. `null` in a browser and the desktop app. */
+    id: string | null;
+    /** Its name, such as `receipt.jpg`. */
+    name: string;
+}
+
+/** The last part of a path, such as `tour.mp4`. */
+function baseName(path: string): string {
+    return path.split(/[/\\]/).pop() ?? path;
+}
+
+/** Hands a file to the browser's own downloads. */
+function downloadFile(file: Blob, name: string): void {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
 /** The `accept` attribute for a picker type. */
 const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as const;
 
 /**
- * The phone's photo library, through the system picker, which needs no permission because the
- * app only sees what the user picks. In a browser and the desktop app, it opens the file chooser.
+ * The phone's photo library. Picking goes through the system picker, which needs no permission
+ * because the app only sees what the user picks. In a browser and the desktop app, it opens the
+ * file chooser, and `save` downloads the file instead.
  *
- * Enable it with `camera = true` under [plugins].
+ * Enable it with `camera = true` under [plugins]. Saving also needs `[permissions] save_photos`.
  */
 const gallery = {
     /** Lets the user pick one photo or video. Resolves `null` when they cancel. */
@@ -2235,6 +2274,38 @@ const gallery = {
             { ...options, multiple: true },
             { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit },
         );
+    },
+
+    /**
+     * Saves a photo or video to the photo library, in an album named after the app on Android.
+     * Takes a `File` or `Blob`, such as one from `native.camera` or a canvas, or the `path` of
+     * a file `native.files.download` saved. Resolves where it went, or `null` when the user
+     * doesn't allow the photo library. Anything but a photo or video is refused.
+     */
+    async save(file: Blob | string): Promise<SavedToGallery | null> {
+        const name = typeof file === 'string' ? baseName(file) : file instanceof File ? file.name : '';
+
+        if (!phone()) {
+            // A path is a file the desktop app already saved to Downloads.
+            if (typeof file === 'string' || typeof document === 'undefined') {
+                return { id: null, name };
+            }
+
+            const [kind, format = 'jpeg'] = file.type.split('/');
+            const named = name || `${kind === 'video' ? 'video' : 'photo'}.${format.replace('quicktime', 'mov').replace('jpeg', 'jpg')}`;
+            downloadFile(file, named);
+
+            return { id: null, name: named };
+        }
+
+        const saved =
+            typeof file === 'string'
+                ? await call<SavedToGallery | null>('plugin:camera|save', { file: { path: file } })
+                : await call<SavedToGallery | null>('plugin:camera|save', {
+                      file: { name, type: file.type, data: await base64(file) },
+                  });
+
+        return saved ?? null;
     },
 };
 
@@ -2262,6 +2333,33 @@ export interface DownloadedFile {
     name: string;
     /** Its size in bytes. */
     size: number;
+}
+
+/** A file or folder `native.files.list` found. */
+export interface ListedFile {
+    name: string;
+    /** Its full path, to pass to `native.files.move`, `.copy`, or `.upload`. */
+    path: string;
+    /** Its size in bytes. */
+    size: number;
+    /** Whether it's a folder. */
+    folder: boolean;
+    /** When it last changed, in milliseconds since 1970, as `Date.now()` counts. */
+    modified: number;
+}
+
+export interface MoveOptions {
+    /** Replaces a file already at the destination. Defaults to `false`, which refuses. */
+    overwrite?: boolean;
+}
+
+/** Calls the app's own files plugin, which only the phone and desktop apps have. */
+async function callFiles<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    if (!internals()) {
+        throw new Error('Only the app has files of its own. In a browser, native.files.download saves to the downloads instead.');
+    }
+
+    return (await call<T>(`plugin:lairport-files|${command}`, args)) as T;
 }
 
 export interface UploadOptions {
@@ -2390,18 +2488,15 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
     }
 
     const blob = reader ? new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' }) : await response.blob();
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    downloadFile(blob, name);
 
     return { path: null, name, size: blob.size };
 }
 
 /**
- * Downloads and uploads with progress, for files too big to wait on without a progress bar. Needs
- * `transfer = true` under [plugins]. Alpha.
+ * The app's own files. Downloads and uploads show progress, for files too big to wait on without a
+ * progress bar, and need `transfer = true` under [plugins]. Moving, copying, and listing work in
+ * every app, inside its own folders: documents, data, cache, and Downloads on the desktop. Alpha.
  *
  * ```ts
  * const report = await native.files.download(signedUrl, {
@@ -2470,7 +2565,711 @@ const files = {
             throw transferError(error, url);
         }
     },
+
+    /**
+     * Moves a file, resolving its new path. `from` and `to` are paths from `native.files`, or
+     * bare names such as `report.pdf` in the documents folder, where `download` saves. A file
+     * already at `to` is kept unless you pass `{ overwrite: true }`.
+     */
+    async move(from: string, to: string, options: MoveOptions = {}): Promise<string> {
+        return callFiles<string>('move_file', { from, to, overwrite: options.overwrite ?? false });
+    },
+
+    /** Copies a file, resolving the copy's path. Takes the same paths and options as `move`. */
+    async copy(from: string, to: string, options: MoveOptions = {}): Promise<string> {
+        return callFiles<string>('copy_file', { from, to, overwrite: options.overwrite ?? false });
+    },
+
+    /**
+     * Lists a folder's files and folders by name: the documents folder, where `download` saves,
+     * unless you name another of the app's folders. Resolves `[]` in a browser, which has none.
+     */
+    async list(folder?: string): Promise<ListedFile[]> {
+        if (!internals()) {
+            return [];
+        }
+
+        return callFiles<ListedFile[]>('list', folder === undefined ? {} : { folder });
+    },
 };
+
+/** A recording `native.microphone.stop()` saved. */
+export interface Recording {
+    /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which keeps it in memory. */
+    path: string | null;
+    /** Its name, such as `recording-20261216-142501.m4a`. */
+    name: string;
+    /** Its MIME type: `audio/mp4` in the app, and what the browser records in a browser, such as `audio/webm`. */
+    type: string;
+    /** Seconds of sound, leaving out the time it was paused. */
+    duration: number;
+    /** Its size in bytes. */
+    size: number;
+    /** The recording as a `File`, to post with an Inertia form. */
+    file(): Promise<File>;
+}
+
+/** Why the microphone refused, as `MicrophoneError`'s `code` says it. */
+export type MicrophoneErrorCode =
+    | 'permissionDenied'
+    | 'noReason'
+    | 'busy'
+    | 'notRecording'
+    | 'unavailable'
+    | 'tooShort'
+    | 'unsupported';
+
+/**
+ * The microphone refused. `code` says why: `permissionDenied` when the user doesn't allow it,
+ * `unavailable` while a phone call or another app has it, `busy` when a recording is already
+ * running, and `noReason` when `[permissions] microphone` is missing.
+ */
+export class MicrophoneError extends Error {
+    constructor(
+        message: string,
+        public readonly code: MicrophoneErrorCode,
+    ) {
+        super(message);
+        this.name = 'MicrophoneError';
+    }
+}
+
+/** Calls the microphone plugin, turning its refusals into a `MicrophoneError`. */
+async function callMicrophone<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(`plugin:microphone|${command}`, args);
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+            const refusal = error as { message: string; code: MicrophoneErrorCode };
+
+            throw new MicrophoneError(refusal.message, refusal.code);
+        }
+
+        throw error;
+    }
+}
+
+/** What the browser is recording, when the page isn't in the phone app. */
+interface BrowserRecording {
+    recorder: MediaRecorder;
+    stream: MediaStream;
+    chunks: Blob[];
+    context?: AudioContext;
+    meter: ReturnType<typeof setInterval>;
+    since: number;
+    recorded: number;
+}
+
+let browserRecording: BrowserRecording | undefined;
+const levelListeners = new Set<(level: number) => void>();
+const interruptListeners = new Set<() => void>();
+
+/** The browser's best format a Laravel upload knows: MP4 audio where it can, as Safari records, else WebM. */
+function browserAudioType(): string {
+    const types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+
+    return types.find((type) => MediaRecorder.isTypeSupported?.(type)) ?? '';
+}
+
+/** Records in a browser and the desktop app with `getUserMedia` and the web's `MediaRecorder`. */
+async function startInBrowser(): Promise<void> {
+    if (browserRecording) {
+        throw new MicrophoneError('A recording is already running. Stop it before you start another.', 'busy');
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new MicrophoneError(
+            "This browser can't record here. Browsers only record on https:// pages and on localhost.",
+            'unsupported',
+        );
+    }
+
+    let stream: MediaStream;
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+        const denied = error instanceof Error && /NotAllowed|Security/.test(error.name);
+
+        throw new MicrophoneError(
+            denied
+                ? "The microphone isn't allowed. Your user can allow it in the browser's site settings."
+                : `The microphone could not start: ${error instanceof Error ? error.message : String(error)}`,
+            denied ? 'permissionDenied' : 'unavailable',
+        );
+    }
+
+    const type = browserAudioType();
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => event.data.size > 0 && chunks.push(event.data);
+
+    // The level meter, from the sound's loudness on the same 60 dB scale as the phones.
+    let context: AudioContext | undefined;
+    let read = () => 0;
+
+    if (typeof AudioContext !== 'undefined') {
+        context = new AudioContext();
+        const analyser = context.createAnalyser();
+        const samples = new Float32Array(analyser.fftSize);
+        context.createMediaStreamSource(stream).connect(analyser);
+        read = () => {
+            analyser.getFloatTimeDomainData(samples);
+            const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
+
+            return power > 0 ? Math.min(1, Math.max(0, (10 * Math.log10(power) + 60) / 60)) : 0;
+        };
+    }
+
+    const meter = setInterval(() => {
+        if (recorder.state === 'recording') {
+            const level = read();
+            levelListeners.forEach((listener) => listener(level));
+        }
+    }, 100);
+
+    // The system took the microphone, such as for a phone call, or it was unplugged.
+    for (const track of stream.getAudioTracks()) {
+        track.addEventListener('mute', () => interruptInBrowser());
+        track.addEventListener('ended', () => interruptInBrowser());
+    }
+
+    recorder.start(1000);
+    browserRecording = { recorder, stream, chunks, context, meter, since: Date.now(), recorded: 0 };
+}
+
+function pauseInBrowser(recording: BrowserRecording): void {
+    if (recording.recorder.state === 'recording') {
+        recording.recorder.pause();
+        recording.recorded += Date.now() - recording.since;
+    }
+}
+
+function interruptInBrowser(): void {
+    if (browserRecording?.recorder.state === 'recording') {
+        pauseInBrowser(browserRecording);
+        interruptListeners.forEach((listener) => listener());
+    }
+}
+
+async function stopInBrowser(recording: BrowserRecording): Promise<Recording> {
+    pauseInBrowser(recording);
+    browserRecording = undefined;
+    clearInterval(recording.meter);
+    const stopped = new Promise((resolve) => recording.recorder.addEventListener('stop', resolve, { once: true }));
+    recording.recorder.stop();
+    await stopped;
+    recording.stream.getTracks().forEach((track) => track.stop());
+    void recording.context?.close();
+
+    const type = recording.recorder.mimeType || recording.chunks[0]?.type || 'audio/webm';
+    const extension = type.startsWith('audio/mp4') ? 'm4a' : type.startsWith('audio/ogg') ? 'ogg' : 'webm';
+    const name = `${recordingName()}.${extension}`;
+    const file = new File(recording.chunks, name, { type: type.split(';')[0] });
+
+    return { path: null, name, type: file.type, duration: recording.recorded / 1000, size: file.size, file: async () => file };
+}
+
+/** A name like `recording-20261216-142501`, as the phones name theirs. */
+function recordingName(): string {
+    const now = new Date();
+    const two = (value: number) => String(value).padStart(2, '0');
+
+    return `recording-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+function noBrowserRecording(): never {
+    throw new MicrophoneError('There is no recording. Start one with native.microphone.start() first.', 'notRecording');
+}
+
+/**
+ * Records from the microphone, with pause, resume, and the sound's level for a meter. Needs
+ * `microphone = true` under [plugins] and a reason in `[permissions] microphone`. Alpha.
+ *
+ * ```ts
+ * const stop = native.microphone.onLevel((level) => setLevel(level));
+ * await native.microphone.start();
+ * // ...
+ * const recording = await native.microphone.stop();
+ * stop();
+ * router.post('/notes', { audio: await recording.file() });
+ * ```
+ *
+ * In the app it records AAC in an `.m4a` file. In a browser and the desktop app it records with
+ * the web's `MediaRecorder`, which needs an https:// page or localhost. A refusal throws a
+ * `MicrophoneError` whose `code` says why.
+ */
+const microphone = {
+    /** Asks for the microphone the first time, then starts recording. */
+    async start(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('start');
+
+            return;
+        }
+
+        await startInBrowser();
+    },
+
+    /** Pauses the recording, which `resume` carries on in the same file. */
+    async pause(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('pause');
+
+            return;
+        }
+
+        pauseInBrowser(browserRecording ?? noBrowserRecording());
+    },
+
+    /**
+     * Carries on a paused recording, such as after a phone call. Throws a `MicrophoneError` with
+     * code `unavailable` while the call still holds the microphone.
+     */
+    async resume(): Promise<void> {
+        if (phone()) {
+            await callMicrophone('resume');
+
+            return;
+        }
+
+        const recording = browserRecording ?? noBrowserRecording();
+
+        if (recording.recorder.state === 'paused') {
+            recording.recorder.resume();
+            recording.since = Date.now();
+        }
+    },
+
+    /** Stops recording, resolving the saved recording, to upload with `native.files.upload` or a form. */
+    async stop(): Promise<Recording> {
+        if (!phone()) {
+            return stopInBrowser(browserRecording ?? noBrowserRecording());
+        }
+
+        const saved = (await callMicrophone<Omit<Recording, 'file'> & { path: string }>('stop'))!;
+
+        return {
+            ...saved,
+            async file() {
+                // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+                const bytes = await callMicrophone<ArrayBuffer | number[]>('read', { path: saved.path });
+
+                return new File([new Uint8Array(bytes ?? [])], saved.name, { type: saved.type });
+            },
+        };
+    },
+
+    /**
+     * Calls `callback` about ten times a second while recording, with the sound's level from
+     * 0 (silence) to 1 (as loud as the microphone hears), for a meter. Returns a function that
+     * stops calling it.
+     */
+    onLevel(callback: (level: number) => void): () => void {
+        if (phone()) {
+            return listenToMicrophone<{ level: number }>('level', ({ level }) => callback(level));
+        }
+
+        levelListeners.add(callback);
+
+        return () => void levelListeners.delete(callback);
+    },
+
+    /**
+     * Calls `callback` when a phone call, another app, or the app leaving the screen pauses the
+     * recording. Show a way to `resume()` it. Returns a function that stops calling it.
+     */
+    onInterrupt(callback: () => void): () => void {
+        if (phone()) {
+            return listenToMicrophone('interrupted', () => callback());
+        }
+
+        interruptListeners.add(callback);
+
+        return () => void interruptListeners.delete(callback);
+    },
+};
+
+/** Listens to the microphone plugin's `event` until the returned function is called. */
+function listenToMicrophone<T>(event: string, callback: (payload: T) => void): () => void {
+    let listening = true;
+
+    listen<T>('microphone', event, (payload) => listening && callback(payload)).catch((error) =>
+        console.error(
+            `${error instanceof Error ? error.message : String(error)}. The microphone needs \`microphone = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+        ),
+    );
+
+    return () => {
+        listening = false;
+    };
+}
+
+/** What `native.media.play()` plays, and what the lock screen and notification show while it plays. */
+export interface MediaItem {
+    /**
+     * An https:// address, or a path on your app's server such as `/storage/episodes/42.mp3`. The
+     * app also plays http:// on localhost and on your app's own server, and files in its own
+     * folders, such as a recording's `path` or a download.
+     */
+    url: string;
+    title: string;
+    artist?: string;
+    album?: string;
+    /** The address of a square image, such as the show's cover. */
+    artwork?: string;
+}
+
+/** Where playback is, as `native.media.state()` resolves it. */
+export interface MediaState {
+    playing: boolean;
+    /** Seconds from the start. */
+    position: number;
+    /** Seconds long, or `null` until it is known and for a live stream. */
+    duration: number | null;
+    /** The address that is playing or paused, or `null` when nothing is. */
+    url: string | null;
+}
+
+/**
+ * What the player did: `position` arrives about once a second while it plays and after a seek,
+ * and `interrupted` when a phone call, another app, or unplugged headphones pause it.
+ */
+export type MediaEvent = 'playing' | 'paused' | 'ended' | 'position' | 'interrupted' | 'stopped' | 'error';
+
+/** A change `native.media.onChange()` hears, with where playback is now. */
+export interface MediaChange extends MediaState {
+    event: MediaEvent;
+    /** Why it could not play, with `error`. */
+    message?: string;
+}
+
+/** Why the player refused, as `MediaError`'s `code` says it. */
+export type MediaErrorCode = 'notAllowed' | 'notPlaying' | 'unavailable' | 'unsupported';
+
+/**
+ * The player refused. `code` says why: `notAllowed` for an address it won't play, such as plain
+ * http:// to another server, or before the user has tapped the page in a browser; `notPlaying`
+ * when nothing is playing or paused; and `unavailable` while a phone call holds the audio.
+ */
+export class MediaError extends Error {
+    constructor(
+        message: string,
+        public readonly code: MediaErrorCode,
+    ) {
+        super(message);
+        this.name = 'MediaError';
+    }
+}
+
+/** Calls the media plugin, turning its refusals into a `MediaError`. */
+async function callMedia<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(`plugin:media|${command}`, args);
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+            const refusal = error as { message: string; code: MediaErrorCode };
+
+            throw new MediaError(refusal.message, refusal.code);
+        }
+
+        throw error;
+    }
+}
+
+/** The `<audio>` element that plays in a browser and the desktop app, and what it plays. */
+let audio: HTMLAudioElement | undefined;
+let audioItem: MediaItem | undefined;
+const mediaListeners = new Set<(change: MediaChange) => void>();
+
+function browserMediaState(): MediaState {
+    if (!audio || !audioItem) {
+        return { playing: false, position: 0, duration: null, url: null };
+    }
+
+    const duration = Number.isFinite(audio.duration) ? audio.duration : null;
+
+    return { playing: !audio.paused && !audio.ended, position: audio.currentTime, duration, url: audioItem.url };
+}
+
+function reportInBrowser(event: MediaEvent, message?: string): void {
+    const change: MediaChange = { ...browserMediaState(), event, ...(message ? { message } : {}) };
+    mediaListeners.forEach((listener) => listener(change));
+
+    // The position bar on the lock screen and in the browser's own controls.
+    if (change.duration !== null) {
+        try {
+            navigator.mediaSession?.setPositionState?.({
+                duration: change.duration,
+                position: Math.min(change.position, change.duration),
+                playbackRate: 1,
+            });
+        } catch {
+            // Browsers refuse a position state they can't show.
+        }
+    }
+}
+
+function audioElement(): HTMLAudioElement {
+    if (audio) {
+        return audio;
+    }
+
+    if (typeof Audio === 'undefined') {
+        throw new MediaError("This browser can't play audio here.", 'unsupported');
+    }
+
+    const element = new Audio();
+    element.preload = 'auto';
+    let ticked = 0;
+    element.addEventListener('playing', () => reportInBrowser('playing'));
+    element.addEventListener('pause', () => audioItem && !element.ended && reportInBrowser('paused'));
+    element.addEventListener('ended', () => reportInBrowser('ended'));
+    element.addEventListener('seeked', () => reportInBrowser('position'));
+    element.addEventListener('timeupdate', () => {
+        if (!element.paused && Date.now() - ticked >= 1000) {
+            ticked = Date.now();
+            reportInBrowser('position');
+        }
+    });
+    element.addEventListener('error', () => {
+        if (audioItem) {
+            reportInBrowser('error', `The audio could not play: ${element.error?.message || "the browser can't play this address."}`);
+        }
+    });
+    audio = element;
+
+    return element;
+}
+
+/** The address to play in a browser: https://, a blob: URL, or http:// on localhost or this page's server. */
+function playableInBrowser(address: string): string {
+    const page = typeof location === 'undefined' ? undefined : location;
+    let url: URL;
+
+    try {
+        url = new URL(address, page?.href);
+    } catch {
+        throw new MediaError(`"${address}" can't be played. Play an https:// address.`, 'notAllowed');
+    }
+
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.hostname === page?.hostname;
+
+    if (url.protocol === 'https:' || url.protocol === 'blob:' || (url.protocol === 'http:' && local)) {
+        return url.href;
+    }
+
+    throw new MediaError(
+        `"${address}" can't be played over ${url.protocol}//. Play it from an https:// address, or from localhost while you develop.`,
+        'notAllowed',
+    );
+}
+
+function seekInBrowser(element: HTMLAudioElement, seconds: number): void {
+    const end = Number.isFinite(element.duration) ? element.duration : Infinity;
+    element.currentTime = Math.min(end, Math.max(0, seconds));
+}
+
+async function playInBrowser(item: MediaItem): Promise<void> {
+    const element = audioElement();
+    const url = playableInBrowser(item.url);
+    audioItem = item;
+    element.src = url;
+
+    const session = typeof navigator === 'undefined' ? undefined : navigator.mediaSession;
+
+    if (session) {
+        session.metadata =
+            typeof MediaMetadata === 'undefined'
+                ? null
+                : new MediaMetadata({
+                      title: item.title,
+                      artist: item.artist ?? '',
+                      album: item.album ?? '',
+                      artwork: item.artwork ? [{ src: item.artwork }] : [],
+                  });
+        const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
+            ['play', () => void element.play().catch(() => {})],
+            ['pause', () => element.pause()],
+            ['stop', () => void mediaPlayer.stop()],
+            ['seekbackward', (details) => seekInBrowser(element, element.currentTime - (details.seekOffset ?? 15))],
+            ['seekforward', (details) => seekInBrowser(element, element.currentTime + (details.seekOffset ?? 15))],
+            ['seekto', (details) => seekInBrowser(element, details.seekTime ?? element.currentTime)],
+        ];
+
+        for (const [action, handler] of actions) {
+            try {
+                session.setActionHandler(action, handler);
+            } catch {
+                // Older browsers don't know every action.
+            }
+        }
+    }
+
+    await playElement(element);
+}
+
+async function playElement(element: HTMLAudioElement): Promise<void> {
+    try {
+        await element.play();
+    } catch (error) {
+        const name = error instanceof Error ? error.name : '';
+
+        // Another play() replaced this one before it started.
+        if (name === 'AbortError') {
+            return;
+        }
+
+        throw new MediaError(
+            name === 'NotAllowedError'
+                ? "The browser won't play audio until the user taps the page. Call native.media.play() from a tap."
+                : `The audio could not play: ${error instanceof Error ? error.message : String(error)}`,
+            name === 'NotAllowedError' ? 'notAllowed' : 'unavailable',
+        );
+    }
+}
+
+function browserAudio(): HTMLAudioElement {
+    if (!audio || !audioItem) {
+        throw new MediaError('Nothing is playing. Start something with native.media.play() first.', 'notPlaying');
+    }
+
+    return audio;
+}
+
+/**
+ * Plays audio that keeps playing in the background, such as podcasts, music, and audiobooks,
+ * with play, pause, and seek on the lock screen and in the notification. A phone call, another
+ * app, or unplugged headphones pause it. Needs `media = true` under [plugins]. Alpha.
+ *
+ * ```ts
+ * const stop = native.media.onChange((change) => setPosition(change.position));
+ *
+ * await native.media.play({
+ *     url: 'https://cdn.acme.com/episodes/42.mp3',
+ *     title: 'Episode 42',
+ *     artist: 'The Acme Show',
+ *     artwork: 'https://cdn.acme.com/covers/acme.jpg',
+ * });
+ * ```
+ *
+ * In a browser and the desktop app it plays with an `<audio>` element and shows the browser's
+ * own media controls through the Media Session API. A refusal throws a `MediaError` whose `code`
+ * says why. For video, use a `<video>` element, which plays full screen in the app.
+ */
+const mediaPlayer = {
+    /** Starts playing `item`, replacing what was playing. */
+    async play(item: MediaItem): Promise<void> {
+        if (phone()) {
+            await callMedia('play', { item });
+
+            return;
+        }
+
+        await playInBrowser(item);
+    },
+
+    async pause(): Promise<void> {
+        if (phone()) {
+            await callMedia('pause');
+
+            return;
+        }
+
+        browserAudio().pause();
+    },
+
+    /** Carries on from where it paused, or from the start once it ended. */
+    async resume(): Promise<void> {
+        if (phone()) {
+            await callMedia('resume');
+
+            return;
+        }
+
+        const element = browserAudio();
+
+        if (element.ended) {
+            element.currentTime = 0;
+        }
+
+        await playElement(element);
+    },
+
+    /** Stops playing, and takes the controls off the lock screen and the notification. */
+    async stop(): Promise<void> {
+        if (phone()) {
+            await callMedia('stop');
+
+            return;
+        }
+
+        if (!audio || !audioItem) {
+            return;
+        }
+
+        audioItem = undefined;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+
+        if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+            navigator.mediaSession.metadata = null;
+        }
+
+        reportInBrowser('stopped');
+    },
+
+    /** Moves to `seconds` from the start. */
+    async seek(seconds: number): Promise<void> {
+        if (phone()) {
+            await callMedia('seek', { seconds });
+
+            return;
+        }
+
+        seekInBrowser(browserAudio(), seconds);
+    },
+
+    /** Where playback is: whether it plays, its position and duration in seconds, and its address. */
+    async state(): Promise<MediaState> {
+        if (phone()) {
+            return (await callMedia<MediaState>('state'))!;
+        }
+
+        return browserMediaState();
+    },
+
+    /**
+     * Calls `callback` with each thing the player does, including from the lock screen: when it
+     * plays, pauses, ends, is interrupted, or stops, and its position about once a second while
+     * it plays. Returns a function that stops calling it.
+     */
+    onChange(callback: (change: MediaChange) => void): () => void {
+        if (phone()) {
+            return listenToMedia(callback);
+        }
+
+        mediaListeners.add(callback);
+
+        return () => void mediaListeners.delete(callback);
+    },
+};
+
+/** Listens to the media plugin's changes until the returned function is called. */
+function listenToMedia(callback: (change: MediaChange) => void): () => void {
+    let listening = true;
+
+    listen<MediaChange>('media', 'change', (change) => listening && callback(change)).catch((error) =>
+        console.error(
+            `${error instanceof Error ? error.message : String(error)}. The player needs \`media = true\` under [plugins] in lairport.toml, then run \`lairport sync\` and rebuild the app.`,
+        ),
+    );
+
+    return () => {
+        listening = false;
+    };
+}
 
 /** Tauri's `BaseDirectory` values: the user's documents, which on a phone are the app's own, and downloads. */
 const DOCUMENT_DIRECTORY = 6;
@@ -2634,8 +3433,11 @@ export const native = {
     device,
     files,
     keyboard,
+    media: mediaPlayer,
+    microphone,
     notifications,
     push,
+    review,
     storage,
     clipboard,
     dialog,

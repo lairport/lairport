@@ -246,6 +246,10 @@ fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, action:
             "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it Release to testing tracks for this app"
         }
         404 => "create the app in Play Console with app.id as its package name first; the API cannot create apps",
+        // Play's bare FAILED_PRECONDITION gives no reason; on production it's usually missing access.
+        400 if message.to_lowercase().contains("precondition check failed") => {
+            "Google Play gives no reason for this. For a first production release, it usually means the developer account doesn't have production access yet: Play Console's Dashboard shows whether closed testing requirements are met and offers Apply for production. Otherwise, check Play Console's Publishing overview and Policy status for anything blocking releases"
+        }
         _ => "the message from Google Play says what to change",
     };
     Err(miette!(code = "submit::google_play", help = help, "Google Play could not {action} ({status}): {message}"))

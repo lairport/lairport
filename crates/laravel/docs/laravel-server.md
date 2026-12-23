@@ -34,7 +34,7 @@ The provider serves three files from your application's base path. You don't con
 | Route | Served when |
 | --- | --- |
 | `/.well-known/lairport/path-configuration.json` | `lairport.toml` is valid. It lists the app's tabs and navigation rules. The app doesn't read it yet, as the [navigation](/navigation/) guide explains. |
-| `/.well-known/assetlinks.json` | `deep_links.hosts` and `deep_links.android_fingerprints` are both set. Android checks it before opening your links in the app. |
+| `/.well-known/assetlinks.json` | `deep_links.hosts` and `deep_links.android_fingerprints` are both set. Android checks it before opening your links in the app, and before your pages sign in with your site's passkeys. |
 | `/.well-known/apple-app-site-association` | `deep_links.hosts` and `ios.team_id` are both set. iOS checks it before opening your links in the app. |
 
 The [configuration reference](/configuration/) describes the `deep_links` keys.

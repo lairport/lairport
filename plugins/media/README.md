@@ -1,0 +1,61 @@
+# Lairport Media
+
+Audio that keeps playing in the background for [Lairport](https://lairport.app) apps, such as podcasts, music, and audiobooks. Play, pause, and seek from the lock screen and the notification, and the player pauses for phone calls and when headphones are unplugged. It plays with Media3 on Android and AVPlayer on iOS. In alpha.
+
+You don't add this crate yourself. Enable it in your app's `lairport.toml`, and `lairport sync` adds it, along with the `audio` background mode iOS needs:
+
+```toml
+[plugins]
+media = true
+```
+
+Then use it from an Inertia page with `@lairport/core`:
+
+```js
+import { native } from '@lairport/core';
+
+const stop = native.media.onChange((change) => setPosition(change.position));
+
+await native.media.play({
+    url: 'https://cdn.acme.com/episodes/42.mp3',
+    title: 'Episode 42',
+    artist: 'The Acme Show',
+    artwork: 'https://cdn.acme.com/covers/acme.jpg',
+});
+```
+
+The player plays https:// addresses, http:// on localhost and on your app's own server, and files in the app's own folders, such as a recording or a download.
+
+Read [Playing Media](https://docs.lairport.app/media/) guide.
+
+## In Any Tauri App
+
+The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+
+```sh
+cargo add lairport-media@0.1.0-alpha.1
+npm install @lairport/plugin-media
+```
+
+Register the plugin with your app's builder:
+
+```rust
+tauri::Builder::default().plugin(lairport_media::init())
+```
+
+Then grant `media:default` in your capability, such as `src-tauri/capabilities/default.json`, and add `audio` to `UIBackgroundModes` in iOS's `Info.plist`, so the audio keeps playing with the app in the background. Android needs nothing more: the plugin's own manifest adds the foreground service. Now call it from your frontend:
+
+```js
+import { onChange, play, seek } from '@lairport/plugin-media';
+
+const listener = await onChange((change) => console.log(change.event, change.position));
+await play({ url: 'https://cdn.acme.com/episodes/42.mp3', title: 'Episode 42' });
+await seek(90);
+await listener.unregister();
+```
+
+A refusal throws a `MediaError` whose `code` says why, such as `notAllowed`. The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. A Lairport app calls it through `@lairport/core` instead, where the web and the desktop app play with an `<audio>` element and the Media Session API.
+
+## License
+
+Licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

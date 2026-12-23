@@ -380,10 +380,14 @@ impl Project {
     }
 
     /// Every `laravel-rust` version in `Cargo.lock`. Two mean the server builds two `laravel`
-    /// crates and stops compiling.
+    /// crates and stops compiling. An app inside a parent workspace shares the parent's lock.
     pub fn locked_laravel_rust(&self) -> Vec<String> {
         std::fs::read_to_string(self.path("Cargo.lock"))
             .ok()
+            .or_else(|| {
+                let (manifest, _) = self.enclosing_workspace()?;
+                std::fs::read_to_string(manifest.with_file_name("Cargo.lock")).ok()
+            })
             .and_then(|text| text.parse::<DocumentMut>().ok())
             .and_then(|lock| {
                 let packages = lock.get("package")?.as_array_of_tables()?;
@@ -487,12 +491,14 @@ impl Project {
 
 /// The oldest and newest `laravel-rust` minor versions this release works with. `lairport-laravel`
 /// asks Cargo for the same range, and a test keeps the two in step.
-pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 3));
+pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 5));
 
-/// The versions in [`LARAVEL_RUST`], as messages name them: "0.2 and 0.3".
+/// The versions in [`LARAVEL_RUST`], as messages name them: "0.2, 0.3, 0.4 and 0.5".
 pub fn laravel_rust_range() -> String {
-    let ((a, b), (c, d)) = LARAVEL_RUST;
-    format!("{a}.{b} and {c}.{d}")
+    let ((major, oldest), (_, newest)) = LARAVEL_RUST;
+    let mut versions: Vec<String> = (oldest..=newest).map(|minor| format!("{major}.{minor}")).collect();
+    let last = versions.pop().unwrap_or_default();
+    if versions.is_empty() { last } else { format!("{} and {last}", versions.join(", ")) }
 }
 
 /// How to move an app to the newest `laravel-rust` lairport works with.

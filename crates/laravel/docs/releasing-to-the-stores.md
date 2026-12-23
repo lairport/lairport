@@ -130,7 +130,7 @@ To upload a file you built yourself, pass its path with the `--path` option. To 
 lairport submit android --track alpha --dry-run
 ```
 
-The command signs in with a Google Play service account. Its key is read from the file named by `GOOGLE_APPLICATION_CREDENTIALS`, or, when that isn't set, from `~/.lairport/google-play.json`.
+The command signs in with a Google Play service account. Its key is read from the file named by `GOOGLE_APPLICATION_CREDENTIALS`. When that isn't set, it's read from the app's own key at `~/.lairport/google-play/<app.id>.json`, if there is one, and otherwise from `~/.lairport/google-play.json`, which every app on your machine shares.
 
 Thankfully, you don't need to click through the Google Cloud Console to make one. With the [gcloud CLI](https://cloud.google.com/sdk/docs/install) installed and signed in, the `credentials android setup` command creates a Google Cloud project, enables the Google Play Android Developer API, and creates a service account whose key it saves there:
 
@@ -138,7 +138,7 @@ Thankfully, you don't need to click through the Google Cloud Console to make one
 lairport credentials android setup
 ```
 
-Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address and give it Release to testing tracks for your app. It waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. The `--dry-run` option prints the `gcloud` commands without running them.
+Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address and give it Release to testing tracks for your app. It waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. Another app on the same Play account can use the same service account: invite it for that app too. For an app on a different Play developer account, the `--separate` option keeps that app's key in its own file, so the two keys never replace each other. The `--dry-run` option prints the `gcloud` commands without running them.
 
 Create your app in the Play Console with `app.id` as its package name before the first upload; after that, its first bundle can go up from `submit android` or `build android --cloud --submit`, with no upload by hand. Some apps created before Play asked for the package name keep their releases as drafts until you roll one out in the Play Console; later uploads go out on their own. If Google Play doesn't send a change for review on its own, the command tells you to send it from the Play Console, under Publishing overview.
 
@@ -243,7 +243,7 @@ hosts = ["acme.com"]
 android_fingerprints = ["63:FA:16:..."]
 ```
 
-`lairport doctor --release` checks each host's `assetlinks.json` for that key and prints the JSON to serve when one is missing, and each send to Google Play warns about the same. Leave Change key and Request upload key reset alone on Play Console's App signing page unless you mean to: a new app signing key breaks every link file and every update over installed copies.
+Google Play may later rotate your app to a newer key on its own, and phones then report the newer key as the signer. Your links keep working with the original key, which the Signing page shows, because Android accepts it through the key's rotation history; you may list the newer key from Play Console's App signing page too. `lairport doctor --release` checks each host's live `assetlinks.json` for these keys, whoever serves it, and prints the JSON to serve when one is missing, and each send to Google Play warns about the same. Leave Change key and Request upload key reset alone on Play Console's App signing page unless you mean to: a new app signing key breaks every link file and every update over installed copies.
 
 ### iOS Builds and Submission
 

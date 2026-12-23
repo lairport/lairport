@@ -671,9 +671,10 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
     checks
 }
 
-/// Whether Android opens `[deep_links] hosts` links in the app. Each host's assetlinks.json must
-/// list the key Google Play signs the app with, which Lairport Cloud reads after its first send,
-/// as well as `android_fingerprints`. Nothing without hosts.
+/// Whether Android opens `[deep_links] hosts` links in the app: each host's live assetlinks.json
+/// must list the keys Google Play signs the app with, which Lairport Cloud reads after its first
+/// send, and the keys in `android_fingerprints`. Who serves the file doesn't matter, so a host that
+/// lists every key passes even when `android_fingerprints` lacks Play's. Nothing without hosts.
 pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
     const G: &str = "Release";
     let file = lairport_config::FILE_NAME;
@@ -682,24 +683,20 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
     }
     let mut checks = Vec::new();
     let mut wanted: Vec<String> = config.deep_links.android_fingerprints.iter().map(|key| key.to_uppercase()).collect();
-    let signing = crate::cloud::Cloud::connect()
+    // Play's keys: its app signing key, and after a rotation the key phones see now.
+    let play: Vec<String> = crate::cloud::Cloud::connect()
         .ok()
         .and_then(|cloud| cloud.call("GET", "/v1/projects", None).ok())
         .and_then(|apps| {
-            let app = apps.as_array()?.iter().find(|app| app["app_id"] == config.app.id.as_str())?;
-            app["play_signing_sha256"].as_str().map(str::to_owned)
-        });
-    if let Some(key) = signing {
-        if wanted.contains(&key) {
-            checks.push(Check::ok(G, "App signing key in [deep_links]", key));
-        } else {
-            checks.push(
-                Check::fail(G, "App signing key in [deep_links]", format!("android_fingerprints doesn't list Google Play's app signing key {key}"))
-                    .hint(format!(
-                        "add \"{key}\" to android_fingerprints under [deep_links] in {file}. Android checks the key Google Play signs with, not your upload key"
-                    )),
-            );
-            wanted.push(key);
+            let app = apps.as_array()?.iter().find(|app| app["app_id"] == config.app.id.as_str())?.clone();
+            app["play_signing_sha256"]
+                .as_str()
+                .map(|keys| keys.split(',').map(|key| key.trim().to_uppercase()).collect())
+        })
+        .unwrap_or_default();
+    for key in &play {
+        if !wanted.contains(key) {
+            wanted.push(key.clone());
         }
     }
     if wanted.is_empty() {
@@ -712,7 +709,7 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
         return checks;
     }
     let paste = serde_json::json!([{
-        "relation": ["delegate_permission/common.handle_all_urls"],
+        "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
         "target": { "namespace": "android_app", "package_name": config.app.id, "sha256_cert_fingerprints": wanted },
     }]);
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -745,10 +742,23 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
             .filter(|key| !listed.as_ref().is_some_and(|keys| keys.contains(key)))
             .map(String::as_str)
             .collect();
+        // lairport-laravel serves android_fingerprints, so a missing Play key goes there.
+        let unset: Vec<&str> = missing
+            .iter()
+            .copied()
+            .filter(|key| {
+                play.iter().any(|each| each == key)
+                    && !config.deep_links.android_fingerprints.iter().any(|each| each.eq_ignore_ascii_case(key))
+            })
+            .collect();
+        let fix = match unset.as_slice() {
+            [] => format!("serve this at {url}: {paste}"),
+            keys => format!(
+                "add {} to android_fingerprints under [deep_links] in {file} and deploy, so lairport-laravel serves it, or serve this at {url}: {paste}",
+                keys.iter().map(|key| format!("\"{key}\"")).collect::<Vec<_>>().join(", ")
+            ),
+        };
         let name = format!("{host} assetlinks.json");
-        let fix = format!(
-            "deploy with android_fingerprints set and lairport-laravel serves it, or serve this at {url}: {paste}"
-        );
         match listed {
             None => checks.push(Check::fail(G, name, format!("{url} can't be read")).hint(fix)),
             Some(_) if missing.is_empty() => {

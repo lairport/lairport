@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Gives a made app the data its screenshot check signs in with, after its migrations ran. Only the
+# apps that arrive with their own users need it; the starter kits register one in the check.
+#
+#   tests/starter-kits/seed huis /tmp/huis-app
+set -euo pipefail
+
+kit="${1:?usage: seed <kit> <app dir>}"
+cd "${2:?usage: seed <kit> <app dir>}"
+case "$kit" in
+    huis)
+        # The seeder's test@example.com / password, who joins a household as its owner.
+        cargo run -q -- db:seed
+        cargo run -q -- household:create "Sunny House"
+        cargo run -q -- household:add-user sunny-house test@example.com --owner
+        ;;
+esac

@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Play audio in the background with lock-screen controls, control it, read where it is, and hear what it does."
+permissions = ["allow-play", "allow-pause", "allow-resume", "allow-stop", "allow-seek", "allow-state", "allow-register-listener", "allow-remove-listener"]

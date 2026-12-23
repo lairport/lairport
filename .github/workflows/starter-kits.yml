@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kit: [existing, flux, shadcn, hybrid, native]
+        kit: [existing, flux, shadcn, hybrid, native, huis, dont-text-them]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -80,7 +80,7 @@ jobs:
       fail-fast: false
       # Every platform, or Android and the Linux desktop on the nightly check of main.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]' || '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-macos","name":"macOS desktop","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-windows","name":"Windows desktop","os":"windows-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]') }}
+        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"huis","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"dont-text-them","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]' || '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"huis","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"dont-text-them","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-macos","name":"macOS desktop","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-windows","name":"Windows desktop","os":"windows-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -127,9 +127,15 @@ jobs:
           sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
 
       # AXe taps the system's "Open in" alert that a deep link from outside the app shows.
+      # AXe is pinned: 2.3.0 refuses to tap the "Open in" alert, so the deep link checks failed on iOS
+      # while 2.2.0 passed them. Move the version by hand, once a run passes.
       - name: Install XcodeGen and AXe
         if: matrix.platform == 'ios'
-        run: brew install -q xcodegen cameroncooke/axe/axe
+        run: |
+          brew install -q xcodegen
+          mkdir -p "$HOME/axe"
+          curl -fsSL https://github.com/cameroncooke/AXe/releases/download/v2.2.0/AXe-macOS-v2.2.0-universal.tar.gz | tar -xz -C "$HOME/axe"
+          echo "$HOME/axe" >> "$GITHUB_PATH"
 
       - run: tests/starter-kits/start-postgres
       - run: cargo build -p lairport
@@ -154,7 +160,15 @@ jobs:
           printf '[profile.dev.package.bcrypt]\nopt-level = 3\n\n[profile.dev.package.blowfish]\nopt-level = 3\n' >> .cargo/config.toml
           npm run -s build
           cargo build -q
-          cargo run -q -- migrate --force
+          # An app with no database has no migrate command.
+          [[ "${{ matrix.kit }}" == dont-text-them ]] || cargo run -q -- migrate --force
+          "$GITHUB_WORKSPACE/tests/starter-kits/seed" ${{ matrix.kit }} .
+
+      # An app that pins its own Rust version, as dont-text-them does, builds with that one.
+      - name: Add the Android target to the app's Rust
+        if: matrix.platform == 'android'
+        working-directory: ${{ env.APP }}
+        run: rustup target add x86_64-linux-android
 
       - name: Build for Android
         if: matrix.platform == 'android'

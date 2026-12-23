@@ -308,7 +308,8 @@ pub struct DeepLinks {
     pub hosts: Vec<String>,
     /// SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from
     /// Play Console under Test and release, App integrity. The Laravel package serves them in
-    /// `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app.
+    /// `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app
+    /// and before the app's pages sign in with the site's passkeys.
     #[serde(default)]
     pub android_fingerprints: Vec<String>,
 }
@@ -332,6 +333,11 @@ pub struct Permissions {
     /// Why the app reads the photo library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photos: Option<String>,
+    /// Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS
+    /// asks only to add, so the app never sees the user's other photos. Android 9 and earlier ask
+    /// for storage, and later versions ask for nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_photos: Option<String>,
     /// Why the app uses the device's location while it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
@@ -368,7 +374,8 @@ pub struct Plugins {
     pub browser: bool,
     /// Photos and videos from the camera and the photo library, for `native.camera` and
     /// `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also
-    /// `permissions.microphone`. The photo library needs no permission. Alpha.
+    /// `permissions.microphone`. Picking from the photo library needs no permission, and saving
+    /// to it needs `permissions.save_photos`. Alpha.
     #[serde(default)]
     pub camera: bool,
     /// Read and write the clipboard.
@@ -395,6 +402,16 @@ pub struct Plugins {
     /// it, and the bar above it on iOS. Alpha.
     #[serde(default)]
     pub keyboard: bool,
+    /// Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for
+    /// `native.media`, with play, pause, and seek on the lock screen and in the notification.
+    /// Adds the `audio` background mode to the iOS app. Needs no permission. Alpha.
+    #[serde(default)]
+    pub media: bool,
+    /// Microphone recording for `native.microphone`: start, pause, resume, and stop, with the
+    /// sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`.
+    /// Alpha.
+    #[serde(default)]
+    pub microphone: bool,
     /// Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`.
     #[serde(default)]
     pub notification: bool,
@@ -425,6 +442,10 @@ pub struct Plugins {
     /// Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub privacy_screen: bool,
+    /// The store's own review prompt, for `native.review`: Google Play's in-app review on
+    /// Android and StoreKit's on iOS. Needs no permission. Alpha.
+    #[serde(default)]
+    pub review: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
     /// `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]

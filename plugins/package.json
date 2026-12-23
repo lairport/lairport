@@ -6,6 +6,9 @@
         "browser",
         "camera",
         "keyboard",
+        "media",
+        "microphone",
+        "review",
         "share"
     ],
     "scripts": {
