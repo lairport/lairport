@@ -60,8 +60,8 @@ fn refused(code: Option<&str>, message: Option<String>) -> Value {
 }
 
 /// The address of a web page the browser can show, encoded as the phones need it: before iOS 17,
-/// `URL(string:)` refuses one with a space or a `|`. Other schemes, such as `javascript:` or `file:`, would run in or read from the app
-/// rather than show a page.
+/// `URL(string:)` refuses one with a space or a `|`. Other schemes, such as `javascript:` or
+/// `file:`, would run in or read from the app rather than show a page.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn web_page(url: &str) -> Result<String, Value> {
     match Url::parse(url) {
