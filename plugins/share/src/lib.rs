@@ -89,6 +89,17 @@ impl Words {
     }
 }
 
+/// Whether the copies stay after the sheet's answer, for the app that got them may still be reading.
+/// `closed` says only that the app's screen is gone: the sheet may still be open, and the user may
+/// yet choose an app.
+#[cfg(any(mobile, test))]
+fn copies_stay(answer: &Result<bool, Value>) -> bool {
+    match answer {
+        Ok(shared) => *shared,
+        Err(refusal) => refusal["code"] == "closed",
+    }
+}
+
 #[cfg(mobile)]
 mod phone {
     use std::path::PathBuf;
@@ -158,20 +169,24 @@ mod phone {
             .map_err(unavailable)??;
 
         let native = webview.state::<Native<R>>();
-        let answer: Result<Shared, _> =
-            native.0.run_mobile_plugin_with_webview_async(&webview, "share", NativeShare { words, files }).await;
+        let answer = native
+            .0
+            .run_mobile_plugin_with_webview_async(&webview, "share", NativeShare { words, files })
+            .await
+            .map(|Shared { shared }| shared)
+            .map_err(|error| match error {
+                PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
+                other => unavailable(other),
+            });
 
-        // The app that got the files may still be reading them. The next launch after a day deletes those.
-        if !matches!(answer, Ok(Shared { shared: true })) {
+        // The first launch after a day deletes the copies that stay.
+        if !super::copies_stay(&answer) {
             std::thread::spawn(move || {
                 std::thread::sleep(LATE);
                 let _ = std::fs::remove_dir_all(folder);
             });
         }
-        answer.map_err(|error| match error {
-            PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
-            other => unavailable(other),
-        })
+        answer.map(|shared| Shared { shared })
     }
 
     /// The folders whose files a page may share are the documents folder, `lairport-files` in the
@@ -202,7 +217,7 @@ mod phone {
 mod tests {
     use serde_json::json;
 
-    use super::{refused, Words};
+    use super::{copies_stay, refused, Words};
 
     #[test]
     fn gives_each_refusal_a_code_the_page_knows() {
@@ -212,6 +227,19 @@ mod tests {
         assert_eq!(refused(Some("ORIGIN_UNAVAILABLE"), None)["code"], "closed");
         assert_eq!(refused(Some("busy"), Some("No.".to_owned())), json!({ "message": "No.", "code": "busy" }));
         assert_eq!(refused(None, None)["code"], "unavailable");
+    }
+
+    #[test]
+    fn keeps_the_copies_an_app_may_still_read() {
+        assert!(copies_stay(&Ok(true)));
+        // The sheet may still be open after the app's screen closed.
+        assert!(copies_stay(&Err(refused(Some("ORIGIN_UNAVAILABLE"), None))));
+        assert!(copies_stay(&Err(refused(Some("closed"), Some("Closed.".to_owned())))));
+
+        assert!(!copies_stay(&Ok(false)));
+        for code in [Some("RESULT_PENDING"), Some("unavailable"), None] {
+            assert!(!copies_stay(&Err(refused(code, None))), "{code:?}");
+        }
     }
 
     #[test]

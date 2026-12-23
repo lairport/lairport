@@ -72,7 +72,9 @@ for (const recording of await recordings()) {
 
 `recordings()` lists the newest first. A recording that was running or paused when the app closed is among them, so call it when your app starts. Ask again at each start rather than keep a path, as iOS may move the app's files when it updates the app. iOS leaves the folder out of its backups. On Android, exclude `lairport-files/recordings/` from the `root` domain in your backup rules to do the same.
 
-A refusal throws a `MicrophoneError` whose `code` says why, such as `permissionDenied`. The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. A Lairport app calls it through `@lairport/core` instead, where the web and the desktop app record with `MediaRecorder`.
+A refusal throws a `MicrophoneError` whose `code` says why, such as `permissionDenied`. Ask for one permission at a time: while another plugin's question is open, such as the camera's, Android doesn't show the microphone's, and `start()` throws `permissionDenied`.
+
+The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. A Lairport app calls it through `@lairport/core` instead, where the web and the desktop app record with `MediaRecorder`.
 
 ## License
 

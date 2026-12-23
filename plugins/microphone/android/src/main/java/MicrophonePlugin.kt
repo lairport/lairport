@@ -50,6 +50,10 @@ class MicrophonePlugin(private val activity: Activity) : Plugin(activity) {
     private var recorder: MediaRecorder? = null
     private var paused = false
 
+    /** The calls that wait for the answer to the permission prompt. */
+    private val asking = mutableSetOf<Invoke>()
+    private val answerLost = Runnable { asking.toList().forEach { allowed(it) } }
+
     /** A phone call, or another app that records or plays, takes the audio focus: pause, and tell the page. */
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -77,13 +81,20 @@ class MicrophonePlugin(private val activity: Activity) : Plugin(activity) {
                     code = "noReason"
                 )
                 getPermissionState("microphone") == PermissionState.GRANTED -> begin(invoke)
-                else -> requestPermissionForAlias("microphone", invoke, "allowed")
+                else -> {
+                    // This prompt closes with a resume of its own, which answers any lost call too.
+                    main.removeCallbacks(answerLost)
+                    asking += invoke
+                    requestPermissionForAlias("microphone", invoke, "allowed")
+                }
             }
         }
     }
 
     @PermissionCallback
     fun allowed(invoke: Invoke) {
+        // Tauri gives a call that took another's callback two answers, and the first counts.
+        if (!asking.remove(invoke)) return
         if (getPermissionState("microphone") == PermissionState.GRANTED) {
             main.post { begin(invoke) }
         } else {
@@ -170,12 +181,26 @@ class MicrophonePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /**
+     * Answers a call whose prompt closed without telling it. Tauri keeps one permission callback for
+     * the app, so another plugin that asks meanwhile, such as the camera, takes this one's. Android
+     * gives the answer before the app's screen resumes. A screen that Android makes again resumes
+     * for a moment behind an open prompt, so this waits, and `onPause` stops it.
+     */
+    override fun onResume() {
+        if (asking.isNotEmpty()) main.postDelayed(answerLost, 500)
+    }
+
+    override fun onPause() = main.removeCallbacks(answerLost)
+
     /** Android silences the microphone of an app that isn't on screen, so the recording pauses there too. */
     override fun onStop() {
         main.post { interrupt() }
     }
 
     override fun onDestroy() {
+        // The page that asked is gone with the screen.
+        if (activity.isFinishing) asking.clear()
         recorder?.let { end(it) }
     }
 

@@ -69,7 +69,7 @@ The file is in the app's cache, in `lairport-files/camera`, until the app next s
 - `lairport-files` in the data folder and in the cache folder.
 - `lairport-microphone`, where older versions of the microphone plugin recorded: in the cache folder on Android, and the temporary folder on iOS.
 
-`save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos. A sound recording can start with the same bytes as a video, so `save` also refuses a video whose type is `audio/*` or whose name ends as a sound file's does, such as `.m4a`.
+`save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos. An MP4 file can hold only sound, so `save` looks for a picture track in it, and refuses a file without one. It also refuses a video whose type is `audio/*` or whose name ends as a sound file's does, such as `.m4a`, as a WebM recording starts as a video does.
 
 ### Size, Format and Location
 
@@ -83,7 +83,7 @@ The file is in the app's cache, in `lairport-files/camera`, until the app next s
 
 A picked HEIC photo comes back as a JPEG on both phones, as most browsers and servers can't show HEIC. Android 8.1 and earlier can't read HEIC, so there the plugin refuses it, unless you pass `keepLocation: true`, which gives you the original.
 
-By default, photos lose their location, so your app doesn't upload where your user was. The rest of a picked photo's metadata stays, such as its orientation. When the location can't be taken out of the file, the photo is saved as a new JPEG. When Android can't read the photo to do that, such as a TIFF with a location, the plugin refuses it, unless you pass `keepLocation: true`. A new JPEG has no metadata, so with `maxSize`, or from HEIC, there is no location left to keep. A photo from `takePhoto` on iOS never has one, and Android's photo picker may remove it before your app gets the photo, even with `keepLocation: true`.
+By default, photos lose their location, so your app doesn't upload where your user was. The rest of a picked photo's metadata stays, such as its orientation. When the location can't be taken out of the file, the photo is saved as a new JPEG. So is a motion photo, as the short video behind it can hold the location too: you get the picture without the video, unless you pass `keepLocation: true`. When Android can't read the photo to do that, such as a TIFF with a location, the plugin refuses it, unless you pass `keepLocation: true`. A new JPEG has no metadata, so with `maxSize`, or from HEIC, there is no location left to keep. A photo from `takePhoto` on iOS never has one, and Android's photo picker may remove it before your app gets the photo, even with `keepLocation: true`.
 
 Videos keep their location. Remove it on your server if you don't want it.
 
@@ -167,6 +167,8 @@ if (camera === 'denied') {
 ```
 
 Ask even when `checkPermissions` gives `'denied'`. Android doesn't say whether it would still ask, such as after your user closed its question without an answer. When the phone no longer asks, `requestPermissions` gives `'denied'` again.
+
+Ask for one permission at a time. While another plugin's question is open, such as the microphone's, Android doesn't show the camera's, and the call throws `permissionDenied`.
 
 ### Platforms
 

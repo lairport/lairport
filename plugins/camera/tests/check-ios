@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The camera check on the iOS simulator: builds the check app, allows it to add to the photo
+# The camera check on the iOS simulator: runs the plugin's Swift tests, builds the check app, allows it to add to the photo
 # library, and runs the page, which on iOS only saves a photo and a video to the library, since
 # the simulator has no camera. Then finds both in the simulator's photo library. Writes
 # server.log and screenshots to out/, and exits non-zero unless every check passes. Runs on
@@ -20,6 +20,17 @@ device="$(xcrun simctl list devices available --json \
 echo "Simulator: $device"
 xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl bootstatus "$device" -b > /dev/null
+
+# The Swift tests need Tauri's iOS API beside the plugin, as a Tauri build puts it there.
+tauri="$(cargo metadata --locked --format-version 1 --manifest-path "$repo/plugins/Cargo.toml" \
+    | jq -r '.packages[] | select(.name == "tauri") | .manifest_path')"
+api="$repo/plugins/camera/.tauri/tauri-api"
+rm -rf "$api" && mkdir -p "$(dirname "$api")"
+cp -R "$(dirname "$tauri")/mobile/ios-api" "$api" || exit 1
+(cd "$repo/plugins/camera/ios" && xcodebuild -scheme lairport-camera \
+    -destination "platform=iOS Simulator,id=$device" test) > "$out/media-tests.log" 2>&1 \
+    || { tail -40 "$out/media-tests.log"; echo "FAIL MediaTests"; exit 1; }
+echo "PASS MediaTests"
 
 "$here/make-app" /tmp/camera-app || exit 1
 (cd /tmp/camera-app && "$repo/target/debug/lairport" build ios --debug --simulator) > "$out/build.log" 2>&1 \

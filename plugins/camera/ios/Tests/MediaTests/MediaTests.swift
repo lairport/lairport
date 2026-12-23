@@ -100,6 +100,23 @@ final class MediaTests: XCTestCase {
     XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 400)
   }
 
+  func testSavesAMotionPhotoWithoutItsVideo() throws {
+    for text in ["GCamera:MotionPhoto=\"1\"", "GCamera:MicroVideo=\"1\""] {
+      let motion = sidewaysPhoto() + Data(text.utf8) + Data("the video".utf8)
+      let file = try picked(motion, as: "jpg")
+
+      let saved = try media.save(file, name: "a.jpg", maxSize: nil, quality: nil, keepLocation: false)
+      let jpeg = try Data(contentsOf: URL(fileURLWithPath: saved.path))
+      XCTAssertEqual(saved.mimeType, "image/jpeg")
+      XCTAssertNil(jpeg.range(of: Data("the video".utf8)))
+      XCTAssertNil(properties(of: jpeg)[kCGImagePropertyGPSDictionary])
+      XCTAssertEqual(size(of: jpeg).0, 200)
+
+      let kept = try media.save(file, name: "a.jpg", maxSize: nil, quality: nil, keepLocation: true)
+      XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: kept.path)), motion)
+    }
+  }
+
   func testKeepsTheLocationWhenAsked() throws {
     let file = try picked(sidewaysPhoto(), as: "jpg")
 

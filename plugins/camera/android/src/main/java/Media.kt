@@ -27,6 +27,12 @@ object Media {
     private val REMOVABLE = setOf("image/jpeg", "image/png", "image/webp")
     private val UNLOCATED = setOf("image/gif", "image/bmp", "image/x-ms-bmp", "image/svg+xml")
 
+    /**
+     * What the text of a photo has when it can hold a location that `ExifInterface` leaves there: in
+     * its XMP, or in the video behind a motion photo.
+     */
+    private val LOCATED_TEXTS = listOf("GPSLatitude", "MotionPhoto", "MicroVideo")
+
     /** The TIFF tag that says where a photo's location is. */
     private const val GPS_DIRECTORY = 0x8825
 
@@ -117,7 +123,7 @@ object Media {
         when (saved.mimeType) {
             in UNLOCATED -> true
             in REMOVABLE -> removeLocation(saved.file)
-            else -> isUnlocatedTiff(saved.file) && !contains(saved.file, "GPSLatitude")
+            else -> isUnlocatedTiff(saved.file) && !contains(saved.file, listOf("GPSLatitude"))
         }
     } catch (error: Exception) {
         false
@@ -126,10 +132,11 @@ object Media {
     /**
      * Removes the location from a JPEG, PNG, or WebP, without encoding it again. The rest of its
      * EXIF stays, such as the orientation. `false` when its XMP, which is text, has a location too:
-     * ExifInterface leaves that in the file, whatever happens to `TAG_XMP`.
+     * ExifInterface leaves that in the file, whatever happens to `TAG_XMP`. Also `false` for a motion
+     * photo, which has a video behind the picture, with a location of its own.
      */
     fun removeLocation(file: File): Boolean {
-        if (contains(file, "GPSLatitude")) return false
+        if (contains(file, LOCATED_TEXTS)) return false
         val exif = ExifInterface(file.absolutePath)
         val tags = LOCATION_TAGS.filter { exif.hasAttribute(it) }
         if (tags.isNotEmpty()) {
@@ -139,17 +146,19 @@ object Media {
         return true
     }
 
-    /** Whether `text` is anywhere in `file`, which is read in parts, as a photo can be larger than the memory. */
-    private fun contains(file: File, text: String): Boolean = file.inputStream().use { input ->
+    /** Whether any of `texts` is in `file`, which is read in parts, as a photo can be larger than the memory. */
+    private fun contains(file: File, texts: List<String>): Boolean = file.inputStream().use { input ->
         val buffer = ByteArray(64 * 1024)
+        val longest = texts.maxOf { it.length }
         var kept = 0
         while (true) {
             val read = input.read(buffer, kept, buffer.size - kept)
             if (read < 0) break
             val length = kept + read
-            if (String(buffer, 0, length, Charsets.ISO_8859_1).contains(text)) return true
-            // The text may start at the end of this part, and go on in the next.
-            kept = minOf(length, text.length - 1)
+            val part = String(buffer, 0, length, Charsets.ISO_8859_1)
+            if (texts.any { it in part }) return true
+            // A text may start at the end of this part, and go on in the next.
+            kept = minOf(length, longest - 1)
             buffer.copyInto(buffer, 0, length - kept, length)
         }
         false

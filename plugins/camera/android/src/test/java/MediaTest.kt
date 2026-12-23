@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
@@ -14,6 +15,7 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -44,7 +46,7 @@ class PhotoLibrary : ContentProvider() {
     }
 }
 
-/** Run in an app's `gen/android` with `./gradlew :lairport-camera:testDebugUnitTest`. */
+/** Run in an app's `gen/android` with `./gradlew :tauri-plugin-lairport-camera:testDebugUnitTest`. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -99,11 +101,28 @@ class MediaTest {
     @Test
     fun `finds a location in the XMP wherever it is in the file`() {
         // 65536 is the size of a read, so these are at the end of one, across two, and in the next.
-        for (offset in listOf(65525, 65526, 65530, 65535, 65536)) {
-            val photo = temporary.newFile()
-            photo.writeBytes(ByteArray(offset) + "GPSLatitude".toByteArray())
-            assertFalse("at $offset", Media.removeLocation(photo))
+        for (text in listOf("GPSLatitude", "MotionPhoto", "MicroVideo")) {
+            for (offset in listOf(65525, 65526, 65530, 65535, 65536)) {
+                val photo = temporary.newFile()
+                photo.writeBytes(ByteArray(offset) + text.toByteArray())
+                assertFalse("$text at $offset", Media.removeLocation(photo))
+            }
         }
+    }
+
+    @Test
+    fun `saves a motion photo without the video behind it`() {
+        val motion = File("../tests/fixtures/motion.jpg").readBytes()
+
+        val saved = pick(motion, "image/jpeg")
+        val bytes = saved.file.readBytes()
+
+        assertEquals("image/jpeg", saved.mimeType)
+        assertNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        assertFalse("ftyp" in String(bytes, Charsets.ISO_8859_1))
+        assertEquals(listOf(saved.file), folder.listFiles()!!.toList())
+
+        assertArrayEquals(motion, pick(motion, "image/jpeg", keepLocation = true).file.readBytes())
     }
 
     @Test

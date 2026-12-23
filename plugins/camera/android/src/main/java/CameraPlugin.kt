@@ -10,6 +10,8 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
@@ -86,6 +88,13 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     /** The last call that opened a permission prompt, the camera or the picker. Rust lets one open at a time. */
     private var pending: Invoke? = null
 
+    /** The call that waits for the answer to a permission prompt, and the name of the callback that takes it. */
+    private class Asking(val invoke: Invoke, val callback: String)
+
+    private var asking: Asking? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val answerLost = Runnable { answer() }
+
     override fun load(webView: WebView) {
         // Files the page never read, from an earlier launch. The camera's last one waits for `restored`.
         val waiting = remembered()?.file
@@ -101,9 +110,22 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         val call = pending ?: return
         if (activity.isFinishing && call.activity === activity) {
             pending = null
+            asking = null
             call.reject("The app's screen closed before the camera or photo picker answered.", code = "closed")
         }
     }
+
+    /**
+     * Answers a call whose prompt closed without telling it. Tauri keeps one permission callback for
+     * the app, so another plugin that asks meanwhile, such as the microphone, takes this one's.
+     * Android gives the answer before the app's screen resumes. A screen that Android makes again
+     * resumes for a moment behind an open prompt, so this waits, and `onPause` stops it.
+     */
+    override fun onResume(activity: AppCompatActivity) {
+        if (asking != null) main.postDelayed(answerLost, 500)
+    }
+
+    override fun onPause(activity: AppCompatActivity) = main.removeCallbacks(answerLost)
 
     @Command
     fun takePhoto(invoke: Invoke) = guarded(invoke) {
@@ -149,7 +171,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     @PermissionCallback
     fun cameraAnswered(invoke: Invoke) {
-        invoke.resolve(cameraPermission())
+        if (answered(invoke)) invoke.resolve(cameraPermission())
     }
 
     private fun cameraPermission(): JSObject {
@@ -186,15 +208,12 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun allowSaving(invoke: Invoke) = guarded(invoke) {
         pending = invoke
-        if (getPermissionState("storage") == PermissionState.GRANTED) {
-            storageAllowed(invoke)
-        } else {
-            requestPermissionForAlias("storage", invoke, "storageAllowed")
-        }
+        ask("storage", invoke, "storageAllowed")
     }
 
     @PermissionCallback
     fun storageAllowed(invoke: Invoke) {
+        if (!answered(invoke)) return
         if (getPermissionState("storage") == PermissionState.GRANTED) {
             invoke.resolve(JSObject())
         } else {
@@ -233,12 +252,12 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
 
     @PermissionCallback
     fun photoAllowed(invoke: Invoke) {
-        whenAllowed(invoke) { openCamera(invoke, video = false) }
+        if (answered(invoke)) whenAllowed(invoke) { openCamera(invoke, video = false) }
     }
 
     @PermissionCallback
     fun videoAllowed(invoke: Invoke) {
-        whenAllowed(invoke) { openCamera(invoke, video = true) }
+        if (answered(invoke)) whenAllowed(invoke) { openCamera(invoke, video = true) }
     }
 
     @ActivityCallback
@@ -277,15 +296,36 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     private fun withCamera(invoke: Invoke, callback: String) {
         if (!isPermissionDeclared("camera")) {
             invoke.reject(NO_CAMERA_REASON, code = "noReason")
-        } else if (getPermissionState("camera") == PermissionState.GRANTED) {
-            when (callback) {
-                "photoAllowed" -> photoAllowed(invoke)
-                "videoAllowed" -> videoAllowed(invoke)
-                else -> cameraAnswered(invoke)
-            }
         } else {
-            requestPermissionForAlias("camera", invoke, callback)
+            ask("camera", invoke, callback)
         }
+    }
+
+    /** Runs `callback` once the user answers for the permission, or at once when they have allowed it. */
+    private fun ask(alias: String, invoke: Invoke, callback: String) {
+        asking = Asking(invoke, callback)
+        if (getPermissionState(alias) == PermissionState.GRANTED) {
+            answer()
+        } else {
+            requestPermissionForAlias(alias, invoke, callback)
+        }
+    }
+
+    private fun answer() {
+        val call = asking ?: return
+        when (call.callback) {
+            "photoAllowed" -> photoAllowed(call.invoke)
+            "videoAllowed" -> videoAllowed(call.invoke)
+            "storageAllowed" -> storageAllowed(call.invoke)
+            else -> cameraAnswered(call.invoke)
+        }
+    }
+
+    /** Whether this is the first answer for `invoke`. Tauri gives a call that took another's callback two. */
+    private fun answered(invoke: Invoke): Boolean {
+        if (asking?.invoke !== invoke) return false
+        asking = null
+        return true
     }
 
     private fun whenAllowed(invoke: Invoke, open: () -> Unit) {
@@ -368,6 +408,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         try {
             body()
         } catch (error: Throwable) {
+            if (asking?.invoke === invoke) asking = null
             invoke.reject("The camera or photo picker failed: ${error.message ?: error}", code = "unavailable")
         }
     }

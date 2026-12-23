@@ -52,9 +52,10 @@ public struct Media {
       if type?.conforms(to: .image) == true && type?.conforms(to: .gif) != true {
         let photo = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         let isHEIC = type?.conforms(to: .heic) == true || type?.conforms(to: .heif) == true
-        let remove = !keepLocation && photo.map(hasLocation) == true
+        let isMotion = !keepLocation && isMotionPhoto(source)
+        let remove = isMotion || (!keepLocation && photo.map(hasLocation) == true)
 
-        if maxSize == nil && !isHEIC && remove, let photo = photo,
+        if maxSize == nil && !isHEIC && remove && !isMotion, let photo = photo,
           let file = try? write(extensionOf(source), { try copyWithoutLocation(photo, to: $0) })
         {
           return Saved(path: file.path, name: name, mimeType: mimeType)
@@ -117,6 +118,13 @@ public struct Media {
     if properties?[kCGImagePropertyGPSDictionary] != nil { return true }
     guard let metadata = CGImageSourceCopyMetadataAtIndex(photo, 0, nil) else { return false }
     return CGImageMetadataCopyTagWithPath(metadata, nil, "exif:GPSLatitude" as CFString) != nil
+  }
+
+  /// Whether the file says it is a motion photo, which has a video behind the picture. The video
+  /// can hold a location of its own.
+  func isMotionPhoto(_ file: URL) -> Bool {
+    guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
+    return ["MotionPhoto", "MicroVideo"].contains { bytes.range(of: Data($0.utf8)) != nil }
   }
 
   /// Copies the photo without encoding it again. The rest of its metadata stays, such as the

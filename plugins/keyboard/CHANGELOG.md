@@ -1,6 +1,6 @@
 # Release Notes
 
-## Unreleased
+## [v0.2.0-alpha.1](https://crates.io/crates/lairport-keyboard/0.2.0-alpha.1)
 
 ### Added
 

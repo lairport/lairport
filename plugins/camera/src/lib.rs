@@ -8,6 +8,8 @@
 //! `save` goes the other way: it puts a photo or video from the page in the photo library.
 
 #[cfg(any(mobile, test))]
+use std::io::{Read, Seek};
+#[cfg(any(mobile, test))]
 use std::path::{Path, PathBuf};
 
 use tauri::plugin::{Builder, TauriPlugin};
@@ -173,13 +175,13 @@ fn named_as_sound(name: &str) -> bool {
     SOUNDS.contains(&extension.to_ascii_lowercase().as_str())
 }
 
-/// The type of the photo or video named `name` that starts with `start`. Any other file is refused.
-/// A recording of sound can start as an MP4 or WebM video does, so one the page or its name calls
-/// `sound` is refused too.
+/// The type of the photo or video in `file`, named `name`. Any other file is refused. A WebM
+/// recording of sound starts as a video does, so one the page or its name calls `sound` is refused too.
 #[cfg(any(mobile, test))]
-fn library_type(name: &str, sound: bool, start: &[u8]) -> Result<&'static str, Value> {
+fn library_type(name: &str, sound: bool, mut file: impl Read + Seek) -> Result<&'static str, Value> {
     let sound = sound || named_as_sound(name);
-    kind::of(start).filter(|mime| !(sound && mime.starts_with("video/"))).ok_or_else(|| {
+    let mime = kind::of(&mut file).map_err(unreadable)?;
+    mime.filter(|mime| !(sound && mime.starts_with("video/"))).ok_or_else(|| {
         let what = match last_part(name) {
             "" => "this file".to_owned(),
             last => format!("\"{last}\""),
@@ -191,12 +193,15 @@ fn library_type(name: &str, sound: bool, start: &[u8]) -> Result<&'static str, V
     })
 }
 
+#[cfg(any(mobile, test))]
+fn unreadable(error: impl std::fmt::Display) -> Value {
+    refusal("unreadable", format!("The file could not be read: {error}"))
+}
+
 /// The photo or video at a path from the page, which must be in one of the app's own `folders`,
 /// with links resolved, and its type.
 #[cfg(any(mobile, test))]
 fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf, &'static str), Value> {
-    use std::io::Read;
-
     if !path.exists() {
         return Err(refusal("unreadable", format!("There is no file at {} to save.", path.display())));
     }
@@ -204,12 +209,9 @@ fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf
         let message = format!("{} is outside the app's own folders, so the app can't reach it.", path.display());
         refusal("unreadable", message)
     })?;
-    let mut start = Vec::new();
-    std::fs::File::open(&file)
-        .and_then(|file| file.take(kind::START as u64).read_to_end(&mut start))
-        .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
+    let opened = std::fs::File::open(&file).map_err(unreadable)?;
     // The page may give a name of its own, so the file's own name counts too.
-    let mime = library_type(name, named_as_sound(&file.to_string_lossy()), &start)?;
+    let mime = library_type(name, named_as_sound(&file.to_string_lossy()), opened)?;
     Ok((file, mime))
 }
 
@@ -259,13 +261,15 @@ mod phone {
     use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
     use super::options::{self, PhotoOptions, PickOptions, VideoOptions};
-    use super::{refusal, Failed};
+    use super::{refusal, unreadable, Failed};
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
     /// Held while a permission prompt, the camera or the picker is open, and let go when the call
-    /// settles. Tauri keeps one permission callback for the app, so a second prompt would leave the
-    /// first call waiting forever.
+    /// settles. Tauri keeps one permission callback for the app, so a second prompt would take the
+    /// first call's answer.
+    ///
+    /// Upstream: not reported yet. Remove when each permission request in Tauri keeps its own callback.
     #[derive(Default)]
     pub struct Open(AsyncMutex<()>);
 
@@ -367,8 +371,7 @@ mod phone {
         })?;
 
         tauri::async_runtime::spawn_blocking(move || {
-            let bytes = std::fs::read(&path)
-                .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")));
+            let bytes = std::fs::read(&path).map_err(unreadable);
             let _ = std::fs::remove_file(&path);
             bytes.map(Response::new)
         })
@@ -464,10 +467,9 @@ mod phone {
             tauri::async_runtime::spawn_blocking(move || match (file.data, file.path) {
                 (Some(data), _) => {
                     use base64::Engine;
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(&data)
-                        .map_err(|error| refusal("unreadable", format!("The file could not be read: {error}")))?;
-                    let mime_type = super::library_type(&file.name, file.mime_type.starts_with("audio/"), &bytes)?;
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(&data).map_err(unreadable)?;
+                    let sound = file.mime_type.starts_with("audio/");
+                    let mime_type = super::library_type(&file.name, sound, std::io::Cursor::new(&bytes))?;
                     let name = super::library_name(&file.name, mime_type);
                     let path = saving.join(format!("{next}.{}", name.rsplit('.').next().unwrap_or_default()));
                     std::fs::create_dir_all(&saving)
@@ -579,7 +581,11 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use super::{clear, failures, file_to_save, library_name, library_type, move_to, refused, Failed};
+    use super::{clear, failures, file_to_save, library_name, move_to, refused, Failed};
+
+    fn library_type(name: &str, sound: bool, bytes: &[u8]) -> Result<&'static str, Value> {
+        super::library_type(name, sound, std::io::Cursor::new(bytes))
+    }
 
     /// A temporary folder, deleted when the test ends.
     struct Folder(PathBuf);
@@ -668,8 +674,7 @@ mod tests {
         }
     }
 
-    /// The first bytes of an MP4 file, which are the same for sound and for video.
-    const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0isommp42";
+    const MP4: &[u8] = include_bytes!("../tests/fixtures/clip.mp4");
     const WEBM: &[u8] = b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\x82\x84webm";
 
     #[test]
@@ -691,6 +696,18 @@ mod tests {
         assert_eq!(root.save(&recording).unwrap_err()["code"], "unsupported");
         let renamed = file_to_save(&recording, "tour.mp4", &[root.0.join("documents")]);
         assert_eq!(renamed.unwrap_err()["code"], "unsupported");
+    }
+
+    #[test]
+    fn refuses_an_mp4_with_only_sound_whatever_its_name_says() {
+        let sound = include_bytes!("../tests/fixtures/sound.mp4");
+        assert_eq!(library_type("tour.mp4", false, sound).unwrap_err()["code"], "unsupported");
+
+        let root = Folder::new();
+        let error = root.save(&root.write("documents/tour.mp4", sound)).unwrap_err();
+        assert_eq!(error["code"], "unsupported");
+        let clip = root.write("documents/clip.mp4", MP4);
+        assert_eq!(root.save(&clip), Ok((clip, "video/mp4")));
     }
 
     #[test]

@@ -52,7 +52,7 @@ await share({ files: ['report.pdf', { path: video.path, name: 'Tour.mp4' }] });
 
 The file must be in one of the app's own folders: the documents folder, `lairport-files` in the app's data or cache folder, or `lairport-microphone`, where older versions of the microphone plugin recorded.
 
-The other app gets a copy from your app's cache. The copy goes a minute after your user cancels. Otherwise it stays for at least a day, and goes the next time the app starts.
+The other app gets a copy from your app's cache. The copy goes a minute after your user cancels, or after `share` throws. When your user shares, or `share` throws `closed`, it stays for at least a day, and goes the next time the app starts. After `closed` the sheet may still be open, so your user can still choose an app.
 
 When the plugin refuses, `share` throws a `ShareError` whose `code` says why:
 
