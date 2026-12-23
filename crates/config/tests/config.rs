@@ -1143,13 +1143,13 @@ fn the_phones_keep_the_last_good_rules_and_ask_again() {
         (
             ios_fetch,
             "guard fetched != nil || status == 404 else { return }",
-            "self.rulesAnswered = true",
+            "self.rulesAnswered = Date()",
             "timeIntervalSince(asked) < 30 { return }",
         ),
         (
             android_fetch,
             "if (fetched == null && status != 404) return@runOnUiThread",
-            "rulesAnswered = true",
+            "rulesAnswered = SystemClock.elapsedRealtime()",
             "now - it < 30_000",
         ),
     ] {
@@ -1165,7 +1165,11 @@ fn the_phones_keep_the_last_good_rules_and_ask_again() {
     assert!(ios.contains(r#"return "\(server.absoluteString) \(version) \(build)""#));
     assert!(android.contains(r#"return "$server ${app.versionName} ${PackageInfoCompat.getLongVersionCode(app)}""#));
 
-    // An app that comes back after an hour asks again.
+    // An app that comes back after an hour asks again, also after a 404.
+    let refresh = between(&ios, "    private func refreshRules() {", "\n    }\n");
+    assert!(refresh.contains("guard let answered = rulesAnswered, Date().timeIntervalSince(answered)"), "{refresh}");
+    let refresh = between(&android, "    private fun refreshRules() {", "\n    }\n");
+    assert!(refresh.contains("val answered = rulesAnswered ?: return"), "{refresh}");
     let resumed = between(&ios, "    @objc private func resumed() {", "\n    }\n");
     assert!(resumed.contains("refreshRules()"), "{resumed}");
     let resumed = between(&android, "    override fun onResume() {", "\n    }\n");
@@ -3991,6 +3995,13 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     let page_only = ssl.find("if (url != loading) return").unwrap();
     assert!(page_only < ssl.find(r#"view.loadUrl(offlineAddress(url, "secure"))"#).unwrap(), "{ssl}");
     assert!(!android.contains("handler.proceed"), "{ssl}");
+    // Once the page shows, its own requests to the same address fail without taking it away.
+    let arrived = between(survivor, "private fun arrived(url: String) {", "\n        }\n");
+    assert!(arrived.contains("if (url.substringBefore('#') == loading) loading = null"), "{arrived}");
+    let shown = between(survivor, "override fun onPageCommitVisible(", "\n        }\n");
+    assert!(shown.contains("arrived(url)"), "{shown}");
+    let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
+    assert!(finished.find("arrived(url)").unwrap() < finished.find("return").unwrap(), "{finished}");
     let status = between(survivor, "override fun onReceivedHttpError(", "\n        }\n");
     assert!(
         status.contains(r#"request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504"#),
@@ -4014,6 +4025,9 @@ fn the_direct_check_leaves_only_a_load_that_showed_no_page() {
     ];
     let places: Vec<usize> = steps.iter().map(|step| check.find(step).expect(step)).collect();
     assert!(places.is_sorted(), "{check}");
+    // A download shows no page either, on Windows too, so the page it started from stays.
+    let stays = "let stays = || webview.url().is_ok_and(|page| on_a_server(&page) && page != url);";
+    assert!(check.contains(&format!("{stays}\n        if cfg!(mobile) || !stays() {{")), "{check}");
     // On the desktop it starts with the navigation, as macOS and Linux name a load `Started` only
     // once the server has answered.
     let offline = between(&plugins, "fn offline<", "\n}\n");

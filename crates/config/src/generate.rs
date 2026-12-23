@@ -1089,10 +1089,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The request has the app's user agent, whose version tells the server which rules to leave out.
     private var rulesServer: URL?
     private var rulesAsking = false
-    private var rulesAnswered = false
     private var rulesAsked: Date?
-    // The last time the server sent good rules.
-    private var rulesFetched: Date?
+    // The last time the server sent good rules or a 404.
+    private var rulesAnswered: Date?
     private func fetchRules(_ page: URL) {
         guard let current = origin(page) else { return }
         // Only the app's own server has its rules, not another allowed host.
@@ -1102,13 +1101,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             guard rulesServer == nil || picksServer else { return }
             rulesServer = server
             rulesAsking = false
-            rulesAnswered = false
             rulesAsked = nil
-            rulesFetched = nil
+            rulesAnswered = nil
             rules = savedRules(server) ?? builtInRules
         }
         if let asked = rulesAsked, Date().timeIntervalSince(asked) < 30 { return }
-        guard !rulesAsking, !rulesAnswered,
+        guard !rulesAsking, rulesAnswered == nil,
             let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL else { return }
         rulesAsking = true
         rulesAsked = Date()
@@ -1121,8 +1119,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 guard let self = self, self.rulesServer == server else { return }
                 self.rulesAsking = false
                 guard fetched != nil || status == 404 else { return }
-                self.rulesAnswered = true
-                self.rulesFetched = fetched == nil ? nil : Date()
+                self.rulesAnswered = Date()
                 self.rules = fetched ?? self.builtInRules
                 self.saveRules(fetched == nil ? nil : data, from: server)
                 self.follow()
@@ -1130,11 +1127,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }.resume()
     }
 
-    // An app left open for long gets the rules of a deploy since then as it comes back.
+    // An app left open for long gets the rules of a deploy since then as it comes back. That includes
+    // an app that got a 404, which a server can also give for a moment during a deploy.
     private func refreshRules() {
-        guard let fetched = rulesFetched, Date().timeIntervalSince(fetched) > 60 * 60 else { return }
-        rulesFetched = nil
-        rulesAnswered = false
+        guard let answered = rulesAnswered, Date().timeIntervalSince(answered) > 60 * 60 else { return }
+        rulesAnswered = nil
         if let page = webview?.url { fetchRules(page) }
     }
 
@@ -3361,8 +3358,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // page in place of a page without a secure connection or from a server that is down. Every other
     // call goes to Tauri's, which serves the app's own pages and reports each visit.
     private inner class Survivor(private val tauri: WebViewClient) : WebViewClient() {
-        // The page that is loading, which Android asks for on another thread. Addresses here have
-        // no fragment, as the server never gets it.
+        // The page that is loading, until it shows. Android asks for it on another thread. Addresses
+        // here have no fragment, as the server never gets it.
         @Volatile private var loading: String? = null
         // The page whose certificate failed, until it loads again.
         @Volatile private var insecure: String? = null
@@ -3376,9 +3373,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             busy = null
             if (insecure == url) insecure = null
         }
+        // From here on, a request to the page's address is one of its own, such as a poll. Another
+        // page can be loading by now, which stays.
+        private fun arrived(url: String) {
+            if (url.substringBefore('#') == loading) loading = null
+        }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view, detail)
         override fun onPageFinished(view: WebView, url: String) {
+            arrived(url)
             val page = url.substringBefore('#')
             // The offline page is already on its way. Tauri's report would send it there again,
             // without the reason.
@@ -3421,7 +3424,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
             tauri.doUpdateVisitedHistory(view, url, isReload)
         override fun onLoadResource(view: WebView, url: String) = tauri.onLoadResource(view, url)
-        override fun onPageCommitVisible(view: WebView, url: String) = tauri.onPageCommitVisible(view, url)
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            arrived(url)
+            tauri.onPageCommitVisible(view, url)
+        }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
             tauri.onReceivedError(view, request, error)
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
@@ -3566,10 +3572,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // leave out.
     private var rulesServer: String? = null
     private var rulesAsking = false
-    private var rulesAnswered = false
     private var rulesAsked: Long? = null
-    // The last time the server sent good rules.
-    private var rulesFetched: Long? = null
+    // The last time the server sent good rules or a 404.
+    private var rulesAnswered: Long? = null
     private fun fetchRules(webView: WebView, url: String) {
         val current = origin(url) ?: return
         // Only the app's own server has its rules, not another allowed host.
@@ -3580,13 +3585,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (rulesServer != null && !picksServer) return
             rulesServer = server
             rulesAsking = false
-            rulesAnswered = false
             rulesAsked = null
-            rulesFetched = null
+            rulesAnswered = null
             rules = savedRules(server) ?: builtInRules
         }
         val now = SystemClock.elapsedRealtime()
-        if (rulesAsking || rulesAnswered || rulesAsked?.let { now - it < 30_000 } == true) return
+        if (rulesAsking || rulesAnswered != null || rulesAsked?.let { now - it < 30_000 } == true) return
         rulesAsking = true
         rulesAsked = now
         val address = "$current/.well-known/lairport/path-configuration.json"
@@ -3614,8 +3618,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 if (rulesServer != server) return@runOnUiThread
                 rulesAsking = false
                 if (fetched == null && status != 404) return@runOnUiThread
-                rulesAnswered = true
-                rulesFetched = if (fetched == null) null else SystemClock.elapsedRealtime()
+                rulesAnswered = SystemClock.elapsedRealtime()
                 rules = fetched ?: builtInRules
                 saveRules(if (fetched == null) null else text, server)
                 follow(webView)
@@ -3623,12 +3626,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }.start()
     }
 
-    // An app left open for long gets the rules of a deploy since then as it comes back.
+    // An app left open for long gets the rules of a deploy since then as it comes back. That includes
+    // an app that got a 404, which a server can also give for a moment during a deploy.
     private fun refreshRules() {
-        val fetched = rulesFetched ?: return
-        if (SystemClock.elapsedRealtime() - fetched <= 60 * 60 * 1000) return
-        rulesFetched = null
-        rulesAnswered = false
+        val answered = rulesAnswered ?: return
+        if (SystemClock.elapsedRealtime() - answered <= 60 * 60 * 1000) return
+        rulesAnswered = null
         webView?.let { webView -> webView.url?.let { fetchRules(webView, it) } }
     }
 
@@ -7885,11 +7888,11 @@ fn check_server<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url
         if SHOWN.load(Ordering::SeqCst) == load {
             return leave_error_page(&webview, &url);
         }
-        // On macOS and Linux an iframe's page is a navigation too. It can fail only inside a page of
-        // a server, which then stays, unless the WebView says it is loading `url` itself.
-        let iframe = cfg!(any(target_os = "macos", target_os = "linux"))
-            && webview.url().is_ok_and(|page| on_a_server(&page) && page != url);
-        if !iframe {
+        // On the desktop a download is a navigation too, and on macOS and Linux an iframe's page. Both
+        // start from a page of a server, which then stays, unless the WebView says it is loading
+        // `url` itself. A link that fails gets the WebView's own error page, which `Finished` leaves.
+        let stays = || webview.url().is_ok_and(|page| on_a_server(&page) && page != url);
+        if cfg!(mobile) || !stays() {
             let _ = webview.navigate(offline_page_for(&url));
         }
     });
