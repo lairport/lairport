@@ -704,6 +704,7 @@
             "type": "string"
           },
           "description": "A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the\ncloud: the program, then each argument. The argument `%1` becomes the file's path.",
+          "minItems": 2,
           "examples": [
             [
               "trusted-signing-cli",

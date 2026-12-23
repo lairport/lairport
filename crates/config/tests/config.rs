@@ -248,7 +248,7 @@ fn every_problem_is_reported_in_one_run() {
                 "app.version".into(),
                 Some(4),
                 "`app.version` must be text".into(),
-                Some("write it in quotes, as `version = \"1.2\"`".into())
+                Some("write text in quotes, such as `version = \"1.0.0\"`".into())
             ),
             (
                 "server.allowed_hosts".into(),
@@ -283,12 +283,12 @@ fn each_wrong_type_says_what_to_write() {
         (
             "[dev]\nport = 70000",
             "`dev.port` must be a whole number from 1 to 65535",
-            "write a number without quotes, such as `port = 8000`",
+            "use a whole number in that range, such as `port = 8000`",
         ),
         (
             "[android]\nmin_sdk = -1",
             "`android.min_sdk` must be a whole number of 24 or more",
-            "write a number without quotes, such as `min_sdk = 24`",
+            "use a whole number in that range, such as `min_sdk = 24`",
         ),
         (
             "[plugins]\nhaptics = \"yes\"",
@@ -308,7 +308,22 @@ fn each_wrong_type_says_what_to_write() {
         (
             "[deep_links]\nschemes = [\"acme\", 5]",
             "`deep_links.schemes[1]` must be text",
-            "write it in quotes, as `\"5\"`",
+            "write text in quotes, such as `\"acme\"`",
+        ),
+        (
+            "[ios]\nminimum_version = 16.0",
+            "`ios.minimum_version` must be text",
+            "write it in quotes, as `minimum_version = \"16.0\"`",
+        ),
+        (
+            "[deep_links]\nhosts = \"https://acme.com\"",
+            "`deep_links.hosts` must be a list of text",
+            "write a list in square brackets, such as `hosts = [\"acme.com\"]`",
+        ),
+        (
+            "[desktop.windows]\nsign_command = \"sign %1\"",
+            "`desktop.windows.sign_command` must be a list of text",
+            "write a list in square brackets, such as `sign_command = [\"trusted-signing-cli\",\"-e\",\"https://eus.codesigning.azure.net\",\"-a\",\"acme\",\"-c\",\"acme-apps\",\"%1\"]`",
         ),
         ("[tabs]\ntitle = \"Home\"", "`tabs` must be a list of tables", "write each one under its own `[[tabs]]`"),
         (
@@ -362,6 +377,40 @@ fn a_broken_key_brings_no_errors_about_the_keys_that_need_it() {
     ));
     let paths: Vec<String> = error.issues().iter().map(|issue| issue.path()).collect();
     assert_eq!(paths, ["deep_links.scheme", "permissions.camera", "plugins.biometric"]);
+
+    // None of these rules names the whole key that it needs.
+    let cloud = "[cloud]\nrepo = \"acme/notes\"\n[[cloud.automations]]\nname = \"Builds\"\nbranch = \"main\"\n";
+    for (table, broken) in [
+        ("[[rules]]\npatterns = [\"/a\"]\npresentation = \"natve\"\nsave_offline = true", "rules[0].presentation"),
+        ("[[rules]]\npatterns = [\"/a\"]\npresentaton = \"native\"\nsave_offline = true", "rules[0].presentaton"),
+        ("[plugins]\nfs = \"yes\"\npersisted-scope = true", "plugins.fs"),
+        (&format!("{cloud}platfrm = \"desktop\"\nformat = \"linux\""), "cloud.automations[0].platfrm"),
+        (
+            &format!(
+                "{cloud}profile = \"development\"\nformat = \"aab\"\n\
+                 [profiles.development]\nserver.url = 1"
+            ),
+            "profiles.development.server.url",
+        ),
+        ("[plugins.custom.hello]\ngit = \"https://github.com/acme/hello\"\nrev = 4", "plugins.custom.hello.rev"),
+        ("[plugins.custom.hello]\ngit = 1\nrev = \"4f2a91c\"", "plugins.custom.hello.git"),
+    ] {
+        let issues = summary(&errors(&format!("{MINIMAL}\n{table}\n")));
+        assert_eq!(issues.len(), 1, "{table}: {issues:#?}");
+        assert_eq!(issues[0].0, broken);
+    }
+
+    // A rule that doesn't need the broken key still reports its problem.
+    let error =
+        errors(&format!("{MINIMAL}\n[plugins]\nfs = \"yes\"\n[[rules]]\npatterns = [\"/a\"]\nsave_offline = true\n"));
+    let paths: Vec<String> = error.issues().iter().map(|issue| issue.path()).collect();
+    assert_eq!(paths, ["plugins.fs", "rules[0].save_offline"]);
+
+    // An automation's profile that can't be read is one problem, whichever profile is checked.
+    let source = format!("{MINIMAL}\n{cloud}profile = \"qa\"\n[profiles]\nqa = 1\nbeta = {{ app.build = 2 }}\n");
+    let issues = summary(&Config::parse_all(&source, "lairport.toml").unwrap_err());
+    assert_eq!(issues.len(), 1, "{issues:#?}");
+    assert_eq!(issues[0].0, "profiles.qa");
 }
 
 #[test]
@@ -2327,7 +2376,7 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
         (path.as_str(), message.as_str()),
         ("plugins.custom.hello.permissions[0]", "`plugins.custom.hello.permissions[0]` must be text or a table")
     );
-    assert_eq!(help, "write it in quotes, as `\"3\"`");
+    assert_eq!(help, "write text in quotes, such as `\"hello:default\"`");
     // One problem, not a second one about a plugin with no source.
     assert_eq!(problem("hello", "crate = \"acme\"\nversion = 1").1, "plugins.custom.hello.version");
     let (code, path, ..) = problem("hello", "permissions = [{ identifier = \"a:b\", alow = [] }]");

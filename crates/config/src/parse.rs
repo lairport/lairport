@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use miette::NamedSource;
+use regex::Regex;
 use serde_json::Value;
 use toml_edit::{Document, Item, TableLike};
 
@@ -30,7 +31,7 @@ impl Config {
             if readable {
                 let table = without(file.table(), &check.dropped);
                 check.issues.extend(
-                    merge(&table, None).map(|config| value_issues(&config, &check.dropped)).unwrap_or_default(),
+                    merge(&table, None).map(|config| validate::validate(&config, &check.dropped)).unwrap_or_default(),
                 );
             }
             return Err(file.error(check.issues));
@@ -46,7 +47,7 @@ impl Config {
             }
         };
 
-        let issues = validate::validate(&config);
+        let issues = validate::validate(&config, &[]);
         if !issues.is_empty() {
             return Err(file.error(issues));
         }
@@ -59,7 +60,7 @@ impl Config {
         // The profile's keys over the file's own, then the same checks as the file.
         let mut config =
             merge(&table, Some(profile)).map_err(|error| file.error(vec![unreadable(&error, Some(profile))]))?;
-        let issues = validate::validate(&config);
+        let issues = validate::validate(&config, &[]);
         if !issues.is_empty() {
             return Err(file.error(issues.into_iter().map(|issue| in_profile(issue, &table, profile)).collect()));
         }
@@ -84,10 +85,12 @@ impl Config {
         let table = without(file.table(), check.dropped.iter().chain(check.unknown_keys()));
         for profile in table.get("profiles").and_then(toml::Value::as_table).into_iter().flat_map(toml::Table::keys) {
             let at = path("profiles").key(profile);
-            let dropped: Vec<KeyPath> = check.dropped.iter().filter_map(|key| key.strip_prefix(&at)).collect();
+            // As the profile's app has them, and as the file does, because `[cloud]` names profiles.
+            let in_app = check.dropped.iter().filter_map(|key| key.strip_prefix(&at));
+            let dropped: Vec<KeyPath> = in_app.chain(check.dropped.iter().cloned()).collect();
             match merge(&table, Some(profile)) {
                 Ok(config) => issues.extend(
-                    value_issues(&config, &dropped).into_iter().map(|issue| in_profile(issue, &table, profile)),
+                    validate::validate(&config, &dropped).into_iter().map(|issue| in_profile(issue, &table, profile)),
                 ),
                 Err(error) => issues.push(unreadable(&error, Some(profile))),
             }
@@ -140,7 +143,7 @@ impl Config {
                         return Err(file.error(stepped_over));
                     }
                 };
-                let issues = validate::validate(&config);
+                let issues = validate::validate(&config, &[]);
                 // One at a time, because leaving out a key can solve or cause another problem.
                 let Some(issue) = issues.first() else { break };
                 let smaller = match issues.iter().any(|issue| server_needs(&issue.path, None)) {
@@ -277,21 +280,6 @@ fn unknown_profile(file: &toml::Table, profile: &str) -> Issue {
         (None, true) => issue.help(format!("add `[profiles.{profile}]` with the keys it changes")),
         (None, false) => issue.help(format!("this file defines {}", known.join(", "))),
     }
-}
-
-/// The rules that the values break in a file that was read without the `dropped` keys.
-fn value_issues(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
-    // A message that names a dropped key comes from dropping it, such as a plugin that needs a
-    // permission whose reason is not text.
-    // So does one about a whole custom plugin that lost a key, such as one that then does nothing.
-    let custom = path("plugins.custom");
-    let lost_a_key = |at: &KeyPath| at.starts_with(&custom) && dropped.iter().any(|key| key.starts_with(at));
-    let mut issues = validate::validate(config);
-    issues.retain(|issue| !lost_a_key(&issue.path));
-    let dropped: Vec<String> = dropped.iter().map(KeyPath::to_string).collect();
-    let names_dropped = |text: &str| dropped.iter().any(|key| text.contains(key.as_str()));
-    issues.retain(|issue| !names_dropped(&issue.message) && !issue.help.as_deref().is_some_and(names_dropped));
-    issues
 }
 
 fn get<'a>(file: &'a toml::Table, path: &KeyPath) -> Option<&'a toml::Value> {
@@ -507,10 +495,15 @@ impl Check<'_> {
             Item::Value(toml_edit::Value::Array(values)) => values.iter().cloned().map(Item::Value).collect(),
             _ => Vec::new(),
         };
+        // An entry's example is the first one in the list's.
+        let mut entry_node = resolve(&node["items"], self.schema).clone();
+        if let (Some(fields), Some(example)) = (entry_node.as_object_mut(), node["examples"][0].get(0)) {
+            fields.entry("examples").or_insert_with(|| vec![example.clone()].into());
+        }
         let mut readable = true;
         for (index, entry) in entries.iter().enumerate() {
             path.0.push(Segment::Index(index));
-            if !self.item(entry, &node["items"], path) {
+            if !self.item(entry, &entry_node, path) {
                 match self.drop_entries {
                     true => self.dropped.push(path.clone()),
                     false => readable = false,
@@ -599,7 +592,7 @@ fn type_help(node: &Value, item: &Item, path: &KeyPath, root: &Value) -> String 
     let written = item.as_value().map(|value| value.clone().decorated("", "").to_string()).unwrap_or_default();
     let such_as = sample(node).map(|sample| format!(", such as {}", line(path, &sample))).unwrap_or_default();
     match (type_of(node), item.as_value()) {
-        ("string", Some(Integer(_) | Float(_) | Datetime(_))) => {
+        ("string", Some(Integer(_) | Float(_) | Datetime(_))) if matches_pattern(node, &written) => {
             format!("write it in quotes, as {}", line(path, &format!("\"{written}\"")))
         }
         ("string", _) => format!("write text in quotes{such_as}"),
@@ -609,11 +602,17 @@ fn type_help(node: &Value, item: &Item, path: &KeyPath, root: &Value) -> String 
         {
             format!("write it without quotes, as {}", line(path, text.value()))
         }
+        ("integer", Some(Integer(_) | Float(_))) => format!("use a whole number in that range{such_as}"),
         ("integer" | "number", _) => format!("write a number without quotes{such_as}"),
         ("array", _) if type_of(resolve(&node["items"], root)) == "object" => {
             format!("write each one under its own `[[{path}]]`")
         }
-        ("array", Some(String(_))) => format!("write it as a list, as {}", line(path, &format!("[{written}]"))),
+        ("array", Some(String(text)))
+            if node["minItems"].as_u64().is_none_or(|least| least <= 1)
+                && matches_pattern(resolve(&node["items"], root), text.value()) =>
+        {
+            format!("write it as a list, as {}", line(path, &format!("[{written}]")))
+        }
         ("array", _) => format!("write a list in square brackets{such_as}"),
         _ => match path.0.split_last() {
             Some((Segment::Index(_), list)) => {
@@ -622,6 +621,11 @@ fn type_help(node: &Value, item: &Item, path: &KeyPath, root: &Value) -> String 
             _ => format!("write it as `[{path}]`, on a line of its own"),
         },
     }
+}
+
+/// Whether `text` has the form that the key asks for, when it asks for one.
+fn matches_pattern(node: &Value, text: &str) -> bool {
+    node["pattern"].as_str().is_none_or(|pattern| Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text)))
 }
 
 /// How to add the missing key at `path`.

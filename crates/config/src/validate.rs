@@ -238,7 +238,16 @@ fn refuse_credentials(key: &str, invalid: &mut Report<'_>) {
     );
 }
 
-pub(crate) fn validate(config: &Config) -> Vec<Issue> {
+/// Whether the file has a value for the key at `key`, or in it, that could not be read. A rule about
+/// another key can't tell then what the file says here, so it doesn't report a problem.
+fn lost(dropped: &[KeyPath], key: &KeyPath) -> bool {
+    dropped.iter().any(|dropped| dropped.starts_with(key) || key.starts_with(dropped))
+}
+
+/// The rules that the values break. `dropped` has the keys that `config` was read without, because
+/// the file has a problem in them already.
+pub(crate) fn validate(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
+    let lost = |key: &KeyPath| lost(dropped, key);
     let mut issues = Vec::new();
     let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
         let mut issue = Issue::new("lairport_toml::invalid_value", path, message).label(label);
@@ -296,7 +305,9 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     if let Some(minimum) = &app.minimum_version {
         let at = path("app.minimum_version");
         check_version(minimum, at.clone(), &mut invalid);
-        if version_numbers(minimum).zip(version_numbers(&app.version)).is_some_and(|(minimum, app)| minimum > app) {
+        if version_numbers(minimum).zip(version_numbers(&app.version)).is_some_and(|(minimum, app)| minimum > app)
+            && !lost(&path("app.version"))
+        {
             invalid(
                 at,
                 format!("`{minimum}` is newer than `app.version`, so no app could open your pages"),
@@ -357,7 +368,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     if dev.port == Some(0) {
         invalid(path("dev.port"), "`dev.port` cannot be 0".into(), "invalid port", None);
     }
-    if dev.port == Some(dev.vite_port) {
+    if dev.port == Some(dev.vite_port) && !lost(&path("dev.vite_port")) {
         invalid(
             path("dev.vite_port"),
             "`dev.port` and `dev.vite_port` must differ".into(),
@@ -414,7 +425,8 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     }
 
     let android = &config.android;
-    if let Some(target) = android.target_sdk.filter(|&target| target < android.min_sdk) {
+    let knows_min_sdk = !lost(&path("android.min_sdk"));
+    if let Some(target) = android.target_sdk.filter(|&target| target < android.min_sdk && knows_min_sdk) {
         invalid(
             path("android.target_sdk"),
             format!("`android.target_sdk` is {target}, below `android.min_sdk` ({})", android.min_sdk),
@@ -423,12 +435,9 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         );
     }
     let floor = android.target_sdk.unwrap_or(android.min_sdk).max(android.min_sdk);
-    if let Some(compile) = android.compile_sdk.filter(|&compile| compile < floor) {
-        let below = if android.target_sdk.is_some_and(|target| target >= android.min_sdk) {
-            "android.target_sdk"
-        } else {
-            "android.min_sdk"
-        };
+    let from_target = android.target_sdk.is_some_and(|target| target >= android.min_sdk);
+    if let Some(compile) = android.compile_sdk.filter(|&compile| compile < floor && (from_target || knows_min_sdk)) {
+        let below = if from_target { "android.target_sdk" } else { "android.min_sdk" };
         invalid(
             path("android.compile_sdk"),
             format!("`android.compile_sdk` is {compile}, below `{below}` ({floor})"),
@@ -491,7 +500,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     );
     check_list(&config.ios.info_plist, "ios.info_plist", "UIBackgroundModes", "[\"fetch\"]", &mut invalid);
     validate_entitlements(config, &mut invalid);
-    validate_privacy(config, &mut invalid);
+    validate_privacy(config, dropped, &mut invalid);
     for (index, feature) in config.android.required_features.iter().enumerate() {
         if !FEATURE.is_match(feature) {
             invalid(
@@ -595,7 +604,10 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
 
     for plugin in PLUGINS {
         let Some(required) = plugin.requires else { continue };
-        if config.enabled_plugins().contains(&plugin) && !config.has_permission(required) {
+        if config.enabled_plugins().contains(&plugin)
+            && !config.has_permission(required)
+            && !lost(&path("permissions").key(required))
+        {
             let example = if required == "notifications" {
                 "notifications = true".to_owned()
             } else {
@@ -610,7 +622,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         }
     }
 
-    if config.plugins.persisted_scope && !config.plugins.fs {
+    if config.plugins.persisted_scope && !config.plugins.fs && !lost(&path("plugins.fs")) {
         invalid(
             path("plugins").key("persisted-scope"),
             "`persisted-scope` needs `fs`".into(),
@@ -620,22 +632,24 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     }
 
     validate_tabs(config, &mut invalid);
-    validate_menu(config, &mut invalid);
-    validate_oauth(config, &mut invalid);
+    validate_menu(config, dropped, &mut invalid);
+    validate_oauth(config, dropped, &mut invalid);
     validate_network(config, &mut invalid);
     validate_shell(config, &mut invalid);
     validate_cli(config, &mut invalid);
-    validate_updater(config, &mut invalid);
-    validate_cloud(config, &mut invalid);
+    validate_updater(config, dropped, &mut invalid);
+    validate_cloud(config, dropped, &mut invalid);
 
-    let has_native_rule = config.rules.iter().any(|rule| rule.presentation == Some(Presentation::Native));
+    let may_have_native_rule = config.rules.iter().enumerate().any(|(index, rule)| {
+        rule.presentation == Some(Presentation::Native) || lost(&path("rules").index(index).key("presentation"))
+    });
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
         if let Some(version) = &rule.minimum_version {
             check_version(version, at.clone().key("minimum_version"), &mut invalid);
         }
         // Rules merge, so another rule may be the one that makes the page native.
-        if rule.save_offline == Some(true) && !has_native_rule {
+        if rule.save_offline == Some(true) && !may_have_native_rule {
             invalid(
                 at.clone().key("save_offline"),
                 "`save_offline` needs a native screen".into(),
@@ -694,7 +708,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     }
 
     for (name, plugin) in config.custom_plugins() {
-        validate_custom_plugin(name, plugin, &mut issues);
+        validate_custom_plugin(name, plugin, dropped, &mut issues);
     }
     issues
 }
@@ -709,10 +723,12 @@ fn compiles(pattern: &str) -> Result<(), String> {
 
 type Report<'a> = dyn FnMut(KeyPath, String, &str, Option<String>) + 'a;
 
-fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, issues: &mut Vec<Issue>) {
+fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, dropped: &[KeyPath], issues: &mut Vec<Issue>) {
     let entry = path("plugins.custom").key(name);
+    let lost = |key: &KeyPath| lost(dropped, key);
+    let complete = !lost(&entry);
     let table = format!("plugins.custom.{name}");
-    if let Some(issue) = built_in(name, plugin, &entry) {
+    if let Some(issue) = built_in(name, plugin, &entry).filter(|_| complete) {
         issues.push(issue);
         return;
     }
@@ -747,7 +763,7 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, issues: &mut Vec<Is
         );
     }
     match (&plugin.git, &plugin.rev, &plugin.tag) {
-        (Some(_), None, None) => invalid(
+        (Some(_), None, None) if !lost(&entry.clone().key("rev")) && !lost(&entry.clone().key("tag")) => invalid(
             entry.clone().key("git"),
             format!("`{table}` follows a git branch, so builds can change by themselves"),
             "no commit or tag",
@@ -759,7 +775,7 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, issues: &mut Vec<Is
             "second version",
             "keep one of `rev` and `tag`".into(),
         ),
-        (None, rev, tag) if rev.is_some() || tag.is_some() => {
+        (None, rev, tag) if (rev.is_some() || tag.is_some()) && !lost(&entry.clone().key("git")) => {
             let key = if rev.is_some() { "rev" } else { "tag" };
             invalid(
                 entry.clone().key(key),
@@ -771,14 +787,15 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, issues: &mut Vec<Is
         _ => {}
     }
 
-    if sources == 0 && (plugin.crate_name.is_some() || !plugin.features.is_empty()) {
+    let no_source = sources == 0 && complete;
+    if no_source && (plugin.crate_name.is_some() || !plugin.features.is_empty()) {
         invalid(
             entry.clone(),
             format!("`{table}` doesn't say where its crate comes from"),
             "no source",
             "add `version = \"=1.0.0\"`, `path = \"plugins/hello\"`, or `git` with a `rev`".into(),
         );
-    } else if sources == 0 && plugin.init.is_none() && plugin.permissions.is_empty() && plugin.config.is_empty() {
+    } else if no_source && plugin.init.is_none() && plugin.permissions.is_empty() && plugin.config.is_empty() {
         invalid(
             entry.clone(),
             format!("`{table}` does nothing"),
@@ -1086,9 +1103,11 @@ const PURPOSES: [&str; 6] = [
     "Other",
 ];
 
-fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
+fn validate_privacy(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
     let privacy = &config.ios.privacy;
-    if privacy.tracking && privacy.tracking_domains.is_empty() {
+    let tracking_is_off = !privacy.tracking && !lost(dropped, &path("ios.privacy.tracking"));
+    if privacy.tracking && privacy.tracking_domains.is_empty() && !lost(dropped, &path("ios.privacy.tracking_domains"))
+    {
         invalid(
             path("ios.privacy.tracking"),
             "`ios.privacy.tracking` needs at least one domain in `ios.privacy.tracking_domains`".into(),
@@ -1096,7 +1115,7 @@ fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
             Some("add the domains your app tracks with, such as `tracking_domains = [\"ads.acme.com\"]`".into()),
         );
     }
-    if !privacy.tracking && !privacy.tracking_domains.is_empty() {
+    if tracking_is_off && !privacy.tracking_domains.is_empty() {
         invalid(
             path("ios.privacy.tracking_domains"),
             "`ios.privacy.tracking_domains` needs `ios.privacy.tracking = true`".into(),
@@ -1165,7 +1184,7 @@ fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
                 Some(closest_or_all(&data.kind, DATA_TYPE_PREFIX, &DATA_TYPES)),
             );
         }
-        if data.tracking && !privacy.tracking {
+        if data.tracking && tracking_is_off {
             invalid(
                 at.clone().key("tracking"),
                 format!("`{}` tracks people, which needs `ios.privacy.tracking = true`", data.kind),
@@ -1242,8 +1261,8 @@ fn validate_desktop(config: &Config, invalid: &mut Report<'_>) {
     }
 }
 
-fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
-    if config.plugins.oauth && config.deep_links.schemes.is_empty() {
+fn validate_oauth(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
+    if config.plugins.oauth && config.deep_links.schemes.is_empty() && !lost(dropped, &path("deep_links.schemes")) {
         invalid(
             path("plugins").key("oauth"),
             "the `oauth` plugin needs `deep_links.schemes`, for the provider to send people back to the app".into(),
@@ -1400,9 +1419,9 @@ fn validate_cli(config: &Config, invalid: &mut Report<'_>) {
     }
 }
 
-fn validate_updater(config: &Config, invalid: &mut Report<'_>) {
+fn validate_updater(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
     let key = config.updater.public_key.as_deref().unwrap_or_default();
-    if config.plugins.updater && key.trim().is_empty() {
+    if config.plugins.updater && key.trim().is_empty() && !lost(dropped, &path("updater.public_key")) {
         invalid(
             path("plugins").key("updater"),
             "the `updater` plugin needs `updater.public_key`".into(),
@@ -1436,7 +1455,8 @@ fn validate_updater(config: &Config, invalid: &mut Report<'_>) {
 /// `preview` is staging's name until 0.10.
 const BUILT_IN_PROFILES: [&str; 4] = ["production", "development", "staging", "preview"];
 
-fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
+fn validate_cloud(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
+    let lost = |key: &KeyPath| lost(dropped, key);
     let Some(cloud) = &config.cloud else { return };
     if !REPO.is_match(&cloud.repo) {
         let bare = cloud.repo.trim().trim_end_matches('/').trim_end_matches(".git");
@@ -1493,7 +1513,7 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
                     !format.is_empty() && format.split(',').all(|each| ["linux", "windows"].contains(&each.trim())),
                 ),
             };
-            if !valid {
+            if !valid && !lost(&at.clone().key("platform")) {
                 invalid(
                     at.clone().key("format"),
                     format!("`{format}` is not a format this automation builds"),
@@ -1508,6 +1528,7 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
         if let Some(profile) = &automation.profile
             && !BUILT_IN_PROFILES.contains(&profile.as_str())
             && !config.profiles.contains_key(profile)
+            && !lost(&path("profiles").key(profile))
         {
             invalid(
                 at.clone().key("profile"),
@@ -1521,7 +1542,8 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
             && !config
                 .profiles
                 .get("development")
-                .is_some_and(|table| table.get("server").and_then(|server| server.get("url")).is_some());
+                .is_some_and(|table| table.get("server").and_then(|server| server.get("url")).is_some())
+            && !lost(&path("profiles.development.server.url"));
         if picks_server && automation.format.as_deref() == Some("aab") {
             invalid(
                 at.clone().key("format"),
@@ -1545,6 +1567,7 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
         }
         if let Some(environment) = &automation.environment
             && !cloud.environments.contains_key(environment)
+            && !lost(&path("cloud.environments").key(environment))
         {
             invalid(
                 at.clone().key("environment"),
@@ -1608,8 +1631,8 @@ static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(VARIABLE_PATTERN));
 static RESERVED_VARIABLE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(LRM_|SCCACHE_|ANDROID_|NDK_|JAVA_|RUSTUP_|CARGO_|GRADLE_)|^(PATH|HOME|RUSTC_WRAPPER|CI)$"));
 
-fn validate_menu(config: &Config, invalid: &mut Report<'_>) {
-    if !config.menu.is_empty() && config.header.is_none() {
+fn validate_menu(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
+    if !config.menu.is_empty() && config.header.is_none() && !lost(dropped, &path("header")) {
         invalid(
             path("menu").index(0),
             "the menu opens from the native header, which is off".into(),

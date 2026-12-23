@@ -510,7 +510,7 @@ pub struct WindowsSigning {
     /// A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the
     /// cloud: the program, then each argument. The argument `%1` becomes the file's path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("examples" = [["trusted-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]]))]
+    #[schemars(length(min = 2), extend("examples" = [["trusted-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]]))]
     pub sign_command: Option<Vec<String>>,
 }
 
