@@ -513,9 +513,13 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         (None, None) => None,
     };
     // Checked before an emulator starts, which can take minutes, so a busy port fails at once.
-    if !args.dry_run {
+    // The marker is there for every run but a dry one.
+    let marker = if args.dry_run {
+        None
+    } else {
         project.require_current_cli()?;
         stop_orphans(&project);
+        let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri))?;
         if !args.no_server {
             ensure_free(server_port(&project.env(), &config, &args)?, "Laravel Rust server", "--port")?;
             if args.tunnel.is_none() && own.is_none() {
@@ -526,7 +530,8 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
                 )?;
             }
         }
-    }
+        Some(marker)
+    };
     // The emulator or simulator a dry run would start.
     let mut steps = Vec::new();
     // Started before the plan, so it is connected when dev picks a device, and stopped when dev
@@ -564,7 +569,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         path => format!("{url}{path}"),
     };
 
-    if args.dry_run {
+    let Some(marker) = &marker else {
         if let Some(platform) = args.platform {
             steps.extend(crate::native::steps(&project, &config, platform));
         }
@@ -573,7 +578,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::data("app_url", &open);
         eprintln!("  App URL: {open}");
         return Ok(0);
-    }
+    };
 
     let plan = sync::plan(&project, &config)?;
     if !plan.writes.is_empty() {
@@ -642,7 +647,6 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     {
         ui::step(format!("Running {}...", ui::cyan(tauri.display())));
     }
-    let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri));
     let banner = || print_banner(&config.app.name, &open, &endpoints, args.platform, args.no_server);
     // On Android, "running" waits until the app is installed and open on the device, which the
     // device itself says, not until the server answers.
@@ -677,11 +681,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
     let code = if args.no_server {
         ready();
-        supervise(&project, &marker, processes, None, || {}, hear)
+        supervise(&project, marker, processes, None, || {}, hear)
     } else {
         ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
         eprintln!();
-        supervise(&project, &marker, processes, Some(endpoints.port), ready, hear)
+        supervise(&project, marker, processes, Some(endpoints.port), ready, hear)
     };
     stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
     for remove in reverse(&endpoints, true) {

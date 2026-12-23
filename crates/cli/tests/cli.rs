@@ -3143,17 +3143,61 @@ fn doctor_release_checks_what_the_stores_need() {
     assert_eq!(release("server.url").unwrap()["status"], "fail");
 }
 
+/// What a running `dev` for `platform` leaves on disk: its marker, with process groups by ID and
+/// start time, and its lock file, which the caller locks.
+fn dev_marker(root: &Path, platform: &str, pid: u32, groups: &[(u32, String)]) -> (PathBuf, std::fs::File) {
+    let dir = root.join("target/mobile-build");
+    std::fs::create_dir_all(&dir).unwrap();
+    let boot = if cfg!(target_os = "macos") {
+        let output = std::process::Command::new("sysctl").args(["-n", "kern.bootsessionuuid"]).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default()
+    };
+    let groups: Vec<_> =
+        groups.iter().map(|(id, started)| serde_json::json!({ "id": id, "started": started })).collect();
+    let run = serde_json::json!({ "boot": boot.trim(), "pid": pid, "started": "1", "groups": groups });
+    let marker = dir.join(format!("lairport-dev-{platform}.pid"));
+    std::fs::write(&marker, run.to_string()).unwrap();
+    (marker, std::fs::File::create(dir.join(format!("lairport-dev-{platform}.lock"))).unwrap())
+}
+
+#[test]
+fn a_second_dev_for_the_same_platform_stops() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (marker, lock) = dev_marker(root, "android", 4321, &[]);
+    let before = std::fs::read(&marker).unwrap();
+    fs4::FileExt::lock(&lock).unwrap();
+
+    cli(root)
+        .args(["dev", "android", "--no-server"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("dev::already_running"))
+        .stderr(predicate::str::contains("lairport dev (process 4321) is already running the app"))
+        .stderr(predicate::str::contains("stop it with Ctrl+C in its terminal, then run dev again"));
+    assert_eq!(std::fs::read(&marker).unwrap(), before, "the first dev keeps its marker");
+
+    // A dry run starts nothing, so it needs no lock.
+    cli(root)
+        .args(["dev", "android", "--no-server", "--dry-run"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .stderr(predicate::str::contains("already running the app").not());
+}
+
 #[cfg(unix)]
 #[test]
 fn build_stops_at_once_while_dev_runs_the_app() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    let marker = root.join("target/mobile-build/lairport-dev-android.pid");
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-
     // Tauri's dev loop holds Cargo's build lock, so a build alongside it used to wait forever.
-    std::fs::write(&marker, std::process::id().to_string()).unwrap();
+    let (_, lock) = dev_marker(root, "android", std::process::id(), &[]);
+    fs4::FileExt::lock(&lock).unwrap();
     cli(root)
         .args(["build", "android", "--debug"])
         .timeout(std::time::Duration::from_secs(20))
@@ -3167,10 +3211,9 @@ fn build_stops_at_once_while_dev_runs_the_app() {
         .assert()
         .stderr(predicate::str::contains("is running the app").not());
 
-    // A dev that crashed left its marker behind; its process is gone, so build goes ahead.
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
-    gone.wait().unwrap();
-    std::fs::write(&marker, gone.id().to_string()).unwrap();
+    // A dev that crashed left its marker behind, but not its lock, so build goes ahead, even when
+    // another process has its ID now.
+    fs4::FileExt::unlock(&lock).unwrap();
     cli(root)
         .args(["build", "android", "--debug"])
         .timeout(std::time::Duration::from_secs(20))
@@ -3184,11 +3227,9 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    // What `kill -9` on dev leaves: its marker, a dead dev process, and a live process group it
+    // What `kill -9` on dev leaves: its marker, a free lock, and a live process group it
     // started, as Tauri's dev loop holding the build lock would be. The group leader exits at once
     // and its sleep is adopted by init, as a killed dev's children are.
-    let mut dead = std::process::Command::new("true").spawn().unwrap();
-    dead.wait().unwrap();
     let mut leader = std::process::Command::new("sh");
     leader.args(["-c", "sleep 300 > /dev/null 2>&1 &"]);
     std::os::unix::process::CommandExt::process_group(&mut leader, 0);
@@ -3204,9 +3245,7 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
             .success()
     };
     assert!(group_alive());
-    let marker = root.join("target/mobile-build/lairport-dev-android.pid");
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    std::fs::write(&marker, format!("{} {group}", dead.id())).unwrap();
+    let (marker, _) = dev_marker(root, "android", std::process::id(), &[(group, "1".to_owned())]);
 
     cli(root)
         .args(["build", "android", "--debug"])
