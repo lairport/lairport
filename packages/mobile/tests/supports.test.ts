@@ -126,12 +126,25 @@ describe('the table behind supports()', () => {
         'oauth.signOut': [{ clientId: 'a', endSessionUrl: 'https://a.test' }],
         'db.transaction': [[]],
         'db.migrate': [{}],
+        'nfc.write': [[{ text: 'Hi' }]],
+        'window.moveTo': ['center'],
     };
+
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15';
 
     /** Where the methods run that do nothing on Android. */
     const agents: Record<string, string> = {
         'keyboard.accessoryBar': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
-        'updates.check': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15',
+        'updates.check': mac,
+        'autostart.enable': mac,
+        'autostart.disable': mac,
+        'autostart.enabled': mac,
+        'process.exit': mac,
+        'process.restart': mac,
+        'window.moveTo': mac,
+        'cli.matches': mac,
+        'shell.run': mac,
+        'shortcuts.register': mac,
     };
 
     /** What each native call answers, for the methods that ask twice. */

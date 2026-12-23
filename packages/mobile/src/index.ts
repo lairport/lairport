@@ -304,6 +304,23 @@ const METHODS: Record<string, Method> = {
     'sql.open': { plugin: 'sql' },
     'vault.open': { plugin: 'stronghold' },
     'updates.check': { plugin: 'updater' },
+    'log.trace': { plugin: 'log' },
+    'log.debug': { plugin: 'log' },
+    'log.info': { plugin: 'log' },
+    'log.warn': { plugin: 'log' },
+    'log.error': { plugin: 'log' },
+    'nfc.available': { plugin: 'nfc' },
+    'nfc.scan': { plugin: 'nfc' },
+    'nfc.write': { plugin: 'nfc' },
+    'autostart.enable': { plugin: 'autostart' },
+    'autostart.disable': { plugin: 'autostart' },
+    'autostart.enabled': { plugin: 'autostart' },
+    'process.exit': { plugin: 'process' },
+    'process.restart': { plugin: 'process' },
+    'window.moveTo': { plugin: 'positioner' },
+    'cli.matches': { plugin: 'cli' },
+    'shell.run': { plugin: 'shell' },
+    'shortcuts.register': { plugin: 'global-shortcut' },
     'offline.post': { plugin: 'offline' },
     'offline.put': { plugin: 'offline' },
     'offline.patch': { plugin: 'offline' },
@@ -5626,7 +5643,8 @@ export interface AppUpdate {
     notes: string | null;
     /**
      * Downloads the update, checks its signature, and installs it. On Windows the installer closes
-     * the app and opens the new one. On macOS and Linux the new version runs from the next start.
+     * the app and opens the new one. On macOS and Linux the new version runs from the next start,
+     * such as after `native.process.restart()`.
      */
     install(onProgress?: (progress: TransferProgress) => void): Promise<void>;
 }
@@ -5690,6 +5708,504 @@ const updates = {
 
                 await call('plugin:updater|download_and_install', { rid: found.rid, onEvent });
             },
+        };
+    },
+};
+
+/** The levels of Tauri's log plugin, and where each goes without it. */
+const LOG_LEVELS = {
+    trace: { level: 1, print: 'debug' },
+    debug: { level: 2, print: 'debug' },
+    info: { level: 3, print: 'info' },
+    warn: { level: 4, print: 'warn' },
+    error: { level: 5, print: 'error' },
+} as const;
+
+/** Writes to the app's log, or to the console where there is none. A log line must not break the page. */
+async function writeLog(name: keyof typeof LOG_LEVELS, message: string): Promise<void> {
+    const { level, print } = LOG_LEVELS[name];
+
+    if (internals()) {
+        try {
+            await call('plugin:log|log', { level, message });
+
+            return;
+        } catch {
+            // The console still has it.
+        }
+    }
+
+    console[print](message);
+}
+
+/**
+ * The app's log, which keeps what your pages report on the user's device, beside what the app
+ * itself logs. Never rejects, so you don't have to wait for it.
+ *
+ * ```ts
+ * native.log.info('Synced 12 receipts.');
+ * ```
+ *
+ * Needs `log = true` under [plugins]. In a browser, and in an app without the plugin, it writes to
+ * the console.
+ */
+const log = {
+    /** The finest detail, such as each step of a sync. */
+    async trace(message: string): Promise<void> {
+        await writeLog('trace', message);
+    },
+
+    /** Something that helps while you look for a fault. */
+    async debug(message: string): Promise<void> {
+        await writeLog('debug', message);
+    },
+
+    /** Something worth knowing later, such as a finished sync. */
+    async info(message: string): Promise<void> {
+        await writeLog('info', message);
+    },
+
+    /** Something that went wrong, but that the page got past. */
+    async warn(message: string): Promise<void> {
+        await writeLog('warn', message);
+    },
+
+    /** Something that failed. */
+    async error(message: string): Promise<void> {
+        await writeLog('error', message);
+    },
+};
+
+/** One record on an NFC tag. */
+export interface NfcRecord {
+    /** The text, when it is a text record. */
+    text?: string;
+    /** The address, when it is a link. */
+    url?: string;
+    /** The record's content as the tag keeps it, for any other kind. */
+    bytes: Uint8Array;
+}
+
+/** A tag that `native.nfc.scan` read. */
+export interface NfcTag {
+    /** The tag's own number in hexadecimal, such as `04a2ff1b`, or `null` when it gives none. Some tags give a new one each time. */
+    id: string | null;
+    /** What the phone calls this kind of tag: `['MiFare']` on iOS, or a list such as `['android.nfc.tech.NfcA']` on Android. */
+    kind: string[];
+    /** What is written on the tag. Empty for a blank one. */
+    records: NfcRecord[];
+}
+
+/** What `native.nfc.write` puts on a tag. */
+export type NewNfcRecord = { text: string } | { url: string };
+
+/** The types of a text and a link record: the letters T and U. */
+const [NFC_TEXT, NFC_URL] = [0x54, 0x55];
+
+/** The starts of an address that a link record keeps as one byte: their places in this list. */
+const URL_STARTS = [
+    '',
+    'http://www.',
+    'https://www.',
+    'http://',
+    'https://',
+    'tel:',
+    'mailto:',
+    'ftp://anonymous:anonymous@',
+    'ftp://ftp.',
+    'ftps://',
+    'sftp://',
+    'smb://',
+    'nfs://',
+    'ftp://',
+    'dav://',
+    'news:',
+    'telnet://',
+    'imap:',
+    'rtsp://',
+    'urn:',
+    'pop:',
+    'sip:',
+    'sips:',
+    'tftp:',
+    'btspp://',
+    'btl2cap://',
+    'btgoep://',
+    'tcpobex://',
+    'irdaobex://',
+    'file://',
+    'urn:epc:id:',
+    'urn:epc:tag:',
+    'urn:epc:pat:',
+    'urn:epc:raw:',
+    'urn:epc:',
+    'urn:nfc:',
+];
+
+/** A record as the plugin sends it. Android's bytes run from -128 to 127. */
+interface RawNfcRecord {
+    /** How to read `kind`: 1 for the types of the NFC Forum, 3 when `kind` is itself an address. */
+    tnf: number;
+    kind: number[];
+    payload: number[];
+}
+
+/** A tag as the plugin sends it. iOS leaves out the ID of some. */
+interface RawNfcTag {
+    id?: number[];
+    kind?: string[];
+    records: RawNfcRecord[];
+}
+
+function readRecord({ tnf, kind, payload }: RawNfcRecord): NfcRecord {
+    const bytes = Uint8Array.from(payload);
+
+    if (tnf === 3) {
+        return { url: new TextDecoder().decode(Uint8Array.from(kind)), bytes };
+    }
+
+    if (tnf !== 1 || kind.length !== 1 || bytes.length === 0) {
+        return { bytes };
+    }
+
+    if (kind[0] === NFC_URL) {
+        return { url: (URL_STARTS[bytes[0]] ?? '') + new TextDecoder().decode(bytes.subarray(1)), bytes };
+    }
+
+    if (kind[0] === NFC_TEXT) {
+        // The first byte has the length of the language code, and whether the text is UTF-16.
+        const text = bytes.subarray(1 + (bytes[0] & 0x3f));
+        const littleEndian = text[0] === 0xff && text[1] === 0xfe;
+        const encoding = bytes[0] & 0x80 ? (littleEndian ? 'utf-16le' : 'utf-16be') : 'utf-8';
+
+        return { text: new TextDecoder(encoding).decode(text), bytes };
+    }
+
+    return { bytes };
+}
+
+function writtenRecord(record: NewNfcRecord) {
+    const encode = (text: string) => Array.from(new TextEncoder().encode(text));
+
+    if ('text' in record) {
+        return { format: 1, kind: [NFC_TEXT], id: [], payload: [2, ...encode(`en${record.text}`)] };
+    }
+
+    const start = URL_STARTS.reduce((longest, next) => (record.url.startsWith(next) && next.length > longest.length ? next : longest));
+
+    return { format: 1, kind: [NFC_URL], id: [], payload: [URL_STARTS.indexOf(start), ...encode(record.url.slice(start.length))] };
+}
+
+/**
+ * NFC tags, on phones. iOS shows its own sheet while it waits for a tag. Android shows nothing, so
+ * have your page ask for the tag.
+ *
+ * ```ts
+ * if (await native.nfc.available()) {
+ *     const { records } = await native.nfc.scan({ message: 'Hold your phone to the pump.' });
+ *     const url = records.find((record) => record.url)?.url;
+ * }
+ * ```
+ *
+ * Needs `nfc = true` under [plugins] and `permissions.nfc`. In a browser and the desktop app,
+ * `scan` and `write` throw an `UnsupportedError`.
+ */
+const nfc = {
+    /** Whether this phone can read tags now. `false` without NFC, while it is off in Android's settings, and outside the phone app. */
+    async available(): Promise<boolean> {
+        try {
+            return (await callPhone<{ available: boolean }>('plugin:nfc|is_available'))?.available ?? false;
+        } catch {
+            return false;
+        }
+    },
+
+    /**
+     * Waits for a tag and reads it. `message` is what the sheet on iOS says. An iPhone finds tags
+     * that are formatted for records (NDEF), blank ones too, and Android finds every tag. Rejects
+     * when the user closes the sheet, or NFC is off.
+     */
+    async scan(options: { message?: string } = {}): Promise<NfcTag> {
+        if (!phone()) {
+            throw needsApp('nfc.scan', 'nfc', 'phone app');
+        }
+
+        // Android never matches `ndef` without a filter, and iOS skips some tags with `tag`.
+        const kind = native.platform() === 'android' ? { tag: {} } : { ndef: {} };
+        const tag = (await call<RawNfcTag>('plugin:nfc|scan', { kind, message: options.message })) as RawNfcTag;
+        const id = Array.from(Uint8Array.from(tag.id ?? []), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+        return { id: id || null, kind: tag.kind ?? [], records: tag.records.map(readRecord) };
+    },
+
+    /** Waits for a tag and writes `records` on it, in place of what it had. Rejects when the tag is read-only or too small. */
+    async write(records: NewNfcRecord[]): Promise<void> {
+        if (!records.length || !records.every((record) => 'text' in record || 'url' in record)) {
+            throw new Error(
+                "Pass at least one record to write, each like `{ text: 'Pump 7' }` or `{ url: 'https://acme.com/pumps/7' }`.",
+            );
+        }
+
+        if (!phone()) {
+            throw needsApp('nfc.write', 'nfc', 'phone app');
+        }
+
+        // By itself, a write on Android stays armed, and puts the same records on every later tag.
+        if (native.platform() === 'android') {
+            await call('plugin:nfc|scan', { kind: { tag: {} }, keepSessionAlive: true });
+        }
+
+        await call('plugin:nfc|write', { records: records.map(writtenRecord) });
+    },
+};
+
+/** Calls a plugin that only the desktop app has, for `native.<method>`. */
+async function callDesktop<T>(method: string, plugin: string, command: string, args?: Record<string, unknown>): Promise<T> {
+    if (!native.isDesktop()) {
+        throw needsApp(method, plugin, 'desktop app');
+    }
+
+    return (await call<T>(command, args)) as T;
+}
+
+/**
+ * Opens the desktop app when the user logs in to the computer. Ask the user first.
+ *
+ * Needs `autostart = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const autostart = {
+    /** Opens the app at each login from now on. */
+    async enable(): Promise<void> {
+        await callDesktop('autostart.enable', 'autostart', 'plugin:autostart|enable');
+    },
+
+    /** Stops opening the app at login. */
+    async disable(): Promise<void> {
+        await callDesktop('autostart.disable', 'autostart', 'plugin:autostart|disable');
+    },
+
+    /** Whether the app opens at login. */
+    async enabled(): Promise<boolean> {
+        return callDesktop('autostart.enabled', 'autostart', 'plugin:autostart|is_enabled');
+    },
+};
+
+/**
+ * Quits or restarts the desktop app.
+ *
+ * Needs `process = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const appProcess = {
+    /** Quits the app. Save the user's work first, since the page gets no warning. */
+    async exit(): Promise<void> {
+        await callDesktop('process.exit', 'process', 'plugin:process|exit', { code: 0 });
+    },
+
+    /** Closes the app and opens it again, such as after `native.updates` installed a new version. */
+    async restart(): Promise<void> {
+        await callDesktop('process.restart', 'process', 'plugin:process|restart');
+    },
+};
+
+/** The places for `native.window.moveTo`, in the order of the positioner plugin's numbers. */
+const WINDOW_POSITIONS = [
+    'top-left',
+    'top-right',
+    'bottom-left',
+    'bottom-right',
+    'top-center',
+    'bottom-center',
+    'left-center',
+    'right-center',
+    'center',
+] as const;
+
+/** A place on the screen for the desktop app's window. */
+export type WindowPosition = (typeof WINDOW_POSITIONS)[number];
+
+/**
+ * The desktop app's window.
+ *
+ * Needs `positioner = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const appWindow = {
+    /** Moves the window to a corner, an edge, or the center of the screen it is on. */
+    async moveTo(position: WindowPosition): Promise<void> {
+        const number = WINDOW_POSITIONS.indexOf(position);
+
+        if (number === -1) {
+            const names = WINDOW_POSITIONS.map((name) => `\`${name}\``);
+
+            throw new Error(`The window has no place \`${position}\`. Use ${names.slice(0, -1).join(', ')}, or ${names.at(-1)}.`);
+        }
+
+        await callDesktop('window.moveTo', 'positioner', 'plugin:positioner|move_window', { position: number });
+    },
+};
+
+/** The argument `lairport sync` adds, as Windows and Linux open the app with a deep link as one. */
+const DEEP_LINK_ARGUMENT = 'deep-link';
+
+/**
+ * The arguments the desktop app was opened with, from `[[cli.args]]` in lairport.toml.
+ *
+ * Needs `cli = true` under [plugins]. On a phone and in a browser it throws an `UnsupportedError`.
+ */
+const cli = {
+    /**
+     * Each argument by its name: its value, a list for one that may repeat, or whether a flag was
+     * given. An argument with a value that wasn't given is left out, and so is a deep link,
+     * whose page the app opens itself. Rejects when the app was
+     * opened with an argument it doesn't know.
+     *
+     * ```ts
+     * const { open } = await native.cli.matches();
+     * ```
+     */
+    async matches(): Promise<Record<string, string | string[] | boolean>> {
+        const { args } = await callDesktop<{ args: Record<string, { value: string | string[] | boolean | null }> }>(
+            'cli.matches',
+            'cli',
+            'plugin:cli|cli_matches',
+        );
+
+        return Object.fromEntries(
+            Object.entries(args).flatMap(([name, { value }]) => (value === null || name === DEEP_LINK_ARGUMENT ? [] : [[name, value]])),
+        );
+    },
+};
+
+/** What a command that `native.shell.run` ran left behind. */
+export interface ShellOutput {
+    /** The exit code, where `0` means it worked. `null` when a signal ended the command. */
+    code: number | null;
+    stdout: string;
+    stderr: string;
+}
+
+/**
+ * The programs that `[shell.commands]` in lairport.toml names, on the desktop. Pages can run no
+ * other, but every script on your pages can run these.
+ *
+ * Needs `shell = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const shell = {
+    /**
+     * Runs the command called `name` and waits for it to end. `args` has a value for each of the
+     * command's `args`, in order. Rejects when one doesn't match its pattern. A command that fails
+     * still resolves, so check `code`.
+     *
+     * ```ts
+     * const { code, stderr } = await native.shell.run('convert', ['-i', 'holiday.mov']);
+     * ```
+     */
+    async run(name: string, args: string[] = []): Promise<ShellOutput> {
+        // The app refuses `env`, `cwd`, and `sidecar`, even as null.
+        const { code, stdout, stderr } = await callDesktop<ShellOutput>('shell.run', 'shell', 'plugin:shell|execute', {
+            program: name,
+            args,
+            options: {},
+        });
+
+        return { code, stdout, stderr };
+    },
+};
+
+/** A shortcut of this page, with everything that hears it. */
+interface PageShortcut {
+    callbacks: Set<() => void>;
+    ready: Promise<void>;
+}
+
+const pageShortcuts = new Map<string, PageShortcut>();
+
+/** The last change to the app's shortcuts. The next waits for it, so they apply in order. */
+let shortcutChange: Promise<unknown> = Promise.resolve();
+
+function changeShortcuts(change: () => Promise<void>): Promise<void> {
+    const changed = shortcutChange.then(change);
+    shortcutChange = changed.catch(() => {});
+
+    return changed;
+}
+
+/** Has the app call `callbacks` at each press of `shortcut`. */
+async function claimShortcut(shortcut: string, callbacks: Set<() => void>): Promise<void> {
+    // The app keeps the shortcuts of a page that loaded again, and would refuse to add them twice.
+    if (await call<boolean>('plugin:global-shortcut|is_registered', { shortcut })) {
+        await call('plugin:global-shortcut|unregister', { shortcuts: [shortcut] });
+    }
+
+    const handler = channel((event) => {
+        if ((event as { state?: string } | undefined)?.state === 'Pressed') {
+            [...callbacks].forEach((callback) => callback());
+        }
+    });
+    await call('plugin:global-shortcut|register', { shortcuts: [shortcut], handler });
+}
+
+/**
+ * Keyboard shortcuts that reach the desktop app while another app is in front.
+ *
+ * Needs `global-shortcut = true` under [plugins]. On a phone and in a browser it throws an
+ * `UnsupportedError`.
+ */
+const shortcuts = {
+    /**
+     * Calls `callback` each time the user presses `shortcut`, and resolves a function that removes
+     * it. A shortcut needs Ctrl, Alt, Cmd, or Super, or a function or media key.
+     * `CommandOrControl` is Cmd on a Mac and Ctrl elsewhere. Rejects when another app has the
+     * shortcut.
+     *
+     * ```ts
+     * const stop = await native.shortcuts.register('CommandOrControl+Shift+K', () => router.visit('/search'));
+     * ```
+     */
+    async register(shortcut: string, callback: () => void): Promise<() => void> {
+        if (!native.isDesktop()) {
+            throw needsApp('shortcuts.register', 'global-shortcut', 'desktop app');
+        }
+
+        let entry = pageShortcuts.get(shortcut);
+
+        if (!entry) {
+            const callbacks = new Set<() => void>();
+            entry = { callbacks, ready: changeShortcuts(() => claimShortcut(shortcut, callbacks)) };
+            pageShortcuts.set(shortcut, entry);
+        }
+
+        const { callbacks, ready } = entry;
+        // Its own function, so a callback added twice is called twice, and stops one at a time.
+        const hear = () => callback();
+        callbacks.add(hear);
+
+        const forget = () => {
+            if (pageShortcuts.get(shortcut)?.callbacks === callbacks) {
+                pageShortcuts.delete(shortcut);
+            }
+        };
+
+        try {
+            await ready;
+        } catch (error) {
+            forget();
+
+            throw error;
+        }
+
+        return () => {
+            if (!callbacks.delete(hear) || callbacks.size > 0) {
+                return;
+            }
+
+            forget();
+            changeShortcuts(async () => {
+                await call('plugin:global-shortcut|unregister', { shortcuts: [shortcut] });
+            }).catch(warnOfFailure);
         };
     },
 };
@@ -5834,6 +6350,14 @@ export const native = {
     sql,
     vault,
     updates,
+    log,
+    nfc,
+    autostart,
+    process: appProcess,
+    window: appWindow,
+    cli,
+    shell,
+    shortcuts,
     offline,
 
     /**
