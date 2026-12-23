@@ -61,7 +61,7 @@ wait_for_step() {
 
 # Whether the check app's window has focus, rather than the browser.
 in_app() {
-    adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q "$app/"
+    adb shell dumpsys window | grep mCurrentFocus | grep "$app/" > /dev/null
 }
 
 # Taps the first view whose text or description matches $1. Returns non-zero when none does.

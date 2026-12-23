@@ -80,11 +80,11 @@ adb install -r "$apk" > /dev/null
 launch
 wait_for_runs 1
 sleep 2
-focus="$(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')"
+focus="$(adb shell dumpsys window | awk '/mCurrentFocus/ && !seen++' | tr -d '\r')"
 screenshot settings
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
 check "open settings shows the app's own page ($focus)" \
-    '[[ "$focus" == *com.android.settings* ]] && adb shell cat /sdcard/ui.xml | grep -q "Device Check"'
+    '[[ "$focus" == *com.android.settings* ]] && adb shell cat /sdcard/ui.xml | grep "Device Check" > /dev/null'
 
 # Back in the app, the page shows its results.
 adb shell input keyevent KEYCODE_BACK

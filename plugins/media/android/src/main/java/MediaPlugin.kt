@@ -42,7 +42,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     private val main = Handler(Looper.getMainLooper())
     private val onMain = Executor { main.post(it) }
 
-    /** The connection to the player's service, made on the first command. */
+    /** The connection to the player's service, made on the first command, or for a page that listens to audio already playing. */
     private var connecting: ListenableFuture<MediaController>? = null
 
     /** Tells the page where playback is, about once a second while it plays. */
@@ -180,6 +180,13 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         withPlayer(invoke) { player -> invoke.resolve(snapshot(player)) }
     }
 
+    /** A page that only listens hears the audio that a closed page left playing, so connect to it here. */
+    @Command
+    override fun registerListener(invoke: Invoke) {
+        super.registerListener(invoke)
+        if (MediaPlaybackService.current != null) main.post { connect() }
+    }
+
     /** The page went away with the app, but the audio plays on in the service. */
     override fun onDestroy() {
         main.removeCallbacks(ticks)
@@ -187,25 +194,29 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         connecting = null
     }
 
-    /** Runs `run` on the main thread with the player, connecting to its service the first time. */
+    /** The connection to the player's service, made the first time. Call it on the main thread. */
+    private fun connect(): ListenableFuture<MediaController> =
+        connecting ?: MediaController.Builder(
+            activity,
+            SessionToken(activity, ComponentName(activity, MediaPlaybackService::class.java))
+        ).buildAsync().also { future ->
+            connecting = future
+            future.addListener({
+                try {
+                    val player = future.get()
+                    player.addListener(listener)
+                    // An app that opens again finds its audio already playing.
+                    if (player.isPlaying) main.postDelayed(ticks, 1000)
+                } catch (_: Exception) {
+                    connecting = null
+                }
+            }, onMain)
+        }
+
+    /** Runs `run` on the main thread with the player. */
     private fun withPlayer(invoke: Invoke, run: (MediaController) -> Unit) {
         main.post {
-            val future = connecting ?: MediaController.Builder(
-                activity,
-                SessionToken(activity, ComponentName(activity, MediaPlaybackService::class.java))
-            ).buildAsync().also { future ->
-                connecting = future
-                future.addListener({
-                    try {
-                        val player = future.get()
-                        player.addListener(listener)
-                        // An app that opens again finds its audio already playing.
-                        if (player.isPlaying) main.postDelayed(ticks, 1000)
-                    } catch (_: Exception) {
-                        connecting = null
-                    }
-                }, onMain)
-            }
+            val future = connect()
             future.addListener({
                 val player = try {
                     future.get()

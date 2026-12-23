@@ -275,14 +275,15 @@ async function playsOn() {
 }
 
 async function findsTheAudio() {
+    // Before any command, since a page that only listens must hear the audio too.
+    await step('onChange() hears the audio of the closed app', async () => {
+        const { position } = await heard('position', 0, 10);
+        return [position > 30, `${position}`];
+    });
+
     await step('state() has the audio of the closed app', async () => {
         const { playing, position, url } = await native.media.state();
         return [playing && position > 30 && url === address(first), JSON.stringify({ playing, position, url })];
-    });
-
-    await step('the position still moves', async () => {
-        const { position } = await heard('position', changes.length, 5);
-        return [position > 30, `${position}`];
     });
 
     await step('a second track follows with the screen off', async () => {

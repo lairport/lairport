@@ -56,7 +56,7 @@ screenshot() {
 # dump, which on a small emulator can push Android to kill the app behind the sheet.
 wait_for_sheet() {
     for _ in $(seq 1 30); do
-        adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q ChooserActivity && { sleep 3; return 0; }
+        adb shell dumpsys window | grep mCurrentFocus | grep ChooserActivity > /dev/null && { sleep 3; return 0; }
         sleep 1
     done
     echo "The share sheet never opened."
@@ -65,7 +65,7 @@ wait_for_sheet() {
 
 # Whether the check app's window has focus, rather than the sheet or another app.
 in_app() {
-    adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q "$app/"
+    adb shell dumpsys window | grep mCurrentFocus | grep "$app/" > /dev/null
 }
 
 wait_for_step() {
@@ -116,7 +116,7 @@ for _ in $(seq 1 10); do
         tap "^$target\$" && break
     done
     sleep 3
-    if ! adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q ChooserActivity; then
+    if ! adb shell dumpsys window | grep mCurrentFocus | grep ChooserActivity > /dev/null; then
         shared=true
         break
     fi
@@ -127,7 +127,7 @@ screenshot shared-to
 # this share resolves, so stop once that sheet is in front rather than closing it too.
 for _ in 1 2 3 4; do
     in_app && break
-    adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q ChooserActivity && break
+    adb shell dumpsys window | grep mCurrentFocus | grep ChooserActivity > /dev/null && break
     adb shell input keyevent KEYCODE_BACK
     sleep 2
 done

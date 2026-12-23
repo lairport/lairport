@@ -97,18 +97,20 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 
 # Whether the on-screen keyboard is showing.
 keyboard_open() {
-    adb shell dumpsys input_method | grep -q 'mInputShown=true'
+    adb shell dumpsys input_method | grep 'mInputShown=true' > /dev/null
 }
 
-# The keyboard's top on screen, in pixels, from the window manager's own record.
+# The keyboard's top on screen, in pixels, from the window manager's own record. It reads the record
+# to its end: adb fails when its reader stops early, and with pipefail that ends this script.
 keyboard_top() {
     adb shell dumpsys window | python3 -c '
 import re, sys
+top = ""
 for line in sys.stdin:
     found = re.search(r"[tT]ype=(?:ime|ITYPE_IME)\b.*?[fF]rame=\[(-?\d+), ?(\d+)\]\[(\d+), ?(\d+)\]", line)
-    if found and int(found[4]) > int(found[2]) > 0:
-        print(found[2])
-        break
+    if found and not top and int(found[4]) > int(found[2]) > 0:
+        top = found[2]
+print(top)
 '
 }
 

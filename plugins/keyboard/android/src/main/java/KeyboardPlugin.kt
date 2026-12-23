@@ -3,6 +3,7 @@
 package app.lairport.keyboard
 
 import android.app.Activity
+import android.view.View
 import android.webkit.WebView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -46,9 +47,7 @@ class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
         val density = webView.resources.displayMetrics.density
         fun css(pixels: Int) = (max(pixels, 0) / density).roundToInt()
 
-        val place = IntArray(2)
-        webView.getLocationInWindow(place)
-        val below = webView.rootView.height - (place[1] + webView.height)
+        val below = webView.rootView.height - (topInWindow(webView) + webView.height)
         val overlap = if (isOpen) css(keyboard - below) else 0
         if (overlap != covers) {
             covers = overlap
@@ -60,6 +59,17 @@ class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
         open = isOpen
         height = tall
         trigger("change", JSObject().put("open", open).put("height", height))
+    }
+
+    /**
+     * Where the page's top is in the window once it stands still. A sheet slides its page up with a
+     * translation, and nothing is measured again when that ends.
+     */
+    internal fun topInWindow(webView: WebView): Int {
+        val place = IntArray(2)
+        webView.getLocationInWindow(place)
+        val sliding = generateSequence<View>(webView) { it.parent as? View }.sumOf { it.translationY.toDouble() }
+        return place[1] - sliding.roundToInt()
     }
 
     private fun setInset(webView: WebView) {

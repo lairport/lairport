@@ -67,7 +67,7 @@ steps() {
     wait_for 'step open the keyboard' || return 1
     sleep 2
     if [[ "$name" == tabs ]]; then
-        axe describe-ui --udid "$device" | grep -q '"Settings"' || { echo "The tab bar isn't on screen."; return 1; }
+        axe describe-ui --udid "$device" | grep '"Settings"' > /dev/null || { echo "The tab bar isn't on screen."; return 1; }
     fi
     tap_field || return 1
     sleep 2

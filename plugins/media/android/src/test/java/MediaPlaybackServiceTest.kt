@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 
 /**
  * Who can control the player. Run it in the Android project of an app with the media plugin:
- * `./gradlew :lairport-media:testDebugUnitTest`.
+ * `./gradlew :tauri-plugin-lairport-media:testDebugUnitTest`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 35])
