@@ -1034,7 +1034,7 @@ fn native_files_carry_the_config() {
     // must still serve the app's pages and report each visit, which the tabs and rules follow.
     let android = config.android_plugin();
     assert!(android.contains(
-        "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view)"
+        "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view, detail)"
     ));
     for call in [
         "tauri.shouldInterceptRequest(view, request)",
@@ -3339,6 +3339,93 @@ fn a_new_user_starts_with_each_tabs_own_page() {
         assert!(forget.find(step).unwrap() < forget.find("follow(it)").unwrap(), "{step} in {forget}");
     }
     assert!(between(&android, "fun resetNavigation(", "\n    }\n").contains("forgetNavigation()"));
+}
+
+/// A page that crashed as it loaded was opened again after each crash, forever.
+#[test]
+fn a_page_that_keeps_crashing_gives_way_to_the_first_page() {
+    let android = Config::parse(FULL, "lairport.toml").unwrap().android_plugin();
+    let gone = between(&android, "    private fun renderProcessGone(", "\n    }\n");
+    // The log names the page without its query, which can hold private data.
+    assert!(gone.contains("The page ${Uri.parse(page).path} stopped working. didCrash() is $crashed."), "{gone}");
+    // Only a crash counts, so a page that Android stopped for memory opens again each time.
+    assert!(gone.contains("val crashes = if (crashed) countCrash() else 0"), "{gone}");
+    let second = between(gone, "crashes > 1 -> {", "}\n");
+    assert!(second.contains("forgetPage()") && second.contains("putBoolean(RESTORE_CRASHED, true).commit()"), "{gone}");
+    let stop = gone.find("if (crashes > 2) {\n            activity.finishAndRemoveTask()").unwrap();
+    assert!(stop < gone.find("} else if (onScreen) {").unwrap(), "{gone}");
+    assert!(gone.find("activity.startActivity(it)").unwrap() < gone.find("killProcess(").unwrap(), "{gone}");
+    // The app ends right after, so nothing here may wait to be written.
+    let count = between(&android, "    private fun countCrash(): Int {", "\n    }\n");
+    assert!(count.contains("in 0 until 60_000") && count.contains(".commit()"), "{count}");
+    assert!(!gone.contains(".apply()") && !count.contains(".apply()"), "{gone}{count}");
+
+    let restore = between(&android, "    private fun restore(", "\n    }\n");
+    let says = restore.find("That page stopped working, so the app opened its first page.").unwrap();
+    assert!(says < restore.find("val saved = restorePage ?: return").unwrap(), "{restore}");
+}
+
+/// An app that the system closed while the user took a photo opened on its first page.
+#[test]
+fn the_last_page_opens_again_after_the_system_closes_the_app() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(between(&ios, "    @objc private func paused() {", "\n    }\n").contains("rememberPage()"));
+    assert!(between(&ios, "    @objc private func resumed() {", "\n    }\n").contains("forgetPage()"));
+    let remember = between(&ios, "    private func rememberPage() {", "\n    }\n");
+    for step in [
+        "canReopen(page)",
+        "origin(page) == appOrigin",
+        "sheet == nil",
+        "tabs.isEmpty || currentTab != nil",
+        r#"set(Date(), forKey: "lairport.pageLeft")"#,
+    ] {
+        assert!(remember.contains(step), "{step} in {remember}");
+    }
+    let take = between(&ios, "    private func takeRememberedPage() {", "\n    }\n");
+    assert!(take.contains("if (0..<30 * 60).contains(Date().timeIntervalSince(left)) { pageToReopen = page }"));
+    let allowed = between(&ios, "    private func canReopen(", "\n    }\n");
+    // The connect and offline pages have no origin.
+    assert!(allowed.contains(r#"origin(page) != nil, !page.path.hasPrefix("/.well-known/lairport/")"#), "{allowed}");
+    assert!(allowed.contains(r#"["token", "code", "state", "signature"].contains($0.name)"#), "{allowed}");
+    let reopen = between(&ios, "    private func reopenPage() {", "\n    }\n");
+    assert!(reopen.contains("if origin(first) == origin(page) {"), "{reopen}");
+    // A page that opens meanwhile, such as a tapped notification's, wins.
+    assert!(between(&ios, "left: { [weak self] in", "\n        })").contains("self?.pageToReopen = nil"));
+    assert!(between(&ios, "public func visiting(", "\n    }\n").contains("self.pageToReopen = nil"));
+    // So does the next user, also one who signs out while the app is away or closed.
+    assert!(between(&ios, "    private func forgetNavigation() {", "\n    }\n").contains("forgetPage()"));
+    let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
+    let forgets = page.find("if signedOut && !self.guest { self.forgetPage() }").unwrap();
+    assert!(forgets < page.find("guard screens != nil else { return }").unwrap(), "{page}");
+
+    let android = config.android_plugin();
+    assert!(between(&android, "    override fun onStop() {", "\n    }\n").contains("rememberPage()"));
+    assert!(between(&android, "    override fun onRestart(", "\n    }\n").contains("forgetPage()"));
+    let remember = between(&android, "    private fun rememberPage() {", "\n    }\n");
+    for step in
+        ["canReopen(page)", "origin(page) == appOrigin", "sheet == null", "(tabs.isEmpty() || currentTab != null)"]
+    {
+        assert!(remember.contains(step), "{step} in {remember}");
+    }
+    let save = between(&android, "    private fun savePage(", "\n    }\n");
+    assert!(save.contains("putLong(RESTORE_LEFT, System.currentTimeMillis())") && save.contains(".commit()"), "{save}");
+    let take = between(&android, "    private fun takeRememberedPage() {", "\n    }\n");
+    assert!(take.contains("if (age in 0 until 30 * 60_000 && !opensAPage(activity.intent)) restorePage = page"));
+    let allowed = between(&android, "    private fun canReopen(", "\n    }\n");
+    assert!(allowed.contains(r#"origin(url) != null && page.path?.startsWith("/.well-known/lairport/") != true"#));
+    assert!(allowed.contains(r#"it in setOf("token", "code", "state", "signature")"#), "{allowed}");
+    // A deep link, and a tap on the app's own or a Firebase notification.
+    let opens = between(&android, "    private fun opensAPage(", "\n\n");
+    for sign in ["intent.data != null", r#"hasExtra("NotificationId")"#, r#"hasExtra("google.message_id")"#] {
+        assert!(opens.contains(sign), "{sign} in {opens}");
+    }
+    assert!(between(&android, "    override fun onNewIntent(", "\n    }\n").contains("restorePage = null"));
+    assert!(between(&android, "    fun visiting(", "\n    }\n").contains("restorePage = null"));
+    assert!(between(&android, "    private fun forgetNavigation() {", "\n    }\n").contains("forgetPage()"));
+    let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
+    let forgets = page.find("if (args.signedOut && !guest) forgetPage()").unwrap();
+    assert!(forgets < page.find("if (screens == null) return").unwrap(), "{page}");
 }
 
 /// A tab at `/` took every page of an allowed host, and tabs opened there on that host.

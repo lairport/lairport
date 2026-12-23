@@ -456,14 +456,21 @@ typealias LairportResponseAnswer = (WKNavigationResponsePolicy) -> Void
 final class LairportLoadFailures: NSObject, WKNavigationDelegate {
     private let tauri: WKNavigationDelegate?
     private let started: () -> Void
+    private let finished: () -> Void
+    private let left: () -> Void
+    private var committed = false
     // Whether the page that is loading answers a form, which can't be asked for again by its address.
     private var answersForm = false
     // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
     private var busy: URL?
 
-    init(tauri: WKNavigationDelegate?, started: @escaping () -> Void) {
+    /// `started` runs as a new page shows, `finished` once it has loaded, and `left` when the page
+    /// on screen opens another one with a full load.
+    init(tauri: WKNavigationDelegate?, started: @escaping () -> Void, finished: @escaping () -> Void, left: @escaping () -> Void) {
         self.tauri = tauri
         self.started = started
+        self.finished = finished
+        self.left = left
     }
 
     // The offline page's address, standing in for `url`. Its `reason` picks the text it shows.
@@ -486,6 +493,8 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
         if navigationAction.targetFrame?.isMainFrame == true {
             answersForm = (navigationAction.request.httpMethod ?? "GET") != "GET"
             busy = nil
+            // Before the first page shows, this is that page or one it redirects to.
+            if committed { left() }
         }
         let asked: Void? = tauri?.webView?(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
         if asked == nil {
@@ -507,15 +516,19 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
     // A 503 with an Inertia page is the app's own error page, so it stays.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         tauri?.webView?(webView, didFinish: navigation)
-        guard let url = busy else { return }
+        guard let url = busy else { return finished() }
         busy = nil
         let page = offlinePage(for: url, reason: "busy")
-        webView.evaluateJavaScript("if (!document.querySelector('script[data-page]')) location.replace('\(page)')")
+        let script = "(() => { if (document.querySelector('script[data-page]')) return false; location.replace('\(page)'); return true; })()"
+        webView.evaluateJavaScript(script) { [weak self] left, _ in
+            if (left as? Bool) != true { self?.finished() }
+        }
     }
 
     // A full load replaced the page, which Inertia's visits don't.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         tauri?.webView?(webView, didCommit: navigation)
+        committed = true
         started()
     }
 
@@ -604,6 +617,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var screenShown = false
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: URL?
+    // The page the app was on when the system closed it, until the first page has loaded.
+    private var pageToReopen: URL?
+    // Whether the last page was for a signed-out user.
+    private var guest = false
 
     override func load(webview: WKWebView) {
         self.webview = webview
@@ -613,8 +630,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self?.hideScannerCancel()
             // The page is in the history now, so it goes on its tab's stack.
             DispatchQueue.main.async { self?.follow() }
+        }, finished: { [weak self] in
+            self?.reopenPage()
+        }, left: { [weak self] in
+            // A page the user or a tapped notification opens wins over the last one.
+            self?.pageToReopen = nil
         })
         webview.navigationDelegate = loadFailures
+        takeRememberedPage()
         markUserAgent(webview)
         // The window exists once the WebView is in it, on the next turn of the main loop.
         DispatchQueue.main.async { self.applyTheme() }
@@ -981,6 +1004,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The next user starts with each tab's own page, not where the last one was. The page on
     // screen is the first of its tab's new stack.
     private func forgetNavigation() {
+        forgetPage()
         stacks.removeAll()
         routeValues.removeAll()
         tabLanding = nil
@@ -1071,12 +1095,69 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     @objc private func paused() {
+        rememberPage()
         trigger("pause", data: [:])
     }
 
     @objc private func resumed() {
+        // iOS can also say this as the app starts, when the last page has yet to open.
+        if pageToReopen == nil { forgetPage() }
         trigger("resume", data: [:])
         refreshRules()
+    }
+
+    // iOS can close the app while it is away, such as for memory while the camera is open. The page
+    // the user left is kept here, and opens again when the app starts within 30 minutes.
+    private func rememberPage() {
+        guard let page = webview?.url, canReopen(page), origin(page) == appOrigin, sheet == nil,
+            tabs.isEmpty || currentTab != nil else { return forgetPage() }
+        UserDefaults.standard.set(page.absoluteString, forKey: "lairport.page")
+        UserDefaults.standard.set(Date(), forKey: "lairport.pageLeft")
+        UserDefaults.standard.set(guest, forKey: "lairport.pageGuest")
+    }
+
+    private func forgetPage() {
+        pageToReopen = nil
+        for key in ["lairport.page", "lairport.pageLeft", "lairport.pageGuest"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    private func takeRememberedPage() {
+        let saved = UserDefaults.standard
+        let page = saved.string(forKey: "lairport.page").flatMap { URL(string: $0) }
+        let left = saved.object(forKey: "lairport.pageLeft") as? Date ?? .distantPast
+        if page != nil { guest = saved.bool(forKey: "lairport.pageGuest") }
+        forgetPage()
+        if (0..<30 * 60).contains(Date().timeIntervalSince(left)) { pageToReopen = page }
+    }
+
+    // A page of a server, but not the update page, or one whose address works only once or holds a
+    // secret, such as a link from an email.
+    private func canReopen(_ page: URL) -> Bool {
+        guard origin(page) != nil, !page.path.hasPrefix("/.well-known/lairport/") else { return false }
+        let query = URLComponents(url: page, resolvingAgainstBaseURL: true)?.queryItems ?? []
+        return !query.contains { ["token", "code", "state", "signature"].contains($0.name) }
+    }
+
+    // Opens the last page over the first one, so Back has somewhere to go. It must be on the same
+    // server, or for an app that picks its server, on one it still reaches. A deep link that starts
+    // the app loads after this, so it wins.
+    private func reopenPage() {
+        guard let page = pageToReopen, let webview = webview, let first = webview.url else { return }
+        pageToReopen = nil
+        if origin(first) == origin(page) {
+            if first != page { webview.load(URLRequest(url: page)) }
+        } else if onConnectPage(first) {
+            var request = URLRequest(url: page, timeoutInterval: 3)
+            request.httpMethod = "HEAD"
+            URLSession.shared.dataTask(with: request) { _, response, _ in
+                guard response != nil else { return }
+                DispatchQueue.main.async {
+                    if webview.url == first { webview.load(URLRequest(url: page)) }
+                }
+            }.resume()
+        }
     }
 
     // `native.toast`: a banner at the top of the screen that goes by itself.
@@ -1316,6 +1397,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     @objc public func visiting(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportVisitArgs.self)
         invoke.resolve()
+        DispatchQueue.main.async { self.pageToReopen = nil }
         // The picture is taken at once, from what is on screen: a visit to a nearby server can
         // land before an asynchronous snapshot would finish.
         let picture = {
@@ -1336,15 +1418,20 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // with errors, which a native screen draws.
     // A page for a signed-out user, such as after logging out, also forgets the pages kept for
     // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
-    // another takes over.
+    // another takes over. After a new start only `signedOut` tells that the last page's user is gone.
     @objc public func page(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportPageArgs.self)
         invoke.resolve()
         if args.userChanged == true {
             DispatchQueue.main.async { self.forgetNavigation() }
         }
+        let signedOut = args.signedOut == true
+        DispatchQueue.main.async {
+            if signedOut && !self.guest { self.forgetPage() }
+            self.guest = signedOut
+        }
         guard screens != nil else { return }
-        if args.signedOut == true { forgetPages() }
+        if signedOut { forgetPages() }
         DispatchQueue.main.async { self.showScreen() }
     }
 
@@ -2056,8 +2143,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // Added after Tauri's own, so it handles Back first.
         val owner = activity as AppCompatActivity
         owner.onBackPressedDispatcher.addCallback(owner, back)
-        restorePage = preferences.getString(RESTORE_PAGE, null)
-        if (restorePage != null) preferences.edit().remove(RESTORE_PAGE).apply()
+        takeRememberedPage()
         webView.post {
             // Tauri's client has no answer for a renderer Android stopped, so Android would end the
             // whole app. This one forwards everything else to Tauri's.
@@ -2148,19 +2234,86 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // header, tab bar, and system bars follow instead of the phone's.
     private val preferences = activity.getSharedPreferences("lairport", Context.MODE_PRIVATE)
 
-    // When Android stops the page's renderer, such as for memory while the app is away, the page
-    // is kept here and the app ends, starting again at once if it's on screen. The next launch
-    // reopens the page on the same server, or for an app that picks its server, on any server it
-    // still reaches; otherwise it stays on its first page.
+    // Android can close the app while it is away, such as for memory while the camera is open. The
+    // page the user left is kept here, and opens again when the app starts within 30 minutes: on
+    // the same server, or for an app that picks its server, on one it still reaches.
     private val RESTORE_PAGE = "restorePage"
+    private val RESTORE_LEFT = "restoreLeft"
+    private val RESTORE_GUEST = "restoreGuest"
     private var restorePage: String? = null
+    // Whether the last page was for a signed-out user.
+    private var guest = false
     private var onScreen = true
 
-    private fun renderProcessGone(view: WebView): Boolean {
-        view.url?.takeIf { it.startsWith("http") && Uri.parse(it).host != "tauri.localhost" }?.let {
-            preferences.edit().putString(RESTORE_PAGE, it).commit()
+    private fun rememberPage() {
+        val page = webView?.url
+        val reopens = page != null && canReopen(page) && origin(page) == appOrigin && sheet == null &&
+            (tabs.isEmpty() || currentTab != null)
+        if (page != null && reopens) savePage(page) else forgetPage()
+    }
+
+    // `commit`, because the app may end right after.
+    private fun savePage(page: String) {
+        preferences.edit().putString(RESTORE_PAGE, page).putLong(RESTORE_LEFT, System.currentTimeMillis())
+            .putBoolean(RESTORE_GUEST, guest).commit()
+    }
+
+    private fun forgetPage() {
+        restorePage = null
+        preferences.edit().remove(RESTORE_PAGE).remove(RESTORE_LEFT).remove(RESTORE_GUEST).apply()
+    }
+
+    private fun takeRememberedPage() {
+        val page = preferences.getString(RESTORE_PAGE, null)
+        val age = System.currentTimeMillis() - preferences.getLong(RESTORE_LEFT, 0)
+        if (page != null) guest = preferences.getBoolean(RESTORE_GUEST, false)
+        forgetPage()
+        if (age in 0 until 30 * 60_000 && !opensAPage(activity.intent)) restorePage = page
+        pageCrashed = preferences.getBoolean(RESTORE_CRASHED, false)
+        if (pageCrashed) preferences.edit().remove(RESTORE_CRASHED).apply()
+    }
+
+    // A page of a server, but not the update page, or one whose address works only once or holds a
+    // secret, such as a link from an email.
+    private fun canReopen(url: String): Boolean {
+        val page = Uri.parse(url)
+        return origin(url) != null && page.path?.startsWith("/.well-known/lairport/") != true &&
+            page.queryParameterNames.none { it in setOf("token", "code", "state", "signature") }
+    }
+
+    // Whether a deep link or a tapped notification, the app's own or Firebase's, started the app.
+    // Its page wins over the last one.
+    private fun opensAPage(intent: Intent?): Boolean =
+        intent != null && (intent.data != null || intent.hasExtra("NotificationId") || intent.hasExtra("google.message_id"))
+
+    override fun onNewIntent(intent: Intent) {
+        if (opensAPage(intent)) restorePage = null
+    }
+
+    // The page's renderer crashed, or Android stopped it for memory. The app ends, and starts again
+    // at once on the same page if it's on screen. A page that crashes twice within a minute would do
+    // so forever, so then the app opens its first page, and when that crashes too, it stays closed.
+    private val RESTORE_CRASHES = "restoreCrashes"
+    private val RESTORE_CRASHED_AT = "restoreCrashedAt"
+    private val RESTORE_CRASHED = "restoreCrashed"
+    private var pageCrashed = false
+
+    private fun renderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        val page = view.url.orEmpty()
+        val crashed = detail.didCrash()
+        android.util.Log.e("Lairport", "The page ${Uri.parse(page).path} stopped working. didCrash() is $crashed.")
+        val crashes = if (crashed) countCrash() else 0
+        when {
+            crashes > 1 -> {
+                forgetPage()
+                preferences.edit().putBoolean(RESTORE_CRASHED, true).commit()
+            }
+            !onScreen -> rememberPage()
+            canReopen(page) -> savePage(page)
         }
-        if (onScreen) {
+        if (crashes > 2) {
+            activity.finishAndRemoveTask()
+        } else if (onScreen) {
             activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.let {
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 activity.startActivity(it)
@@ -2170,7 +2323,21 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         return true
     }
 
+    // How many crashes came within a minute of the one before, with this one.
+    private fun countCrash(): Int {
+        val now = System.currentTimeMillis()
+        val again = now - preferences.getLong(RESTORE_CRASHED_AT, 0) in 0 until 60_000
+        val crashes = if (again) preferences.getInt(RESTORE_CRASHES, 0) + 1 else 1
+        preferences.edit().putInt(RESTORE_CRASHES, crashes).putLong(RESTORE_CRASHED_AT, now).commit()
+        return crashes
+    }
+
+    // The first page has loaded, so the last one opens over it, and Back has somewhere to go.
     private fun restore(view: WebView, url: String) {
+        if (pageCrashed) {
+            pageCrashed = false
+            showSnackbar(view, "That page stopped working, so the app opened its first page.", Snackbar.LENGTH_LONG)
+        }
         val saved = restorePage ?: return
         restorePage = null
         val first = Uri.parse(url)
@@ -2187,7 +2354,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                     connection.responseCode
                     connection.disconnect()
                 }.isSuccess
-                if (reached) activity.runOnUiThread { view.loadUrl(saved) }
+                // The user may have picked a server meanwhile.
+                if (reached) activity.runOnUiThread { if (view.url == url) view.loadUrl(saved) }
             }.start()
         }
     }
@@ -2215,7 +2383,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (insecure == url) insecure = null
         }
 
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view)
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view, detail)
         override fun onPageFinished(view: WebView, url: String) {
             val page = url.substringBefore('#')
             // The offline page is already on its way. Tauri's report would send it there again,
@@ -2236,6 +2404,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
         // Android asks here, and not above, for the address a page redirects to.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // A link the user taps wins over the last page.
+            if (request.isForMainFrame && request.hasGesture()) restorePage = null
             val taken = tauri.shouldOverrideUrlLoading(view, request)
             if (!taken) loads(request)
             return taken
@@ -2533,6 +2703,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The next user starts with each tab's own page, not where the last one was. The page on
     // screen is the first of its tab's new stack.
     private fun forgetNavigation() {
+        forgetPage()
         stacks.clear()
         routeValues.clear()
         tabLanding = null
@@ -2602,6 +2773,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(VisitArgs::class.java)
         invoke.resolve()
         activity.runOnUiThread {
+            restorePage = null
             val webView = webView ?: return@runOnUiThread
             val target = runCatching { java.net.URI(webView.url).resolve(args.url) }.getOrNull() ?: return@runOnUiThread
             val path = target.path?.ifEmpty { "/" } ?: "/"
@@ -2616,12 +2788,16 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // with errors, which a native screen draws.
     // A page for a signed-out user, such as after logging out, also forgets the pages kept for
     // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
-    // another takes over.
+    // another takes over. After a new start only `signedOut` tells that the last page's user is gone.
     @Command
     fun page(invoke: Invoke) {
         val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
         if (args.userChanged) activity.runOnUiThread { forgetNavigation() }
+        activity.runOnUiThread {
+            if (args.signedOut && !guest) forgetPage()
+            guest = args.signedOut
+        }
         if (screens == null) return
         if (args.signedOut) forgetPages()
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
@@ -2733,9 +2909,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val webView = webView ?: return
         // A saved screen on the offline page has no server to send its form to.
         if (offlinePage(webView) != null) {
-            Snackbar.make(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG).apply {
-                tabBar?.takeIf { it.visibility == View.VISIBLE }?.let { anchorView = it }
-            }.show()
+            showSnackbar(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG)
             return
         }
         webView.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data, $files)", null)
@@ -3096,10 +3270,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // background and foreground. A permission prompt over the app pauses the activity but doesn't
     // stop it, so it sends neither.
     override fun onStop() {
+        rememberPage()
         trigger("pause", JSObject())
     }
 
     override fun onRestart(activity: AppCompatActivity) {
+        forgetPage()
         trigger("resume", JSObject())
     }
 
@@ -3110,11 +3286,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             val view = webView ?: return@runOnUiThread invoke.resolve()
             val length = if (args.duration == "long") Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
-            Snackbar.make(view, args.message, length).apply {
-                tabBar?.takeIf { it.visibility == View.VISIBLE }?.let { anchorView = it }
-            }.show()
+            showSnackbar(view, args.message, length)
             invoke.resolve()
         }
+    }
+
+    private fun showSnackbar(view: WebView, message: String, length: Int) {
+        Snackbar.make(view, message, length).apply {
+            tabBar?.takeIf { it.visibility == View.VISIBLE }?.let { anchorView = it }
+        }.show()
     }
 
     // `native.dialog.actionSheet`: a bottom sheet of choices. Resolves the chosen one's index, or
