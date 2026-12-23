@@ -11,7 +11,8 @@
 //!
 //! It registers the `lairport:*` commands and, from `lairport.toml`, serves the files the app and
 //! the operating system fetch from your server. Pages tell the app from a browser with
-//! [`Native`] and [`NativeRequest`], and [`native`] keeps a route to the app.
+//! [`Native`] and [`NativeRequest`]. [`native`] keeps a route to the app, and [`phone`] to the app
+//! on a phone.
 
 mod commands;
 mod idempotency;
@@ -127,15 +128,47 @@ fn config(manifest: &Manifest) -> laravel::Result<&lairport_config::Config> {
     manifest.0.as_deref().map_err(|error| laravel::Error::msg(error.clone()))
 }
 
-/// Route middleware that serves a route only to the app. A browser gets a 404, as if the route
-/// did not exist.
+/// Route middleware that serves a route only to the app, on a phone or a desktop. A browser gets a
+/// 404, as if the route did not exist. Use [`phone`] for a route that needs a phone.
 ///
-/// ```ignore
-/// route.get("/scan", receipts::scan).middleware(lairport::native);
+/// It reads the user agent, which anyone can send. It shapes the interface and is not authorization,
+/// so protect a page's data with `Authenticate` and your policies too:
+///
+/// ```no_run
+/// use laravel::auth::Authenticate;
+/// # use laravel::routing::Router;
+/// # mod downloads { pub async fn index() -> &'static str { "" } }
+///
+/// # fn routes(route: &mut Router) {
+/// route.get("/downloads", downloads::index).middleware(Authenticate).middleware(lairport::native);
+/// # }
 /// ```
 #[middleware]
 pub async fn native(request: Request, next: Next) -> laravel::Result<Response> {
     if !request.is_native_app() {
+        return Err(laravel::abort(404));
+    }
+    Ok(next.run(request).await)
+}
+
+/// Route middleware that serves a route only to the app on iOS and Android, such as a page that
+/// scans with the camera. A browser and the desktop app get a 404, as if the route did not exist.
+///
+/// Like [`native`], it reads the user agent, which anyone can send. It shapes the interface and is
+/// not authorization:
+///
+/// ```no_run
+/// use laravel::auth::Authenticate;
+/// # use laravel::routing::Router;
+/// # mod receipts { pub async fn scan() -> &'static str { "" } }
+///
+/// # fn routes(route: &mut Router) {
+/// route.get("/scan", receipts::scan).middleware(Authenticate).middleware(lairport::phone);
+/// # }
+/// ```
+#[middleware]
+pub async fn phone(request: Request, next: Next) -> laravel::Result<Response> {
+    if !request.is_phone_app() {
         return Err(laravel::abort(404));
     }
     Ok(next.run(request).await)

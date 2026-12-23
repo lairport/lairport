@@ -27,6 +27,9 @@ impl Platform {
 ///     native => lairport::Native::from(request),
 /// }
 /// ```
+///
+/// The app says which version it is, but not which plugins it has. A page asks for a plugin with
+/// `native.supports('camera')` from `@lairport/core` before it uses it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Native {
     /// Whether the request came from the app rather than a browser.
@@ -38,6 +41,9 @@ pub struct Native {
     /// What the installed app draws natively, so layouts hide their own header or navigation
     /// only when the app draws one. `None` for apps built before they reported it.
     pub chrome: Option<Chrome>,
+    /// The Lairport version that made the app, such as `"0.14.0"`. `None` for apps built before
+    /// 0.14, which did not report it.
+    pub lairport_version: Option<String>,
 }
 
 /// The chrome the installed app draws natively, from `[header]` and `[[tabs]]` in the
@@ -52,7 +58,7 @@ pub struct Chrome {
 
 impl Native {
     /// Reads the app's marker from a user agent, such as
-    /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android; tabs)`.
+    /// `Mozilla/5.0 (Linux; Android 15) … Lairport/1.2.0 (android; tabs; lairport/0.14.0)`.
     pub fn from_user_agent(user_agent: &str) -> Self {
         let Some((_, marker)) = user_agent.rsplit_once("Lairport/") else {
             return Self::default();
@@ -68,10 +74,27 @@ impl Native {
             Some(&"linux") => Some(Platform::Linux),
             _ => None,
         };
-        let chrome =
-            (parts.len() > 1).then(|| Chrome { header: parts.contains(&"header"), tabs: parts.contains(&"tabs") });
-        Self { is_app: true, platform, version: (!version.is_empty()).then(|| version.to_owned()), chrome }
+        let (header, tabs) = (parts.contains(&"header"), parts.contains(&"tabs"));
+        let chrome = (header || tabs || parts.contains(&"none")).then_some(Chrome { header, tabs });
+        let lairport_version = parts.iter().find_map(|part| part.strip_prefix("lairport/")).map(str::to_owned);
+        let version = (!version.is_empty()).then(|| version.to_owned());
+        Self { is_app: true, platform, version, chrome, lairport_version }
     }
+
+    /// Whether the installed app is `version` or newer, such as `native.at_least("1.4.0")`. It
+    /// compares the three numbers, so `1.10.0` is newer than `1.9.0`, and ignores a suffix such as
+    /// `-beta.1`. `false` for a browser and for a version it can't read.
+    pub fn at_least(&self, version: &str) -> bool {
+        let installed = self.version.as_deref().and_then(version_numbers);
+        installed.zip(version_numbers(version)).is_some_and(|(installed, wanted)| installed >= wanted)
+    }
+}
+
+/// The three numbers of a version such as `1.2.0-beta.1`.
+fn version_numbers(version: &str) -> Option<[u64; 3]> {
+    let numbers = version.split(['-', '+']).next()?;
+    let numbers: Vec<u64> = numbers.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    numbers.try_into().ok()
 }
 
 impl From<&Request> for Native {
@@ -82,27 +105,44 @@ impl From<&Request> for Native {
 
 /// Tells the app's requests from a browser's.
 ///
-/// ```ignore
+/// ```no_run
 /// use lairport::NativeRequest as _;
+/// # use laravel::http::Request;
+/// # use laravel::inertia::{self, Page};
 ///
-/// if request.is_native_app() {
-///     return Ok(inertia::render("Receipts/Camera", ()));
+/// # async fn create(request: Request) -> Page {
+/// // The camera page needs a phone, and the plugin that came with version 1.4.0 of this app.
+/// if request.is_phone_app() && request.native_app_at_least("1.4.0") {
+///     return inertia::render("Receipts/Camera", ());
 /// }
+/// # inertia::render("Receipts/Create", ())
+/// # }
 /// ```
 pub trait NativeRequest {
-    /// Whether the request came from the app.
+    /// Whether the request came from the app, on a phone or a desktop.
     fn is_native_app(&self) -> bool;
+
+    /// Whether the request came from the app on iOS or Android. `false` for the desktop app.
+    fn is_phone_app(&self) -> bool;
 
     /// The app's platform, or `None` for a browser.
     fn native_platform(&self) -> Option<Platform>;
 
     /// The app's version, such as `"1.2.0"`, or `None` for a browser.
     fn native_app_version(&self) -> Option<String>;
+
+    /// Whether the installed app is `version` or newer. `false` for a browser. See
+    /// [`Native::at_least`].
+    fn native_app_at_least(&self, version: &str) -> bool;
 }
 
 impl NativeRequest for Request {
     fn is_native_app(&self) -> bool {
         Native::from(self).is_app
+    }
+
+    fn is_phone_app(&self) -> bool {
+        matches!(self.native_platform(), Some(Platform::Ios | Platform::Android))
     }
 
     fn native_platform(&self) -> Option<Platform> {
@@ -111,5 +151,9 @@ impl NativeRequest for Request {
 
     fn native_app_version(&self) -> Option<String> {
         Native::from(self).version
+    }
+
+    fn native_app_at_least(&self, version: &str) -> bool {
+        Native::from(self).at_least(version)
     }
 }

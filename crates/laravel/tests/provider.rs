@@ -1,9 +1,11 @@
-use lairport::{Chrome, Native, NativeServiceProvider, Platform};
+use lairport::{Chrome, Native, NativeRequest as _, NativeServiceProvider, Platform};
 use laravel::Application;
+use laravel::http::Request;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 const ANDROID: &str = "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 Lairport/1.2.0 (android)";
+const DESKTOP: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Lairport/1.2.0 (macos; none; lairport/0.14.0)";
 const BROWSER: &str =
     "Mozilla/5.0 (Linux; Android 15; moto g) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 
@@ -16,6 +18,9 @@ fn app(base_path: &str) -> Application {
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get("/scan", async || "Scanner").middleware(lairport::native);
+                route.get("/camera", async || "Camera").middleware(lairport::phone);
+                route.get("/phone-app", async |request: Request| request.is_phone_app().to_string());
+                route.get("/at-least", async |request: Request| request.native_app_at_least("1.2.0").to_string());
             });
         })
         .create()
@@ -29,7 +34,7 @@ fn acme() -> Application {
 fn the_user_agent_marker_names_the_app() {
     assert_eq!(
         Native::from_user_agent(ANDROID),
-        Native { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), chrome: None },
+        Native { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), ..Native::default() },
         "apps from before the chrome was reported leave it to the page"
     );
     let ios = Native::from_user_agent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Lairport/2.0.1 (ios; tabs)");
@@ -52,6 +57,52 @@ fn the_user_agent_marker_names_the_app() {
     assert_eq!(serde_json::to_value(Native::from_user_agent(ANDROID)).unwrap()["platform"], "android");
 }
 
+#[test]
+fn the_marker_names_the_lairport_version() {
+    let native = Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (android; header; tabs; lairport/0.14.0)");
+    assert_eq!(native.platform, Some(Platform::Android));
+    assert_eq!(native.version.as_deref(), Some("1.2.0"), "the lower-case part is not the marker");
+    assert_eq!(native.lairport_version.as_deref(), Some("0.14.0"));
+    assert_eq!(native.chrome, Some(Chrome { header: true, tabs: true }));
+
+    let plain = Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; none; lairport/0.14.0; later/1)");
+    assert_eq!(plain.lairport_version.as_deref(), Some("0.14.0"));
+    assert_eq!(plain.chrome, Some(Chrome::default()), "unknown parts are ignored");
+
+    let unreported = Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; lairport/0.14.0)");
+    assert_eq!(unreported.chrome, None, "the Lairport version says nothing about the chrome");
+
+    assert_eq!(Native::from_user_agent(ANDROID).lairport_version, None);
+    assert_eq!(Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; tabs)").lairport_version, None);
+}
+
+#[test]
+fn versions_compare_by_number() {
+    let app = |version: &str| Native::from_user_agent(&format!("Mozilla/5.0 Lairport/{version} (android; none)"));
+    assert!(app("1.10.0").at_least("1.9.0"));
+    assert!(!app("1.9.0").at_least("1.10.0"));
+    assert!(app("1.2.0").at_least("1.2.0"));
+    assert!(app("2.0.0").at_least("1.9.9"));
+    assert!(app("1.2.0-beta.1").at_least("1.2.0"));
+    assert!(app("1.2.0").at_least("1.2.0+45"));
+    assert!(!app("abc").at_least("1.0.0"));
+    assert!(!app("1.2").at_least("1.0.0"));
+    assert!(!app("1.2.0").at_least("abc"));
+    assert!(!Native::from_user_agent(BROWSER).at_least("0.0.0"));
+}
+
+#[tokio::test]
+async fn requests_answer_for_phones_and_versions() {
+    let app = acme();
+    let ios = "Mozilla/5.0 (iPhone) Lairport/1.1.9 (ios; tabs)";
+    for (user_agent, phone, at_least) in
+        [(ANDROID, "true", "true"), (ios, "true", "false"), (DESKTOP, "false", "true"), (BROWSER, "false", "false")]
+    {
+        app.get("/phone-app").header("user-agent", user_agent).await.assert_ok().assert_see(phone);
+        app.get("/at-least").header("user-agent", user_agent).await.assert_ok().assert_see(at_least);
+    }
+}
+
 #[tokio::test]
 async fn serves_the_path_configuration_and_well_known_files() {
     let app = acme();
@@ -72,7 +123,16 @@ async fn serves_the_path_configuration_and_well_known_files() {
 async fn the_native_middleware_serves_only_the_app() {
     let app = acme();
     app.get("/scan").header("user-agent", ANDROID).await.assert_ok().assert_see("Scanner");
+    app.get("/scan").header("user-agent", DESKTOP).await.assert_ok();
     app.get("/scan").header("user-agent", BROWSER).await.assert_status(404);
+}
+
+#[tokio::test]
+async fn the_phone_middleware_refuses_the_desktop_app_and_a_browser() {
+    let app = acme();
+    app.get("/camera").header("user-agent", ANDROID).await.assert_ok().assert_see("Camera");
+    app.get("/camera").header("user-agent", DESKTOP).await.assert_status(404);
+    app.get("/camera").header("user-agent", BROWSER).await.assert_status(404);
 }
 
 #[tokio::test]
