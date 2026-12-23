@@ -298,6 +298,8 @@ const METHODS: Record<string, Method> = {
     'db.statement': { plugin: 'sqlite' },
     'db.transaction': { plugin: 'sqlite' },
     'db.migrate': { plugin: 'sqlite' },
+    'db.use': { plugin: 'sqlite' },
+    'db.wipe': { plugin: 'sqlite' },
     'offline.post': { plugin: 'offline' },
     'offline.put': { plugin: 'offline' },
     'offline.patch': { plugin: 'offline' },
@@ -412,7 +414,7 @@ function warnOnce(feature: string, message: string): void {
     }
 }
 
-/** Warns once of a failure behind a call that already returned, so the page can't catch it. */
+/** Warns once of a failure that the page can't catch, such as one behind a call that already returned. */
 function warnOfFailure(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
 
@@ -2649,6 +2651,21 @@ interface Outcome {
     lastInsertId: number;
 }
 
+/** The phone's database has migrations that the page's list lacks: a newer release has run on it. */
+export class NewerSchemaError extends NativeError {
+    constructor(
+        /** The names of those migrations. */
+        public readonly migrations: string[],
+    ) {
+        super(
+            `The database on this phone has migrations that this page doesn't: ${migrations.map((name) => `\`${name}\``).join(', ')}. A newer release of your app added them. Reload the page to get that release, or deploy one that has these migrations.`,
+            'newer_schema',
+            'sqlite',
+        );
+        this.name = 'NewerSchemaError';
+    }
+}
+
 /** Calls the database plugin, which only the phone app has. */
 async function database<T>(command: string, args: Record<string, unknown>): Promise<T> {
     if (!phone()) {
@@ -2656,6 +2673,19 @@ async function database<T>(command: string, args: Record<string, unknown>): Prom
     }
 
     return (await callPaid<T>('SQLite', `plugin:sqlite|${command}`, args)) as T;
+}
+
+/** The migrations recorded in the current database. A new one has no table for them yet. */
+async function recordedMigrations(): Promise<string[]> {
+    try {
+        return (await db.select<{ migration: string }>('SELECT migration FROM migrations')).map(({ migration }) => migration);
+    } catch (error) {
+        if (error instanceof NativeError && error.message.startsWith('no such table: migrations')) {
+            return [];
+        }
+
+        throw error;
+    }
 }
 
 /**
@@ -2718,11 +2748,64 @@ const db = {
      * Runs the migrations that have not run yet on this phone, in the order given, and records
      * them in the `migrations` table, as `migrate` does in Laravel. Name them like Laravel's
      * migration files, so new ones sort last. Resolves the names it ran.
+     *
+     * After you roll back a web release, a phone can have migrations that the page's list lacks.
+     * By default they are ignored, with a warning in the console. With `{ newer: 'throw' }` it
+     * rejects with a `NewerSchemaError` before anything runs, so you can ask the user to reload.
      */
-    async migrate(migrations: Record<string, string>): Promise<string[]> {
+    async migrate(migrations: Record<string, string>, { newer = 'ignore' }: { newer?: 'ignore' | 'throw' } = {}): Promise<string[]> {
+        const unknown = (await recordedMigrations()).filter((name) => !Object.keys(migrations).includes(name));
+
+        if (unknown.length) {
+            const error = new NewerSchemaError(unknown);
+
+            if (newer === 'throw') {
+                throw error;
+            }
+
+            warnOfFailure(error);
+        }
+
         return database<string[]>('migrate', {
             migrations: Object.entries(migrations).map(([name, sql]) => ({ name, sql })),
         });
+    },
+
+    /**
+     * Changes to the database called `name`, such as one for each person who shares the phone, or
+     * back to the default one with `null`. A name may have letters, digits, `-`, and `_`. Migrate
+     * each database: a new one is empty.
+     *
+     * The choice lasts until the app closes, even after a logout, so call this on each page load,
+     * before any query. When it rejects, such as with an `UnsupportedError` in an older app, the
+     * database from before is still in use. Don't run queries then, or people share their rows.
+     *
+     * ```ts
+     * await native.db.use(`user-${user.id}`);
+     * await native.db.migrate(migrations);
+     * ```
+     */
+    async use(name: string | null): Promise<void> {
+        if (name !== null && typeof name !== 'string') {
+            throw new Error(
+                `A database name must be a string, such as \`user-1\`, or null for the default database, not \`${name}\`.`,
+            );
+        }
+
+        if (name !== null && !/^[A-Za-z0-9_-]+$/.test(name)) {
+            throw new Error(`A database name may have letters, digits, dashes, and underscores, not \`${name}\`.`);
+        }
+
+        await database('use_database', { name });
+    },
+
+    /**
+     * Deletes the current database with all its rows, such as at logout. The next query opens a
+     * new, empty one, so migrate again before it. An older app rejects with an `UnsupportedError`
+     * and keeps the rows.
+     */
+    async wipe(): Promise<void> {
+        await database('wipe', {});
     },
 };
 
