@@ -101,7 +101,9 @@ fn the_full_example_parses() {
     // Both apps keep the presentation itself, so a native page isn't read as "not modal".
     assert!(native.ios_plugin().contains(r#"largeTitle: nil, presentation: "native", saveOffline: nil),"#));
     assert!(
-        native.android_plugin().contains(r#"Rule(listOf<Regex>(Regex("^/dashboard\$")), null, null, "native", null),"#)
+        native
+            .android_plugin()
+            .contains(r#"Rule(listOfNotNull<Regex>(pattern("^/dashboard\$")), null, null, "native", null),"#)
     );
     // Presentations the apps can't show yet are refused rather than quietly opening as `push`.
     let external = Config::parse(
@@ -831,8 +833,8 @@ fn a_rule_with_a_minimum_version_is_left_out_for_older_apps() {
     assert_eq!(new.path_configuration(), new.path_configuration_for(Some("2.0.0")));
     for (config, included) in [(&old, false), (&new, true)] {
         let (ios, android) = (config.ios_plugin(), config.android_plugin());
-        assert_eq!(ios.contains(r#"patterns: ["^/teams$"]"#), included);
-        assert_eq!(android.contains(r#"Regex("^/teams\$")"#), included);
+        assert_eq!(ios.contains(r#"patterns: lairportPatterns(["^/teams$"])"#), included);
+        assert_eq!(android.contains(r#"pattern("^/teams\$")"#), included);
         assert!(ios.contains(r#"presentation: "native", saveOffline: true),"#), "{ios}");
         assert!(android.contains(r#"null, null, "native", true),"#), "{android}");
     }
@@ -873,7 +875,7 @@ fn the_phones_send_their_user_agent_with_the_rules_request() {
     let fetch = between(&ios, "    private func fetchRules(", "\n    }\n");
     // Asked before the app has its marker, the server would leave out rules, for the whole launch.
     let waits = fetch.find("let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }").unwrap();
-    assert!(waits < fetch.find("rulesFrom = address\n").unwrap(), "{fetch}");
+    assert!(waits < fetch.find("rulesAsking = true\n").unwrap(), "{fetch}");
     assert!(fetch.contains(r#"request.setValue(userAgent, forHTTPHeaderField: "User-Agent")"#), "{fetch}");
     assert!(fetch.contains("dataTask(with: request)"), "{fetch}");
     let mark = between(&ios, "    private func markUserAgent(", "\n    }\n");
@@ -884,6 +886,64 @@ fn the_phones_send_their_user_agent_with_the_rules_request() {
     let read = fetch.find("val userAgent = webView.settings.userAgentString").unwrap();
     assert!(read < fetch.find("Thread {").unwrap(), "on the main thread: {fetch}");
     assert!(fetch.contains(r#"connection.setRequestProperty("User-Agent", userAgent)"#), "{fetch}");
+}
+
+/// One failed request at launch lost the server's rules until the next launch.
+#[test]
+fn the_phones_keep_the_last_good_rules_and_ask_again() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let (ios, android) = (config.ios_plugin(), config.android_plugin());
+    let ios_fetch = between(&ios, "    private func fetchRules(", "\n    }\n");
+    let android_fetch = between(&android, "    private fun fetchRules(", "\n    }\n");
+
+    // The app counts as answered only by good rules or a 404. Anything else is asked again.
+    for (fetch, failed, answered, again) in [
+        (
+            ios_fetch,
+            "guard fetched != nil || status == 404 else { return }",
+            "self.rulesAnswered = true",
+            "timeIntervalSince(asked) < 30 { return }",
+        ),
+        (
+            android_fetch,
+            "if (fetched == null && status != 404) return@runOnUiThread",
+            "rulesAnswered = true",
+            "now - it < 30_000",
+        ),
+    ] {
+        let asking = fetch.rfind("rulesAsking = false").unwrap();
+        let failed = fetch.find(failed).unwrap();
+        assert!(asking < failed && failed < fetch.find(answered).unwrap(), "{fetch}");
+        assert!(fetch.contains(again), "{fetch}");
+    }
+    assert!(ios_fetch.contains("rules = savedRules(server) ?? builtInRules"), "{ios_fetch}");
+    assert!(android_fetch.contains("rules = savedRules(server) ?: builtInRules"), "{android_fetch}");
+
+    // Saved rules are for one server, version, and build.
+    assert!(ios.contains(r#"return "\(server.absoluteString) \(version) \(build)""#));
+    assert!(android.contains(r#"return "$server ${app.versionName} ${PackageInfoCompat.getLongVersionCode(app)}""#));
+
+    // An app that comes back after an hour asks again.
+    let resumed = between(&ios, "    @objc private func resumed() {", "\n    }\n");
+    assert!(resumed.contains("refreshRules()"), "{resumed}");
+    let resumed = between(&android, "    override fun onResume() {", "\n    }\n");
+    assert!(resumed.find("refreshRules()").unwrap() < resumed.find("?: return").unwrap(), "{resumed}");
+}
+
+/// A first rule such as `/a`, or a pattern the phone can't read, stopped the Android app.
+#[test]
+fn the_phones_survive_rules_they_cannot_use() {
+    let toml = format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/a\"]\nheader = false\n");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let (ios, android) = (config.ios_plugin(), config.android_plugin());
+    assert!(ios.contains(r#"first.patterns.contains(".*")"#));
+    assert!(android.contains(r#"first.patterns.any { it.pattern == ".*" }"#));
+
+    assert!(!android.contains("firstNotNullOf {"));
+    assert!(android.contains(r#"mapNotNull { pattern(patterns.getString(it)) }"#));
+    assert!(android.contains(r#"Rule(listOfNotNull<Regex>(pattern("^/a")), null, false, null, null),"#));
+    assert!(ios.contains("patterns: lairportPatterns(patterns)"));
+    assert!(ios.contains(r#"patterns: lairportPatterns(["^/a"])"#));
 }
 
 #[test]
@@ -1069,7 +1129,7 @@ fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     );
     assert!(
         plugin.contains(
-            r#"        LairportRule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal", saveOffline: nil),"#
+            r#"        LairportRule(patterns: lairportPatterns(["/new$", "/edit$"]), pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal", saveOffline: nil),"#
         ),
         "{plugin}"
     );
@@ -1089,8 +1149,9 @@ fn the_android_tab_bar_comes_from_tabs_and_rules() {
     assert!(plugin.contains(r#"        Tab("Settings", "/settings", R.drawable.lairport_tab_settings),"#));
     // `$` starts a template in Kotlin strings, so patterns keep it escaped.
     assert!(
-        plugin
-            .contains(r#"        Rule(listOf<Regex>(Regex("/new\$"), Regex("/edit\$")), null, null, "modal", null),"#),
+        plugin.contains(
+            r#"        Rule(listOfNotNull<Regex>(pattern("/new\$"), pattern("/edit\$")), null, null, "modal", null),"#
+        ),
         "{plugin}"
     );
     assert!(!plugin.contains("TABS") && !plugin.contains("RULES") && !plugin.contains("BACKGROUND"));
@@ -1147,7 +1208,10 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(android.contains("backdrop?.setImageDrawable(null)\n        webView?.post { paint(newConfig) }"));
     assert!(android.contains(r#"        Tab("Help", "/help", R.drawable.lairport_tab_notifications),"#), "{android}");
-    assert!(android.contains(r#"Rule(listOf<Regex>(Regex("^/login\$")), null, false, null, null),"#), "{android}");
+    assert!(
+        android.contains(r#"Rule(listOfNotNull<Regex>(pattern("^/login\$")), null, false, null, null),"#),
+        "{android}"
+    );
     // The server's rules replace these once they arrive, so a deploy changes navigation without a new build.
     assert!(
         android.contains("private val builtInRules = listOf<Rule>(")
@@ -1161,7 +1225,7 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
     assert!(ios.contains(r#"        LairportTab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(
-        r#"LairportRule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil, saveOffline: nil),"#
+        r#"LairportRule(patterns: lairportPatterns(["^/dashboard$"]), pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil, saveOffline: nil),"#
     ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
@@ -3097,7 +3161,7 @@ fn the_offline_page_keeps_its_server() {
     assert!(open.contains("address(webView, tab.path)"), "{open}");
     // The offline page has no rules of its own to fetch.
     let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
-    assert!(rules.contains("val origin = origin(url) ?: return"), "{rules}");
+    assert!(rules.contains("val server = origin(url) ?: return"), "{rules}");
     let origin = between(&android, "    private fun origin(", "\n    }\n");
     assert!(origin.contains(r#"page.host == "tauri.localhost" || page.host == "lairport.localhost") return null"#));
 

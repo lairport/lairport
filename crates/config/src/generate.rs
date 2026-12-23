@@ -318,22 +318,36 @@ struct LairportRule {
     var native: Bool { presentation == "native" }
 }
 
+/// The patterns this phone can read. A bad one is logged and matches no page, and the rest of its
+/// rule stays.
+func lairportPatterns(_ patterns: [String]) -> [String] {
+    patterns.filter { pattern in
+        do {
+            _ = try NSRegularExpression(pattern: pattern)
+            return true
+        } catch {
+            NSLog("%@", "Lairport skips the pattern `\(pattern)` in [[rules]], because iOS can't read it.")
+            return false
+        }
+    }
+}
+
 /// The rules in a server's path-configuration.json, or nil when they can't stand in for the
-/// built-in ones: the first rule must set every key, as the built-in first rule does.
+/// built-in ones: the first rule must match every page with `.*` and set every key, as the
+/// built-in first rule does.
 func lairportRules(_ data: Data) -> [LairportRule]? {
     guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
         json["version"] as? Int == 1, let list = json["rules"] as? [[String: Any]] else { return nil }
     var parsed: [LairportRule] = []
     for rule in list {
-        guard let patterns = rule["patterns"] as? [String],
-            patterns.allSatisfy({ (try? NSRegularExpression(pattern: $0)) != nil }) else { return nil }
+        guard let patterns = rule["patterns"] as? [String] else { return nil }
         let properties = rule["properties"] as? [String: Any] ?? [:]
         parsed.append(LairportRule(
-            patterns: patterns, pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
+            patterns: lairportPatterns(patterns), pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
             largeTitle: properties["large_title"] as? Bool, presentation: properties["presentation"] as? String,
             saveOffline: properties["save_offline"] as? Bool))
     }
-    guard let first = parsed.first, first.pullToRefresh != nil, first.header != nil, first.presentation != nil else { return nil }
+    guard let first = parsed.first, first.patterns.contains(".*"), first.pullToRefresh != nil, first.header != nil, first.presentation != nil else { return nil }
     return parsed
 }
 
@@ -739,31 +753,80 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return LairportRule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation }, saveOffline: last { $0.saveOffline })
     }
 
-    // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
-    // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
-    // server has none, can't be reached, or sends rules this app can't read. An app that picks its
-    // server on the phone fetches again from each new server, starting over from the built-in rules.
+    // From the first page's server: its /.well-known/lairport/path-configuration.json, which
+    // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
+    // rules it saved from that server, or the built-in ones. A server that can't be reached, or
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
+    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
+    // phone starts over with each new server.
     // The request has the page's user agent, whose app version tells the server which rules to
     // leave out, so it waits until `markUserAgent` has set it.
-    private var rulesFrom: URL?
+    private var rulesServer: URL?
+    private var rulesAsking = false
+    private var rulesAnswered = false
+    private var rulesAsked: Date?
+    // The last time the server sent good rules.
+    private var rulesFetched: Date?
     private func fetchRules(_ page: URL) {
-        // tauri://localhost is the bundled connect page, and lairport://localhost the offline page.
-        guard ["http", "https"].contains(page.scheme ?? ""),
+        guard let server = origin(page) else { return }
+        if server != rulesServer {
+            guard rulesServer == nil || picksServer else { return }
+            rulesServer = server
+            rulesAsking = false
+            rulesAnswered = false
+            rulesAsked = nil
+            rulesFetched = nil
+            rules = savedRules(server) ?? builtInRules
+        }
+        if let asked = rulesAsked, Date().timeIntervalSince(asked) < 30 { return }
+        guard !rulesAsking, !rulesAnswered,
             let address = URL(string: "/.well-known/lairport/path-configuration.json", relativeTo: page)?.absoluteURL,
-            address != rulesFrom, rulesFrom == nil || picksServer,
             let userAgent = webview?.customUserAgent, !userAgent.isEmpty else { return }
-        rulesFrom = address
-        rules = builtInRules
+        rulesAsking = true
+        rulesAsked = Date()
         var request = URLRequest(url: address, timeoutInterval: 5)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, let fetched = lairportRules(data) else { return }
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let fetched = status == 200 ? data.flatMap(lairportRules) : nil
             DispatchQueue.main.async {
-                guard let self = self, self.rulesFrom == address else { return }
-                self.rules = fetched
+                guard let self = self, self.rulesServer == server else { return }
+                self.rulesAsking = false
+                guard fetched != nil || status == 404 else { return }
+                self.rulesAnswered = true
+                self.rulesFetched = fetched == nil ? nil : Date()
+                self.rules = fetched ?? self.builtInRules
+                self.saveRules(fetched == nil ? nil : data, from: server)
                 self.follow()
             }
         }.resume()
+    }
+
+    // An app left open for long gets the rules of a deploy since then as it comes back.
+    private func refreshRules() {
+        guard let fetched = rulesFetched, Date().timeIntervalSince(fetched) > 60 * 60 else { return }
+        rulesFetched = nil
+        rulesAnswered = false
+        if let page = webview?.url { fetchRules(page) }
+    }
+
+    // The server's last good rules, kept for the next launch. Another server, version, or build
+    // doesn't use them: a new build has newer rules of its own.
+    private func saveRules(_ data: Data?, from server: URL) {
+        UserDefaults.standard.set(data, forKey: "lairport.rules")
+        UserDefaults.standard.set(rulesKey(server), forKey: "lairport.rulesFor")
+    }
+
+    private func savedRules(_ server: URL) -> [LairportRule]? {
+        guard UserDefaults.standard.string(forKey: "lairport.rulesFor") == rulesKey(server) else { return nil }
+        return UserDefaults.standard.data(forKey: "lairport.rules").flatMap(lairportRules)
+    }
+
+    private func rulesKey(_ server: URL) -> String {
+        let app = Bundle.main.infoDictionary
+        let version = app?["CFBundleShortVersionString"] as? String ?? ""
+        let build = app?["CFBundleVersion"] as? String ?? ""
+        return "\(server.absoluteString) \(version) \(build)"
     }
 
     // The bundled connect page, which Tauri serves from tauri://localhost and the app opens on.
@@ -979,6 +1042,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     @objc private func resumed() {
         trigger("resume", data: [:])
+        refreshRules()
     }
 
     // `native.toast`: a banner at the top of the screen that goes by itself.
@@ -1660,6 +1724,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
@@ -1682,6 +1747,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -1788,8 +1854,16 @@ class PageRule(val pullToRefresh: Boolean, val header: Boolean, val presentation
     val native get() = presentation == "native"
 }
 
+/// A rule's pattern, or null when this phone can't read it. A bad one is logged and matches no
+/// page, and the rest of its rule stays.
+private fun pattern(text: String): Regex? = runCatching { Regex(text) }.getOrElse {
+    android.util.Log.w("Lairport", "Lairport skips the pattern `$text` in [[rules]], because Android can't read it.")
+    null
+}
+
 /// The rules in a server's path-configuration.json, or null when they can't stand in for the
-/// built-in ones: the first rule must set every key, as the built-in first rule does.
+/// built-in ones: the first rule must match every page with `.*` and set every key, as the
+/// built-in first rule does.
 fun parseRules(text: String): List<Rule>? {
     val json = org.json.JSONObject(text)
     if (json.optInt("version") != 1) return null
@@ -1800,10 +1874,12 @@ fun parseRules(text: String): List<Rule>? {
         val properties = rule.optJSONObject("properties") ?: org.json.JSONObject()
         fun flag(key: String): Boolean? = if (properties.has(key)) properties.getBoolean(key) else null
         val presentation = if (properties.has("presentation")) properties.getString("presentation") else null
-        Rule((0 until patterns.length()).map { Regex(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), presentation, flag("save_offline"))
+        Rule((0 until patterns.length()).mapNotNull { pattern(patterns.getString(it)) }, flag("pull_to_refresh"), flag("header"), presentation, flag("save_offline"))
     }
     val first = parsed.firstOrNull() ?: return null
-    return if (first.pullToRefresh != null && first.header != null && first.presentation != null) parsed else null
+    val complete = first.patterns.any { it.pattern == ".*" } &&
+        first.pullToRefresh != null && first.header != null && first.presentation != null
+    return if (complete) parsed else null
 }
 
 /// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
@@ -2191,47 +2267,100 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun rule(path: String): PageRule {
         val matching = rules.filter { rule -> rule.patterns.any { it.containsMatchIn(path) } }.asReversed()
         return PageRule(
-            matching.firstNotNullOf { it.pullToRefresh },
-            matching.firstNotNullOf { it.header },
-            matching.firstNotNullOf { it.presentation },
+            matching.firstNotNullOfOrNull { it.pullToRefresh } ?: true,
+            matching.firstNotNullOfOrNull { it.header } ?: true,
+            matching.firstNotNullOfOrNull { it.presentation } ?: "push",
             // A server from before this key leaves it out of its first rule.
             matching.firstNotNullOfOrNull { it.saveOffline } ?: false,
         )
     }
 
-    // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
-    // which lairport-laravel serves from the deployed lairport.toml. The built-in rules stay when the
-    // server has none, can't be reached, or sends rules this app can't read. An app that picks its
-    // server on the phone fetches again from each new server, starting over from the built-in rules.
+    // From the first page's server: its /.well-known/lairport/path-configuration.json, which
+    // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
+    // rules it saved from that server, or the built-in ones. A server that can't be reached, or
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
+    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
+    // phone starts over with each new server.
     // The request has the page's user agent, whose app version tells the server which rules to
     // leave out.
-    private var rulesFrom: String? = null
+    private var rulesServer: String? = null
+    private var rulesAsking = false
+    private var rulesAnswered = false
+    private var rulesAsked: Long? = null
+    // The last time the server sent good rules.
+    private var rulesFetched: Long? = null
     private fun fetchRules(webView: WebView, url: String) {
-        val origin = origin(url) ?: return
-        if (origin == rulesFrom || (rulesFrom != null && !picksServer)) return
-        rulesFrom = origin
-        rules = builtInRules
-        val address = "$origin/.well-known/lairport/path-configuration.json"
+        val server = origin(url) ?: return
+        if (server != rulesServer) {
+            if (rulesServer != null && !picksServer) return
+            rulesServer = server
+            rulesAsking = false
+            rulesAnswered = false
+            rulesAsked = null
+            rulesFetched = null
+            rules = savedRules(server) ?: builtInRules
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (rulesAsking || rulesAnswered || rulesAsked?.let { now - it < 30_000 } == true) return
+        rulesAsking = true
+        rulesAsked = now
+        val address = "$server/.well-known/lairport/path-configuration.json"
         // Settings answer only on the main thread.
         val userAgent = webView.settings.userAgentString
         Thread {
+            var status = 0
+            var text = ""
             val fetched = runCatching {
                 val connection = java.net.URL(address).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
                 connection.setRequestProperty("User-Agent", userAgent)
                 try {
-                    if (connection.responseCode == 200) parseRules(connection.inputStream.bufferedReader().readText()) else null
+                    status = connection.responseCode
+                    if (status == 200) {
+                        text = connection.inputStream.bufferedReader().readText()
+                        parseRules(text)
+                    } else null
                 } finally {
                     connection.disconnect()
                 }
-            }.getOrNull() ?: return@Thread
+            }.getOrNull()
             activity.runOnUiThread {
-                if (rulesFrom != origin) return@runOnUiThread
-                rules = fetched
+                if (rulesServer != server) return@runOnUiThread
+                rulesAsking = false
+                if (fetched == null && status != 404) return@runOnUiThread
+                rulesAnswered = true
+                rulesFetched = if (fetched == null) null else SystemClock.elapsedRealtime()
+                rules = fetched ?: builtInRules
+                saveRules(if (fetched == null) null else text, server)
                 follow(webView)
             }
         }.start()
+    }
+
+    // An app left open for long gets the rules of a deploy since then as it comes back.
+    private fun refreshRules() {
+        val fetched = rulesFetched ?: return
+        if (SystemClock.elapsedRealtime() - fetched <= 60 * 60 * 1000) return
+        rulesFetched = null
+        rulesAnswered = false
+        webView?.let { webView -> webView.url?.let { fetchRules(webView, it) } }
+    }
+
+    // The server's last good rules, kept for the next launch. Another server, version, or build
+    // doesn't use them: a new build has newer rules of its own.
+    private fun saveRules(text: String?, server: String) {
+        preferences.edit().putString("rules", text).putString("rulesFor", rulesKey(server)).apply()
+    }
+
+    private fun savedRules(server: String): List<Rule>? {
+        if (preferences.getString("rulesFor", null) != rulesKey(server)) return null
+        return preferences.getString("rules", null)?.let { runCatching { parseRules(it) }.getOrNull() }
+    }
+
+    private fun rulesKey(server: String): String {
+        val app = activity.packageManager.getPackageInfo(activity.packageName, 0)
+        return "$server ${app.versionName} ${PackageInfoCompat.getLongVersionCode(app)}"
     }
 
     // A web page's server, such as https://acme.com, or null for the pages the app serves itself:
@@ -3079,6 +3208,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     override fun onResume() {
         onScreen = true
+        refreshRules()
         val page = localNetworkPage ?: return
         if (!localNetworkDialogShown) return
         localNetworkPage = null
@@ -4398,9 +4528,9 @@ dependencies {{
             .rules_for(Some(&self.app.version))
             .map(|rule| {
                 let patterns: Vec<String> =
-                    rule.patterns.iter().map(|pattern| format!("Regex({})", quote(pattern))).collect();
+                    rule.patterns.iter().map(|pattern| format!("pattern({})", quote(pattern))).collect();
                 format!(
-                    "        Rule(listOf<Regex>({}), {}, {}, {}, {}),",
+                    "        Rule(listOfNotNull<Regex>({}), {}, {}, {}, {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "null"),
                     optional(rule.header, "null"),
@@ -4456,7 +4586,7 @@ dependencies {{
             .map(|rule| {
                 let patterns: Vec<String> = rule.patterns.iter().map(|pattern| quote(pattern)).collect();
                 format!(
-                    "        LairportRule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}, saveOffline: {}),",
+                    "        LairportRule(patterns: lairportPatterns([{}]), pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}, saveOffline: {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "nil"),
                     optional(rule.header, "nil"),
