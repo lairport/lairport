@@ -1,11 +1,11 @@
 //! `lairport doctor`: checks that this machine can build and run the app, and says how to
 //! fix each problem.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use lairport_config::Config;
-use miette::Result;
+use miette::{Result, miette};
 use semver::Version;
 use serde::Serialize;
 
@@ -33,6 +33,9 @@ pub struct Check {
     /// The shell command that fixes a failed check, when there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// Whether `fix` is the developer's to run, so `--fix` never does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
     /// What to do when there is no command, such as a download link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
@@ -40,7 +43,7 @@ pub struct Check {
 
 impl Check {
     fn new(group: &'static str, name: impl Into<String>, status: Status, detail: impl Into<String>) -> Self {
-        Self { group, name: name.into(), status, detail: detail.into(), fix: None, hint: None }
+        Self { group, name: name.into(), status, detail: detail.into(), fix: None, manual: false, hint: None }
     }
     fn ok(group: &'static str, name: impl Into<String>, detail: impl Into<String>) -> Self {
         Self::new(group, name, Status::Ok, detail)
@@ -55,6 +58,12 @@ impl Check {
         self.fix = Some(command.into());
         self
     }
+    /// A fix that decides something for the developer, such as one that accepts a license or
+    /// creates a key.
+    fn manual_fix(mut self, command: impl Into<String>) -> Self {
+        self.manual = true;
+        self.fix(command)
+    }
     fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
@@ -63,12 +72,17 @@ impl Check {
 
 /// The first line of `program args` when it exits successfully.
 fn version(program: &str, args: &[&str]) -> Option<String> {
+    output(program, args)?.lines().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned())
+}
+
+/// What `program args` prints when it exits successfully.
+fn output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
     let text = if output.stdout.is_empty() { output.stderr } else { output.stdout };
-    String::from_utf8_lossy(&text).lines().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned())
+    Some(String::from_utf8_lossy(&text).into_owned())
 }
 
 fn project_checks(cwd: &Path) -> Vec<Check> {
@@ -122,7 +136,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     match project.config() {
         Ok(_) => checks.push(Check::ok(G, config_file, "valid")),
         Err(error) if project.config_source().is_err() => {
-            checks.push(Check::fail(G, config_file, error.to_string()).fix("lairport init"));
+            checks.push(Check::fail(G, config_file, error.to_string()).manual_fix("lairport init"));
             return checks;
         }
         Err(error) => {
@@ -614,16 +628,67 @@ fn llvm_tools_check() -> Check {
     }
 }
 
+/// The oldest Java that the Android Gradle plugin runs on.
+const JAVA_MINIMUM: u32 = 17;
+
+/// The JDK Gradle will use: `JAVA_HOME`, which it never looks past, else the `java` on `PATH`.
+fn java_check() -> Check {
+    const G: &str = "Android";
+    const NAME: &str = "JDK";
+    let java = crate::android::java();
+    if let Some(home) = crate::android::java_home()
+        && !java.starts_with(&home)
+    {
+        return Check::fail(G, NAME, format!("JAVA_HOME is {}, which has no bin/java", home.display())).hint(
+            format!("set JAVA_HOME to JDK {JAVA_MINIMUM} or newer, such as the one bundled with Android Studio, or unset it to use the `java` on PATH"),
+        );
+    }
+    let install = format!(
+        "install JDK {JAVA_MINIMUM} or newer, such as the one bundled with Android Studio, and set JAVA_HOME to it"
+    );
+    let Some(text) = output(&java.display().to_string(), &["-version"]) else {
+        let detail = match crate::android::java_home() {
+            Some(_) => format!("`{} -version` failed", java.display()),
+            None => "not found".to_owned(),
+        };
+        return Check::fail(G, NAME, detail).hint(install);
+    };
+    // JAVA_TOOL_OPTIONS makes Java print a line of its own first.
+    let line = text.lines().find(|line| line.contains(" version ")).or(text.lines().next()).unwrap_or_default().trim();
+    match java_major(line) {
+        Some(major) if major < JAVA_MINIMUM => {
+            let path = on_path(&java).unwrap_or(java);
+            Check::fail(
+                G,
+                NAME,
+                format!("{line} in {}; Android builds need Java {JAVA_MINIMUM} or newer", path.display()),
+            )
+            .hint(install)
+        }
+        _ => Check::ok(G, NAME, line),
+    }
+}
+
+/// The major version in the first line of `java -version`: 17 for `17.0.12`, and 8 for
+/// `1.8.0_402`, as Java named its versions before 9.
+fn java_major(line: &str) -> Option<u32> {
+    let version = line.split('"').nth(1).unwrap_or(line);
+    let mut parts = version.split(|c: char| !c.is_ascii_digit()).map(|part| part.parse::<u32>().ok());
+    match parts.next()?? {
+        1 => parts.next()?,
+        major => Some(major),
+    }
+}
+
+/// Where `PATH` finds `program`.
+fn on_path(program: &Path) -> Option<PathBuf> {
+    let file = format!("{}{}", program.display(), std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(&file)).find(|path| path.is_file())
+}
+
 fn android_checks() -> Vec<Check> {
     const G: &str = "Android";
-    let mut checks = Vec::new();
-    match version("java", &["-version"]) {
-        Some(v) => checks.push(Check::ok(G, "JDK", v)),
-        None => checks.push(
-            Check::fail(G, "JDK", "not found")
-                .hint("install JDK 17 or newer, such as the one bundled with Android Studio, and set JAVA_HOME"),
-        ),
-    }
+    let mut checks = vec![java_check()];
     let sdk = crate::android::sdk();
     match &sdk {
         Some(sdk) if sdk.from_env => checks.push(Check::ok(G, "Android SDK", sdk.path.display().to_string())),
@@ -717,9 +782,7 @@ fn sdk_package_checks(sdk: &Path) -> Vec<Check> {
     } else {
         let check = Check::fail(G, "SDK licenses", "not accepted, so Gradle can't download what the build needs");
         match &manager {
-            // `yes` answers each license's prompt; Windows' cmd has none.
-            Some(manager) if cfg!(unix) => check.fix(format!("yes | {manager} --licenses")),
-            Some(manager) => check.hint(format!("run `{manager} --licenses` and accept each one")),
+            Some(manager) => check.manual_fix(format!("{manager} --licenses")).hint("read each license and accept it"),
             None => check.hint("accept them in Android Studio's SDK Manager, or install the command-line tools and run `sdkmanager --licenses`"),
         }
     });
@@ -924,16 +987,16 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 let missing =
                     !home().join(config.android_key_file()).exists() && std::env::var_os("ANDROID_KEYSTORE").is_none();
                 let check = from_error("Android upload key", error);
-                checks.push(if missing { check.fix("lairport credentials android create") } else { check });
+                checks.push(if missing { check.manual_fix("lairport credentials android create") } else { check });
             }
         }
         match crate::commands::submit::play_key(&config.app.id)
             .and_then(|path| crate::play::ServiceAccount::read(&path))
         {
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
-            Err(error) => {
-                checks.push(from_error("Google Play service account", error).fix("lairport credentials android setup"))
-            }
+            Err(error) => checks.push(
+                from_error("Google Play service account", error).manual_fix("lairport credentials android setup"),
+            ),
         }
         let gradle = project.native_dir().join(lairport_config::ANDROID_GRADLE);
         // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
@@ -1026,7 +1089,7 @@ fn print(checks: &[Check]) {
         }
         if check.status != Status::Ok {
             if let Some(fix) = &check.fix {
-                eprintln!("    fix: {}", ui::cyan(fix));
+                eprintln!("    {}: {}", if check.manual { "run yourself" } else { "fix" }, ui::cyan(fix));
             }
             if let Some(hint) = &check.hint {
                 eprintln!("    {}", ui::dim(hint));
@@ -1039,17 +1102,21 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
     let mut results = checks(cwd, args.platform, args.release);
 
     if args.fix {
-        let mut ran = Vec::new();
-        let mut fixes: Vec<String> = Vec::new();
-        for fix in results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()) {
-            if !fixes.contains(&fix) {
-                fixes.push(fix);
-            }
+        let fixes: Vec<String> = fixes(&results).into_iter().map(str::to_owned).collect();
+        if !fixes.is_empty() && !args.yes && !ui::interactive() {
+            ui::data("fixes", fixes.iter().map(|fix| serde_json::json!({ "command": fix })).collect::<Vec<_>>());
+            report(&results, false);
+            return Err(miette!(
+                code = "doctor::needs_yes",
+                help = format!("add `--yes` to run them:\n  {}", fixes.join("\n  ")),
+                "doctor has fixes to run and no terminal to ask in"
+            ));
         }
+        let mut ran = Vec::new();
         // npm and Cargo fixes run at the project root, wherever doctor was started.
         let root = Project::find(cwd).map(|project| project.root).unwrap_or_else(|_| cwd.to_path_buf());
         for fix in fixes {
-            if !args.yes && ui::interactive() {
+            if !args.yes {
                 let go = ui::answer(cliclack::confirm(format!("Run `{fix}`?")).initial_value(true).interact())?;
                 if !go {
                     continue;
@@ -1081,12 +1148,31 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
         results = checks(cwd, args.platform, args.release);
     }
 
+    report(&results, !args.fix);
+    Ok(u8::from(results.iter().any(|check| check.status == Status::Fail)))
+}
+
+/// The distinct commands `--fix` runs: the fix of every failure and warning that has one, except
+/// the ones the developer runs.
+fn fixes(checks: &[Check]) -> Vec<&str> {
+    let mut fixes: Vec<&str> = Vec::new();
+    for fix in checks.iter().filter(|c| c.status != Status::Ok && !c.manual).filter_map(|c| c.fix.as_deref()) {
+        if !fixes.contains(&fix) {
+            fixes.push(fix);
+        }
+    }
+    fixes
+}
+
+/// Prints what doctor found, then the fixes: the ones `--fix` runs when `offer_fix`, and the ones
+/// the developer runs.
+fn report(results: &[Check], offer_fix: bool) {
     let failed = results.iter().filter(|c| c.status == Status::Fail).count();
     let warned = results.iter().filter(|c| c.status == Status::Warn).count();
     if ui::json() {
-        ui::data("checks", &results);
+        ui::data("checks", results);
     } else {
-        print(&results);
+        print(results);
         eprintln!();
         if failed == 0 && warned == 0 {
             ui::success("No problems found.");
@@ -1106,14 +1192,8 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
                 ui::cyan("lairport build android --cloud")
             ));
         }
-        // --fix runs the fix of every failure and warning that has one.
-        let mut fixes: Vec<&str> = Vec::new();
-        for fix in results.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.as_deref()) {
-            if !fixes.contains(&fix) {
-                fixes.push(fix);
-            }
-        }
-        if !fixes.is_empty() && !args.fix {
+        let fixes = fixes(results);
+        if !fixes.is_empty() && offer_fix {
             eprintln!(
                 "  Run {} to run {}, asking before each:",
                 ui::cyan("lairport doctor --fix"),
@@ -1124,7 +1204,14 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
             }
         }
     }
-    Ok(u8::from(failed > 0))
+    let manual: Vec<(&str, String)> = results
+        .iter()
+        .filter(|check| check.status != Status::Ok && check.manual)
+        .filter_map(|check| Some((check.fix.as_deref()?, format!("fixes {}; --fix never runs it", check.name))))
+        .collect();
+    if !manual.is_empty() {
+        ui::next_steps(&manual.iter().map(|(command, why)| (*command, why.as_str())).collect::<Vec<_>>());
+    }
 }
 
 /// `1 check`, `2 checks`.
@@ -1157,4 +1244,25 @@ fn fix_command(cwd: &Path, fix: &str) -> Command {
     };
     command.current_dir(cwd);
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::java_major;
+
+    #[test]
+    fn java_major_reads_old_and_new_versions() {
+        for (line, major) in [
+            ("1.8.0_402", Some(8)),
+            ("17.0.12", Some(17)),
+            (r#"java version "1.8.0_402""#, Some(8)),
+            (r#"openjdk version "11.0.2" 2019-01-15"#, Some(11)),
+            (r#"openjdk version "17" 2021-09-14"#, Some(17)),
+            (r#"openjdk version "25-ea" 2025-09-16"#, Some(25)),
+            ("a JDK of its own kind", None),
+            ("", None),
+        ] {
+            assert_eq!(java_major(line), major, "{line}");
+        }
+    }
 }

@@ -91,7 +91,9 @@ pub enum Command {
     /// Check that this machine can build and run the app.
     ///
     /// Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and
-    /// desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+    /// desktop toolchains. A failed check prints the command that fixes it, or what to do. --fix runs
+    /// those commands, except the ones that are yours to run: it never runs `lairport init`, accepts
+    /// the Android SDK licenses, or creates keys and accounts.
     Doctor(DoctorArgs),
 
     /// Run the app on a phone, simulator, or emulator with live reload.
@@ -816,11 +818,12 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub release: bool,
 
-    /// Run the fix for every failed check that has one, then check again.
+    /// Run the fix of each failure and warning that has one, asking before each, then check again.
+    /// Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself.
     #[arg(long)]
     pub fix: bool,
 
-    /// With --fix, run fixes without asking.
+    /// With --fix, run the fixes without asking. The ones you run yourself still don't run.
     #[arg(long, short)]
     pub yes: bool,
 }

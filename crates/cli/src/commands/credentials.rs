@@ -132,7 +132,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
 
     // Made under another name, so the key exists only once it is whole and its password is saved.
     let unfinished = keystore.with_extension("jks.tmp");
-    let keytool = keytool();
+    let keytool = crate::android::keytool();
     let name = config.app.name.replace(['\\', ',', '"', '=', '+', '<', '>', ';', '#'], " ");
     let process = Process::new(
         "keytool",
@@ -278,14 +278,6 @@ fn home() -> Result<PathBuf> {
             "this computer has no home folder set, so there is nowhere outside the project to keep the key"
         )
     })
-}
-
-/// `$JAVA_HOME/bin/keytool` when JAVA_HOME is set, as Gradle uses that JDK, else `keytool`.
-fn keytool() -> PathBuf {
-    std::env::var_os("JAVA_HOME")
-        .map(|java| PathBuf::from(java).join("bin").join(if cfg!(windows) { "keytool.exe" } else { "keytool" }))
-        .filter(|path| path.exists())
-        .unwrap_or_else(|| "keytool".into())
 }
 
 /// 32 random letters and digits: about 190 bits, and safe in a properties file and Gradle.

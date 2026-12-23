@@ -286,7 +286,7 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
 
 Check that this machine can build and run the app.
 
-Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. A failed check prints the command that fixes it, or what to do. --fix runs those commands, except the ones that are yours to run: it never runs `lairport init`, accepts the Android SDK licenses, or creates keys and accounts.
 
 **Usage:** `lairport doctor [OPTIONS]`
 
@@ -301,8 +301,8 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
     The desktop app for this computer: macOS, Windows, or Linux
 
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
-* `--fix` — Run the fix for every failed check that has one, then check again
-* `-y`, `--yes` — With --fix, run fixes without asking
+* `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
+* `-y`, `--yes` — With --fix, run the fixes without asking. The ones you run yourself still don't run
 
 
 

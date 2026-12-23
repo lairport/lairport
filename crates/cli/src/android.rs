@@ -50,6 +50,28 @@ pub fn adb(sdk: Option<&Path>) -> PathBuf {
     bundled.filter(|path| path.is_file()).unwrap_or_else(|| PathBuf::from("adb"))
 }
 
+/// `JAVA_HOME`, the JDK Gradle uses when it is set.
+pub fn java_home() -> Option<PathBuf> {
+    std::env::var_os("JAVA_HOME").filter(|home| !home.is_empty()).map(PathBuf::from)
+}
+
+/// The `java` Gradle runs: `$JAVA_HOME/bin/java`, else the one on `PATH`.
+pub fn java() -> PathBuf {
+    jdk_program("java")
+}
+
+/// The JDK's `keytool`, from the same JDK as [`java`].
+pub fn keytool() -> PathBuf {
+    jdk_program("keytool")
+}
+
+fn jdk_program(name: &str) -> PathBuf {
+    java_home()
+        .map(|home| home.join("bin").join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
 /// The command that installs the NDK version Tauri installs, with the SDK's own command-line tools.
 pub fn install_ndk_command(sdk: &Path) -> String {
     format!("\"{}\" \"ndk;29.0.13846066\"", sdkmanager(sdk).display())

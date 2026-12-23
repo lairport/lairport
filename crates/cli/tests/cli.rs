@@ -1657,6 +1657,133 @@ fn doctor_reports_the_native_build_folder_and_fix_never_deletes_it() {
     assert!(report["fixes"].is_array(), "--fix runs under --json and reports its fixes: {report}");
 }
 
+/// `doctor` with `args`, on a machine whose shell writes each fix to `fixes.log` and runs none.
+/// Returns its JSON and what the shell was asked to run.
+#[cfg(unix)]
+fn doctor_with_a_recording_shell(root: &Path, args: &[&str]) -> (serde_json::Value, String) {
+    let log = root.join("fixes.log");
+    fake_program(&root.join("bin/sh"), &format!("echo \"$2\" >> '{}'\n", log.display()));
+    let sdkmanager = root.join("sdk/cmdline-tools/latest/bin/sdkmanager");
+    fake_program(&sdkmanager, "exit 1\n");
+    let mut command = cli(root);
+    home(command.args(["doctor", "--json", "--platform", "android"]).args(args), &root.join("home"))
+        .env("PATH", root.join("bin"))
+        .env("ANDROID_HOME", root.join("sdk"));
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    (serde_json::from_slice(&output.stdout).unwrap(), std::fs::read_to_string(log).unwrap_or_default())
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_fix_without_a_terminal_needs_yes() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replace("com.acme.app", "com.acme.other")).unwrap();
+    let tauri = root.join("apps/native/tauri.conf.json");
+    let before = std::fs::read_to_string(&tauri).unwrap();
+
+    let (report, ran) = doctor_with_a_recording_shell(root, &["--fix"]);
+    assert_eq!(report["error"]["code"], "doctor::needs_yes", "{report}");
+    let commands: Vec<&str> =
+        report["fixes"].as_array().unwrap().iter().map(|fix| fix["command"].as_str().unwrap()).collect();
+    assert!(commands.contains(&"lairport sync"), "{commands:?}");
+    let help = report["error"]["help"].as_str().unwrap();
+    assert!(help.starts_with("add `--yes` to run them") && commands.iter().all(|fix| help.contains(fix)), "{help}");
+    assert!(report["checks"].is_array(), "the checks are still reported");
+    assert_eq!(ran, "", "nothing runs");
+    assert_eq!(std::fs::read_to_string(&tauri).unwrap(), before, "sync did not run");
+
+    let (report, ran) = doctor_with_a_recording_shell(root, &["--fix", "--yes"]);
+    assert!(report["error"].is_null(), "{report}");
+    assert!(ran.contains("ndk;"), "--yes runs the fixes: {ran}");
+    assert!(std::fs::read_to_string(&tauri).unwrap().contains("com.acme.other"), "--yes runs sync");
+}
+
+/// The commands doctor leaves to the developer, which must not be among the fixes it ran.
+#[cfg(unix)]
+fn left_to_the_developer(report: &serde_json::Value) -> Vec<String> {
+    let commands = |list: &serde_json::Value| -> Vec<String> {
+        list.as_array().unwrap().iter().map(|each| each["command"].as_str().unwrap().to_owned()).collect()
+    };
+    let (manual, ran) = (commands(&report["next_steps"]), commands(&report["fixes"]));
+    assert!(manual.iter().all(|command| !ran.contains(command)), "{report}");
+    manual
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_fix_never_creates_credentials() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (report, ran) = doctor_with_a_recording_shell(root, &["--release", "--fix", "--yes"]);
+    let manual = left_to_the_developer(&report);
+    for command in ["lairport credentials android create", "lairport credentials android setup"] {
+        assert!(manual.iter().any(|each| each == command), "{manual:?}");
+    }
+    assert!(!ran.contains("credentials"), "{ran}");
+    assert!(!root.join("home/.lairport").exists(), "no key was made");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_fix_never_accepts_licenses_or_runs_init() {
+    let app = laravel_app();
+    let root = app.path();
+    let (report, ran) = doctor_with_a_recording_shell(root, &["--fix", "--yes"]);
+    let manual = left_to_the_developer(&report);
+    assert!(manual.iter().any(|command| command == "lairport init"), "{manual:?}");
+    assert!(manual.iter().any(|command| command.ends_with("sdkmanager\" --licenses")), "{manual:?}");
+    assert!(ran.contains("ndk;"), "the other fixes run: {ran}");
+    assert!(!ran.contains("--licenses"), "{ran}");
+    assert!(!root.join("lairport.toml").exists(), "init did not run");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_checks_the_java_that_gradle_uses() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let jdk = root.join("jdk");
+    let java = |version: &str| {
+        fake_program(
+            &jdk.join("bin/java"),
+            &format!("echo 'Picked up JAVA_TOOL_OPTIONS: -Xmx2g' >&2\necho '{version}' >&2\n"),
+        )
+    };
+    let check = |name: &str, dir: &Path| {
+        let mut command = cli(root);
+        command.args(["doctor", "--json", "--platform", "android"]).env_remove("JAVA_HOME").env(name, dir);
+        let output = command.output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let check = report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "JDK").unwrap().clone();
+        (check["status"].as_str().unwrap().to_owned(), check["detail"].as_str().unwrap().to_owned())
+    };
+
+    java(r#"openjdk version "11.0.2" 2019-01-15"#);
+    for (name, dir) in [("JAVA_HOME", jdk.clone()), ("PATH", jdk.join("bin"))] {
+        let (status, detail) = check(name, &dir);
+        assert_eq!(status, "fail");
+        assert!(detail.contains("11.0.2") && detail.contains(&jdk.join("bin/java").display().to_string()), "{detail}");
+    }
+
+    java(r#"openjdk version "17.0.12" 2024-07-16"#);
+    let found = r#"openjdk version "17.0.12" 2024-07-16"#.to_owned();
+    assert_eq!(check("JAVA_HOME", &jdk), ("ok".to_owned(), found));
+    java("a JDK of its own kind");
+    assert_eq!(check("JAVA_HOME", &jdk).0, "ok", "an unreadable version passes");
+
+    // Gradle stops at a JAVA_HOME without Java, even with another Java on PATH.
+    let (status, detail) = check("JAVA_HOME", &root.join("gone"));
+    assert_eq!(status, "fail");
+    assert!(detail.contains("which has no bin/java"), "{detail}");
+}
+
 #[cfg(unix)]
 #[test]
 fn dev_android_reaches_a_connected_phone_over_usb() {
