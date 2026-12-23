@@ -183,6 +183,10 @@ jobs:
         working-directory: .
         run: tests/release/check-publish-workflows
 
+      - name: Test the release checks
+        working-directory: .
+        run: tests/release/check
+
       - name: Test the screenshot report
         working-directory: .
         run: node --test tests/visual/report.test.mjs

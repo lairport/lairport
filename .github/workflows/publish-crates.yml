@@ -9,7 +9,7 @@
 # by version.
 #
 # Three jobs: `checks` waits until the commit has passed Tests, Starter kits and Plugins, `build`
-# compiles and tests it, and `publish` uploads it. Only `publish` can ask for the token, and it
+# compiles the packaged crates and tests the plugins, and `publish` uploads them. Only `publish` can ask for the token, and it
 # compiles nothing, so no dependency's build script runs with it. If GitHub can't run the workflows,
 # a `Skip-Checks: <reason>` line in the tag's message goes on without them, and so does the
 # `skip_checks` field of a run by hand.
@@ -129,11 +129,17 @@ jobs:
               ;;
           esac
 
-      # The `publish` job uploads without compiling, so this is where a crate that doesn't build stops.
-      - name: Build
+      # The `publish` job uploads without compiling, so this is where a crate that doesn't build
+      # stops. `cargo package` compiles each crate from its package, so a file missing from the
+      # package's `include` stops it too. lairport-cli is outside the workspace and needs this
+      # version of lairport, which isn't on crates.io yet.
+      - name: Build the packages
         run: |
-          cargo build --workspace --locked
-          cargo build --workspace --locked --manifest-path plugins/Cargo.toml
+          cargo package --workspace --locked
+          cargo package --workspace --locked --manifest-path plugins/Cargo.toml
+          cargo package --locked --manifest-path crates/cli-compat/Cargo.toml \
+            --config "patch.crates-io.lairport.path='$PWD/crates/cli'" \
+            --config "patch.crates-io.lairport-config.path='$PWD/crates/config'"
 
       - name: Test the plugins
         run: cargo test --workspace --locked --manifest-path plugins/Cargo.toml

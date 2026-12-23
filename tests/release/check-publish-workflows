@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that only the last job of the publish workflows can publish, and that it runs no code but
 # ours and the pinned actions: a package's build script or a moved tag must never reach crates.io
-# or npm as Lairport.
+# or npm as Lairport. The `build` job must compile every crate from its package, since `publish`
+# compiles none.
 #
 #   tests/release/check-publish-workflows
 #   tests/release/check-publish-workflows <workflow>...    # other files, such as a changed copy
@@ -29,6 +30,16 @@ for workflow in "${workflows[@]}"; do
     ! grep -q 'write-all' <<< "$code" || wrong "\`write-all\` lets every job publish. Name the permissions."
     grep -qE '^    environment: release$' <<< "$publish" || wrong "the \`publish\` job needs \`environment: release\`."
     grep -qE '^    needs: \[checks, build\]$' <<< "$publish" || wrong "the \`publish\` job needs \`needs: [checks, build]\`."
+
+    if [[ -n "$(grep 'cargo publish' <<< "$publish" || true)" ]]; then
+        # One command to a line. A package outside the workspace has a manifest of its own.
+        packaged="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' <<< "$code" | grep 'cargo package' | grep -v -- '--no-verify' || true)"
+        for manifest in '' plugins/Cargo.toml crates/cli-compat/Cargo.toml; do
+            if [[ -n "$manifest" ]]; then found="$(grep -F -- "--manifest-path $manifest" <<< "$packaged" || true)"
+            else found="$(grep -F -- '--workspace' <<< "$packaged" | grep -v -- '--manifest-path' || true)"; fi
+            [[ -n "$found" ]] || wrong "the \`build\` job must run \`cargo package\` for ${manifest:-Cargo.toml}, so a file missing from a package stops the release."
+        done
+    fi
 
     while read -r line; do
         wrong "the \`publish\` job must not build, test or install: $line. Move it to the \`build\` job."

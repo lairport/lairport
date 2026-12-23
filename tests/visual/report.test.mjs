@@ -1,9 +1,9 @@
-// Runs matrix.mjs, report.mjs and problems the way the Starter kits workflow does.
+// Runs matrix.mjs, report.mjs, problems and the gallery's push the way the Starter kits workflow does.
 //
 //   node --test tests/visual/report.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -109,4 +109,49 @@ test('dev, the weekly run and a run by hand expect the cloud build and the deplo
     for (const ref of ['refs/heads/main', 'refs/heads/native-screens']) {
         assert.deepEqual(matrix('push', ref, '--expected'), matrix('push', ref));
     }
+});
+
+const workflow = readFileSync(join(import.meta.dirname, '../../.github/workflows/starter-kits.yml'), 'utf8');
+
+test('the gallery is made when an app could not be made', () => {
+    const job = workflow.slice(workflow.indexOf('\n  report:\n'));
+    // A failed `make` job skips `screens` and `cloud`, so the condition can't depend on them.
+    assert.equal(job.match(/^    if: (.*)$/m)[1], "${{ !cancelled() && needs.plan.result == 'success' }}");
+});
+
+// Pushes a gallery to a remote that refuses the first pushes.
+function push(t, refusals) {
+    const dir = mkdtempSync(join(tmpdir(), 'gallery-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const step = workflow.split('- name: Publish the gallery\n')[1].split('run: |\n')[1].split('\n\n')[0].replace(/^ {10}/gm, '');
+    const shell = (cwd, code) =>
+        spawnSync('bash', ['-e', '-c', code], {
+            cwd,
+            encoding: 'utf8',
+            env: {
+                ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Taylor', GIT_AUTHOR_EMAIL: 'taylor@example.com',
+                GIT_COMMITTER_NAME: 'Taylor', GIT_COMMITTER_EMAIL: 'taylor@example.com', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ID: '2',
+            },
+        });
+    const made = shell(dir, `git init -q --bare remote.git; git init -q -b visual-checks site; cd site; git remote add origin ../remote.git
+        mkdir -p runs/1; echo 1 | tee runs/1/index.html badge.json; git add -A; git commit -qm 1; git push -q origin visual-checks
+        mkdir runs/2; echo 2 | tee runs/2/index.html badge.json`);
+    assert.equal(made.status, 0, made.stderr);
+    const hook = join(dir, 'remote.git/hooks/pre-receive');
+    mkdirSync(join(dir, 'remote.git/hooks'), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\necho >> pushes\n[ "$(wc -l < pushes)" -gt ${refusals} ]\n`);
+    chmodSync(hook, 0o755);
+    return { ...shell(join(dir, 'site'), step), badge: shell(dir, 'git -C remote.git show visual-checks:badge.json').stdout };
+}
+
+test('a gallery that loses the race is pushed again', (t) => {
+    const { status, stderr, badge } = push(t, 3);
+    assert.equal(status, 0, stderr);
+    assert.equal(badge, '2\n');
+});
+
+test('a gallery that is never pushed fails the step', (t) => {
+    const { status, stdout } = push(t, 100);
+    assert.equal(status, 1);
+    assert.match(stdout, /::error::The gallery couldn't be pushed/);
 });

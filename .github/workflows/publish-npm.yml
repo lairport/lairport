@@ -148,15 +148,22 @@ jobs:
 
       - name: Publish
         run: |
+          # The HTTP status of a package or a version, or 000 when npm can't be reached.
+          status() { curl -s -o /dev/null -w '%{http_code}' --retry 3 "https://registry.npmjs.org/$1" || true; }
           while read -r name version dist_tag; do
             # npm names the tarball of @lairport/core 1.0.0 lairport-core-1.0.0.tgz.
             tarball="${name#@}" && tarball="./${tarball/\//-}-$version.tgz"
-            if npm view "$name@$version" version > /dev/null 2>&1; then
+            package="$(status "$name")"
+            release="$(status "$name/$version")"
+            if [ "$release" = 200 ]; then
               echo "::notice::$name $version is already on npm, so it was skipped."
-            elif ! npm view "$name" name > /dev/null 2>&1; then
+            elif [ "$package" = 404 ] && [ "$name" != @lairport/core ]; then
               echo "::warning::$name isn't on npm yet, so it was skipped. Publish its first version by hand, then add this workflow as its trusted publisher."
-            else
+            elif [ "$package" = 200 ] && [ "$release" = 404 ]; then
               npm publish "$tarball" --ignore-scripts --access public --tag "$dist_tag" < /dev/null
               echo "::notice::Published $name $version."
+            else
+              echo "::error::npm answered $package when asked for $name and $release for $name $version. Run this workflow again."
+              exit 1
             fi
           done < packages.txt

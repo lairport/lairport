@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`, then unassigned-jobs
-# and audit. Needs jq.
+# Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`, then unassigned-jobs,
+# audit and the upload step of publish-npm.yml. Needs jq.
 #
 #   tests/release/check
 set -euo pipefail
@@ -284,5 +284,53 @@ title="the audit of a folder without a lock file"
 audits 2 docs
 says "docs has no Cargo.lock or package-lock.json."
 
+# The upload step of publish-npm.yml, with stand-ins for the registry and npm.
+awk '/^      - name: / { inside = /name: Publish$/ } inside && /^          / { print substr($0, 11) }' \
+    "$here/../../.github/workflows/publish-npm.yml" > "$work/publish-npm"
+cat > "$work/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+status="$(jq -rn --argjson answers "$ANSWERS" --arg path "${*: -1}" '$answers[$path | ltrimstr("https://registry.npmjs.org/")] // "000"')"
+printf '%s' "$status"
+[[ "$status" != 000 ]] || exit 7
+CURL
+chmod +x "$work/bin/curl"
+
+# publishes <exit code> <package> <status of the package> <status of the version>
+publishes() {
+    local want="$1" got=0
+    echo "$2 1.0.0 latest" > "$work/packages.txt"
+    : > "$CALLS"
+    said="$(cd "$work" && BAD=none ANSWERS="$(jq -n --arg name "$2" --arg package "$3" --arg release "$4" \
+        '{($name): $package, "\($name)/1.0.0": $release}')" bash -e publish-npm 2>&1)" || got=$?
+    if [[ "$got" == "$want" ]]; then echo "ok: $title"; else wrong "it exited $got, not $want"; fi
+}
+uploaded() { grep -q '^npm publish' "$CALLS" || wrong "it published nothing"; }
+nothing_uploaded() { ! grep -q '^npm publish' "$CALLS" || wrong "it published"; }
+
+title="a new version for npm"
+publishes 0 @lairport/core 200 404
+uploaded
+
+title="a version that is on npm"
+publishes 0 @lairport/core 200 200
+nothing_uploaded
+says "@lairport/core 1.0.0 is already on npm"
+
+title="a plugin's first version"
+publishes 0 @lairport/plugin-camera 404 404
+nothing_uploaded
+says "Publish its first version by hand"
+
+title="npm doesn't know @lairport/core"
+publishes 1 @lairport/core 404 404
+nothing_uploaded
+
+for answer in 000 503; do
+    title="npm answers $answer"
+    publishes 1 @lairport/core "$answer" "$answer"
+    nothing_uploaded
+    says "::error::npm answered $answer"
+done
+
 ((failures == 0)) || { echo "$failures checks failed." >&2; exit 1; }
-echo "wait-for-checks, unassigned-jobs and audit pass their tests."
+echo "wait-for-checks, unassigned-jobs, audit and the npm upload pass their tests."

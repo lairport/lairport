@@ -440,8 +440,9 @@ jobs:
     name: Gallery
     needs: [plan, screens, cloud]
     # Also when a job failed, or was cancelled because no runner took it: cancelled() is true only
-    # when the whole run was cancelled, which leaves no results to show.
-    if: ${{ !cancelled() && needs.screens.result != 'skipped' }}
+    # when the whole run was cancelled, which leaves no results to show. One failed `make` job skips
+    # every job in `screens`, and the gallery then names each as "Did not run".
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -491,7 +492,12 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Screenshots from run $GITHUB_RUN_ID"
           # Two runs can publish at once. In a rebase, "theirs" is this run's badge and latest link.
-          for _ in 1 2 3; do git push -q origin HEAD:visual-checks && break; git pull -q --rebase -X theirs origin visual-checks; done
+          pushed=
+          for _ in 1 2 3 4 5; do
+            git push -q origin HEAD:visual-checks && { pushed=1; break; }
+            git pull -q --rebase -X theirs origin visual-checks
+          done
+          [[ -n "$pushed" ]] || { echo "::error::The gallery couldn't be pushed to visual-checks. Run this job again."; exit 1; }
 
       # One step for each kind of problem, so the red one says what went wrong. Each prints the kit
       # and platform of every problem.
