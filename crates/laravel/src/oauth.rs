@@ -9,12 +9,13 @@
 //! Add the `oauth` feature of `lairport-laravel` in `Cargo.toml`. Then make a nonce on the server,
 //! keep it in the session, and give it to the page:
 //!
-//! ```no_run
+//! ```
 //! use lairport::oauth::{IdTokenClaims, IdTokenVerifier};
 //! use laravel::auth::Auth;
-//! use laravel::http::{Json, Redirect};
+//! use laravel::http::Redirect;
 //! use laravel::inertia::{self, Page, props};
 //! use laravel::session::Session;
+//! use laravel::validation::Valid;
 //! # use laravel::auth::Authenticatable;
 //! # use laravel::hash::PasswordHash;
 //! # #[derive(Clone)]
@@ -28,9 +29,19 @@
 //! # impl User {
 //! #     async fn for_sign_in(_: &IdTokenClaims) -> laravel::Result<Self> { Ok(Self { id: 1 }) }
 //! # }
+//! # struct Users;
+//! # impl laravel::auth::UserProvider for Users {
+//! #     type User = User;
+//! #     async fn find(&self, id: &u64) -> laravel::Result<Option<User>> { Ok(Some(User { id: *id })) }
+//! #     async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) }
+//! #     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> { Ok(()) }
+//! #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
+//! # }
 //!
-//! #[derive(serde::Deserialize)]
+//! #[laravel::input]
+//! #[validate(anyone)]
 //! pub struct SignIn {
+//!     #[validate(required)]
 //!     id_token: String,
 //! }
 //!
@@ -41,12 +52,11 @@
 //!     inertia::render("auth/Mobile", props! { nonce })
 //! }
 //!
-//! pub async fn store(session: Session, auth: Auth<User>, Json(input): Json<SignIn>) -> laravel::Result<Redirect> {
-//!     // `pull` takes the nonce out of the session, so a token works once. Without one, stop here:
-//!     // `verify` does not check the nonce when it gets `None`.
+//! pub async fn store(session: Session, auth: Auth<User>, Valid(input): Valid<SignIn>) -> laravel::Result<Redirect> {
+//!     // Without a nonce, stop here: `verify` does not check the nonce when it gets `None`.
 //!     let nonce = session
-//!         .pull::<String>("oauth_nonce")
-//!         .ok_or_else(|| laravel::abort_with(401, "The sign-in has expired. Try again."))?;
+//!         .get::<String>("oauth_nonce")
+//!         .ok_or_else(|| laravel::abort_with(401, "The sign-in has expired. Load the page again."))?;
 //!
 //!     let claims = IdTokenVerifier::new(
 //!         "https://acme.us.auth0.com/",
@@ -60,8 +70,46 @@
 //!     let user = User::for_sign_in(&claims).await?;
 //!     auth.login(&user).await?;
 //!
+//!     // A token works once. Until then the nonce stays, so the page can try a failed sign-in again.
+//!     session.forget("oauth_nonce");
+//!
 //!     Ok(Redirect::to("/"))
 //! }
+//! #
+//! # // A sign-in that failed because the provider was down can be tried again. A used token can't.
+//! # #[tokio::main]
+//! # async fn main() {
+//! #     use jsonwebtoken::{Algorithm, EncodingKey, Header, jwk::Jwk};
+//! #     use laravel::{http::client, testing::prelude::*};
+//! #     use serde_json::json;
+//! #     let app = laravel::Application::configure()
+//! #         .for_testing(env!("CARGO_MANIFEST_DIR"))
+//! #         .with_services(|app| { app.singleton(|_| async { Ok(Users) }); })
+//! #         .with_auth(|auth, _| { auth.session::<Users>(); })
+//! #         .with_routing(|routing, _| { routing.web(|route| { route.post("/auth/mobile", store); }); })
+//! #         .create();
+//! #     let pem = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oauth/ec.pem")).unwrap();
+//! #     let key = EncodingKey::from_ec_pem(&pem).unwrap();
+//! #     let mut public = Jwk::from_encoding_key(&key, Algorithm::ES256).unwrap();
+//! #     public.common.key_id = Some("key".into());
+//! #     let claims = json!({
+//! #         "iss": "https://acme.us.auth0.com/", "aud": "k3Yb…", "sub": "auth0|1", "nonce": "n-0S6WzA2Mj",
+//! #         "exp": jsonwebtoken::get_current_timestamp() + 600,
+//! #     });
+//! #     let mut header = Header::new(Algorithm::ES256);
+//! #     header.kid = Some("key".into());
+//! #     let input = json!({ "id_token": jsonwebtoken::encode(&header, &claims, &key).unwrap() });
+//! #     app.scope(async || {
+//! #         let answers = client::sequence().push(500).push(json!({ "keys": [public] }));
+//! #         let _http = client::fake().with("https://acme.us.auth0.com/.well-known/jwks.json", answers);
+//! #         let session = json!({ "oauth_nonce": "n-0S6WzA2Mj" });
+//! #         let down = app.post("/auth/mobile").with_session(session).json(&input).await;
+//! #         down.assert_status(503);
+//! #         let signed_in = app.post("/auth/mobile").with_cookies_from(&down).json(&input).await;
+//! #         signed_in.assert_redirect();
+//! #         app.post("/auth/mobile").with_cookies_from(&signed_in).json(&input).await.assert_status(401);
+//! #     }).await;
+//! # }
 //! ```
 //!
 //! The page passes the nonce to the provider, which puts it in the token:
@@ -88,6 +136,7 @@ use jsonwebtoken::errors::{Error, ErrorKind};
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, KeyAlgorithm, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use laravel::http::client;
+use laravel::task;
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
@@ -251,7 +300,7 @@ fn algorithm(key: &Jwk) -> Option<Algorithm> {
 struct KeyCache {
     keys: Mutex<Keys>,
     /// Held while the keys are fetched, so sign-ins at the same time share one fetch.
-    fetching: tokio::sync::Mutex<()>,
+    fetching: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -272,12 +321,12 @@ fn cache(url: &str) -> Arc<KeyCache> {
 }
 
 impl KeyCache {
-    async fn key(&self, url: &str, kid: &str) -> laravel::Result<Jwk> {
+    async fn key(self: Arc<Self>, url: &str, kid: &str) -> laravel::Result<Jwk> {
         if let Some(key) = self.keys().find(kid) {
             return Ok(key);
         }
         let asked = Instant::now();
-        let _fetching = self.fetching.lock().await;
+        let fetching = self.fetching.clone().lock_owned().await;
         {
             let mut keys = self.keys();
             if let Some(key) = keys.find(kid) {
@@ -298,19 +347,30 @@ impl KeyCache {
                 keys.refetched = Some(Instant::now());
             }
         }
-        match fetch(url).await {
-            Ok(list) => {
-                let mut keys = self.keys();
-                keys.list = list;
-                keys.fetched = Some(Instant::now());
-                keys.failed = None;
-                keys.find(kid).ok_or_else(unknown_key)
+        // In a task of its own, so a dropped connection doesn't stop the fetch and still count as the
+        // one of this minute.
+        let fetched = task::spawn({
+            let (cache, url) = (self.clone(), url.to_owned());
+            async move {
+                let _fetching = fetching;
+                let fetched = fetch(&url).await;
+                let mut keys = cache.keys();
+                match fetched {
+                    Ok(list) => {
+                        keys.list = list;
+                        keys.fetched = Some(Instant::now());
+                        keys.failed = None;
+                        Ok(())
+                    }
+                    Err(reason) => {
+                        keys.failed = Some(Instant::now());
+                        Err(reason)
+                    }
+                }
             }
-            Err(reason) => {
-                self.keys().failed = Some(Instant::now());
-                Err(unavailable(url, reason))
-            }
-        }
+        });
+        fetched.await?.map_err(|reason| unavailable(url, reason))?;
+        self.keys().find(kid).ok_or_else(unknown_key)
     }
 
     fn keys(&self) -> MutexGuard<'_, Keys> {

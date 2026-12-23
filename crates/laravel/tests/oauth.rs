@@ -330,6 +330,8 @@ async fn keys_that_cannot_be_fetched_are_a_503() {
 
 /// A provider that takes a moment to answer, and the count of its answers. A fake answers at once,
 /// before a second sign-in can ask.
+///
+/// Its first answer lists `keys()`. Later ones also list `OTHER_RSA` as `rotated`.
 fn slow_provider() -> (String, Arc<AtomicUsize>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/keys", server.local_addr().unwrap());
@@ -342,8 +344,12 @@ fn slow_provider() -> (String, Arc<AtomicUsize>) {
                 let mut connection = connection.unwrap();
                 let _ = connection.read(&mut [0; 4096]).unwrap();
                 std::thread::sleep(Duration::from_millis(100));
-                count.fetch_add(1, Ordering::SeqCst);
-                let body = keys().to_string();
+                let mut body = keys();
+                if count.fetch_add(1, Ordering::SeqCst) > 0 {
+                    let rotated = public(&rsa(OTHER_RSA), Algorithm::RS256, "rotated");
+                    body["keys"].as_array_mut().unwrap().push(rotated);
+                }
+                let body = body.to_string();
                 write!(
                     connection,
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -369,6 +375,25 @@ async fn sign_ins_at_the_same_time_share_one_fetch() {
             first.unwrap();
             second.unwrap();
             assert_eq!(answers.load(Ordering::SeqCst), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_dropped_sign_in_does_not_stop_its_fetch() {
+    app()
+        .scope(async || {
+            let (url, answers) = slow_provider();
+            let verifier = IdTokenVerifier::new(ISSUER, APP, &url);
+            let rotated = sign(&claims(), Algorithm::RS256, &rsa(OTHER_RSA), "rotated");
+            verifier.verify(&token(&claims()), Some(NONCE)).await.unwrap();
+
+            // The provider has a new key, and a phone disconnects during the fetch for it.
+            let dropped = tokio::time::timeout(Duration::from_millis(30), verifier.verify(&rotated, Some(NONCE))).await;
+            assert!(dropped.is_err());
+
+            verifier.verify(&rotated, Some(NONCE)).await.unwrap();
+            assert_eq!(answers.load(Ordering::SeqCst), 2);
         })
         .await;
 }
