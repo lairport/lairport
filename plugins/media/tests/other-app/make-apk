@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Builds the second app of check-android, into out/other-app.apk. It tries to control the check
+# app's player, which must refuse it. <dir> is the check app that make-app made, whose Gradle
+# wrapper and plugin versions it uses. ANDROID_HOME names the Android SDK.
+#
+#   plugins/media/tests/other-app/make-apk /tmp/media-app
+set -euo pipefail
+
+dir="$(cd "${1:?usage: make-apk <dir>}" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+android="$dir/apps/native/gen/android"
+[[ -x "$android/gradlew" ]] || { echo "$dir has no Android project. Run \`lairport build android --debug --apk\` there first." >&2; exit 1; }
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+
+# Built in the check app's folder, so nothing is left in this one.
+build="$dir/other-app"
+rm -rf "${build:?}"
+cp -R "$here" "$build"
+cp "$android/build.gradle.kts" "$android/gradle.properties" "$build/"
+"$android/gradlew" --quiet -p "$build" :app:assembleDebug
+
+mkdir -p "$here/../out"
+cp "$build/app/build/outputs/apk/debug/app-debug.apk" "$here/../out/other-app.apk"
+echo "Made $(cd "$here/../out" && pwd)/other-app.apk."

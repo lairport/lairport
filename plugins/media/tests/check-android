@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Runs the media check page on a running Android phone or emulator. The first launch plays, pauses,
+# seeks, and records. Then a second app asks for control and must be refused, the audio plays on
+# for 30 seconds with the screen off, and the pause and play buttons work. The script removes the
+# app from the recent apps, as a swipe does, and opens it again: the page finds the audio still
+# playing, starts a second track with the screen off, and stops. Screenshots, `dumpsys
+# media_session`, and logs go into out/; it exits non-zero unless every check passes.
+#
+# The phone needs no screen lock. Only an emulator can take a phone call here, so a phone skips
+# that step. No script can unplug a headset: do that by hand while the check app plays, and see
+# that it pauses.
+#
+#   plugins/media/tests/make-app /tmp/media-app
+#   (cd /tmp/media-app && lairport build android --debug --apk)
+#   plugins/media/tests/other-app/make-apk /tmp/media-app
+#   plugins/media/tests/check-android out/media.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.mediacheck
+other=app.lairport.otherapp
+[[ -f "$out/other-app.apk" ]] || { echo "Build the second app first: $here/other-app/make-apk <the check app's folder>" >&2; exit 1; }
+[[ -f "$here/page/first.m4a" && -f "$here/page/core.js" ]] || { echo "Make the check app first: $here/make-app <dir>" >&2; exit 1; }
+rm -f "${out:?}"/*.png "${out:?}"/*.txt
+: > "$log"
+
+call=false
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.hardware | tr -d '\r')" == ranchu ]] && call=true
+
+finish() {
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb shell input keyevent KEYCODE_WAKEUP 2>/dev/null || true
+    adb shell am force-stop "$app" 2>/dev/null || true
+    adb uninstall "$other" > /dev/null 2>&1 || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+    rm -f "$here/page/expect.json"
+}
+trap finish EXIT
+adb logcat -c || true
+
+# Both the server and this script add lines to the log.
+python3 -u "$here/server.py" >> "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000 > /dev/null
+
+screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
+launch() { adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; }
+screen_off() { adb shell input keyevent KEYCODE_SLEEP; }
+screen_on() { adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1; }
+
+wait_for() {
+    for _ in $(seq 1 120); do
+        grep -q "$1" "$log" && return 0
+        sleep 1
+    done
+    screenshot stuck
+    echo "The page never reached \"$1\"."
+    cat "$log"
+    return 1
+}
+
+# check <name> <command>...: adds this script's own result to the page's.
+check() {
+    local name="$1"
+    shift
+    if "$@"; then echo "PASS $name" >> "$log"; else echo "FAIL $name" >> "$log"; fi
+}
+
+# session <file>: saves what the system knows about every player.
+session() { adb shell dumpsys media_session | tr -d '\r' > "$out/$1.txt"; }
+# Newer Android versions name the state, such as `state=PLAYING(3)`. Earlier ones write `state=3`.
+is_playing() {
+    awk -v app="package=$app" '
+        /^ *package=/ { ours = $1 == app }
+        ours && /state=PlaybackState/ { found = /state=(PLAYING\(3\)|3),/; exit }
+        END { exit !found }' "$out/$1.txt"
+}
+is_silent() { ! is_playing "$1"; }
+is_asleep() { ! adb shell dumpsys power | grep 'mWakefulness=Awake' > /dev/null; }
+keeps_the_address() { grep -q "package=$app" "$out/$1.txt" && ! grep -qE 'only-for-this-app|first\.m4a' "$out/$1.txt"; }
+refuses_the_other_app() {
+    [[ "$(grep -c ' refused$' "$out/other-app.txt")" == 3 && "$(wc -l < "$out/other-app.txt")" == 3 ]]
+}
+
+adb uninstall "$app" > /dev/null 2>&1 || true
+adb install "$apk" > /dev/null
+adb install -r "$out/other-app.apk" > /dev/null
+adb shell pm grant "$app" android.permission.RECORD_AUDIO
+screen_on
+
+# Run 1: the page plays and records by itself, then leaves the audio playing.
+echo '{}' > "$here/page/expect.json"
+launch
+wait_for '^PASS playing now'
+screenshot playing
+
+# Another app asks for control. It opens over the check app, which plays on.
+adb shell am start -n "$other/.MainActivity" > /dev/null
+for _ in $(seq 1 20); do
+    adb logcat -d -s OtherApp:I | tr -d '\r' | sed -n 's/.*OtherApp *: *//p' > "$out/other-app.txt"
+    [[ "$(wc -l < "$out/other-app.txt")" -ge 3 ]] && break
+    sleep 1
+done
+cat "$out/other-app.txt"
+screenshot other-app
+check 'the player refuses another app, under each name it gives' refuses_the_other_app
+session other-app-session
+check 'it plays on behind another app' is_playing other-app-session
+check 'the system does not get the address' keeps_the_address other-app-session
+launch
+sleep 2
+
+screen_off
+sleep 30
+check 'the screen was off' is_asleep
+session screen-off
+check 'it plays after 30 seconds with the screen off' is_playing screen-off
+screen_on
+adb shell input keyevent KEYCODE_MEDIA_PAUSE
+wait_for '^PASS play now'
+session paused
+check 'the pause button paused it' is_silent paused
+adb shell input keyevent KEYCODE_MEDIA_PLAY
+wait_for '^PASS swipe now'
+
+# Each launcher places the recent apps differently, so remove the app as the launcher does when it
+# is swiped away. Before Android 12 the number is the stack's, and from then on the task's.
+echo '{ "reopened": true, "call": '"$call"' }' > "$here/page/expect.json"
+task="$(adb shell am stack list | tr -d '\r' | awk -v app=" $app/" '
+    match($0, /^(RootTask|Stack) id=[0-9]+/) { split(substr($0, RSTART, RLENGTH), part, "="); id = part[2] }
+    /taskId=/ && index($0, app) && !task { task = id }
+    END { print task }')"
+[[ -n "$task" ]] || { echo "\`adb shell am stack list\` does not show $app."; exit 1; }
+adb shell am stack remove "$task"
+sleep 5
+session swiped-away
+check 'it plays after the app is swiped away' is_playing swiped-away
+
+# Run 2: the app opens again.
+launch
+wait_for '^PASS screen off now'
+screenshot reopened
+screen_off
+wait_for '^\(PASS\|FAIL\) a second track follows with the screen off'
+check 'the screen was still off' is_asleep
+session second-track
+check 'the second track plays with the screen off' is_playing second-track
+screen_on
+if $call; then
+    wait_for '^PASS call now'
+    adb emu gsm call 5551234 > /dev/null
+    wait_for '^PASS hang up now'
+    screenshot call
+    adb emu gsm cancel 5551234 > /dev/null
+fi
+wait_for '^PASS done'
+session stopped
+check 'nothing plays after stop()' is_silent stopped
+screenshot done
+
+cat "$log"
+$call || echo 'Not checked: a phone call, which needs an emulator.'
+! grep -q '^FAIL' "$log" && grep -q '^PASS done 0 failed' "$log"

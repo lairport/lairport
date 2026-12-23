@@ -197,7 +197,10 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 connecting = future
                 future.addListener({
                     try {
-                        future.get().addListener(listener)
+                        val player = future.get()
+                        player.addListener(listener)
+                        // An app that opens again finds its audio already playing.
+                        if (player.isPlaying) main.postDelayed(ticks, 1000)
                     } catch (_: Exception) {
                         connecting = null
                     }

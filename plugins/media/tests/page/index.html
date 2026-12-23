@@ -1,0 +1,330 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+progress { width: 100%; }
+li { overflow-wrap: anywhere; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Media</h1>
+<p id="step">Starting...</p>
+<progress id="position" max="240" value="0"></progress>
+<ol id="results"></ol>
+<script type="module">
+// Runs each step in order and reports it to server.py. `expect.json`, which the check script
+// writes, says what this run does. The first launch plays, pauses, and records. On Android it then
+// plays on while the script turns the screen off and presses the buttons, until the script swipes
+// the app away. With `reopened`, the next launch looks for the audio that still plays. `call` says
+// that the script can make a phone call, and `sound` that the microphone hears something.
+import { MediaError, native } from './core.js';
+
+const list = document.getElementById('results');
+const expected = await fetch('/expect.json').then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
+const android = native.platform() === 'android';
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const first = { url: '/first.m4a?signature=only-for-this-app', title: 'The first track', artist: 'Media Check' };
+const short = { url: '/short.m4a', title: 'A short track' };
+const second = { url: '/second.m4a', title: 'The second track' };
+const address = (item) => new URL(item.url, location.href).href;
+
+/** Tells the script what it may do now. */
+const tell = (name) => fetch(`/result?${new URLSearchParams({ name, pass: true })}`).catch(() => {});
+
+async function report(name, pass, detail = '') {
+    const item = document.createElement('li');
+    item.className = pass ? 'pass' : 'fail';
+    item.textContent = `${pass ? 'PASS' : 'FAIL'} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, pass, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    await tell(`step ${name}`);
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass, detail);
+    } catch (error) {
+        await report(name, false, `${error?.name}: ${error?.code ?? ''} ${error?.message ?? error}`);
+    }
+}
+
+async function refusal(run) {
+    try {
+        await run();
+        return 'none';
+    } catch (error) {
+        return error instanceof MediaError ? error.code : `${error?.name}: ${error?.message ?? error}`;
+    }
+}
+
+const changes = [];
+const listeners = new Set();
+native.media.onChange((change) => {
+    changes.push({ ...change, at: Date.now() });
+    document.getElementById('position').value = change.position;
+    listeners.forEach((listen) => listen());
+});
+
+/**
+ * The next change of this kind, or the first one after `since`. It answers from the change itself,
+ * since the WebView slows its timers down while the screen is off.
+ */
+function heard(event, since = changes.length, seconds = 30) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            listeners.delete(listen);
+            const others = changes.slice(since).map((change) => change.event);
+            reject(new Error(`No "${event}" in ${seconds}s, only: ${others.join(', ') || 'nothing'}`));
+        }, seconds * 1000);
+        const listen = () => {
+            const change = changes.slice(since).find((change) => change.event === event);
+            if (!change) return;
+            listeners.delete(listen);
+            clearTimeout(timer);
+            resolve(change);
+        };
+        listeners.add(listen);
+        listen();
+    });
+}
+
+/** Runs `action`, and resolves the change it causes. */
+async function hear(event, action) {
+    const since = changes.length;
+    await action();
+    return heard(event, since);
+}
+
+// The page's @lairport/core may not have this yet, so call the command itself.
+const remove = (recording) => native.invoke('plugin:microphone|delete', { path: recording.path });
+
+/** The loudest sound of a recording, as the WebView decodes it. */
+async function loudest(recording) {
+    const file = await recording.file();
+    const audio = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await file.arrayBuffer());
+    return audio.getChannelData(0).reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
+}
+
+async function stops() {
+    await step('stop() ends it', async () => {
+        await hear('stopped', () => native.media.stop());
+        const { playing, url } = await native.media.state();
+        const code = await refusal(() => native.media.resume());
+        return [!playing && url === null && code === 'notPlaying', JSON.stringify({ playing, url, code })];
+    });
+}
+
+async function plays() {
+    await step('runs in the app', async () => [native.isMobile(), native.platform()]);
+
+    await step('nothing plays yet', async () => {
+        const code = await refusal(() => native.media.pause());
+        const { playing, url } = await native.media.state();
+        return [code === 'notPlaying' && !playing && url === null, JSON.stringify({ code, playing, url })];
+    });
+
+    await step('refuses an address outside the app', async () => {
+        const codes = [];
+        for (const url of ['http://example.com/1.mp3', 'file:///etc/hosts', 'ftp://example.com/1.mp3']) {
+            codes.push(await refusal(() => native.media.play({ url, title: 'Refused' })));
+        }
+        codes.push(await refusal(() => native.media.play({ ...first, artwork: 'file:///etc/hosts' })));
+        const { url } = await native.media.state();
+        return [codes.every((code) => code === 'notAllowed') && url === null, `${codes} url=${url}`];
+    });
+
+    await step('a 403 says to play a signed URL', async () => {
+        const { message } = await hear('error', () => native.media.play({ url: '/refused.m4a', title: 'Private' }));
+        return [message.includes('403') && message.includes('signed URL'), message];
+    });
+
+    await step('plays, and the position moves', async () => {
+        await hear('playing', () => native.media.play(first));
+        await heard('position');
+        await wait(3000);
+        const { playing, position, duration, url } = await native.media.state();
+        const ok = playing && position > 2 && position < 15 && Math.abs(duration - 240) < 1 && url === address(first);
+        return [ok, JSON.stringify({ playing, position, duration, url })];
+    });
+
+    await step('seeks', async () => {
+        await native.media.seek(200);
+        await wait(2000);
+        const { playing, position } = await native.media.state();
+        return [playing && position > 200 && position < 210, `${position}`];
+    });
+
+    await step('pauses and resumes', async () => {
+        const paused = await hear('paused', () => native.media.pause());
+        await wait(1500);
+        const still = await native.media.state();
+        await hear('playing', () => native.media.resume());
+        return [!still.playing && Math.abs(still.position - paused.position) < 0.5, `${paused.position}, then ${still.position}`];
+    });
+
+    await stops();
+}
+
+/** On Android, whichever starts last takes the audio, and the player gets it back afterwards. */
+async function recordsOnAndroid() {
+    await step('a recording interrupts the audio, which carries on after it', async () => {
+        await hear('playing', () => native.media.play(first));
+        await hear('interrupted', () => native.microphone.start());
+        await wait(1500);
+        const during = await native.media.state();
+        let recording;
+        await hear('playing', async () => (recording = await native.microphone.stop()));
+        await remove(recording);
+        await native.media.stop();
+        return [!during.playing && recording.duration >= 1, `playing=${during.playing} duration=${recording.duration}`];
+    });
+
+    await step('playing pauses a recording', async () => {
+        let interrupted = false;
+        const stop = native.microphone.onInterrupt(() => (interrupted = true));
+        await native.microphone.start();
+        await wait(1500);
+        await hear('playing', () => native.media.play(first));
+        await wait(500);
+        const recording = await native.microphone.stop();
+        stop();
+        await remove(recording);
+        await native.media.stop();
+        return [interrupted && recording.duration >= 1, `interrupted=${interrupted} duration=${recording.duration}`];
+    });
+}
+
+/** On iOS, the recording keeps the audio until it stops, and the player waits for `resume()`. */
+async function recordsOnIos() {
+    await step('a recording pauses the audio, and refuses play() and resume()', async () => {
+        await hear('playing', () => native.media.play(first));
+        await hear('interrupted', () => native.microphone.start());
+        const play = await refusal(() => native.media.play(second));
+        await native.microphone.pause();
+        const resume = await refusal(() => native.media.resume());
+        await native.microphone.resume();
+        await wait(1500);
+        const during = await native.media.state();
+        const recording = await native.microphone.stop();
+        await remove(recording);
+        await wait(1000);
+        const after = await native.media.state();
+        const ok =
+            play === 'unavailable' &&
+            resume === 'unavailable' &&
+            !during.playing &&
+            !after.playing &&
+            after.url === address(first) &&
+            recording.duration >= 1;
+        return [ok, JSON.stringify({ play, resume, during: during.playing, after: after.playing, duration: recording.duration })];
+    });
+
+    await step('resume() plays after the recording', async () => {
+        await hear('playing', () => native.media.resume());
+        const { position } = await native.media.state();
+        await wait(2000);
+        const after = await native.media.state();
+        await native.media.stop();
+        return [after.playing && after.position > position + 1, `${position}, then ${after.position}`];
+    });
+
+    await step('stopping the audio leaves the recording running', async () => {
+        await hear('playing', () => native.media.play(first));
+        await native.microphone.start();
+        await native.media.stop();
+        await wait(2000);
+        const recording = await native.microphone.stop();
+        const loud = await loudest(recording);
+        await remove(recording);
+        return [recording.duration >= 1.5 && (!expected.sound || loud > 0), `duration=${recording.duration} loud=${loud}`];
+    });
+}
+
+/** The script does the rest: another app, the screen, the buttons, and the swipe. */
+async function playsOn() {
+    await step('plays with the screen off, until the pause button', async () => {
+        const start = await hear('playing', () => native.media.play(first));
+        const paused = heard('paused', changes.length, 150);
+        await tell('playing now');
+        const end = await paused;
+        const played = end.position - start.position;
+        const passed = (end.at - start.at) / 1000;
+        return [played >= 30 && Math.abs(passed - played) < 3, `played ${played.toFixed(1)}s in ${passed.toFixed(1)}s`];
+    });
+
+    await step('the play button carries on', async () => {
+        const playing = heard('playing');
+        await tell('play now');
+        await playing;
+        return [(await native.media.state()).playing, ''];
+    });
+
+    await tell('swipe now');
+    // The next launch reports that it is done, so this page waits for its end.
+    await new Promise(() => {});
+}
+
+async function findsTheAudio() {
+    await step('state() has the audio of the closed app', async () => {
+        const { playing, position, url } = await native.media.state();
+        return [playing && position > 30 && url === address(first), JSON.stringify({ playing, position, url })];
+    });
+
+    await step('the position still moves', async () => {
+        const { position } = await heard('position', changes.length, 5);
+        return [position > 30, `${position}`];
+    });
+
+    await step('a second track follows with the screen off', async () => {
+        await hear('playing', () => native.media.play(short));
+        const ended = heard('ended', changes.length, 60);
+        await tell('screen off now');
+        await ended;
+        const { url } = await hear('playing', () => native.media.play(second));
+        return [url === address(second), url];
+    });
+
+    // Long enough for the script to see it play before the page stops it.
+    await step('the second track plays on', async () => {
+        let position = 0;
+        while (position < 15) ({ position } = await heard('position'));
+        return [true, `${position}`];
+    });
+
+    if (expected.call) {
+        await step('a phone call interrupts it, and it carries on', async () => {
+            const since = changes.length;
+            await tell('call now');
+            await heard('interrupted', since);
+            await tell('hang up now');
+            await heard('playing', since);
+            return [true, ''];
+        });
+    }
+
+    await stops();
+}
+
+if (expected.reopened) {
+    await findsTheAudio();
+} else {
+    await plays();
+    await (android ? recordsOnAndroid() : recordsOnIos());
+    if (android) await playsOn();
+}
+
+document.getElementById('step').textContent = 'Done';
+await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
+</script>
+</body>
+</html>
