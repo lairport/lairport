@@ -1,35 +1,52 @@
 #!/usr/bin/env bash
-# Checks this checkout against a laravel-rust newer than the range it accepts, so a breaking
+# Checks this checkout against a laravel-rust newer than the ones it was tested with, so a breaking
 # release shows up here before it reaches developers: the newest on crates.io, or with a branch,
-# laravel/rust-framework's unreleased code. It lifts the range's upper bound for the run, makes
-# a `laravel new --rust` app with `lairport init`, and runs the app's checks. Needs DATABASE_URL,
-# as tests/starter-kits/check does.
+# laravel/rust-framework's unreleased code. It makes a `laravel new --rust` app with `lairport init`
+# and runs the app's checks. It changes nothing in the checkout. Needs jq, and DATABASE_URL as
+# tests/starter-kits/check does.
 #
 #   tests/starter-kits/next-laravel-rust /tmp/next-app         # the newest release
 #   tests/starter-kits/next-laravel-rust /tmp/next-app 0.x     # the 0.x branch
 #
-# A pass means a release that only widens the range would work with that laravel-rust. A
-# failure is the code to change first.
+# A pass ends with the newest version this Lairport was tested with, and the one that ran, here and
+# in $GITHUB_OUTPUT: `tested=0.5` and `ran=0.6`. When `ran` is the newer one, LARAVEL_RUST in
+# crates/cli/src/project.rs can move to it. A failure is the code to change first.
 set -euo pipefail
 
 dir="${1:?usage: next-laravel-rust <dir> [branch]}"
 branch="${2:-}"
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-files=(crates/laravel/Cargo.toml crates/cli/src/project.rs)
+mkdir -p "$(dirname "$dir")"
+dir="$(cd "$(dirname "$dir")" && pwd)/$(basename "$dir")"
 cd "$repo"
-# Put the two files back as they were, uncommitted changes included.
-backup="$(mktemp -d)"
-for file in "${files[@]}"; do cp "$file" "$backup/$(basename "$file")"; done
-trap 'for file in "${files[@]}"; do cp "$backup/$(basename "$file")" "$repo/$file"; done; rm -rf "$backup"' EXIT
 
-# lairport-laravel's requirement, and the range init and doctor accept, without an upper bound.
-perl -pi -e 's/version = ">=(\d+\.\d+), <\d+\.\d+"/version = ">=$1"/' crates/laravel/Cargo.toml
-perl -pi -e 's/^(pub const LARAVEL_RUST: .*?= \(\(\d+, \d+\), )\(\d+, \d+\)\)/$1(u64::MAX, 0))/' crates/cli/src/project.rs
-grep -q 'version = ">=0' crates/laravel/Cargo.toml && grep -q 'u64::MAX' crates/cli/src/project.rs \
-    || { echo "Couldn't lift the laravel-rust range; update this script." >&2; exit 1; }
+tested="$(sed -nE 's/^pub const LARAVEL_RUST: .* = \(\([0-9]+, [0-9]+\), \(([0-9]+), ([0-9]+)\)\);$/\1.\2/p' crates/cli/src/project.rs)"
+[[ -n "$tested" ]] || { echo "Couldn't read LARAVEL_RUST in crates/cli/src/project.rs; update this script." >&2; exit 1; }
 cargo build -q -p lairport
 
+# Each laravel-rust in the app's Cargo.lock, with its source.
+locked() {
+    (cd "$dir" && cargo metadata --quiet --format-version 1) \
+        | jq -r '.packages[] | select(.name == "laravel-rust") | "\(.version) \(.source)"'
+}
+
+# Fails unless the app has one laravel-rust. With two, the server has two `laravel` crates.
+one_version() {
+    found="$(locked)"
+    [[ -n "$found" && "$found" != *$'\n'* ]] \
+        || { printf 'The app needs one laravel-rust in Cargo.lock, and has:\n%s\n' "${found:-none}" >&2; exit 1; }
+}
+
 LAIRPORT="$repo/target/debug/lairport" LARAVEL_RUST_BRANCH="$branch" tests/starter-kits/make-app existing "$dir"
-(cd "$dir" && cargo update -q -p laravel-rust)
-echo "laravel-rust in $dir: $(grep -A2 '^name = "laravel-rust"$' "$dir/Cargo.lock" | grep -E 'version|source' | tr -s ' \n' ' ')"
+one_version
+# While `laravel new` still makes apps on the version before, this gives lairport-laravel the newest
+# one and leaves the app on its own. `sync` puts both on the app's, as it does for a developer.
+(cd "$dir" && cargo update -q -p laravel-rust && "$repo/target/debug/lairport" sync)
+one_version
+[[ -z "$branch" || "$found" == *" git+"* ]] \
+    || { echo "The app uses laravel-rust $found, not the $branch branch." >&2; exit 1; }
+echo "laravel-rust in $dir: $found"
 tests/starter-kits/check "$dir"
+
+ran="$(cut -d. -f1,2 <<< "$found")"
+printf 'tested=%s\nran=%s\n' "$tested" "$ran" | tee -a "${GITHUB_OUTPUT:-/dev/null}"

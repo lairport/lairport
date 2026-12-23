@@ -1,12 +1,12 @@
-# Checks Lairport against laravel-rust versions newer than the range it accepts: the newest
+# Checks Lairport against laravel-rust versions newer than the ones it was tested with: the newest
 # release on crates.io, and the unreleased code on laravel/rust-framework's 0.x branch. A breaking
 # change shows up here, often before its release, instead of in developers' new apps. Each job
-# lifts the range for the run, makes a `laravel new --rust` app with `lairport init`, and runs the
-# app's checks (tests/starter-kits/next-laravel-rust).
+# makes a `laravel new --rust` app with `lairport init`, and runs the app's checks
+# (tests/starter-kits/next-laravel-rust).
 #
-# A scheduled failure opens an issue, unless one is already open. A pass on a newer release
-# means widening the range in crates/laravel/Cargo.toml and LARAVEL_RUST in
-# crates/cli/src/project.rs is all it needs.
+# A scheduled failure opens an issue, unless one is already open. So does a pass on a release that
+# is newer than the tested ones. Then LARAVEL_RUST in crates/cli/src/project.rs can move to it, with the docs
+# that name the versions. crates/laravel/Cargo.toml takes every version below 1.0 already.
 name: Newer laravel-rust
 
 on:
@@ -56,6 +56,7 @@ jobs:
       - run: tests/starter-kits/start-postgres
 
       - name: Make and check an app
+        id: app
         run: tests/starter-kits/next-laravel-rust "$RUNNER_TEMP/app" ${{ matrix.branch }}
 
       - name: Open an issue
@@ -68,3 +69,19 @@ jobs:
           body="A new \`laravel new --rust\` app with \`lairport init\` fails against laravel-rust's ${{ matrix.name }}: $RUN"
           number="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number')"
           [[ -n "$number" ]] || gh issue create --title "$TITLE" --body "$body"
+
+      # Last, so a failure here is not reported as a laravel-rust that breaks Lairport.
+      - name: Say that a newer release works
+        if: matrix.branch == '' && github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED: ${{ steps.app.outputs.tested }}
+          RAN: ${{ steps.app.outputs.ran }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          newest="$(printf '%s\n' "$TESTED" "$RAN" | sort -V | tail -1)"
+          [[ "$newest" != "$TESTED" ]] || exit 0
+          title="laravel-rust $RAN works: raise the tested version"
+          body="A new \`laravel new --rust\` app with \`lairport init\` passes its checks on laravel-rust $RAN: $RUN. Change the end of \`LARAVEL_RUST\` in \`crates/cli/src/project.rs\` from $TESTED to $RAN, and update the docs that name the versions."
+          number="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')"
+          [[ -n "$number" ]] || gh issue create --title "$title" --body "$body"
