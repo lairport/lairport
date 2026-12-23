@@ -13,10 +13,20 @@ keywords = ["laravel", "mobile", "tauri", "keyboard"]
 categories = ["gui"]
 # Tauri names the permissions after this: `keyboard:default`.
 links = "tauri-plugin-keyboard"
-include = ["src/", "android/", "ios/", "permissions/", "build.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/", "android/", "ios/", "permissions/", "build.rs", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
 tauri = { version = "2.8", default-features = false }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-linux-android"]
+
+[package.metadata.platforms.support]
+windows = { level = "none", notes = "" }
+linux = { level = "none", notes = "" }
+macos = { level = "none", notes = "" }
+android = { level = "full", notes = "" }
+ios = { level = "full", notes = "" }

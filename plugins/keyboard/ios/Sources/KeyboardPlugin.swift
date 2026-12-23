@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 import SwiftRs
 import Tauri
 import UIKit
@@ -12,6 +14,9 @@ class KeyboardPlugin: Plugin {
   private var open = false
   private var height = 0
   private var covers = 0
+  /// Where the keyboard is, or is going, on screen. Nil while it covers nothing.
+  private var keyboardFrame: CGRect?
+  private var layout: [NSKeyValueObservation] = []
   /// The WebView's text view class before the accessory bar was hidden, to put it back.
   private var withAccessoryBar: AnyClass?
 
@@ -21,16 +26,38 @@ class KeyboardPlugin: Plugin {
     center.addObserver(
       self, selector: #selector(frameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     center.addObserver(
+      self, selector: #selector(frameChanged(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    center.addObserver(
       self, selector: #selector(willHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+    // The app may resize the WebView after the keyboard's notification, as when its tab bar makes
+    // room. Auto Layout sets the center and bounds rather than the frame.
+    layout = [
+      webview.observe(\.frame) { [weak self] _, _ in self?.measureAfterLayout() },
+      webview.observe(\.bounds) { [weak self] _, _ in self?.measureAfterLayout() },
+      webview.observe(\.center) { [weak self] _, _ in self?.measureAfterLayout() },
+    ]
   }
 
   @objc func frameChanged(_ notification: Notification) {
-    guard let webView = webView, let window = webView.window,
+    guard
       let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
     else { return }
+    keyboardFrame = frame
+    measure()
+  }
+
+  /// Waits for the layout under way, since its center and bounds change one after the other.
+  private func measureAfterLayout() {
+    guard keyboardFrame != nil else { return }
+    DispatchQueue.main.async { self.measure() }
+  }
+
+  private func measure() {
+    guard let frame = keyboardFrame, let webView = webView, let window = webView.window else { return }
     let keyboard = window.convert(frame, from: nil)
     // A floating or undocked iPad keyboard, or one sliding off screen, covers nothing.
     guard keyboard.minY < window.bounds.maxY, keyboard.maxY >= window.bounds.maxY else {
+      keyboardFrame = nil
       return report(open: false, height: 0, covers: 0)
     }
     let page = webView.convert(webView.bounds, to: window)
@@ -38,18 +65,33 @@ class KeyboardPlugin: Plugin {
   }
 
   @objc func willHide(_ notification: Notification) {
+    keyboardFrame = nil
     report(open: false, height: 0, covers: 0)
   }
 
   /// Sets --keyboard-inset, since the keyboard lies over the page on iOS, and tells listeners.
   private func report(open: Bool, height: Int, covers: Int) {
-    guard open != self.open || height != self.height || covers != self.covers else { return }
+    if covers != self.covers {
+      self.covers = covers
+      setInset()
+    }
+    guard open != self.open || height != self.height else { return }
     self.open = open
     self.height = height
-    self.covers = covers
+    trigger("change", data: ["open": open, "height": height])
+  }
+
+  private func setInset() {
     webView?.evaluateJavaScript(
       "document.documentElement.style.setProperty('--keyboard-inset', '\(covers)px')", completionHandler: nil)
-    trigger("change", data: ["open": open, "height": height])
+  }
+
+  /// A new document starts without --keyboard-inset. Only the plugin's Rust calls this.
+  @objc func pageLoaded(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      self.setInset()
+      invoke.resolve()
+    }
   }
 
   @objc func hide(_ invoke: Invoke) {

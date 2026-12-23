@@ -4,9 +4,15 @@
 #
 #   plugins/keyboard/tests/make-app /tmp/keyboard-app
 #   cd /tmp/keyboard-app && lairport build android --debug --apk
+#
+# `covered` makes an Android app whose keyboard lies over the page, as in a Tauri app without
+# Lairport's window resize. `tabs` makes one with a native tab bar.
 set -euo pipefail
 
-dir="${1:?usage: make-app <dir>}"
+usage="usage: make-app <dir> [covered|tabs]"
+dir="${1:?$usage}"
+mode="${2:-}"
+[[ -z "$mode" || "$mode" == covered || "$mode" == tabs ]] || { echo "$usage" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
@@ -43,10 +49,23 @@ fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 npm install --no-audit --no-fund --loglevel=error
 perl -pi -e 's/^\[plugins\]$/[plugins]\nkeyboard = true/' lairport.toml
 grep -q '^keyboard = true' lairport.toml
+if [[ "$mode" == tabs ]]; then
+    printf '\n[[tabs]]\ntitle = "Home"\npath = "/"\nicon = "home"\n' >> lairport.toml
+    printf '\n[[tabs]]\ntitle = "Settings"\npath = "/settings"\nicon = "settings"\n' >> lairport.toml
+fi
 "$lairport" sync
 # Build the plugin from this repository rather than crates.io.
 REPO="$repo" perl -pi -e 's|^lairport-keyboard = .*|lairport-keyboard = { path = "$ENV{REPO}/plugins/keyboard" }|' apps/native/Cargo.toml
 grep -q 'plugins/keyboard' apps/native/Cargo.toml
+
+if [[ "$mode" == covered ]]; then
+    # A build writes Lairport's inset listener to MainActivity again, so another one after it
+    # takes its place rather than removing it.
+    (cd apps/native && ../../node_modules/.bin/tauri android init --ci > /dev/null)
+    activity=apps/native/gen/android/app/src/main/java/app/lairport/keyboardcheck/MainActivity.kt
+    perl -pi -e 's|^(\s*)super\.onCreate\(savedInstanceState\)\n|$&$1androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { _, insets -> insets }\n|' "$activity"
+    grep -q '{ _, insets -> insets }' "$activity"
+fi
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

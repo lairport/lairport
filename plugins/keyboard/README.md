@@ -20,6 +20,19 @@ await native.keyboard.hide();
 
 Read the [Keyboard](https://docs.lairport.app/keyboard/) guide.
 
+## Keeping Content Clear of the Keyboard
+
+On both phones, the plugin sets the `--keyboard-inset` CSS variable on your page to how much of it the keyboard covers, so you may keep a footer or a send button above the keyboard:
+
+```css
+.composer {
+    position: fixed;
+    bottom: var(--keyboard-inset, 0px);
+}
+```
+
+On iOS, the keyboard lies over the page. On Android, a Lairport app makes the page end above the keyboard, so the inset stays at `0px`. In another Tauri app, where the keyboard may lie over the page, it's what the keyboard covers there. The same CSS works in each.
+
 ## In Any Tauri App
 
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
@@ -44,7 +57,7 @@ const listener = await onChange(({ open, height }) => console.log(open, height))
 await hide();
 ```
 
-The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.keyboard.onChange()` does nothing.
+The plugin runs on iOS and Android only. On the desktop, `hide()` and `accessoryBar()` reject with "The keyboard plugin runs on iOS and Android only.", and `onChange()` rejects too. Outside Tauri, such as in a browser, there's no app to call, so each call rejects. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.keyboard.onChange()` does nothing.
 
 ## License
 

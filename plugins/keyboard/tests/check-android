@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # Runs the keyboard check page on a running Android emulator or phone: taps the field to open the
-# keyboard, lets the page hide it, and opens it again for a listener that stopped. Takes a
+# keyboard, tells the page where the keyboard's top is to check --keyboard-inset, lets the page hide
+# it, and opens it again for a listener that stopped. Takes a
 # screenshot with the keyboard open into out/, and exits non-zero unless every check passes. With
 # tests/visual in the tree, `results.mjs` then compares done.png with its reference for the public
 # screenshot runs.
 #
 #   plugins/keyboard/tests/check-android out/keyboard.apk
+#
+# Pass `covered` for an app that `make-app <dir> covered` made, whose keyboard lies over the page.
 set -euo pipefail
 
-apk="${1:?usage: check-android <apk>}"
+usage="usage: check-android <apk> [covered]"
+apk="${1:?$usage}"
+case "${2:-}" in
+    '') covers=false ;;
+    covered) covers=true ;;
+    *) echo "$usage" >&2; exit 2 ;;
+esac
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/out"
 log="$out/server.log"
 app=app.lairport.keyboardcheck
+expected="$here/page/expect.json"
 mkdir -p "$out"
+rm -f "$expected"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
 show_ime="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
@@ -24,6 +35,7 @@ finish() {
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     adb reverse --remove tcp:8000 2>/dev/null || true
     kill "${server:-}" 2>/dev/null || true
+    rm -f "$expected"
 }
 trap finish EXIT
 adb logcat -c || true
@@ -64,9 +76,8 @@ wait_for_step() {
     return 1
 }
 
-# Taps the page's text field, which the WebView lists as an EditText.
+# Taps the page's text field, which the WebView lists as an EditText, and leaves the place in $xy.
 tap_field() {
-    local xy
     for _ in $(seq 1 10); do
         xy="$(adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml | python3 -c '
 import re, sys
@@ -89,12 +100,29 @@ keyboard_open() {
     adb shell dumpsys input_method | grep -q 'mInputShown=true'
 }
 
+# The keyboard's top on screen, in pixels, from the window manager's own record.
+keyboard_top() {
+    adb shell dumpsys window | python3 -c '
+import re, sys
+for line in sys.stdin:
+    found = re.search(r"[tT]ype=(?:ime|ITYPE_IME)\b.*?[fF]rame=\[(-?\d+), ?(\d+)\]\[(\d+), ?(\d+)\]", line)
+    if found and int(found[4]) > int(found[2]) > 0:
+        print(found[2])
+        break
+'
+}
+
 wait_for_step 'open the keyboard'
 sleep 2
 tap_field
 for _ in $(seq 1 15); do keyboard_open && break; sleep 1; done
 sleep 2
 screenshot open
+top="$(keyboard_top)"
+[[ -n "$top" ]] || { echo "Couldn't find the keyboard's top."; exit 1; }
+# Moved into place, so the page never reads half of it.
+echo "{ \"tapY\": ${xy#* }, \"keyboardTop\": $top, \"covers\": $covers }" > "$out/expect.json"
+mv "$out/expect.json" "$expected"
 
 wait_for_step 'stop listening'
 sleep 2

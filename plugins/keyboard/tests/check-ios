@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# The keyboard check on the iOS simulator, as check-android runs it, once without and once with a
+# native tab bar, which goes away while the keyboard is open and gives the page its space. Taps
+# through AXe (https://github.com/cameroncooke/AXe). Writes each run's server log and screenshots
+# to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode.
+#
+#   plugins/keyboard/tests/check-ios
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+out="$here/out"
+expected="$here/page/expect.json"
+app_id=app.lairport.keyboardcheck
+command -v axe > /dev/null || { echo "check-ios taps through axe. Install it from https://github.com/cameroncooke/AXe."; exit 1; }
+rm -rf "$out" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+
+# With the Mac's keyboard connected, the simulator keeps the on-screen one closed. It reads the
+# setting as it starts.
+hardware="$(defaults read com.apple.iphonesimulator ConnectHardwareKeyboard 2>/dev/null || true)"
+finish() {
+    kill "${server:-}" 2>/dev/null || true
+    rm -f "$expected"
+    if [[ -n "$hardware" ]]; then
+        defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool "$([[ "$hardware" == 1 ]] && echo true || echo false)"
+    else
+        defaults delete com.apple.iphonesimulator ConnectHardwareKeyboard 2>/dev/null || true
+    fi
+}
+trap finish EXIT
+xcrun simctl shutdown "$device" 2>/dev/null || true
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+wait_for() {
+    for _ in $(seq 1 90); do
+        grep -q "$1" "$log" && return 0
+        sleep 1
+    done
+    screenshot stuck
+    echo "The page never reached \"$1\"."
+    return 1
+}
+screenshot() { xcrun simctl io "$device" screenshot "$out/$name-$1.png" > /dev/null 2>&1; }
+
+# Taps down the page until the field hears one, and leaves where in $y. AXe sees only native views.
+tap_field() {
+    local heard
+    heard="$(grep -c '^PASS tapped' "$log")"
+    for y in $(seq 90 15 270); do
+        axe tap -x 150 -y "$y" --udid "$device" > /dev/null
+        sleep 1
+        [[ "$(grep -c '^PASS tapped' "$log")" -gt "$heard" ]] && return 0
+    done
+    screenshot stuck-field
+    echo "Couldn't find the text field."
+    return 1
+}
+
+# The page's steps, from its launch to its last result.
+steps() {
+    wait_for 'step open the keyboard' || return 1
+    sleep 2
+    if [[ "$name" == tabs ]]; then
+        axe describe-ui --udid "$device" | grep -q '"Settings"' || { echo "The tab bar isn't on screen."; return 1; }
+    fi
+    tap_field || return 1
+    sleep 2
+    screenshot open
+    # A simulator's screen starts at 0, and its keyboard is docked at the bottom.
+    local screen height
+    height="$(sed -n 's/^PASS open the keyboard open=true height=//p' "$log")"
+    screen="$(axe describe-ui --udid "$device" | jq '[.. | objects | select(.type? == "Application") | .frame.height] | first')"
+    [[ -n "$height" && "$screen" =~ ^[0-9.]+$ ]] || { echo "Couldn't measure the keyboard."; return 1; }
+    # Moved into place, so the page never reads half of it.
+    jq -n "{ tapY: $y, keyboardTop: ($screen - $height), covers: true }" > "$out/expect.json"
+    mv "$out/expect.json" "$expected"
+    wait_for 'step stop listening' || return 1
+    sleep 2
+    tap_field || return 1
+    wait_for '^PASS done'
+}
+
+# Builds the check app as `make-app` makes it with the mode in $2, and runs its page.
+run() {
+    name="$1"
+    log="$out/$name-server.log"
+    local dir="/tmp/keyboard-app-$name" app passed=0
+    "$here/make-app" "$dir" ${2:+"$2"} > "$out/$name-make.log" 2>&1 || { tail -40 "$out/$name-make.log"; return 1; }
+    (cd "$dir" && "$repo/target/debug/lairport" build ios --debug --simulator) > "$out/$name-build.log" 2>&1 \
+        || { tail -40 "$out/$name-build.log"; return 1; }
+    app="$(find "$dir/apps/native/gen/apple/build" -name '*.app' -type d | head -1)"
+    xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+    xcrun simctl install "$device" "$app"
+
+    rm -f "$expected"
+    python3 -u "$here/server.py" > "$log" 2>&1 &
+    server=$!
+    sleep 1
+    xcrun simctl launch "$device" "$app_id" > /dev/null
+    steps || passed=1
+    sleep 1
+    screenshot done
+    xcrun simctl terminate "$device" "$app_id" || true
+    kill "$server" 2>/dev/null
+    wait "$server" 2>/dev/null
+
+    echo "== $name"
+    cat "$log"
+    grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log" && [[ "$passed" == 0 ]]
+}
+
+failures=0
+run plain || failures=$((failures + 1))
+run tabs tabs || failures=$((failures + 1))
+[[ "$failures" == 0 ]]

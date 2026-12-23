@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package app.lairport.keyboard
 
 import android.app.Activity
@@ -21,24 +23,56 @@ class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
     /** The keyboard's height in CSS pixels, as the page measures them. */
     private var height = 0
 
-    // The app already resizes the WebView above the keyboard, so the page's --keyboard-inset stays
-    // unset (0px) here; only iOS lays the keyboard over the page. Each layout checks the keyboard.
+    /** How much of the page the keyboard covers, in CSS pixels. */
+    private var covers = 0
+
     override fun load(webView: WebView) {
         this.webView = webView
+        // A Lairport app resizes the WebView above the keyboard and keeps the insets to itself, so
+        // each layout checks the keyboard. In other apps the keyboard may lie over the page with no
+        // layout at all, so the insets do too, once any layout they cause is done.
         webView.viewTreeObserver.addOnGlobalLayoutListener { changed(webView) }
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            view.post { changed(webView) }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
     }
 
     private fun changed(webView: WebView) {
         // The root's insets, which the app's own inset handling doesn't consume.
         val insets = ViewCompat.getRootWindowInsets(webView) ?: return
         val isOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
-        val pixels = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom -
-            insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-        val css = if (isOpen) (max(pixels, 0) / webView.resources.displayMetrics.density).roundToInt() else 0
-        if (isOpen == open && css == height) return
+        val keyboard = if (isOpen) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
+        val density = webView.resources.displayMetrics.density
+        fun css(pixels: Int) = (max(pixels, 0) / density).roundToInt()
+
+        val place = IntArray(2)
+        webView.getLocationInWindow(place)
+        val below = webView.rootView.height - (place[1] + webView.height)
+        val overlap = if (isOpen) css(keyboard - below) else 0
+        if (overlap != covers) {
+            covers = overlap
+            setInset(webView)
+        }
+
+        val tall = css(keyboard - insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
+        if (isOpen == open && tall == height) return
         open = isOpen
-        height = css
+        height = tall
         trigger("change", JSObject().put("open", open).put("height", height))
+    }
+
+    private fun setInset(webView: WebView) {
+        webView.evaluateJavascript("document.documentElement.style.setProperty('--keyboard-inset', '${covers}px')", null)
+    }
+
+    /** A new document starts without --keyboard-inset. Only the plugin's Rust calls this. */
+    @Command
+    fun pageLoaded(invoke: Invoke) {
+        activity.runOnUiThread {
+            webView?.let { setInset(it) }
+            invoke.resolve()
+        }
     }
 
     @Command

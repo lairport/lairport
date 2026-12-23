@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 /**
  * The on-screen keyboard for Tauri apps: hear when it opens and closes, read its height, and
- * hide it. On iOS, the plugin also sets the `--keyboard-inset` CSS variable to how much of the
- * page the keyboard covers. Register `lairport_keyboard::init()` and grant `keyboard:default`.
+ * hide it. The plugin also sets the `--keyboard-inset` CSS variable to how much of the page the
+ * keyboard covers. It runs on iOS and Android; on the desktop each call rejects. Register `lairport_keyboard::init()` and grant `keyboard:default`.
  *
  * ```ts
  * import { onChange, hide } from '@lairport/plugin-keyboard';

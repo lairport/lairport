@@ -18,8 +18,10 @@ input { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; }
 <p id="step">Starting...</p>
 <ol id="results"></ol>
 <script type="module">
-// Runs each step in order. The emulator script waits for each `step` line in the server's log,
-// then taps the field when the step needs the keyboard open.
+// Runs each step in order. The check script waits for each `step` line in the server's log, then
+// taps the field when the step needs the keyboard open. It writes expect.json once the keyboard is
+// up: `tapY`, where it tapped on screen, and `keyboardTop`, both in the screen's own units (pixels
+// on Android, points on iOS), and `covers`, whether the keyboard lies over this page.
 import { native } from './core.js';
 
 const list = document.getElementById('results');
@@ -61,12 +63,70 @@ function next(matches, seconds = 45) {
 
 const describe = (keyboard) => (keyboard ? `open=${keyboard.open} height=${keyboard.height}` : 'no change');
 
-await step('runs in the app', async () => [native.isNative() && native.platform() === 'android', native.platform()]);
+const inset = () => document.documentElement.style.getPropertyValue('--keyboard-inset');
+const wait = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+/** What `read` answers once it is truthy, or its last answer after `seconds`. */
+async function until(read, seconds = 30) {
+    for (let tries = seconds * 4; tries > 0; tries--) {
+        const answer = await read();
+        if (answer) return answer;
+        await wait(0.25);
+    }
+    return read();
+}
+
+// Where a tap lands on the page, to work out where the page starts on screen.
+let tapped = null;
+document.getElementById('field').addEventListener('pointerdown', (event) => {
+    tapped ??= event.clientY;
+    fetch(`/result?${new URLSearchParams({ name: 'tapped', pass: true, detail: `at ${event.clientY}` })}`).catch(() => {});
+});
+
+const ios = native.platform() === 'ios';
+
+await step('runs in the app', async () => [native.isMobile(), native.platform()]);
+
+await step('a new page gets the inset', async () => {
+    await until(() => inset() === '0px', 15);
+    return [inset() === '0px', `--keyboard-inset=${inset() || 'unset'}`];
+});
+
+let opened = null;
 
 await step('open the keyboard', async () => {
-    const keyboard = await next((keyboard) => keyboard.open);
-    return [keyboard?.open === true && keyboard.height > 100, describe(keyboard)];
+    opened = await next((keyboard) => keyboard.open);
+    return [opened?.open === true && opened.height > 100, describe(opened)];
 });
+
+// The inset is the page's height minus the keyboard's top, both measured from the page's top.
+await step('the inset is what the keyboard covers', async () => {
+    const expected = await until(() =>
+        fetch('/expect.json', { cache: 'no-store' }).then((response) => (response.ok ? response.json() : null)).catch(() => null),
+    );
+    if (!expected || tapped === null) return [false, 'the check script measured nothing'];
+    await wait(1);
+    const unit = ios ? 1 : devicePixelRatio;
+    const pageTop = expected.tapY / unit - tapped;
+    const keyboardTop = expected.keyboardTop / unit - pageTop;
+    const covered = Math.max(0, document.documentElement.clientHeight - keyboardTop);
+    const right = expected.covers
+        ? parseInt(inset()) > 100 && Math.abs(parseInt(inset()) - covered) <= 2
+        : inset() === '0px' && covered <= 2;
+    return [right, `--keyboard-inset=${inset() || 'unset'}, the keyboard covers ${covered.toFixed(1)}px`];
+});
+
+if (ios) {
+    await step('the accessory bar', async () => {
+        const without = next((keyboard) => keyboard.open && keyboard.height < opened.height, 10);
+        await native.keyboard.accessoryBar(false);
+        const hidden = await without;
+        const back = next((keyboard) => keyboard.open && keyboard.height > (hidden?.height ?? 0), 10);
+        await native.keyboard.accessoryBar(true);
+        const shown = await back;
+        return [hidden !== null && shown?.height === opened.height, `hidden ${describe(hidden)}, shown ${describe(shown)}`];
+    });
+}
 
 await step('hide the keyboard', async () => {
     const closed = next((keyboard) => !keyboard.open, 10);
