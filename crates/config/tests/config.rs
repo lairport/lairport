@@ -4779,6 +4779,94 @@ fn the_navigator_is_generated() {
     assert!(off.android_navigator().ends_with("\npackage screens\n"), "{}", off.android_navigator());
 }
 
+/// `java.net.URI` threw on `/dashboard?filter=a|b`, which ended the Android app.
+#[test]
+fn a_native_page_opens_at_any_address() {
+    let config = with_screens("com.acme.app");
+    let android = config.android_plugin();
+    assert!(!android.contains("java.net.URI("), "{android}");
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(show.contains("resolve(url, pageUrl) ?: return@evaluateJavascript hideScreen()"), "{show}");
+    assert!(show.contains("if (decoded(address) != decoded(url)) return@evaluateJavascript"), "{show}");
+
+    let ios = config.ios_plugin();
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    let unreadable = between(show, "guard let pageURL = self.resolve(address, on: url) else {", "            }\n");
+    assert!(unreadable.contains("self.hideScreen()"), "{show}");
+    assert!(show.contains("guard self.decoded(pageURL) == self.decoded(url) else { return }"), "{show}");
+}
+
+/// A login provider's `/login` got the app's native login screen, and the password typed in it.
+#[test]
+fn native_screens_and_their_forms_stay_on_the_apps_server() {
+    let config = with_screens("com.acme.app");
+    let android = config.android_plugin();
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(show.contains("(appOrigin == null || onServer(it))"), "{show}");
+    let checked = show.find("if (!onServer(url) || !rule.native) return hideScreen()").unwrap();
+    assert!(checked < show.find("webView.alpha = 0f").unwrap(), "{show}");
+    assert!(checked < show.find("window.__lairportPage").unwrap(), "{show}");
+    let form = between(&android, "    private fun sendForm(", "\n    }\n");
+    let sent = form.find("window.__lairportPost").unwrap();
+    assert!(form.find("!onServer(webView.url)) return hideScreen()").unwrap() < sent, "{form}");
+    assert!(form.find("if (!onServer(resolve(webView.url, url))) {").unwrap() < sent, "{form}");
+    assert!(form.contains("location.origin === ${quote(server)} && window.__lairportPost"), "{form}");
+
+    let ios = config.ios_plugin();
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    assert!(show.contains("appOrigin == nil || onServer(to)"), "{show}");
+    let checked = show.find("guard onServer(url), let rule = rule(for: url.path), rule.native").unwrap();
+    assert!(checked < show.find("window.__lairportPage").unwrap(), "{show}");
+    let form = between(&ios, "        post: { [weak self]", "\n        },\n");
+    let sent = form.find("window.__lairportPost").unwrap();
+    assert!(form.find("self.onServer(page) else { return self.hideScreen() }").unwrap() < sent, "{form}");
+    assert!(form.find("guard self.onServer(self.resolve(url, on: page)) else {").unwrap() < sent, "{form}");
+    assert!(form.contains(r#"location.origin === \(quoted)[1] && window.__lairportPost"#), "{form}");
+}
+
+/// Every native page's props stayed on the phone, with no limit.
+#[test]
+fn only_save_offline_pages_are_kept() {
+    let config = with_screens("com.acme.app");
+    let android = config.android_plugin();
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(show.contains("rule.native && rule.saveOffline }?.let { savedPage(it) }"), "{show}");
+    // A page read before a logout isn't saved after it.
+    assert!(show.contains("if (rule.saveOffline && timesForgotten == this.timesForgotten) keepPage(url, json)"));
+    let forget = between(&android, "    private fun forgetPages() {", "\n    }\n");
+    assert!(forget.contains("timesForgotten++") && forget.contains("pageQueue.execute"), "{forget}");
+    assert!(android.contains("private fun keepPage(url: String, page: String) = pageQueue.execute {"));
+    assert!(android.contains("pageQueue.submit<String?> {"), "{android}");
+    // Files without `.json` are an older version's.
+    assert!(android.contains(r#"file.extension == "json" &&"#) && android.contains("in 0 until 7 * 24 * 60 * 60_000L"));
+    assert!(between(&android, "    private fun dropOldPages() {", "\n    }\n").contains(".drop(50)"));
+    assert!(between(&android, "    override fun load(webView: WebView) {", "\n    }\n").contains("dropOldPages()"));
+    let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
+    assert!(
+        page.contains("if (args.signedOut || args.userChanged) activity.runOnUiThread { forgetPages() }"),
+        "{page}"
+    );
+
+    let ios = config.ios_plugin();
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    assert!(show.contains("rule.native, rule.saveOffline ?? false, let saved = savedPage(to)"), "{show}");
+    assert!(
+        show.contains("if rule.saveOffline ?? false, forgotten == self.timesForgotten { self.keepPage(url, data) }")
+    );
+    let forget = between(&ios, "    private func forgetPages() {", "\n    }\n");
+    assert!(forget.contains("timesForgotten += 1") && forget.contains("pageQueue.async"), "{forget}");
+    let keep = between(&ios, "    private func keepPage(", "\n    }\n");
+    assert!(keep.contains("pageQueue.async") && keep.contains(".completeFileProtection"), "{keep}");
+    assert!(between(&ios, "    private func savedPage(", "\n    }\n").contains("pageQueue.sync"));
+    let age = between(&ios, "    private func savedPageAge(", "\n    }\n");
+    assert!(age.contains(r#"pathExtension == "json""#) && age.contains("0..<7 * 24 * 60 * 60"), "{age}");
+    assert!(between(&ios, "    private func dropOldPages() {", "\n    }\n").contains(".prefix(50)"));
+    assert!(between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n").contains("dropOldPages()"));
+    let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
+    let forgets = page.find("if signedOut || args.userChanged == true {").unwrap();
+    assert!(forgets < page.find("self.forgetPages()").unwrap(), "{page}");
+}
+
 #[test]
 fn generated_swift_types_leave_plain_names_to_the_apps_screens() {
     let config = with_screens("com.acme.app");

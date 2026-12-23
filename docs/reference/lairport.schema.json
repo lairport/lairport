@@ -1522,7 +1522,7 @@
         },
         "save_offline": {
           "type": "boolean",
-          "description": "Whether the phone keeps the props of matching `native` pages, so their screens open without\na connection. Props can hold private data, so set `true` only for pages that need it.",
+          "description": "Whether the phone keeps the props of matching `native` pages, so their screens open without\na connection. It keeps the last 50 pages for 7 days at most, and deletes them when the user\nlogs out. Props can hold private data, so set `true` only for pages that need it.",
           "default": false
         },
         "minimum_version": {

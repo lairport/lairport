@@ -1073,7 +1073,8 @@ pub struct Rule {
     #[schemars(with = "bool", extend("default" = false))]
     pub large_title: Option<bool>,
     /// Whether the phone keeps the props of matching `native` pages, so their screens open without
-    /// a connection. Props can hold private data, so set `true` only for pages that need it.
+    /// a connection. It keeps the last 50 pages for 7 days at most, and deletes them when the user
+    /// logs out. Props can hold private data, so set `true` only for pages that need it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool", extend("default" = false))]
     pub save_offline: Option<bool>,

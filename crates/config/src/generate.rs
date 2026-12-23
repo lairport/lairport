@@ -683,9 +683,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var pageToReopen: URL?
     // Whether the last page was for a signed-out user.
     private var guest = false
+    // Saved pages are written, read, and deleted in turn.
+    private let pageQueue = DispatchQueue(label: "lairport.pages", qos: .utility)
+    // How often the saved pages were forgotten, so a page read before a logout isn't saved after it.
+    private var timesForgotten = 0
 
     override func load(webview: WKWebView) {
         self.webview = webview
+        pageQueue.async { self.dropOldPages() }
         loadFailures = LairportLoadFailures(tauri: webview.navigationDelegate, started: { [weak self] in
             // The page that asked for these is gone, and the new one can't take them back.
             UIApplication.shared.isIdleTimerDisabled = false
@@ -970,14 +975,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // A web page's server, such as https://acme.com, or nil for the pages the app serves itself.
     private func origin(_ url: URL) -> URL? {
-        guard ["http", "https"].contains(url.scheme ?? ""),
-            var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
-        parts.user = nil
-        parts.password = nil
-        parts.path = ""
-        parts.query = nil
-        parts.fragment = nil
-        return parts.url
+        let address = url.absoluteString
+        guard let scheme = url.scheme, ["http", "https"].contains(scheme), let start = address.range(of: "://")?.upperBound else { return nil }
+        // Only the host is read, because iOS 15 and 16 can't read some queries that WebKit does.
+        let host = address[start...].prefix { !"/?#".contains($0) }.split(separator: "@").last ?? ""
+        return URL(string: "\(scheme)://\(host)")
+    }
+
+    // Whether a page is the app's own. A page of another allowed host, such as a login provider's,
+    // gets no native screen, and never what the user typed in one.
+    private func onServer(_ url: URL?) -> Bool {
+        guard let url = url, let server = appOrigin else { return false }
+        return origin(url) == server
     }
 
     private func follow() {
@@ -1577,10 +1586,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     @objc public func page(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportPageArgs.self)
         invoke.resolve()
+        let signedOut = args.signedOut == true
+        if signedOut || args.userChanged == true {
+            DispatchQueue.main.async { self.forgetPages() }
+        }
         if args.userChanged == true {
             DispatchQueue.main.async { self.forgetNavigation() }
         }
-        let signedOut = args.signedOut == true
         DispatchQueue.main.async {
             if signedOut && !self.guest { self.forgetPage() }
             self.guest = signedOut
@@ -1588,31 +1600,32 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             if let url = self.webview?.url, !self.hasScreen(url) { self.pageDrew() }
         }
         guard screens != nil else { return }
-        if signedOut { forgetPages() }
         DispatchQueue.main.async { self.showScreen() }
     }
 
     private func hasScreen(_ url: URL) -> Bool {
-        screens != nil && url != webPage && (rule(for: url.path)?.native ?? false)
+        screens != nil && url != webPage && onServer(url) && (rule(for: url.path)?.native ?? false)
     }
 
     private func forgetPages() {
-        guard let dir = savedPages() else { return }
-        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: dir) }
+        timesForgotten += 1
+        pageQueue.async {
+            if let dir = self.savedPages() { try? FileManager.default.removeItem(at: dir) }
+        }
     }
 
     // A `presentation = "native"` page shows the app's own screen over the WebView, which still
     // makes each visit, so Back, the tabs, the session, and the page's title work as they do for
-    // web pages. The screen draws the page object Inertia got, and keeps it for the offline page
-    // to show the next time the server can't be reached.
+    // web pages. The screen draws the page object Inertia got. With `save_offline` the phone keeps
+    // it, for the offline page to show the next time the server can't be reached.
     private func showScreen() {
         guard let screens = screens, let webview = webview, let url = webview.url else { return }
         if url == webPage { return hideScreen() }
         webPage = nil
         if url.scheme == "lairport" {
-            let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "to" }?.value.flatMap { URL(string: $0) }
-            if let to = to, rule(for: to.path)?.native ?? false, let saved = savedPage(to),
+            // Before a page of the server has shown, a saved page is enough, as only the server's are saved.
+            if let to = offlinePage(), appOrigin == nil || onServer(to),
+                let rule = rule(for: to.path), rule.native, rule.saveOffline ?? false, let saved = savedPage(to),
                 screens.show(over: webview, page: saved, saved: true, refreshable: true, actions: screenActions) {
                 coverPage(webview)
             } else {
@@ -1620,19 +1633,22 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             }
             return
         }
-        guard let rule = rule(for: url.path), rule.native else { return hideScreen() }
+        guard onServer(url), let rule = rule(for: url.path), rule.native else { return hideScreen() }
+        let forgotten = timesForgotten
         webview.evaluateJavaScript("JSON.stringify(window.__lairportPage ?? null)") { [weak self] result, _ in
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
             guard let self = self, webview.url == url, let json = result as? String, let data = json.data(using: .utf8),
                 let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let pageURL = (object["url"] as? String).flatMap({ URL(string: $0, relativeTo: url) }),
-                self.withoutFragment(pageURL.absoluteURL) == self.withoutFragment(url) else { return }
+                let address = object["url"] as? String else { return }
+            guard let pageURL = self.resolve(address, on: url) else {
+                self.hideScreen()
+                return self.pageDrew()
+            }
+            guard self.decoded(pageURL) == self.decoded(url) else { return }
             if screens.show(over: webview, page: data, saved: false, refreshable: rule.pullToRefresh ?? true, actions: self.screenActions) {
-                self.coverPage(webview, pageURL: object["url"] as? String)
-                if let file = self.savedPageFile(url) {
-                    DispatchQueue.global(qos: .utility).async { try? data.write(to: file) }
-                }
+                self.coverPage(webview, pageURL: address)
+                if rule.saveOffline ?? false, forgotten == self.timesForgotten { self.keepPage(url, data) }
             } else {
                 self.hideScreen()
             }
@@ -1677,8 +1693,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             if self.offlinePage() != nil {
                 return self.showBanner("You're offline. Connect to the internet, then try again.", for: 3.5)
             }
-            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
-            self.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))")
+            guard let page = self.webview?.url, let server = self.appOrigin, self.onServer(page) else { return self.hideScreen() }
+            guard self.onServer(self.resolve(url, on: page)) else {
+                return NSLog("%@", "The form for \(url) wasn't sent, because it isn't on the app's server. Use a path, such as `/login`.")
+            }
+            // The WebView gives the address of a page on its way while the last one still runs, so the
+            // script checks where it is too.
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, server.absoluteString]), encoding: .utf8)!
+            self.webview?.evaluateJavaScript(
+                "location.origin === \(quoted)[1] && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))")
         },
         back: { [weak self] in self?.back() },
         reload: { [weak self] only in
@@ -1715,40 +1738,75 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func offlinePage() -> URL? {
         guard let url = webview?.url, url.scheme == "lairport" else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-            .first { $0.name == "to" }?.value.flatMap { URL(string: $0) }
+            .first { $0.name == "to" }?.value.flatMap { resolve($0) }
     }
 
     // A saved screen's links go to the server its page came from, not the offline page's origin.
     private func serverURL(_ url: String) -> String {
         guard let to = offlinePage() else { return url }
-        return URL(string: url, relativeTo: to)?.absoluteString ?? url
+        return resolve(url, on: to)?.absoluteString ?? url
     }
 
-    // Each native page as it was last shown, by its URL, kept out of backups as the WebView's
-    // data is.
+    // iOS 15 and 16 can't read an address with a character such as `|` until it is encoded.
+    private func resolve(_ address: String, on base: URL? = nil) -> URL? {
+        if let url = URL(string: address, relativeTo: base) { return url.absoluteURL }
+        let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%#"))
+        return address.addingPercentEncoding(withAllowedCharacters: allowed)
+            .flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
+    }
+
+    // A page's address to compare, without its fragment. The server and WebKit can encode it differently.
+    private func decoded(_ url: URL) -> String {
+        let query = url.query.map { "?" + ($0.removingPercentEncoding ?? $0) } ?? ""
+        return (origin(url)?.absoluteString ?? "") + url.path + query
+    }
+
+    // The `save_offline` pages as they were last shown, by their URL. Call these on `pageQueue`.
     private func savedPages() -> URL? {
         try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("lairport-pages", isDirectory: true)
     }
 
     private func savedPageFile(_ url: URL) -> URL? {
-        guard var dir = savedPages() else { return nil }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? dir.setResourceValues(values)
-        let digest = SHA256.hash(data: Data(withoutFragment(url).utf8))
-        return dir.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
+        let digest = SHA256.hash(data: Data(decoded(url).utf8))
+        return savedPages()?.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined() + ".json")
+    }
+
+    // Seven days at most. An older version of the app kept every native page, in files without `.json`.
+    private func savedPageAge(_ file: URL) -> TimeInterval? {
+        guard file.pathExtension == "json",
+            let saved = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
+        let age = Date().timeIntervalSince(saved)
+        return (0..<7 * 24 * 60 * 60).contains(age) ? age : nil
+    }
+
+    private func dropOldPages() {
+        guard let dir = savedPages(),
+            let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        let ages = files.compactMap { file in savedPageAge(file).map { (file: file, age: $0) } }
+        let kept = ages.sorted { $0.age < $1.age }.prefix(50).map { $0.file }
+        for file in files where !kept.contains(file) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    // The folder stays out of backups, as the WebView's data does, and nobody can read a page while
+    // the phone is locked.
+    private func keepPage(_ url: URL, _ page: Data) {
+        pageQueue.async {
+            guard var dir = self.savedPages(), let file = self.savedPageFile(url) else { return }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? dir.setResourceValues(values)
+            try? page.write(to: file, options: [.atomic, .completeFileProtection])
+            self.dropOldPages()
+        }
     }
 
     private func savedPage(_ url: URL) -> Data? {
-        savedPageFile(url).flatMap { try? Data(contentsOf: $0) }
-    }
-
-    private func withoutFragment(_ url: URL) -> String {
-        var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
-        parts?.fragment = nil
-        return parts?.string ?? url.absoluteString
+        pageQueue.sync {
+            guard let file = savedPageFile(url), savedPageAge(file) != nil else { return nil }
+            return try? Data(contentsOf: file)
+        }
     }
 
     // The page moves into a sheet, and a picture of the page before it takes its place.
@@ -2518,6 +2576,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var screenShown = false
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: String? = null
+    // Saved pages are written, read, and deleted in turn.
+    private val pageQueue = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // How often the saved pages were forgotten, so a page read before a logout isn't saved after it.
+    private var timesForgotten = 0
     private val back = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = goBack()
     }
@@ -2555,6 +2617,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Wraps the WebView in pull to refresh, and puts the tab bar under it.
     override fun load(webView: WebView) {
         this.webView = webView
+        pageQueue.execute { runCatching { dropOldPages() } }
         // Added after Tauri's own, so it handles Back first.
         val owner = activity as AppCompatActivity
         owner.onBackPressedDispatcher.addCallback(owner, back)
@@ -3033,6 +3096,19 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         return "${page.scheme}://${page.encodedAuthority?.substringAfterLast('@')}"
     }
 
+    // Whether a page is the app's own. A page of another allowed host, such as a login provider's,
+    // gets no native screen, and never what the user typed in one.
+    private fun onServer(url: String?): Boolean = appOrigin != null && url != null && origin(url) == appOrigin
+
+    // `java.net.URI` refuses characters that Chromium leaves in an address, such as `|`.
+    private fun resolve(base: String?, url: String): String? = runCatching { java.net.URL(java.net.URL(base), url).toString() }.getOrNull()
+
+    // A page's address to compare, without its fragment. The server and Chromium can encode it differently.
+    private fun decoded(url: String): String {
+        val page = Uri.parse(url)
+        return origin(url).orEmpty() + page.path.orEmpty() + page.query?.let { "?$it" }.orEmpty()
+    }
+
     private fun follow(webView: WebView) {
         val page = webView.url ?: return
         askForLocalNetwork(webView, page)
@@ -3319,8 +3395,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             restorePage = null
             val webView = webView ?: return@runOnUiThread
-            val target = runCatching { java.net.URI(webView.url).resolve(args.url) }.getOrNull() ?: return@runOnUiThread
-            val path = target.path?.ifEmpty { "/" } ?: "/"
+            val target = resolve(webView.url, args.url) ?: return@runOnUiThread
+            val path = Uri.parse(target).path?.ifEmpty { "/" } ?: "/"
             val page = webView.url
             // Back can start a visit of its own, which keeps its motion.
             if (turn?.back == null || turn?.back != args.url) {
@@ -3342,22 +3418,25 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     fun page(invoke: Invoke) {
         val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
+        if (args.signedOut || args.userChanged) activity.runOnUiThread { forgetPages() }
         if (args.userChanged) activity.runOnUiThread { forgetNavigation() }
         activity.runOnUiThread {
             if (args.signedOut && !guest) forgetPage()
             guest = args.signedOut
         }
         if (screens == null) return
-        if (args.signedOut) forgetPages()
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
     }
 
-    private fun forgetPages() = Thread { savedPages().deleteRecursively() }.start()
+    private fun forgetPages() {
+        timesForgotten++
+        pageQueue.execute { savedPages().deleteRecursively() }
+    }
 
     // A `presentation = "native"` page shows the app's own screen over the WebView, which still
     // makes each visit, so Back, the tabs, the session, and the page's title work as they do for
-    // web pages. The screen draws the page object Inertia got, and keeps it for the offline page
-    // to show the next time the server can't be reached.
+    // web pages. The screen draws the page object Inertia got. With `save_offline` the phone keeps
+    // it, for the offline page to show the next time the server can't be reached.
     private fun showScreen(webView: WebView, url: String) {
         val screens = screens ?: return
         val frame = frame ?: return
@@ -3366,7 +3445,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val page = Uri.parse(url)
         if (page.host == "lairport.localhost") {
             val to = page.getQueryParameter("to")
-            val saved = to?.takeIf { rule(Uri.parse(it).path ?: "/").native }?.let { savedPage(it) }
+            val rule = rule(to?.let { Uri.parse(it).path } ?: "/")
+            // Before a page of the server has shown, a saved page is enough, as only the server's are saved.
+            val saved = to?.takeIf { (appOrigin == null || onServer(it)) && rule.native && rule.saveOffline }?.let { savedPage(it) }
             if (saved != null && screens.show(frame, saved, true, true, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
             } else {
@@ -3375,7 +3456,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             return
         }
         val rule = rule(page.path ?: "/")
-        if (!rule.native) return hideScreen()
+        if (!onServer(url) || !rule.native) return hideScreen()
         // Until its screen draws, the web page stays hidden, so it doesn't show for a moment first.
         // It shows after a few seconds anyway, for a page that never reports its page object.
         if (!screenShown) {
@@ -3383,17 +3464,18 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             webView.removeCallbacks(revealPage)
             webView.postDelayed(revealPage, 3000)
         }
+        val timesForgotten = timesForgotten
         webView.evaluateJavascript("JSON.stringify(window.__lairportPage ?? null)") { result ->
             val json = runCatching { org.json.JSONTokener(result).nextValue() as? String }.getOrNull() ?: return@evaluateJavascript
             val pageUrl = runCatching { org.json.JSONObject(json).getString("url") }.getOrNull()
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
-            if (webView.url != url || pageUrl == null || withoutFragment(java.net.URI(url).resolve(pageUrl).toString()) != withoutFragment(url)) {
-                return@evaluateJavascript
-            }
+            if (webView.url != url || pageUrl == null) return@evaluateJavascript
+            val address = resolve(url, pageUrl) ?: return@evaluateJavascript hideScreen()
+            if (decoded(address) != decoded(url)) return@evaluateJavascript
             if (screens.show(frame, json, false, rule.pullToRefresh, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView, pageUrl)
-                Thread { runCatching { savedPageFile(url).writeText(json) } }.start()
+                if (rule.saveOffline && timesForgotten == this.timesForgotten) keepPage(url, json)
             } else {
                 hideScreen()
             }
@@ -3463,7 +3545,17 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             showSnackbar(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG)
             return
         }
-        webView.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data, $files)", null)
+        val server = appOrigin
+        if (server == null || !onServer(webView.url)) return hideScreen()
+        if (!onServer(resolve(webView.url, url))) {
+            android.util.Log.e("Lairport", "The form for $url wasn't sent, because it isn't on the app's server. Use a path, such as `/login`.")
+            return
+        }
+        // The WebView can give the address of a page on its way while the last one still runs, so the
+        // script checks where it is too.
+        val quote = org.json.JSONObject::quote
+        webView.evaluateJavascript(
+            "location.origin === ${quote(server)} && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)", null)
     }
 
     // On the offline page, a pull tries the server again, as Try again does.
@@ -3490,24 +3582,41 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         return if (page.host == "lairport.localhost") page.getQueryParameter("to") else null
     }
 
-    // Each native page as it was last shown, by its URL, in storage that backups leave out, as
-    // they leave out the WebView's.
+    // The `save_offline` pages as they were last shown, by their URL, in storage that backups leave
+    // out, as they leave out the WebView's. Call these on `pageQueue`.
     private fun savedPages() = java.io.File(activity.noBackupFilesDir, "lairport-pages")
 
     private fun savedPageFile(url: String): java.io.File {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(withoutFragment(url).toByteArray())
-        return java.io.File(savedPages().apply { mkdirs() }, digest.joinToString("") { "%02x".format(it) })
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(decoded(url).toByteArray())
+        return java.io.File(savedPages(), digest.joinToString("") { "%02x".format(it) } + ".json")
     }
 
-    private fun savedPage(url: String): String? = runCatching { savedPageFile(url).readText() }.getOrNull()
+    // Seven days at most. An older version of the app kept every native page, in files without `.json`.
+    private fun stillKept(file: java.io.File): Boolean =
+        file.extension == "json" && System.currentTimeMillis() - file.lastModified() in 0 until 7 * 24 * 60 * 60_000L
 
-    private fun withoutFragment(url: String) = url.substringBefore('#')
+    private fun dropOldPages() {
+        val (kept, old) = savedPages().listFiles().orEmpty().partition { stillKept(it) }
+        (old + kept.sortedByDescending { it.lastModified() }.drop(50)).forEach { it.delete() }
+    }
+
+    private fun keepPage(url: String, page: String) = pageQueue.execute {
+        runCatching {
+            savedPages().mkdirs()
+            savedPageFile(url).writeText(page)
+            dropOldPages()
+        }
+    }
+
+    private fun savedPage(url: String): String? = runCatching {
+        pageQueue.submit<String?> { savedPageFile(url).takeIf { stillKept(it) }?.readText() }.get()
+    }.getOrNull()
 
     // A saved screen on the offline page opens its links on the server the page came from, not
     // on the offline page's own origin, where nothing would bring them back once it answers.
     private fun serverUrl(webView: WebView, url: String): String {
         val to = offlinePage(webView) ?: return url
-        return runCatching { java.net.URI(to).resolve(url).toString() }.getOrDefault(url)
+        return resolve(to, url) ?: url
     }
 
     // The page, with its pull to refresh, moves into a sheet that slides up over a picture of the
