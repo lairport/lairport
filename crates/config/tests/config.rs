@@ -1132,9 +1132,9 @@ fn native_files_carry_the_config() {
     // An app that opens other apps' servers keeps every server's pages inside it.
     let preview = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap();
     assert!(preview.plugins_rs().contains("const PREVIEW: bool = true;"));
-    // It lets any server call native code, with or without a port, and every other app only its own.
+    // Like every other app, it lets only its own server call native code from the start.
     let urls = |config: &Config| config.capability("mobile", &config.native_origins())["remote"]["urls"].clone();
-    assert_eq!(urls(&preview), json!([preview.origin_pattern(), "https://*:*/*", "http://*:*/*"]));
+    assert_eq!(urls(&preview), json!([preview.origin_pattern()]));
     assert_eq!(urls(&Config::parse(MINIMAL, "lairport.toml").unwrap()), json!([preview.origin_pattern()]));
     let android = preview.android_plugin();
     assert!(android.contains("private val picksServer = true"));
@@ -1179,6 +1179,91 @@ fn a_build_that_picks_its_server_opens_on_the_connect_page() {
         gradle.contains(r#"getByName("release") { manifestPlaceholders["usesCleartextTraffic"] = "true" }"#),
         "{gradle}"
     );
+}
+
+/// A link leads from an opened server to any website, so only the connect page gives native access.
+#[test]
+fn only_a_server_the_user_opens_gets_native_access() {
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let mut development = plain.clone();
+    development.server.connect = Some(vec!["https://mine.acme.dev".into()]);
+    let every = every_plugin().replacen("[server]\n", "[server]\npreview = true\n", 1);
+    let preview = Config::parse(&every, "lairport.toml").unwrap();
+    assert!(preview.picks_server());
+
+    let files = plain.generated_files(&[]);
+    assert!(!files.iter().any(|file| file.path == "capabilities/connect.json"));
+    assert!(!plain.plugins_rs().contains("open_server"));
+    assert_eq!(plain.tauri_config()["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
+
+    for config in [&development, &preview] {
+        let files = config.generated_files(&[]);
+        let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
+        for file in &files {
+            assert!(!file.contents.contains("://*:*/*"), "{} opens native code to any server", file.path);
+        }
+        let connect: serde_json::Value = serde_json::from_str(contents("capabilities/connect.json")).unwrap();
+        assert_eq!(connect["permissions"], json!(["lairport:allow-open-server"]));
+        assert!(connect.get("remote").is_none(), "{connect}");
+
+        let config = config.tauri_config();
+        let mut listed: Vec<&str> = config["app"]["security"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|name| name.as_str())
+            .collect();
+        assert_eq!(listed.pop(), Some("connect"));
+        let plugins = contents("src/plugins.rs");
+        // `open_server` gives out what the server's pages have on each system, but not itself.
+        let given = between(plugins, "const CAPABILITIES: &[&str] = &[\n", "    ];");
+        let expected: String =
+            listed.iter().map(|name| format!("        include_str!(\"../capabilities/{name}.json\"),\n")).collect();
+        assert_eq!(given, expected);
+        assert!(plugins.contains("tauri::generate_handler![servers::open_server]"));
+        assert!(plugins.contains("fn opened_with(url: &Url)") && !plugins.contains("cfg(test)"));
+        for left in ["SERVER_RULES", "CAPABILITY_FILES", "IS_NATIVE", "OPEN_SERVER", "use url::Url"] {
+            assert!(!plugins.contains(left), "{left}");
+        }
+    }
+
+    // Pages have every command of the app's own plugin but this one.
+    let build = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
+    assert!(build.contains(r#"COMMANDS.iter().filter(|command| **command != "open_server")"#), "{build}");
+    assert!(build.contains("lairport.commands(COMMANDS).default_permission(for_pages)"), "{build}");
+}
+
+/// The user's tap, a link, and the last page after a restart all go through the connect page.
+#[test]
+fn every_way_to_a_server_asks_for_its_native_access_first() {
+    let config = Config::parse(&format!("{}preview = true\n", MINIMAL), "lairport.toml").unwrap();
+    let page = config.connect_page().unwrap();
+    let open = between(&page, "    async function open(url) {", "\n    }\n");
+    assert!(open.find("if (!await allow(url)) return;").unwrap() < open.find("location.href = url.href").unwrap());
+    let reopen = between(&page, "window.__lairportReopen = async (href) => {", "\n    };\n");
+    assert!(reopen.contains("if (await allow(url)) location.href = url.href;"), "{reopen}");
+    assert_eq!(page.matches("location.href = ").count(), 2);
+
+    let ios = config.ios_plugin();
+    let reopen = between(&ios, "        } else if onConnectPage(first) {", "\n    }\n");
+    assert!(reopen.contains("window.__lairportReopen(") && !reopen.contains("webview.load("), "{reopen}");
+    let android = config.android_plugin();
+    let reopen = between(&android, "else if (picksServer && first.host == \"tauri.localhost\") {", "\n    }\n");
+    assert!(reopen.contains("window.__lairportReopen(") && !reopen.contains("loadUrl("), "{reopen}");
+}
+
+/// A QR code from `lairport dev` names the server after the `#`, where preview.lairport.app doesn't
+/// see it, and one from an older version in the query.
+#[test]
+fn a_preview_link_names_its_server_after_the_hash_or_in_the_query() {
+    let toml = format!("{MINIMAL}preview = true\n\n[deep_links]\nhosts = [\"preview.lairport.app\"]\n");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let plugins = config.plugins_rs();
+    let page_for = between(&plugins, "    if PREVIEW {", "\n    }\n");
+    assert!(page_for.contains("fragment.set_query(link.fragment());"), "{page_for}");
+    assert!(page_for.contains("fragment.query_pairs().chain(link.query_pairs())"), "{page_for}");
+    let page = config.connect_page().unwrap();
+    assert!(page.contains("new URLSearchParams(url.hash.slice(1)).get('url') || url.searchParams.get('url')"));
 }
 
 #[test]
@@ -3167,7 +3252,8 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 fn generated_rust_is_already_formatted() {
     let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
     let custom = format!("{MINIMAL}\n{CUSTOM}");
-    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom, every_plugin()];
+    let picks_server = format!("{MINIMAL}preview = true\n");
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom, every_plugin(), picks_server];
     for app in apps {
         let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);
@@ -4603,7 +4689,7 @@ fn every_plugin_on_each_system() {
     }
 }
 
-/// While you develop, the page comes over http from this computer, and Preview opens any server.
+/// While you develop, the page comes over http from this computer.
 #[test]
 fn http_reaches_the_server_the_page_comes_from() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nhttp = true\n"), "lairport.toml").unwrap();
@@ -4616,7 +4702,7 @@ fn http_reaches_the_server_the_page_comes_from() {
         allowed("http://192.168.1.20:8000/*"),
         json!([{ "url": "http://192.168.1.20:*" }, { "url": "https://192.168.1.20:*" }])
     );
-    assert_eq!(allowed("https://*:*/*"), json!([{ "url": "https://*:*/*" }]));
+    assert_eq!(allowed("https://acme.com/*"), json!([{ "url": "https://acme.com:*" }]));
 }
 
 #[test]

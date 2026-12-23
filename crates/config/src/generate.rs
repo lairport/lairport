@@ -188,12 +188,16 @@ const COMMANDS: &[&str] = &[
     "haptic",
     "keep_awake",
     "header_actions",
+    "open_server",
 ];
 
 fn main() {
-    let lairport = tauri_build::InlinedPlugin::new()
-        .commands(COMMANDS)
-        .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
+    // Only the connect page may open a server, with `capabilities/connect.json`.
+    let for_pages = COMMANDS.iter().filter(|command| **command != "open_server");
+    let for_pages = for_pages.map(|command| format!("allow-{}", command.replace('_', "-")));
+    let for_pages = tauri_build::DefaultPermissionRule::Allow(for_pages.collect());
+    let lairport = tauri_build::InlinedPlugin::new();
+    let lairport = lairport.commands(COMMANDS).default_permission(for_pages);
     // `native.files.move`, `.copy`, `.list`, and `.delete`, inside the app's own folders, and
     // where `native.files.download` saves.
     let files = tauri_build::InlinedPlugin::new()
@@ -1373,8 +1377,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Opens the last page over the first one, so Back has somewhere to go. It must be on the same
-    // server, or for an app that picks its server, on one it still reaches. A deep link that starts
-    // the app loads after this, so it wins.
+    // server, or for an app that picks its server, on one it still reaches. The connect page opens
+    // that one, as only it can give a server native access. A deep link that starts the app loads
+    // after this, so it wins.
     private func reopenPage() {
         guard let page = pageToReopen, let webview = webview, let first = webview.url else { return }
         pageToReopen = nil
@@ -1386,7 +1391,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             URLSession.shared.dataTask(with: request) { _, response, _ in
                 guard response != nil else { return }
                 DispatchQueue.main.async {
-                    if webview.url == first { webview.load(URLRequest(url: page)) }
+                    guard webview.url == first else { return }
+                    let quoted = String(data: try! JSONSerialization.data(withJSONObject: [page.absoluteString]), encoding: .utf8)!
+                    webview.evaluateJavaScript("window.__lairportReopen(\(quoted)[0])")
                 }
             }.resume()
         }
@@ -3076,8 +3083,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                     connection.responseCode
                     connection.disconnect()
                 }.isSuccess
-                // The user may have picked a server meanwhile.
-                if (reached) activity.runOnUiThread { if (view.url == url) view.loadUrl(saved) }
+                // The user may have picked a server meanwhile. The connect page opens this one, as
+                // only it can give a server native access.
+                val script = "window.__lairportReopen(${org.json.JSONObject.quote(saved)})"
+                if (reached) activity.runOnUiThread { if (view.url == url) view.evaluateJavascript(script, null) }
             }.start()
         }
     }
@@ -4639,15 +4648,10 @@ impl Config {
         format!("{}/*", self.server.url.trim_end_matches('/'))
     }
 
-    /// The URL patterns whose pages may call native code: the server's own, and every server for
-    /// an app that picks its server on the phone. `https://*/*` would miss explicit ports, and
-    /// Tauri's patterns can't single out the local network, so these two allow any server.
+    /// The URL patterns whose pages may call native code from the start: the server's own. An app
+    /// that picks its server on the phone adds each one the user opens, with `open_server`.
     pub fn native_origins(&self) -> Vec<String> {
-        let mut origins = vec![self.origin_pattern()];
-        if self.picks_server() {
-            origins.extend(["https://*:*/*".to_owned(), "http://*:*/*".to_owned()]);
-        }
-        origins
+        vec![self.origin_pattern()]
     }
 
     /// The app's one window. Phones ignore its size.
@@ -4914,14 +4918,10 @@ impl Config {
     /// The servers a page may send requests to: its own, one of `urls`, on any port, and
     /// `network.hosts`. The guard also looks at which page asks.
     fn reachable_servers(&self, urls: &[String]) -> Vec<Value> {
-        let own = urls.iter().flat_map(|pattern| match Url::parse(pattern) {
-            Ok(url) => {
-                let schemes: &[&str] = if url.scheme() == "http" { &["http", "https"] } else { &["https"] };
-                let host = url.host_str().unwrap_or_default();
-                schemes.iter().map(|scheme| format!("{scheme}://{host}:*")).collect()
-            }
-            // `Url` can't parse the patterns for any server.
-            Err(_) => vec![pattern.clone()],
+        let own = urls.iter().filter_map(|pattern| Url::parse(pattern).ok()).flat_map(|url| {
+            let schemes: &[&str] = if url.scheme() == "http" { &["http", "https"] } else { &["https"] };
+            let host = url.host_str().unwrap_or_default().to_owned();
+            schemes.iter().map(move |scheme| format!("{scheme}://{host}:*"))
         });
         let listed = self.network.hosts.iter().map(|host| format!("https://{}", host.to_ascii_lowercase()));
         own.chain(listed).map(|url| json!({ "url": url })).collect()
@@ -4943,9 +4943,26 @@ impl Config {
             .collect()
     }
 
-    /// The capabilities in `apps/native/capabilities`, each named as its file: `mobile`, `desktop`,
-    /// and one for each system with plugins of its own, such as `macos`.
+    /// The capabilities in `apps/native/capabilities`, each named as its file: [`Self::server_capabilities`]
+    /// and, in an app that picks its server, `connect`. That one has no `remote`, so only the bundled
+    /// connect page can open a server.
     fn capability_files(&self) -> Vec<(String, Value)> {
+        let mut files = self.server_capabilities();
+        if self.picks_server() {
+            let connect = json!({
+                "identifier": "connect",
+                "description": "Generated by lairport from lairport.toml. Do not edit.",
+                "windows": [MAIN_WINDOW],
+                "permissions": ["lairport:allow-open-server"],
+            });
+            files.push(("connect".to_owned(), connect));
+        }
+        files
+    }
+
+    /// What the server's pages may call: `mobile`, `desktop`, and one for each system with plugins of
+    /// its own, such as `macos`.
+    fn server_capabilities(&self) -> Vec<(String, Value)> {
         [("mobile", PHONES), ("desktop", DESKTOPS)]
             .into_iter()
             .flat_map(|(family, systems)| {
@@ -6266,7 +6283,6 @@ dependencies {{
             .chain(self.server.allowed_hosts.iter().cloned())
             .map(|host| format!("{host:?}"))
             .collect();
-        // `Url` can't parse the patterns for any server, which `PREVIEW` covers.
         let origins: Vec<String> = self
             .native_origins()
             .iter()
@@ -6291,6 +6307,8 @@ dependencies {{
                 .replace("    PLUGINS_PLACEHOLDER\n", &keys)
                 .replace("    COMMANDS_PLACEHOLDER\n", &commands)
                 .replace("HOSTS_PLACEHOLDER", &hosts.join(", "))
+                .replace("    OPEN_SERVER\n", if self.picks_server() { REGISTER_OPEN_SERVER } else { "" })
+                .replace("    IS_NATIVE\n", if self.picks_server() { IS_OPENED } else { IS_NATIVE })
                 .replace("PREVIEW_PLACEHOLDER", if self.picks_server() { "true" } else { "false" })
                 .replace("PACKAGE", &self.app.id)
                 .replace(
@@ -6299,6 +6317,20 @@ dependencies {{
                 )
                 .replace("    HEADER_TITLES\n", HEADER_TITLES),
         );
+        if self.picks_server() {
+            let files: String = self
+                .server_capabilities()
+                .iter()
+                .map(|(name, _)| format!("        include_str!(\"../capabilities/{name}.json\"),\n"))
+                .collect();
+            let rules = SERVERS.split("\n#[cfg(test)]\n").next().unwrap_or(SERVERS);
+            let rules = rules.split_once("use url::Url;\n").map_or(rules, |(_, rules)| rules);
+            source.push_str(&OPEN_SERVER_RS.replacen("        CAPABILITY_FILES\n", &files, 1).replacen(
+                "SERVER_RULES\n",
+                &indented(rules),
+                1,
+            ));
+        }
         if self.plugins.log {
             source.push_str(LOGGED_RS);
         }
@@ -6619,7 +6651,7 @@ fn unquote_link_handler<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// The app's page for a deep link: the link's path, query, and fragment on the app's server,
 /// which is this machine's address under `lairport dev`. An app that picks its server on the
-/// phone opens a link that names a server, such as `https://preview.lairport.app/open?url=…`, on
+/// phone opens a link that names a server, such as `https://preview.lairport.app/open#url=…`, on
 /// its connect page, which asks before loading it.
 fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     // `acme://receipts/42` names the page in its host and path, an app link in its path alone.
@@ -6628,7 +6660,11 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     let plugins = |host: &str| host.eq_ignore_ascii_case("lairport");
     let app_link = |host: &str| LINK_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host));
     if PREVIEW {
-        let named = link.query_pairs().find(|(key, _)| key == "url");
+        // After the `#`, no web server gets to see the address. Older links have it in the query.
+        let mut fragment = link.clone();
+        fragment.set_query(link.fragment());
+        let mut names = fragment.query_pairs().chain(link.query_pairs());
+        let named = names.find(|(key, server)| key == "url" && !server.is_empty());
         let https = link.scheme() == "https" && link.host_str().is_some_and(app_link);
         if let (true, Some((_, server))) = (ours(link.scheme()) || https, named) {
             let mut page = connect_page();
@@ -7380,7 +7416,8 @@ tauri::ios_plugin_binding!(init_plugin_lairport);
 /// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
-/// The app picks its server on the phone: every server's pages stay in the app.
+/// The app picks its server on the phone: every server's pages stay in the app. Only those of a
+/// server the user opened may call native code.
 const PREVIEW: bool = PREVIEW_PLACEHOLDER;
 
 /// The addresses whose pages may call native code, and so learn what the app has.
@@ -7392,7 +7429,7 @@ const EVERYWHERE: bool = PREVIEW || cfg!(debug_assertions);
 /// Whether the page at `url` may call native code.
 #[cfg(desktop)]
 fn is_native(url: &tauri::Url) -> bool {
-    EVERYWHERE || ORIGINS.contains(&url.origin().ascii_serialization().as_str())
+    IS_NATIVE
 }
 
 /// `app.version`, and the Lairport version that made this file.
@@ -7427,6 +7464,7 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         VAULTS
         Ok(())
     });
+    OPEN_SERVER
     let list = |items: &[&str]| serde_json::Value::from(items.to_vec()).to_string();
     #[cfg(desktop)]
     let builder = builder.on_event(|app, event| {
@@ -7612,6 +7650,82 @@ fn stays_in_app(config: &tauri::Config, url: &tauri::Url) -> bool {
     })
 }
 "#;
+
+/// The body of `is_native` in [`LINKS_RS`], and the one for an app that picks its server.
+const IS_NATIVE: &str = "    EVERYWHERE || ORIGINS.contains(&url.origin().ascii_serialization().as_str())
+";
+const IS_OPENED: &str = "    let origin = url.origin().ascii_serialization();
+    cfg!(debug_assertions) || ORIGINS.contains(&origin.as_str()) || servers::is_open(url)
+";
+
+/// The line in [`LINKS_RS`] that takes the connect page's call.
+const REGISTER_OPEN_SERVER: &str =
+    "    let builder = builder.invoke_handler(tauri::generate_handler![servers::open_server]);\n";
+
+/// `open_server` in `src/plugins.rs`, in an app that picks its server, with [`SERVERS`] in place of
+/// `SERVER_RULES`.
+const OPEN_SERVER_RS: &str = r#"
+/// The servers the user opened, whose pages may call native code until the app closes. Tauri can't
+/// take that back, so each server the user picks adds to the ones before it.
+mod servers {
+    use std::sync::{Mutex, PoisonError};
+
+    use tauri::{AppHandle, Manager as _, Runtime, Url};
+
+    /// What the pages of the app's own server may call, for each system.
+    #[rustfmt::skip]
+    const CAPABILITIES: &[&str] = &[
+        CAPABILITY_FILES
+    ];
+
+    static OPEN: Mutex<Vec<Url>> = Mutex::new(Vec::new());
+
+    /// Whether the user opened the server of the page at `url`.
+    #[cfg(desktop)]
+    pub fn is_open(url: &Url) -> bool {
+        let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        open.iter().any(|server| server.origin() == url.origin())
+    }
+
+    /// Gives the pages of the server at `url` what `capabilities` gives the app's own server. Only
+    /// the connect page may call it, as `capabilities/connect.json` says.
+    #[tauri::command]
+    pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<(), String> {
+        let url = Url::parse(url).map_err(|error| format!("{url} isn't an address: {error}."))?;
+        let servers = opened_with(&url)?;
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = |server: &&Url| !open.iter().any(|open| open.origin() == server.origin());
+        let servers: Vec<Url> = servers.iter().filter(new).cloned().collect();
+        if servers.is_empty() {
+            return Ok(());
+        }
+        let pages: Vec<String> = servers.iter().map(pages_of).collect();
+        for capability in CAPABILITIES {
+            let mut capability: serde_json::Value =
+                serde_json::from_str(capability).map_err(|error| error.to_string())?;
+            // The connect page has these already.
+            capability["local"] = false.into();
+            capability["remote"]["urls"] = pages.clone().into();
+            for permission in capability["permissions"].as_array_mut().into_iter().flatten() {
+                // Pages may also send requests to their own server, on any port.
+                if permission["identifier"] == "http:default"
+                    && let Some(allow) = permission["allow"].as_array_mut()
+                {
+                    let own = servers.iter().map(any_port_of);
+                    allow.extend(own.map(|url| serde_json::json!({ "url": url })));
+                }
+            }
+            app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
+        }
+        open.extend(servers);
+        Ok(())
+    }
+SERVER_RULES
+}
+"#;
+
+/// The rules of `mod servers` in `src/plugins.rs`, with their tests, which the app doesn't get.
+const SERVERS: &str = include_str!("servers.rs");
 
 /// Black or white, whichever reads better on `background`, a validated `#RRGGBB` color.
 fn text_on(background: &str) -> &'static str {

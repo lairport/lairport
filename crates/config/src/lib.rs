@@ -17,8 +17,9 @@
 //! assert_eq!(config.app.version, "1.0.0");
 //! ```
 
-// The rules of the app's own files plugin and of the guards on other plugins, which `generate` copies
-// into apps. They are compiled here only for their tests, and formatted as in the app.
+// The rules of the app's own files plugin, of the guards on other plugins, and of the servers a user
+// opens, which `generate` copies into apps. They are compiled here only for their tests, and
+// formatted as in the app.
 #[cfg(test)]
 #[rustfmt::skip]
 mod app_files;
@@ -35,6 +36,9 @@ mod plugins;
 mod properties;
 mod schema;
 mod screens;
+#[cfg(test)]
+#[rustfmt::skip]
+mod servers;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};

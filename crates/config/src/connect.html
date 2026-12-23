@@ -162,8 +162,10 @@
         }
         let url;
         try { url = new URL(text); } catch { return null; }
-        if (url.hostname === 'preview.lairport.app' && url.pathname === '/open' && url.searchParams.get('url')) {
-            return parse(url.searchParams.get('url'), offered);
+        if (url.hostname === 'preview.lairport.app' && url.pathname === '/open') {
+            // After the `#`, no web server gets to see the address. Older links have it in the query.
+            const named = new URLSearchParams(url.hash.slice(1)).get('url') || url.searchParams.get('url');
+            if (named) return parse(named, offered);
         }
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
         if (offered && url.pathname === '/' && !url.search) url = new URL(settings.startPath || '/', url.origin);
@@ -205,6 +207,24 @@
         return `Opened ${Math.round(minutes / 1440)} d ago`;
     }
 
+    // Lets the server's pages use the app's plugins and commands until the app closes. Only this page
+    // may ask for it, so a website that a server links to gets nothing.
+    async function allow(url) {
+        try {
+            await tauri?.invoke('plugin:lairport|open_server', { url: url.href });
+            return true;
+        } catch (error) {
+            fail(`The app can\u2019t open ${url.host}. ${error?.message ?? error}`);
+            return false;
+        }
+    }
+
+    // The app opens the page the user left through here, when the system closed it meanwhile.
+    window.__lairportReopen = async (href) => {
+        const url = new URL(href);
+        if (await allow(url)) location.href = url.href;
+    };
+
     // Android 17 blocks the local network until the user allows it, so ask before opening one there.
     // Other phones and older Android have no such command or always allow it.
     async function open(url) {
@@ -216,6 +236,7 @@
                 }
             } catch {}
         }
+        if (!await allow(url)) return;
         fail('');
         localStorage.setItem(SEEN, '1');
         remember(url);
