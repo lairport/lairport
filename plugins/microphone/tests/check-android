@@ -2,8 +2,9 @@
 # Runs the microphone check page on a running Android emulator or phone. The first launch has the
 # microphone refused and expects `permissionDenied`; the second grants it and records, pauses,
 # resumes, reads the levels, uploads the recording both ways, and sends the app to the
-# background mid-recording to check the interruption. Screenshots, the uploaded recordings
-# (form.m4a, raw.m4a), and logs go into out/; it exits non-zero unless every check passes.
+# background mid-recording to check the interruption. The third records, goes to the background,
+# and is closed, and the fourth finds that recording. Screenshots, the uploaded recordings
+# (form.m4a, raw.m4a, found.m4a), and logs go into out/; it exits non-zero unless every check passes.
 #
 # An emulator's microphone is the computer's audio input, which a headless emulator doesn't
 # have, so it records silence: the check then needs levels and a file, not sound. On a phone, it
@@ -20,7 +21,7 @@ app=app.lairport.microphonecheck
 permission=android.permission.RECORD_AUDIO
 mkdir -p "$out"
 : > "$log"
-rm -f "$out/form.m4a" "$out/raw.m4a"
+rm -f "$out/form.m4a" "$out/raw.m4a" "$out/found.m4a"
 
 sound=true
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.hardware | tr -d '\r')" == ranchu ]] && sound=false
@@ -85,9 +86,25 @@ sleep 1
 screenshot done
 adb shell am force-stop "$app"
 
+# Run 3: the app is closed during a recording.
+echo '{ "close": true }' > "$here/page/expect.json"
+launch
+wait_for '^PASS close now' 1
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am force-stop "$app"
+
+# Run 4: the recording is still there.
+echo "{ \"found\": true, \"sound\": $sound }" > "$here/page/expect.json"
+launch
+wait_for '^PASS done' 3
+sleep 1
+screenshot found
+adb shell am force-stop "$app"
+
 cat "$log"
-for file in form raw; do
+for file in form raw found; do
     [[ -s "$out/$file.m4a" ]] && command -v ffprobe > /dev/null \
         && echo "$file.m4a: $(ffprobe -v error -show_entries format=format_name,duration -of csv=p=0 "$out/$file.m4a")"
 done
-! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 2 ]]
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 3 ]]

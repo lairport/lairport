@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete",
+          "markdownDescription": "Enables the delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete",
+          "markdownDescription": "Denies the delete command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pause command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pause",
@@ -317,6 +329,18 @@
           "type": "string",
           "const": "deny-read",
           "markdownDescription": "Denies the read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the recordings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-recordings",
+          "markdownDescription": "Enables the recordings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the recordings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-recordings",
+          "markdownDescription": "Denies the recordings command without any pre-configured scope."
         },
         {
           "description": "Enables the register_listener command without any pre-configured scope.",
@@ -379,10 +403,10 @@
           "markdownDescription": "Denies the stop command without any pre-configured scope."
         },
         {
-          "description": "Record from the microphone, pause and resume the recording, read the recorded file, and hear its level and interruptions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-pause`\n- `allow-resume`\n- `allow-stop`\n- `allow-read`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Record from the microphone, pause and resume the recording, read, list, and delete the recordings, and hear its level and interruptions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-pause`\n- `allow-resume`\n- `allow-stop`\n- `allow-read`\n- `allow-recordings`\n- `allow-delete`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Record from the microphone, pause and resume the recording, read the recorded file, and hear its level and interruptions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-pause`\n- `allow-resume`\n- `allow-stop`\n- `allow-read`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Record from the microphone, pause and resume the recording, read, list, and delete the recordings, and hear its level and interruptions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-pause`\n- `allow-resume`\n- `allow-stop`\n- `allow-read`\n- `allow-recordings`\n- `allow-delete`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

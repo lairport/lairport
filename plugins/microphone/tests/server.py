@@ -1,5 +1,6 @@
 """Serves the microphone check page, prints each result it reports, and keeps the recordings it
-uploads in out/: the form upload as form.m4a, and the upload of the recording's path as raw.m4a.
+uploads in out/: the form upload as form.m4a, the upload of the recording's path as raw.m4a, and the
+one that was running when the app closed as found.m4a.
 
     python3 server.py [port]
 """
@@ -40,8 +41,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             part = next((p for p in form.iter_parts() if p.get_param("name", header="content-disposition") == "file"), None)
             data, name, kind = (part.get_payload(decode=True), part.get_filename(), part.get_content_type()) if part else (b"", "", "")
             self.save("form.m4a", data, {"name": name, "type": kind})
-        elif url.path == "/raw":
-            self.save("raw.m4a", body, {})
+        elif url.path in ("/raw", "/found"):
+            self.save(f"{url.path[1:]}.m4a", body, {})
         else:
             self.send_response(404)
             self.end_headers()

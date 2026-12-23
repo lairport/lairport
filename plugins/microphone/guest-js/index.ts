@@ -4,14 +4,19 @@
  * grant `microphone:default`, and give iOS and Android a reason for the microphone. A refusal
  * throws a `MicrophoneError` whose `code` says why.
  *
+ * The app keeps each recording until you `remove` it. `recordings` lists them, with one that was
+ * running when the app closed.
+ *
  * ```ts
- * import { onLevel, start, stop } from '@lairport/plugin-microphone';
+ * import { onLevel, remove, start, stop } from '@lairport/plugin-microphone';
  *
  * const meter = await onLevel((level) => console.log(level));
  * await start();
  * const recording = await stop();
  * const file = await recording.file();
  * await meter.unregister();
+ * // Once your app has uploaded the file.
+ * await remove(recording.path);
  * ```
  *
  * @module
@@ -19,13 +24,23 @@
 
 import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/core';
 
-export type MicrophoneErrorCode = 'permissionDenied' | 'noReason' | 'busy' | 'notRecording' | 'unavailable' | 'tooShort';
+export type MicrophoneErrorCode =
+    | 'permissionDenied'
+    | 'noReason'
+    | 'busy'
+    | 'notRecording'
+    | 'unavailable'
+    | 'tooShort'
+    | 'notSaved'
+    | 'notFound';
 
 /**
  * The microphone refused. `code` says why: `permissionDenied` when the user doesn't allow it,
  * `unavailable` while a phone call or another app has it, `busy` when a recording is already
- * running, `notRecording` when there is none, `tooShort` when it stopped before any sound, and
- * `noReason` when the app gives no reason for the microphone.
+ * running, `notRecording` when there is none, `tooShort` when it stopped before any sound,
+ * `notSaved` when the `.m4a` file could not be written, such as on a full phone, and the next
+ * `recordings()` tries again, `notFound` when no recording has the path, and `noReason` when the
+ * app gives no reason for the microphone.
  */
 export class MicrophoneError extends Error {
     constructor(
@@ -39,8 +54,9 @@ export class MicrophoneError extends Error {
 
 /** A finished recording. */
 export interface Recording {
-    /** Where the app saved it. */
+    /** Where the app saved it, until you `remove` it. */
     path: string;
+    /** Named by the time it started, such as `recording-20261222-093000.m4a`. */
     name: string;
     type: string;
     /** Seconds of sound, leaving out the time it was paused. */
@@ -83,8 +99,26 @@ export async function resume(): Promise<void> {
 
 /** Stops recording, resolving the saved recording. */
 export async function stop(): Promise<Recording> {
-    const saved = await call<Omit<Recording, 'file'>>('stop');
+    return recording(await call<SavedRecording>('stop'));
+}
 
+/**
+ * The recordings the app has, newest first. One that was running or paused when the app closed is
+ * among them, so call this when your app starts and offer it to your user. Ask again at each
+ * start rather than keep a path, as iOS may move the app's files when it updates the app.
+ */
+export async function recordings(): Promise<Recording[]> {
+    return (await call<SavedRecording[]>('recordings')).map(recording);
+}
+
+/** Deletes a recording from the phone, such as once your app has uploaded it. */
+export async function remove(path: string): Promise<void> {
+    await call('delete', { path });
+}
+
+type SavedRecording = Omit<Recording, 'file'>;
+
+function recording(saved: SavedRecording): Recording {
     return {
         ...saved,
         async file() {

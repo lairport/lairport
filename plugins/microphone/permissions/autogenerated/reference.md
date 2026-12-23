@@ -1,6 +1,6 @@
 ## Default Permission
 
-Record from the microphone, pause and resume the recording, read the recorded file, and hear its level and interruptions.
+Record from the microphone, pause and resume the recording, read, list, and delete the recordings, and hear its level and interruptions.
 
 #### This default permission set includes the following:
 
@@ -9,6 +9,8 @@ Record from the microphone, pause and resume the recording, read the recorded fi
 - `allow-resume`
 - `allow-stop`
 - `allow-read`
+- `allow-recordings`
+- `allow-delete`
 - `allow-register-listener`
 - `allow-remove-listener`
 
@@ -20,6 +22,32 @@ Record from the microphone, pause and resume the recording, read the recorded fi
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`lairport-microphone:allow-delete`
+
+</td>
+<td>
+
+Enables the delete command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-microphone:deny-delete`
+
+</td>
+<td>
+
+Denies the delete command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -69,6 +97,32 @@ Enables the read command without any pre-configured scope.
 <td>
 
 Denies the read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-microphone:allow-recordings`
+
+</td>
+<td>
+
+Enables the recordings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-microphone:deny-recordings`
+
+</td>
+<td>
+
+Denies the recordings command without any pre-configured scope.
 
 </td>
 </tr>

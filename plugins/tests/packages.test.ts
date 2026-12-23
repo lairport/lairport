@@ -209,6 +209,23 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect([file.name, file.type, file.size]).toEqual(['recording-1.m4a', 'audio/mp4', 3]);
     });
 
+    it('lists the recordings the phone still has, and deletes one by its path', async () => {
+        const path = '/data/lairport-files/recordings/1766400000000-a.m4a';
+        const saved = { path, name: 'recording-20261222-101112.m4a', type: 'audio/mp4', duration: 5, size: 3 };
+        core.invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:microphone|recordings' ? [saved] : command === 'plugin:microphone|read' ? [1, 2, 3] : null,
+        );
+
+        const [recording, ...others] = await microphone.recordings();
+
+        expect(others).toEqual([]);
+        expect(recording).toMatchObject(saved);
+        expect(await recording.file()).toMatchObject({ name: saved.name, type: 'audio/mp4', size: 3 });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:microphone|read', { path });
+        await microphone.remove(recording.path);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:microphone|delete', { path });
+    });
+
     it("turns the microphone's refusals into a MicrophoneError with their code", async () => {
         core.invoke.mockRejectedValue({ message: 'The recording was too short to save.', code: 'tooShort' });
 
@@ -325,15 +342,20 @@ describe('the plugin packages send the commands the native code takes', () => {
 
 describe('the error types list the codes the native code gives', () => {
     const sources = import.meta.glob<string>(
-        ['../{browser,camera,share}/src/*.rs', '../{browser,camera,share}/ios/Sources/*.swift', '../{browser,camera,share}/android/src/main/java/*.kt'],
+        [
+            '../{browser,camera,microphone,share}/src/*.rs',
+            '../{browser,camera,microphone,share}/ios/Sources/*.swift',
+            '../{browser,camera,microphone,share}/android/src/main/java/*.kt',
+        ],
         { query: '?raw', import: 'default', eager: true },
     );
-    const packages = import.meta.glob<string>('../{browser,camera,share}/guest-js/index.ts', { query: '?raw', import: 'default', eager: true });
+    const packages = import.meta.glob<string>('../{browser,camera,microphone,share}/guest-js/index.ts', { query: '?raw', import: 'default', eager: true });
     const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((match) => match[1]);
 
     it.each([
         ['browser', 'BrowserErrorCode'],
         ['camera', 'CameraErrorCode'],
+        ['microphone', 'MicrophoneErrorCode'],
         ['share', 'ShareErrorCode'],
     ])('for the %s, both ways round', (plugin, type) => {
         const [, union] = packages[`../${plugin}/guest-js/index.ts`].match(new RegExp(`type ${type} =([^;]+);`)) ?? [];
@@ -359,7 +381,7 @@ describe('the plugins that take a path share one check', () => {
     it('has the same folders.rs in each', () => {
         const copies = import.meta.glob<string>('../*/src/folders.rs', { query: '?raw', import: 'default', eager: true });
 
-        expect(Object.keys(copies)).toEqual(expect.arrayContaining(['../camera/src/folders.rs', '../share/src/folders.rs', '../transfer/src/folders.rs']));
+        expect(Object.keys(copies)).toEqual(expect.arrayContaining(['../camera/src/folders.rs', '../microphone/src/folders.rs', '../share/src/folders.rs', '../transfer/src/folders.rs']));
         expect(new Set(Object.values(copies)).size).toBe(1);
     });
 });

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The microphone check on the iOS simulator, as check-android runs it: builds the check app, runs
 # the page with the microphone refused, then allowed, and opens Settings mid-recording to check
-# the interruption. The simulator records from the Mac's audio input, or silence without one, so
+# the interruption. Then it ends the app in the middle of a recording, and looks for that recording
+# at the next launch. The simulator records from the Mac's audio input, or silence without one, so
 # it needs levels and a file, not sound. Writes server.log, screenshots, and the uploaded
 # recordings to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode.
 set -uo pipefail
@@ -66,8 +67,20 @@ sleep 1
 screenshot done
 xcrun simctl terminate "$device" "$app_id" || true
 
+echo '{ "close": true }' > "$here/page/expect.json"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for '^PASS close now' 1 || exit 1
+xcrun simctl terminate "$device" "$app_id"
+
+echo '{ "found": true, "sound": false }' > "$here/page/expect.json"
+xcrun simctl launch "$device" "$app_id" > /dev/null
+wait_for '^PASS done' 3 || exit 1
+sleep 1
+screenshot found
+xcrun simctl terminate "$device" "$app_id" || true
+
 cat "$log"
-for file in form raw; do
+for file in form raw found; do
     [[ -s "$out/$file.m4a" ]] && echo "$file.m4a: $(afinfo "$out/$file.m4a" | grep -E 'File type|duration' | tr '\n' ' ')"
 done
-! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 2 ]]
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 3 ]]

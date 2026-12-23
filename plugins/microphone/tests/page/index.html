@@ -22,7 +22,9 @@ li { overflow-wrap: anywhere; }
 <script type="module">
 // Runs each step in order and reports it to server.py. `expect.json`, which the check script
 // writes, says whether this run checks a refused permission, and whether the microphone hears
-// real sound (a phone) or may give silence (an emulator or simulator without an input).
+// real sound (a phone) or may give silence (an emulator or simulator without an input). With
+// `close`, the page records until the script closes the app, and with `found` the next launch
+// looks for that recording.
 import { MicrophoneError, native } from './core.js';
 
 const list = document.getElementById('results');
@@ -57,12 +59,61 @@ async function refusal(run) {
     }
 }
 
+// The page's @lairport/core may not have these yet, so call the commands themselves.
+const recordings = () => native.invoke('plugin:microphone|recordings');
+const remove = (path) => native.invoke('plugin:microphone|delete', { path });
+
+/** The seconds and the loudest sound of an audio file, as the WebView decodes it. */
+async function listen(file) {
+    const audio = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await file.arrayBuffer());
+    return { seconds: audio.duration, loud: audio.getChannelData(0).reduce((most, sample) => Math.max(most, Math.abs(sample)), 0) };
+}
+
 await step('runs in the app', async () => [native.isMobile(), native.platform()]);
 
 if (expected.refuse) {
     await step('a refused microphone throws permissionDenied', async () => {
         const code = await refusal(() => native.microphone.start());
         return [code === 'permissionDenied', code];
+    });
+} else if (expected.close) {
+    await step('records 5s until the app closes', async () => {
+        await native.microphone.start();
+        await wait(3000);
+        await native.microphone.pause();
+        await wait(1000);
+        await native.microphone.resume();
+        await wait(2000);
+        const running = await recordings();
+        await fetch(`/result?${new URLSearchParams({ name: 'close now', pass: true })}`);
+        return [running.length === 0, `while it records, recordings() lists ${running.length}`];
+    });
+} else if (expected.found) {
+    await step('finds the recording of the closed app', async () => {
+        const found = await recordings();
+        const [recording] = found;
+        if (!recording) return [false, 'none'];
+        const bytes = await native.invoke('plugin:microphone|read', { path: recording.path });
+        const { seconds, loud } = await listen(new File([new Uint8Array(bytes)], recording.name));
+        const answer = JSON.parse(await native.files.upload('http://127.0.0.1:8000/found', recording.path, { method: 'PUT' }));
+        const ok =
+            found.length === 1 &&
+            /^recording-\d{8}-\d{6}\.m4a$/.test(recording.name) &&
+            recording.duration >= 4 &&
+            recording.duration <= 9 &&
+            Math.abs(seconds - recording.duration) < 0.5 &&
+            (!expected.sound || loud > 0.01) &&
+            answer.mp4 &&
+            answer.size === recording.size;
+        return [ok, JSON.stringify({ ...recording, found: found.length, seconds, loud })];
+    });
+
+    await step('deletes it', async () => {
+        const [recording] = await recordings();
+        await remove(recording.path);
+        const left = await recordings();
+        const again = await remove(recording.path).then(() => 'none', (error) => error.code);
+        return [left.length === 0 && again === 'notFound', `left=${left.length} again=${again}`];
     });
 } else {
     await step('stop without a recording throws notRecording', async () => {
@@ -138,6 +189,13 @@ if (expected.refuse) {
         const after = await native.microphone.stop();
         stop();
         return [interrupted && after.size > 0, `interrupted=${interrupted} duration=${after.duration}`];
+    });
+
+    await step('lists both recordings, newest first, and deletes them', async () => {
+        const saved = await recordings();
+        for (const { path } of saved) await remove(path);
+        const left = await recordings();
+        return [saved.length === 2 && saved[1].path === recording.path && left.length === 0, `saved=${saved.length} left=${left.length}`];
     });
 }
 

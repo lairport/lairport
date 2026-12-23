@@ -4,7 +4,14 @@ import Tauri
 import UIKit
 import WebKit
 
+struct FolderArgs: Decodable {
+  /// Where the recordings are kept.
+  let folder: String
+}
+
 class MicrophonePlugin: Plugin {
+  /// Finishes recordings one at a time, so `stop` and `recordings` never work on the same file.
+  private let worker = DispatchQueue(label: "app.lairport.microphone")
   private var recorder: AVAudioRecorder?
   private var levels: Timer?
   private var paused = false
@@ -18,7 +25,8 @@ class MicrophonePlugin: Plugin {
       self, selector: #selector(leftScreen), name: UIApplication.didEnterBackgroundNotification, object: nil)
   }
 
-  @objc func start(_ invoke: Invoke) {
+  @objc func start(_ invoke: Invoke) throws {
+    let folder = URL(fileURLWithPath: try invoke.parseArgs(FolderArgs.self).folder, isDirectory: true)
     DispatchQueue.main.async {
       // Without the key, iOS ends the app the moment it asks for the microphone.
       guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
@@ -32,12 +40,12 @@ class MicrophonePlugin: Plugin {
       let session = AVAudioSession.sharedInstance()
       switch session.recordPermission {
       case .granted:
-        self.begin(invoke)
+        self.begin(invoke, in: folder)
       case .denied:
         self.refused(invoke)
       default:
         session.requestRecordPermission { allowed in
-          DispatchQueue.main.async { allowed ? self.begin(invoke) : self.refused(invoke) }
+          DispatchQueue.main.async { allowed ? self.begin(invoke, in: folder) : self.refused(invoke) }
         }
       }
     }
@@ -70,42 +78,71 @@ class MicrophonePlugin: Plugin {
   @objc func stop(_ invoke: Invoke) {
     DispatchQueue.main.async {
       guard let recorder = self.recorder else { return self.notRecording(invoke) }
-      // `currentTime` leaves out the paused time, and is 0 once stopped.
-      let duration = recorder.currentTime
       recorder.stop()
       self.finish()
-      let url = recorder.url
-      let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-      guard size > 0 else {
-        try? FileManager.default.removeItem(at: url)
-        return invoke.reject("The recording was too short to save.", code: "tooShort")
+      let raw = recorder.url
+      self.worker.async {
+        do {
+          if try Recordings.hasSound(raw) {
+            invoke.resolve(try Recordings.details(try Recordings.finish(raw)))
+          } else {
+            try? FileManager.default.removeItem(at: raw)
+            invoke.reject("The recording was too short to save.", code: "tooShort")
+          }
+        } catch {
+          invoke.reject(
+            "The recording could not be saved as an .m4a file: \(error.localizedDescription). The sound is still on the phone, and native.microphone.recordings() tries again.",
+            code: "notSaved")
+        }
       }
-      let stamp = DateFormatter()
-      stamp.locale = Locale(identifier: "en_US_POSIX")
-      stamp.dateFormat = "yyyyMMdd-HHmmss"
-      invoke.resolve([
-        "path": url.path,
-        "name": "recording-\(stamp.string(from: Date())).m4a",
-        "type": "audio/mp4",
-        "duration": duration,
-        "size": size,
-      ])
     }
   }
 
-  private func begin(_ invoke: Invoke) {
+  /// The finished recordings, with those that a closed app left unfinished. One that can't be
+  /// finished stays, for the next call.
+  @objc func recordings(_ invoke: Invoke) throws {
+    let folder = URL(fileURLWithPath: try invoke.parseArgs(FolderArgs.self).folder, isDirectory: true)
+    worker.async {
+      let unfinished = Recordings.unfinished(in: folder)
+      // Read after the folder was listed, so a recording that starts meanwhile is safe.
+      let running = DispatchQueue.main.sync { self.recorder?.url.lastPathComponent }
+      for raw in unfinished where raw.lastPathComponent != running {
+        self.kept(raw) {
+          if try Recordings.hasSound(raw) {
+            _ = try Recordings.finish(raw)
+          } else {
+            try FileManager.default.removeItem(at: raw)
+          }
+        }
+      }
+      var recordings: [JsonObject] = []
+      for finished in Recordings.finished(in: folder) {
+        self.kept(finished) { recordings.append(try Recordings.details(finished)) }
+      }
+      invoke.resolve(["recordings": recordings])
+    }
+  }
+
+  /// Runs `work` on a file, so that one bad file doesn't hide the other recordings.
+  private func kept(_ file: URL, _ work: () throws -> Void) {
+    do {
+      try work()
+    } catch {
+      Logger.error("The recording \(file.lastPathComponent) could not be read: \(error)")
+    }
+  }
+
+  private func begin(_ invoke: Invoke, in folder: URL) {
     guard recorder == nil else {
       return invoke.reject("A recording is already running. Stop it before you start another.", code: "busy")
     }
     do {
-      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lairport-microphone")
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let url = folder.appendingPathComponent(UUID().uuidString.lowercased() + ".m4a")
+      try Recordings.leaveOutOfBackups(folder)
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
       try session.setActive(true)
       let recorder = try AVAudioRecorder(
-        url: url,
+        url: Recordings.next(in: folder),
         settings: [
           AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
           AVSampleRateKey: 44100,
