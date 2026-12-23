@@ -4,8 +4,9 @@
 //! upload key that cloud builds are signed with. Uses the account `lairport login` signed in to,
 //! or LAIRPORT_CLOUD_TOKEN in CI.
 
-use std::io::{Read as _, Seek as _, SeekFrom, Write};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -31,7 +32,10 @@ const UPLOAD_THREADS: usize = 4;
 /// native app with its own workspace.
 const ROOT_SKIP: &[&str] = &["target", "apps/native/gen", "apps/native/target", "apps/mobile/gen"];
 const ALWAYS_SKIP: &[&str] = &["node_modules", ".git"];
-const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key"];
+const SECRET_EXTENSIONS: &[&str] = &["jks", "keystore", "p12", "p8", "pem", "key", "pfx", "mobileprovision", "ppk"];
+const SECRET_NAMES: &[&str] = &[".netrc", ".pypirc", "id_rsa", "id_ed25519"];
+/// Google's service account keys are a few KB; a larger .json file isn't one.
+const MAX_SERVICE_ACCOUNT: u64 = 64 * 1024;
 /// Where downloaded builds go, relative to the project.
 const OUTPUT_DIR: &str = "target/mobile-cloud";
 
@@ -336,7 +340,9 @@ pub fn build(
     let tarball = dir.join("source.tar.gz");
 
     ui::step("Packing the app, without build output, .env files, or keys...");
-    pack(root, std::fs::File::create(&tarball).map_err(cannot_write(&tarball))?)?;
+    let sources = Sources::of(root)?;
+    sources.report_skipped();
+    pack(root, &sources.files, std::fs::File::create(&tarball).map_err(cannot_write(&tarball))?)?;
     let size = std::fs::metadata(&tarball).map_err(cannot_read(&tarball))?.len();
     if size > WARN_UPLOAD {
         ui::warn(format!(
@@ -462,6 +468,26 @@ pub fn build(
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(0),
     }
+}
+
+/// `build <platform> --cloud --dry-run`: lists the files the upload would have, and sends nothing.
+pub(crate) fn list_sources(root: &Path) -> Result<u8> {
+    let sources = Sources::of(root)?;
+    let Counted(size) = pack(root, &sources.files, Counted(0))?;
+    let paths: Vec<String> = sources.files.iter().map(|file| file.path.display().to_string()).collect();
+    ui::plan("lairport build would upload:", &paths);
+    ui::data("size", size);
+    sources.report_skipped();
+    ui::info(format!(
+        "The upload would have {} and be {} packed. Nothing was sent.",
+        if paths.len() == 1 { "1 file".to_owned() } else { format!("{} files", paths.len()) },
+        if size < 1_000_000 {
+            format!("{} KB", size.div_ceil(1000))
+        } else {
+            format!("{:.1} MB", size as f64 / 1_000_000.0)
+        }
+    ));
+    Ok(0)
 }
 
 /// `builds follow <number>`: shows the build's log to its end, downloads what it made, then waits
@@ -1423,51 +1449,260 @@ pub fn create_android_key(config: &Config) -> Result<u8> {
     Ok(0)
 }
 
-/// The project as a gzip tarball: what .gitignore keeps, minus build output and secrets. The same
-/// files always give the same bytes, so an interrupted upload can resume.
-fn pack<W: Write>(root: &Path, out: W) -> Result<W> {
-    let failed = |what: &Path, error: &dyn std::fmt::Display| {
-        miette!(
-            code = "cloud::cannot_pack",
-            help = "make the app's files readable for your user, check that the disk has space, then run this command again",
-            "cannot pack {} for the upload: {error}",
-            what.display()
-        )
-    };
-    let mut archive = tar::Builder::new(GzEncoder::new(out, Compression::fast()));
+/// What a cloud build uploads: the files Git tracks and the new ones it doesn't ignore, minus build
+/// output and secrets.
+struct Sources {
+    /// Sorted by path.
+    files: Vec<Source>,
+    skipped: Vec<Skipped>,
+}
+
+struct Source {
+    /// Relative to the app, as every path here.
+    path: PathBuf,
+    /// Where a symbolic link points, relative to its own folder.
+    link: Option<PathBuf>,
+}
+
+/// A file the upload leaves out, though the app's Git checkout has it.
+struct Skipped {
+    path: PathBuf,
+    reason: &'static str,
+}
+
+impl Sources {
+    fn of(root: &Path) -> Result<Self> {
+        let real_root = std::fs::canonicalize(root).map_err(cannot_read(root))?;
+        let mut found = BTreeMap::new();
+        find_files(root, Path::new(""), &mut found)?;
+        let mut sources = Self { files: Vec::new(), skipped: Vec::new() };
+        for (path, tracked) in found {
+            if let Some(folder) = build_folder(&path) {
+                // One line for the folder, which may hold thousands of files.
+                if tracked && sources.skipped.last().is_none_or(|last| last.path != folder) {
+                    sources.skipped.push(Skipped { path: folder.to_owned(), reason: "the cloud makes its own" });
+                }
+                continue;
+            }
+            let full = root.join(&path);
+            // Git still lists a file that was deleted, or whose folder became a link.
+            let moved =
+                path.ancestors().skip(1).any(|folder| root.join(folder).is_symlink() && folder != Path::new(""));
+            let metadata = match full.symlink_metadata() {
+                Ok(metadata) if !moved => metadata,
+                Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    return Err(cannot_pack(&path, &error));
+                }
+                _ => continue,
+            };
+            let mut link = None;
+            let mut reason = secret_name(&path);
+            if reason.is_none() && metadata.is_symlink() {
+                match link_inside(&real_root, root, &path) {
+                    Ok(target) => link = Some(target),
+                    Err(why) => reason = Some(why),
+                }
+            } else if reason.is_none() && metadata.is_file() {
+                reason = secret_contents(&full, metadata.len()).map_err(|error| cannot_pack(&path, &error))?;
+            } else if reason.is_none() {
+                continue;
+            }
+            match reason {
+                Some(reason) => sources.skipped.push(Skipped { path, reason }),
+                None => sources.files.push(Source { path, link }),
+            }
+        }
+        Ok(sources)
+    }
+
+    fn report_skipped(&self) {
+        let skipped =
+            self.skipped.iter().map(|file| json!({ "path": file.path.display().to_string(), "reason": file.reason }));
+        ui::data("skipped", skipped.collect::<Vec<_>>());
+        for Skipped { path, reason } in &self.skipped {
+            ui::warn(format!("Left {} out of the upload, because {reason}.", path.display()));
+        }
+    }
+}
+
+/// Adds the files under `dir` to `found`, with whether Git tracks each one. In a checkout Git says
+/// which files count, so one added by force stays, whatever the ignore rules say.
+fn find_files(root: &Path, dir: &Path, found: &mut BTreeMap<PathBuf, bool>) -> Result<()> {
+    if let Some(files) = git_files(&root.join(dir)) {
+        for (path, tracked) in files {
+            let path = dir.join(path);
+            let full = root.join(&path);
+            // Git lists a submodule, or another checkout inside this one, as only its folder.
+            let checkout = path != dir && !full.is_symlink() && full.join(".git").exists();
+            if checkout && build_folder(&path).is_none() {
+                find_files(root, &path, found)?;
+            } else {
+                found.insert(path, tracked);
+            }
+        }
+        return Ok(());
+    }
+    // Only the app's own .gitignore files count, so every machine packs the same files.
     let top = root.to_path_buf();
-    let walk = ignore::WalkBuilder::new(root)
-        .sort_by_file_name(|a, b| a.cmp(b))
+    let walk = ignore::WalkBuilder::new(root.join(dir))
         .hidden(false)
         .require_git(false)
-        .filter_entry(move |entry| {
-            let name = entry.file_name().to_string_lossy();
-            let relative = entry.path().strip_prefix(&top).unwrap_or(entry.path());
-            !ROOT_SKIP.iter().any(|skip| relative == Path::new(skip))
-                && !ALWAYS_SKIP.iter().any(|skip| name == *skip)
-                && !(name.starts_with(".env") && name != ".env.example")
-                && !SECRET_EXTENSIONS.iter().any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")))
-        })
+        .git_global(false)
+        .git_exclude(false)
+        .ignore(false)
+        .parents(false)
+        .filter_entry(move |entry| build_folder(entry.path().strip_prefix(&top).unwrap_or(entry.path())).is_none())
         .build();
     for entry in walk {
-        let entry = entry.map_err(|error| failed(root, &error))?;
-        let relative = entry.path().strip_prefix(root).expect("the walk stays under the root");
-        if relative.as_os_str().is_empty() || !entry.file_type().is_some_and(|kind| kind.is_file()) {
-            continue;
+        let entry = entry.map_err(|error| cannot_pack(root, &error))?;
+        if entry.file_type().is_some_and(|kind| !kind.is_dir()) {
+            let path = entry.path().strip_prefix(root).expect("the walk stays under the root");
+            found.insert(path.to_owned(), false);
         }
+    }
+    Ok(())
+}
+
+/// The files Git tracks in `dir`, and the new ones it doesn't ignore. None outside a checkout, and
+/// when Git lists nothing, as in an app inside a checkout that ignores the app's folder.
+fn git_files(dir: &Path) -> Option<Vec<(PathBuf, bool)>> {
+    let list = |tracked: bool, args: &[&str]| {
+        let out = std::process::Command::new("git").args(["ls-files", "-z"]).args(args).current_dir(dir).output();
+        let out = out.ok().filter(|out| out.status.success())?.stdout;
+        let paths = out.split(|byte| *byte == 0).filter(|path| !path.is_empty());
+        Some(paths.map(|path| (path_from(path), tracked)).collect::<Vec<_>>())
+    };
+    let files = [list(true, &["--cached"])?, list(false, &["--others", "--exclude-standard"])?].concat();
+    (!files.is_empty()).then_some(files)
+}
+
+#[cfg(unix)]
+fn path_from(bytes: &[u8]) -> PathBuf {
+    <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes).into()
+}
+
+#[cfg(not(unix))]
+fn path_from(bytes: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// The folder of build output, dependencies or Git's own files that `path` is in, or is.
+fn build_folder(path: &Path) -> Option<&Path> {
+    let named = |folder: &&Path| folder.file_name().is_some_and(|name| ALWAYS_SKIP.iter().any(|skip| name == *skip));
+    let at_root = |folder: &&Path| ROOT_SKIP.iter().any(|skip| *folder == Path::new(skip));
+    path.ancestors().filter(|folder| named(folder) || at_root(folder)).last()
+}
+
+/// Why the path alone keeps a file out of the upload, if it does.
+fn secret_name(path: &Path) -> Option<&'static str> {
+    let names = || path.iter().map(|name| name.to_string_lossy().to_ascii_lowercase());
+    if names().any(|name| name.starts_with(".env") && name != ".env.example") {
+        return Some("it may hold secrets");
+    }
+    if names().any(|name| SECRET_EXTENSIONS.iter().any(|extension| name.ends_with(&format!(".{extension}")))) {
+        return Some("it looks like a signing file or a private key");
+    }
+    let login = names().next_back().is_some_and(|name| SECRET_NAMES.contains(&&*name))
+        || path.ends_with(".cargo/credentials")
+        || path.ends_with(".cargo/credentials.toml");
+    login.then_some("it looks like a login or a private key")
+}
+
+/// Why the contents of a file keep it out of the upload, if they do.
+fn secret_contents(file: &Path, size: u64) -> std::io::Result<Option<&'static str>> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let text = || std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    if [".npmrc", ".yarnrc.yml"].contains(&&*name) && text()?.lines().any(npm_login) {
+        return Ok(Some("it holds a login; name a variable there instead, such as ${NPM_TOKEN}, to upload it"));
+    }
+    if name.ends_with(".json") && size < MAX_SERVICE_ACCOUNT {
+        let text: String = text()?.split_whitespace().collect();
+        if text.contains(r#""type":"service_account""#) {
+            return Ok(Some("it is a service account key"));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a line of .npmrc or .yarnrc.yml holds a token or password itself, not the name of the
+/// variable that has it.
+fn npm_login(line: &str) -> bool {
+    let line = line.trim();
+    if line.starts_with(['#', ';']) {
+        return false;
+    }
+    // `_auth` is also the start of `_authToken`, as `npmAuth` is of yarn's npmAuthToken and npmAuthIdent.
+    let Some(at) = ["_auth", "_password", "npmAuth"].iter().filter_map(|key| line.find(key)).min() else {
+        return false;
+    };
+    let value = line[at..].split_once(['=', ':']).map_or("", |(_, value)| value).trim().trim_matches(['"', '\'']);
+    let variable = value.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')).is_some_and(|name| {
+        // `${NAME?}` and `${NAME:-}` allow a variable that isn't set.
+        let name = name.trim_end_matches(['?', '-', ':']);
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    !variable
+}
+
+/// Where the link at `path` points, from its own folder, so it works wherever the app is unpacked.
+/// Otherwise, why it can't be uploaded.
+fn link_inside(real_root: &Path, root: &Path, path: &Path) -> Result<PathBuf, &'static str> {
+    let target = std::fs::canonicalize(root.join(path)).map_err(|_| "it links to a file that doesn't exist")?;
+    let inside = target.strip_prefix(real_root).map_err(|_| "it links to a file outside the app")?;
+    let up = path.parent().into_iter().flat_map(Path::components).map(|_| Path::new(".."));
+    let target: PathBuf = up.chain(inside.iter().map(Path::new)).collect();
+    Ok(if target.as_os_str().is_empty() { ".".into() } else { target })
+}
+
+fn cannot_pack(what: &Path, error: &dyn std::fmt::Display) -> miette::Report {
+    miette!(
+        code = "cloud::cannot_pack",
+        help =
+            "make the app's files readable for your user, check that the disk has space, then run this command again",
+        "cannot pack {} for the upload: {error}",
+        what.display()
+    )
+}
+
+/// Counts what is written, for the size of an upload that isn't sent.
+struct Counted(u64);
+
+impl Write for Counted {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The files as a gzip tarball. The same files always give the same bytes, so an interrupted
+/// upload can resume.
+fn pack<W: Write>(root: &Path, files: &[Source], out: W) -> Result<W> {
+    let mut archive = tar::Builder::new(GzEncoder::new(out, Compression::fast()));
+    for Source { path, link } in files {
         // Only the path, size, contents, and whether it runs: a touched file or another user's
         // checkout packs to the same bytes, so an interrupted upload resumes.
-        let file = std::fs::File::open(entry.path()).map_err(|error| failed(relative, &error))?;
-        let metadata = file.metadata().map_err(|error| failed(relative, &error))?;
         let mut header = tar::Header::new_gnu();
-        header.set_size(metadata.len());
-        header.set_mode(if executable(&metadata) { 0o755 } else { 0o644 });
         header.set_mtime(0);
         header.set_uid(0);
         header.set_gid(0);
-        archive.append_data(&mut header, relative, file).map_err(|error| failed(relative, &error))?;
+        if let Some(target) = link {
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_mode(0o777);
+            archive.append_link(&mut header, path, target).map_err(|error| cannot_pack(path, &error))?;
+            continue;
+        }
+        let file = std::fs::File::open(root.join(path)).map_err(|error| cannot_pack(path, &error))?;
+        let metadata = file.metadata().map_err(|error| cannot_pack(path, &error))?;
+        header.set_size(metadata.len());
+        header.set_mode(if executable(&metadata) { 0o755 } else { 0o644 });
+        archive.append_data(&mut header, path, file).map_err(|error| cannot_pack(path, &error))?;
     }
-    archive.into_inner().and_then(GzEncoder::finish).map_err(|error| failed(root, &error))
+    archive.into_inner().and_then(GzEncoder::finish).map_err(|error| cannot_pack(root, &error))
 }
 
 #[cfg(unix)]
@@ -1483,6 +1718,48 @@ fn executable(_: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use std::io::Read as _;
+    use std::path::Path;
+
+    use super::{Sources, pack};
+
+    /// The tarball of the app at `root`, and each file it leaves out with the reason.
+    fn packed(root: &Path) -> (Vec<u8>, Vec<(String, &'static str)>) {
+        let sources = Sources::of(root).unwrap();
+        let tarball = pack(root, &sources.files, Vec::new()).unwrap();
+        (tarball, sources.skipped.into_iter().map(|file| (file.path.display().to_string(), file.reason)).collect())
+    }
+
+    /// Each path in the tarball, in its order, and where a link points.
+    fn entries(tarball: &[u8]) -> Vec<String> {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tarball));
+        let entry = |entry: std::io::Result<tar::Entry<_>>| {
+            let mut entry = entry.unwrap();
+            entry.read_to_end(&mut Vec::new()).unwrap();
+            let path = entry.path().unwrap().display().to_string();
+            match entry.link_name().unwrap() {
+                Some(target) => format!("{path} -> {}", target.display()),
+                None => path,
+            }
+        };
+        archive.entries().unwrap().map(entry).collect()
+    }
+
+    fn write(root: &Path, files: &[(&str, &str)]) {
+        for (file, contents) in files {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), contents).unwrap();
+        }
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let run = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+    }
 
     #[test]
     fn pack_leaves_out_secrets_build_output_and_ignored_files() {
@@ -1515,20 +1792,9 @@ mod tests {
         }
         std::fs::write(root.join(".gitignore"), "/public/build\n").unwrap();
 
-        let tarball = super::pack(root, Vec::new()).unwrap();
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&tarball[..]));
-        let mut names: Vec<String> = archive
-            .entries()
-            .unwrap()
-            .map(|entry| {
-                let mut entry = entry.unwrap();
-                entry.read_to_end(&mut Vec::new()).unwrap();
-                entry.path().unwrap().display().to_string()
-            })
-            .collect();
-        names.sort();
+        let (tarball, _) = packed(root);
         assert_eq!(
-            names,
+            entries(&tarball),
             [
                 ".env.example",
                 ".gitignore",
@@ -1544,6 +1810,166 @@ mod tests {
         // Touching a file changes nothing in the tarball, so an interrupted upload resumes.
         let file = std::fs::File::options().write(true).open(root.join("src/main.rs")).unwrap();
         file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000)).unwrap();
-        assert_eq!(super::pack(root, Vec::new()).unwrap(), tarball);
+        assert_eq!(packed(root).0, tarball);
+    }
+
+    #[test]
+    fn pack_reports_each_secret_file_it_leaves_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let secrets = [
+            (".cargo/credentials", "x"),
+            (".cargo/credentials.toml", "x"),
+            (".env", "x"),
+            (".netrc", "x"),
+            (".npmrc", "//registry.npmjs.org/:_authToken=npm_abc\n"),
+            (".pypirc", "x"),
+            (".yarnrc.yml", "npmAuthToken: \"abc\"\n"),
+            ("firebase.json", "{ \"type\" : \"service_account\" }"),
+            ("keys/acme.mobileprovision", "x"),
+            ("keys/acme.pfx", "x"),
+            ("keys/acme.ppk", "x"),
+            ("keys/id_ed25519", "x"),
+            ("keys/id_rsa", "x"),
+        ];
+        write(root, &secrets);
+        write(root, &[("credentials.toml", "x"), ("package.json", r#"{"type":"module"}"#)]);
+        git(root, &["init", "--quiet"]);
+        git(root, &["add", "--force", "."]);
+
+        let (tarball, skipped) = packed(root);
+        assert_eq!(entries(&tarball), ["credentials.toml", "package.json"]);
+        let names: Vec<&str> = skipped.iter().map(|(path, _)| &**path).collect();
+        assert_eq!(names, secrets.map(|(path, _)| path));
+        assert!(skipped.contains(&("firebase.json".into(), "it is a service account key")), "{skipped:?}");
+    }
+
+    #[test]
+    fn pack_keeps_npm_settings_that_hold_no_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let settings = "# _authToken=old\n@acme:registry=https://npm.acme.com/\nalways-auth=true\n\
+                        //npm.acme.com/:_authToken=${NPM_TOKEN}\n";
+        write(root, &[(".npmrc", settings)]);
+        write(root, &[(".yarnrc.yml", "nodeLinker: node-modules\nnpmAuthToken: \"${NPM_TOKEN:-}\"\n")]);
+        let (tarball, skipped) = packed(root);
+        assert_eq!(entries(&tarball), [".npmrc", ".yarnrc.yml"]);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        for login in [
+            "_auth=YWNtZTpzZWNyZXQ=",
+            "//npm.acme.com/:_password = \"abc\"",
+            "_authToken=${NPM_TOKEN}abc",
+            "npmAuthIdent: acme:abc",
+            "npmAuthToken: ${NPM_TOKEN:-abc}",
+        ] {
+            write(root, &[(".npmrc", login)]);
+            assert_eq!(packed(root).1[0].0, ".npmrc", "{login}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pack_keeps_links_inside_the_app_and_reports_the_others() {
+        use std::os::unix::fs::symlink;
+        let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = dir.path();
+        write(root, &[("docs/guide.md", "x"), ("storage/app/public/logo.png", "x"), ("public/index.html", "x")]);
+        symlink("docs/guide.md", root.join("README.md")).unwrap();
+        // As `storage:link` makes it. Its own path would point nowhere in the cloud.
+        symlink(root.join("storage/app/public"), root.join("public/storage")).unwrap();
+        symlink(other.path(), root.join("outside")).unwrap();
+        symlink("gone.md", root.join("broken")).unwrap();
+
+        for checkout in [false, true] {
+            if checkout {
+                git(root, &["init", "--quiet"]);
+                git(root, &["add", "."]);
+            }
+            let (tarball, skipped) = packed(root);
+            assert_eq!(
+                entries(&tarball),
+                [
+                    "README.md -> docs/guide.md",
+                    "docs/guide.md",
+                    "public/index.html",
+                    "public/storage -> ../storage/app/public",
+                    "storage/app/public/logo.png",
+                ]
+            );
+            assert_eq!(
+                skipped,
+                [
+                    ("broken".into(), "it links to a file that doesn't exist"),
+                    ("outside".into(), "it links to a file outside the app"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn pack_keeps_a_force_added_file_whatever_the_ignore_rules_say() {
+        let dir = tempfile::tempdir().unwrap();
+        // The app may be a folder of a larger checkout.
+        let root = &dir.path().join("app");
+        write(
+            root,
+            &[
+                (".gitignore", "*.log\n/public/build\n"),
+                ("deleted.md", "x"),
+                ("kept.log", "x"),
+                ("new.log", "x"),
+                ("new.md", "x"),
+                ("notes/todo.md", "x"),
+                ("notes/private.md", "x"),
+                ("public/build/app.js", "x"),
+                ("apps/native/gen/android/build.gradle.kts", "x"),
+                ("apps/native/gen/android/settings.gradle", "x"),
+                ("node_modules/vite/index.js", "x"),
+            ],
+        );
+        write(dir.path(), &[("beside.md", "x")]);
+        git(dir.path(), &["init", "--quiet"]);
+        std::fs::write(dir.path().join(".git/info/exclude"), "notes\n").unwrap();
+        let force = ["add", "--force", "deleted.md", "kept.log", "notes/todo.md", "public/build", "apps"];
+        git(root, &force);
+        std::fs::remove_file(root.join("deleted.md")).unwrap();
+
+        let (tarball, skipped) = packed(root);
+        assert_eq!(entries(&tarball), [".gitignore", "kept.log", "new.md", "notes/todo.md", "public/build/app.js"]);
+        assert_eq!(skipped, [("apps/native/gen".into(), "the cloud makes its own")]);
+
+        // Committing the same files changes nothing in the tarball, so an interrupted upload resumes.
+        git(root, &["add", "."]);
+        git(root, &["commit", "--quiet", "--message", "First"]);
+        assert_eq!(packed(root).0, tarball);
+    }
+
+    #[test]
+    fn pack_keeps_the_files_of_a_checkout_inside_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, &[("Cargo.toml", "x"), ("crates/acme/.gitignore", "/out\n"), ("crates/acme/lib.rs", "x")]);
+        write(root, &[("crates/acme/new.rs", "x"), ("crates/acme/out/x", "x")]);
+        let nested = root.join("crates/acme");
+        git(&nested, &["init", "--quiet"]);
+        git(&nested, &["add", "lib.rs"]);
+        git(&nested, &["commit", "--quiet", "--message", "First"]);
+        git(root, &["init", "--quiet"]);
+        let files = ["Cargo.toml", "crates/acme/.gitignore", "crates/acme/lib.rs", "crates/acme/new.rs"];
+        assert_eq!(entries(&packed(root).0), files);
+        // Tracked, as a submodule is.
+        git(root, &["add", "."]);
+        assert_eq!(entries(&packed(root).0), files);
+    }
+
+    #[test]
+    fn pack_walks_an_app_that_the_checkout_around_it_ignores() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("app");
+        write(root, &[("Cargo.toml", "x"), (".gitignore", "/out\n"), ("out/x", "x")]);
+        write(dir.path(), &[(".gitignore", "*\n")]);
+        git(dir.path(), &["init", "--quiet"]);
+        assert_eq!(entries(&packed(root).0), [".gitignore", "Cargo.toml"]);
     }
 }

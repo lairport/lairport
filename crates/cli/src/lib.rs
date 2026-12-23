@@ -889,7 +889,7 @@ pub struct BuildArgs {
     /// Linux and Windows installers (alpha), signed with the keys on the app's Signing page in the
     /// dashboard. An APK ends with a QR code that installs it
     /// on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`.
-    #[arg(long, conflicts_with_all = ["debug", "simulator", "dry_run", "tauri_args"])]
+    #[arg(long, conflicts_with_all = ["debug", "simulator", "tauri_args"])]
     pub cloud: bool,
 
     /// Desktop with --cloud: build installers only for this system, linux or windows. Repeat it
@@ -936,7 +936,8 @@ pub struct BuildArgs {
     #[command(flatten)]
     pub store_release: ReleaseArgs,
 
-    /// Print the commands build would run, then exit.
+    /// Print the commands build would run, then exit. With --cloud, print each file it would upload
+    /// and the size of the upload instead, and send nothing.
     #[arg(long)]
     pub dry_run: bool,
 

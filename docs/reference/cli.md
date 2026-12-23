@@ -392,7 +392,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
-* `--dry-run` — Print the commands build would run, then exit
+* `--dry-run` — Print the commands build would run, then exit. With --cloud, print each file it would upload and the size of the upload instead, and send nothing
 
 
 

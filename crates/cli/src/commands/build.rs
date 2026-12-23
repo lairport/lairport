@@ -61,6 +61,9 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             "--apk can't be used with --aab or --release"
         ));
     }
+    if args.dry_run {
+        return crate::cloud::list_sources(&project.root);
+    }
     if let Some(version) = project.outdated_laravel_rust() {
         return Err(miette!(
             code = "build::laravel_rust_outdated",

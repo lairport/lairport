@@ -4607,6 +4607,45 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 #[test]
+fn a_cloud_dry_run_lists_files_and_uploads_nothing() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
+    std::fs::write(root.join("notes.log"), "").unwrap();
+    std::fs::write(root.join("upload.jks"), "").unwrap();
+    git(root, &["init", "--quiet"]);
+    std::fs::write(root.join(".git/info/exclude"), "*.log\n").unwrap();
+    git(root, &["add", "--force", "notes.log", "upload.jks"]);
+    let mut server = mockito::Server::new();
+    let any = server.mock("GET", mockito::Matcher::Any).expect(0).create();
+    let sent = server.mock("POST", mockito::Matcher::Any).expect(0).create();
+    // It sends nothing, so it needs no sign-in.
+    let list = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "android", "--cloud", "--dry-run"]).args(args);
+        command.env("LAIRPORT_CLOUD_URL", server.url()).assert().success()
+    };
+    list(&[])
+        .stderr(predicate::str::contains("lairport build would upload:"))
+        .stderr(predicate::str::contains("\n  lairport.toml\n"))
+        .stderr(predicate::str::contains("\n  notes.log\n"))
+        .stderr(predicate::str::contains("Left upload.jks out of the upload, because it looks like a signing file"))
+        .stderr(predicate::str::contains(" KB packed. Nothing was sent."));
+
+    let output = list(&["--submit", "--json"]).get_output().stdout.clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["dry_run"], true);
+    assert!(report["steps"].as_array().unwrap().contains(&"notes.log".into()), "{report}");
+    assert!(report["size"].as_u64().unwrap() > 0);
+    let skipped: Vec<_> = report["skipped"].as_array().unwrap().iter().map(|file| &file["path"]).collect();
+    assert!(skipped.contains(&&"upload.jks".into()), "{report}");
+    assert!(!root.join("target/mobile-cloud").exists());
+    any.assert();
+    sent.assert();
+}
+
+#[test]
 fn a_cloud_submit_from_a_dirty_checkout_needs_allow_dirty() {
     let app = laravel_app();
     let root = app.path();
