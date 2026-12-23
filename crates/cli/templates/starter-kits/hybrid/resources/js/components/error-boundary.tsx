@@ -33,7 +33,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     state = { failed: false };
 
     private failedUrl = '';
-    private stopListening?: () => void;
+    private leaving = false;
+    private stopListening: (() => void)[] = [];
 
     static getDerivedStateFromError() {
         return { failed: true };
@@ -42,11 +43,24 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     componentDidMount() {
         // A tab tap or the back button opened another page. Inertia would start again at the first
         // page it showed, so load the new one in full.
-        this.stopListening = router.on('navigate', () => {
-            if (this.state.failed && location.href !== this.failedUrl) {
-                location.reload();
-            }
-        });
+        this.stopListening = [
+            router.on('navigate', () => {
+                if (this.state.failed && location.href !== this.failedUrl) {
+                    this.leaving = false;
+                    location.reload();
+                }
+            }),
+            // Inertia doesn't fire `navigate` for a visit to the current URL, which is still the
+            // previous page's after a missing script. Reloads in the background don't count.
+            router.on('before', (event) => {
+                this.leaving ||= this.state.failed && !event.detail.visit.async;
+            }),
+            router.on('success', () => {
+                if (this.leaving) {
+                    location.reload();
+                }
+            }),
+        ];
         window.addEventListener('vite:preloadError', this.showMissingScript);
     }
 
@@ -57,7 +71,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     }
 
     componentWillUnmount() {
-        this.stopListening?.();
+        this.stopListening.forEach((stop) => stop());
         window.removeEventListener('vite:preloadError', this.showMissingScript);
     }
 
@@ -65,6 +79,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     private showMissingScript = (event: VitePreloadErrorEvent) => {
         if (!event.defaultPrevented) {
             this.failedUrl = location.href;
+            this.leaving = false;
             this.setState({ failed: true });
         }
     };
