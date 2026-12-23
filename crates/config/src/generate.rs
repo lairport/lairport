@@ -66,6 +66,9 @@ const ANDROID_PROGUARD_RULES: &str = "proguard-lairport.pro";
 const GRADLE_BLOCK_START: &str = "// lairport: release signing. Written by `lairport sync`; do not edit.";
 const GRADLE_BLOCK_END: &str = "// end lairport";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
+/// How the block opens Android's settings. `android {` names a type that Android Gradle plugin 9
+/// deprecates, and each use warns.
+const ANDROID_EXTENSION: &str = "configure<com.android.build.api.dsl.ApplicationExtension>";
 const ACTIVITY_BLOCK_START: &str =
     "// lairport: keep pages clear of the system bars and keyboard. Written by `lairport sync`; do not edit.";
 const USER_AGENT_BLOCK_START: &str =
@@ -4733,7 +4736,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // `native.app.onPause` and `onResume`: the app leaving the screen and coming back, as iOS's
     // background and foreground. A permission prompt over the app pauses the activity but doesn't
     // stop it, so it sends neither.
-    override fun onStop() {
+    override fun onStop(activity: AppCompatActivity) {
         rememberPage()
         trigger("pause", JSObject())
     }
@@ -4936,12 +4939,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         Regex("^(10|127)\\.|^192\\.168\\.|^172\\.(1[6-9]|2\\d|3[01])\\.|^169\\.254\\.").containsMatchIn(host)
 
     // The permission dialog pauses the activity, and the answer arrives as it resumes.
-    override fun onPause() {
+    override fun onPause(activity: AppCompatActivity) {
         onScreen = false
         if (localNetworkPage != null) localNetworkDialogShown = true
     }
 
-    override fun onResume() {
+    override fun onResume(activity: AppCompatActivity) {
         onScreen = true
         refreshRules()
         val page = localNetworkPage ?: return
@@ -6205,7 +6208,7 @@ val lairportSigning = Properties().apply {{
     if (keyFile.exists()) keyFile.inputStream().use {{ load(it) }}
 {overrides}}}
 if (lairportSigning.getProperty("storeFile") != null) {{
-    android {{
+    {ANDROID_EXTENSION} {{
         signingConfigs {{
             create("release") {{
                 storeFile = file(lairportSigning.getProperty("storeFile"))
@@ -6221,7 +6224,7 @@ if (lairportSigning.getProperty("storeFile") != null) {{
 }}
 {sdk}{push}{cleartext}{screens}// Release builds keep what the native plugins find by reflection, and carry the native
 // libraries' symbol tables in the AAB, so Google Play can read crash reports and doesn't warn.
-android {{
+{ANDROID_EXTENSION} {{
     buildTypes {{
         getByName("release") {{
             proguardFiles("{ANDROID_PROGUARD_RULES}")
@@ -6242,10 +6245,12 @@ dependencies {{
             own = own_lines(&self.android_overlay.gradle).iter().map(|line| format!("{line}\n")).collect::<String>(),
             screens = self.android_screens_gradle(),
             cleartext = if self.picks_server() {
-                "// A development build reaches `lairport dev` over plain http on the local network.\n\
-                 android {\n    buildTypes {\n        getByName(\"release\") { manifestPlaceholders[\"usesCleartextTraffic\"] = \"true\" }\n    }\n}\n"
+                format!(
+                    "// A development build reaches `lairport dev` over plain http on the local network.\n\
+                     {ANDROID_EXTENSION} {{\n    buildTypes {{\n        getByName(\"release\") {{ manifestPlaceholders[\"usesCleartextTraffic\"] = \"true\" }}\n    }}\n}}\n"
+                )
             } else {
-                ""
+                String::new()
             },
             push = if self.push_notifications() {
                 "// Firebase, for push notifications, once resources/native/google-services.json exists.\n\
@@ -6375,7 +6380,7 @@ dependencies {{
         let target =
             android.target_sdk.map(|sdk| format!("    defaultConfig {{ targetSdk = {sdk} }}\n")).unwrap_or_default();
         format!(
-            "// SDK levels, from [android] in lairport.toml.\nandroid {{\n{compile}    defaultConfig {{ minSdk = {} }}\n{target}}}\n",
+            "// SDK levels, from [android] in lairport.toml.\n{ANDROID_EXTENSION} {{\n{compile}    defaultConfig {{ minSdk = {} }}\n{target}}}\n",
             android.min_sdk
         )
     }

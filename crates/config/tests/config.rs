@@ -1205,7 +1205,7 @@ fn the_phones_keep_the_last_good_rules_and_ask_again() {
     assert!(refresh.contains("val answered = rulesAnswered ?: return"), "{refresh}");
     let resumed = between(&ios, "    @objc private func resumed() {", "\n    }\n");
     assert!(resumed.contains("refreshRules()"), "{resumed}");
-    let resumed = between(&android, "    override fun onResume() {", "\n    }\n");
+    let resumed = between(&android, "    override fun onResume(activity: AppCompatActivity) {", "\n    }\n");
     assert!(resumed.find("refreshRules()").unwrap() < resumed.find("?: return").unwrap(), "{resumed}");
 }
 
@@ -3705,14 +3705,14 @@ fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
     let gradle = config.patch_android_gradle(template);
     let block = &gradle[gradle.find("lairport").unwrap()..];
     assert!(
-        block.contains("android {\n    compileSdk = 37\n    defaultConfig { minSdk = 24 }\n    defaultConfig { targetSdk = 36 }\n}\n"),
+        block.contains("ApplicationExtension> {\n    compileSdk = 37\n    defaultConfig { minSdk = 24 }\n    defaultConfig { targetSdk = 36 }\n}\n"),
         "{gradle}"
     );
     assert_eq!(config.patch_android_gradle(&gradle), gradle, "patching again changes nothing");
     // Without them, Tauri's values stand.
     let tauri = Config::parse(MINIMAL, "lairport.toml").unwrap().patch_android_gradle(template);
     let block = &tauri[tauri.find("lairport").unwrap()..];
-    assert!(block.contains("android {\n    defaultConfig { minSdk = 24 }\n}\n"), "{tauri}");
+    assert!(block.contains("ApplicationExtension> {\n    defaultConfig { minSdk = 24 }\n}\n"), "{tauri}");
     assert!(!block.contains("targetSdk") && !block.contains("compileSdk"), "{tauri}");
 
     // Tauri writes `minSdk` only when it makes the project, so each change goes in the block.
@@ -3824,7 +3824,7 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
     let app = screens.patch_android_gradle("android {\n}\n");
     assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.compose\")"), "{app}");
     assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.serialization\")"), "{app}");
-    assert!(app.contains("java.srcDir(\"../../../android/screens\")"), "{app}");
+    assert!(app.contains("java.directories.add(\"../../../android/screens\")"), "{app}");
     assert!(!off.patch_android_gradle("android {\n}\n").contains("compose"));
     assert!(screens.android_plugin().contains("private var screens: ScreenHost? = LairportScreens(activity)"));
     assert!(off.android_plugin().contains("private var screens: ScreenHost? = null"));
@@ -4378,7 +4378,10 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     assert!(forgets < page.find("guard screens != nil else { return }").unwrap(), "{page}");
 
     let android = config.android_plugin();
-    assert!(between(&android, "    override fun onStop() {", "\n    }\n").contains("rememberPage()"));
+    assert!(
+        between(&android, "    override fun onStop(activity: AppCompatActivity) {", "\n    }\n")
+            .contains("rememberPage()")
+    );
     assert!(between(&android, "    override fun onRestart(", "\n    }\n").contains("forgetPage()"));
     let remember = between(&android, "    private fun rememberPage() {", "\n    }\n");
     for step in
@@ -5156,6 +5159,18 @@ fn cloud_settings_name_profiles_and_environments_the_file_defines() {
     // A profile changes the app, never where Lairport Cloud builds it from.
     let error = errors(&format!("{MINIMAL}\n[profiles.staging]\ncloud.repo = \"acme/other\"\n"));
     assert_eq!(summary(&error)[0].0, "profiles.staging.cloud");
+}
+
+#[test]
+fn the_android_files_use_nothing_that_tauri_or_gradle_deprecates() {
+    let mut config = with_screens("com.acme.app");
+    config.server.preview = true;
+    let gradle = config.patch_android_gradle("");
+    assert!(!gradle.contains("android {") && !gradle.contains("srcDir("), "{gradle}");
+    let plugin = config.android_plugin();
+    for event in ["onPause", "onResume", "onStop", "onRestart", "onDestroy"] {
+        assert!(!plugin.contains(&format!("override fun {event}()")), "{event} has no activity");
+    }
 }
 
 #[test]

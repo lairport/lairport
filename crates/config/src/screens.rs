@@ -101,9 +101,9 @@ impl Config {
 const ANDROID_SCREENS_GRADLE: &str = r#"// Native screens, from apps/native/android/screens, in Compose.
 apply(plugin = "org.jetbrains.kotlin.plugin.compose")
 apply(plugin = "org.jetbrains.kotlin.plugin.serialization")
-android {
+configure<com.android.build.api.dsl.ApplicationExtension> {
     buildFeatures { compose = true }
-    sourceSets { getByName("main") { java.srcDir("../../../android/screens") } }
+    sourceSets { getByName("main") { java.directories.add("../../../android/screens") } }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.00"))
