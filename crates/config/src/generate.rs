@@ -3960,7 +3960,7 @@ dependencies {{
                 (true, false) => "    #[cfg(mobile)]\n",
                 (false, _) => "    #[cfg(desktop)]\n",
             };
-            source.push_str(&format!("{only}    let builder = builder.plugin({});\n", plugin_init(plugin)));
+            source.push_str(&register_line(plugin, only));
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(lairport());\n");
@@ -3985,7 +3985,7 @@ dependencies {{
                 .replace("    HEADER_TITLES\n", HEADER_TITLES),
         );
         source.push_str(OFFLINE_RS);
-        source.push_str(&files_rs());
+        source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
             source.push_str(
@@ -4000,11 +4000,15 @@ dependencies {{
     }
 }
 
-/// The expression in `src/plugins.rs` that builds `plugin`, behind its guard if it has one.
-fn plugin_init(plugin: &crate::Plugin) -> String {
+/// The lines in `src/plugins.rs` that register `plugin`, behind its guard if it has one, each after
+/// `only`. A guarded plugin takes two lines, because one can be too long for rustfmt.
+fn register_line(plugin: &crate::Plugin, only: &str) -> String {
+    let init = plugin.init;
     match plugin.guard {
-        Some(guard) => format!("guarded({}, {guard})", plugin.init),
-        None => plugin.init.to_owned(),
+        Some(guard) => format!(
+            "{only}    let plugin = {init};\n{only}    let builder = builder.plugin(guarded(plugin, {guard}));\n"
+        ),
+        None => format!("{only}    let builder = builder.plugin({init});\n"),
     }
 }
 
@@ -4407,17 +4411,81 @@ APP_FILES
         })
         .await
     }
+GUARDS
 }
+"#;
+
+/// The check on Tauri's upload plugin in `mod app_files`, which opens any path a page names.
+const TRANSFER_RS: &str = r#"
+TRANSFER_RULES
+    /// Checks the path of `native.files.upload` and `.download` before the upload plugin opens it.
+    pub fn transfer<R: Runtime>(
+        webview: &tauri::Webview<R>,
+        command: &str,
+        body: &tauri::ipc::InvokeBody,
+        _headers: &tauri::http::HeaderMap,
+    ) -> Answer<()> {
+        let path = match body {
+            tauri::ipc::InvokeBody::Json(arguments) => arguments["filePath"].as_str(),
+            tauri::ipc::InvokeBody::Raw(_) => None,
+        };
+        let path = path.unwrap_or("undefined");
+        let app = webview.app_handle();
+        if command != "download" {
+            return places(app)?.upload(path).map(drop);
+        }
+        let Some(new) = places(app)?.download(path)? else {
+            return Ok(());
+        };
+        remember(app, &new).inspect_err(|_| {
+            let _ = fs::remove_file(&new);
+        })
+    }
+"#;
+
+/// The check on Tauri's store plugin in `mod app_files`, which opens any path a page names.
+const STORE_RS: &str = r#"
+STORE_RULES
+    /// Checks the name of the file that `native.storage` opens. Its other commands name none.
+    pub fn store<R: Runtime>(
+        _webview: &tauri::Webview<R>,
+        command: &str,
+        body: &tauri::ipc::InvokeBody,
+        _headers: &tauri::http::HeaderMap,
+    ) -> Answer<()> {
+        if !matches!(command, "load" | "get_store") {
+            return Ok(());
+        }
+        let path = match body {
+            tauri::ipc::InvokeBody::Json(arguments) => arguments["path"].as_str(),
+            tauri::ipc::InvokeBody::Raw(_) => None,
+        };
+        store_file(path.unwrap_or_default())
+    }
 "#;
 
 /// The rules of `mod app_files` in `src/plugins.rs`, with their tests, which the app doesn't get.
 const APP_FILES: &str = include_str!("app_files.rs");
 
-/// [`FILES_RS`] with the rules in it.
-fn files_rs() -> String {
+/// [`FILES_RS`] with the rules in it, and the checks of the `plugins` that are guarded by them.
+fn files_rs(plugins: &[&crate::Plugin]) -> String {
+    let indented = |rules: &str| -> String {
+        rules.lines().map(|line| if line.is_empty() { "\n".to_owned() } else { format!("    {line}\n") }).collect()
+    };
     let rules = APP_FILES.split("\n#[cfg(test)]\n").next().unwrap_or(APP_FILES);
-    let indent = |line: &str| if line.is_empty() { "\n".to_owned() } else { format!("    {line}\n") };
-    FILES_RS.replacen("APP_FILES\n", &rules.lines().map(indent).collect::<String>(), 1)
+    let guards: String = plugins
+        .iter()
+        .filter_map(|plugin| match plugin.guard? {
+            "app_files::transfer" => {
+                Some(TRANSFER_RS.replacen("TRANSFER_RULES\n", &(indented(include_str!("transfer_rules.rs")) + "\n"), 1))
+            }
+            "app_files::store" => {
+                Some(STORE_RS.replacen("STORE_RULES\n", &(indented(include_str!("store_rules.rs")) + "\n"), 1))
+            }
+            _ => None,
+        })
+        .collect();
+    FILES_RS.replacen("APP_FILES\n", &indented(rules), 1).replacen("GUARDS\n", &guards, 1)
 }
 
 /// The offline page in `src/plugins.rs`.
@@ -4943,16 +5011,7 @@ fn optional(value: Option<bool>, none: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_plugin_with_a_guard_is_built_behind_it() {
-        let store = crate::PLUGINS.iter().find(|plugin| plugin.key == "store").unwrap();
-        let open = crate::Plugin { guard: None, ..*store };
-        assert_eq!(plugin_init(&open), store.init);
-        let guarded = crate::Plugin { guard: Some("app_files::store"), ..*store };
-        assert_eq!(plugin_init(&guarded), format!("guarded({}, app_files::store)", store.init));
-    }
-
-    /// At either width of `generated_rust_is_already_formatted`, which has no app with a guard.
+    /// At either width of `generated_rust_is_already_formatted`.
     #[test]
     fn the_wrapper_is_already_formatted() {
         for width in [100, 120] {

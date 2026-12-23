@@ -338,25 +338,31 @@ pub const PLUGINS: &[Plugin] = &[
         required_reasons: SQLITE_REASONS,
         ..paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[])
     },
-    plugin(
-        "store",
-        "tauri-plugin-store",
-        "tauri_plugin_store::Builder::default().build()",
-        &["store:default"],
-        "@tauri-apps/plugin-store",
-        None,
-        true,
-    ),
+    Plugin {
+        guard: Some("app_files::store"),
+        ..plugin(
+            "store",
+            "tauri-plugin-store",
+            "tauri_plugin_store::Builder::default().build()",
+            &["store:default"],
+            "@tauri-apps/plugin-store",
+            None,
+            true,
+        )
+    },
     // Tauri's upload plugin, which also downloads. Pages use `native.files`.
-    plugin(
-        "transfer",
-        "tauri-plugin-upload",
-        "tauri_plugin_upload::init()",
-        &["upload:default"],
-        "@lairport/core",
-        None,
-        true,
-    ),
+    Plugin {
+        guard: Some("app_files::transfer"),
+        ..plugin(
+            "transfer",
+            "tauri-plugin-upload",
+            "tauri_plugin_upload::init()",
+            &["upload:default"],
+            "@lairport/core",
+            None,
+            true,
+        )
+    },
 ];
 
 impl Plugins {

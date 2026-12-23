@@ -1125,8 +1125,60 @@ fn core_permissions_match_the_adapter() {
 
 #[test]
 fn an_app_without_a_guarded_plugin_has_no_wrapper() {
-    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
-    assert!(!config.plugins_rs().contains("Guarded"));
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    for unused in ["Guarded", "GUARDS", "fn transfer", "fn upload", "fn full_path", "fn store"] {
+        assert!(!plugins.contains(unused), "{unused}");
+    }
+}
+
+/// Tauri's upload and store plugins open any path a page names, so neither is ever registered bare.
+#[test]
+fn transfer_and_store_are_registered_behind_their_guards() {
+    let app = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
+    let plugins = Config::parse(&app, "lairport.toml").unwrap().plugins_rs();
+    for (init, guard) in
+        [("tauri_plugin_store::Builder::default().build()", "store"), ("tauri_plugin_upload::init()", "transfer")]
+    {
+        let guarded = format!(
+            "    let plugin = {init};\n    let builder = builder.plugin(guarded(plugin, app_files::{guard}));\n"
+        );
+        assert!(plugins.contains(&guarded), "{plugins}");
+        assert_eq!(plugins.matches(init).count(), 1);
+        assert!(plugins.contains(&format!("    pub fn {guard}<R: Runtime>(")));
+    }
+    for placeholder in ["APP_FILES", "GUARDS", "_RULES"] {
+        assert!(!plugins.contains(placeholder), "{placeholder}");
+    }
+}
+
+/// A page can name any file, address or database it likes, so each plugin has to limit what it
+/// opens. A new plugin fails here until it has a guard, or someone has read its commands.
+#[test]
+fn every_plugin_that_takes_a_path_is_guarded() {
+    // Their permission has the scope, the plugin checks what the page names, or the user picks it.
+    let limited =
+        ["browser", "camera", "dialog", "media", "microphone", "oauth", "offline", "opener", "share", "sqlite"];
+    let takes_none = [
+        "barcode-scanner",
+        "biometric",
+        "biometric-login",
+        "clipboard-manager",
+        "deep-link",
+        "device",
+        "geolocation",
+        "haptics",
+        "keyboard",
+        "notification",
+        "push-notifications",
+        "os",
+        "privacy-screen",
+        "review",
+        "secure-storage",
+    ];
+    for plugin in lairport_config::PLUGINS {
+        let read = limited.contains(&plugin.key) || takes_none.contains(&plugin.key);
+        assert!(read != plugin.guard.is_some(), "{} needs a guard, or a line in one list", plugin.key);
+    }
 }
 
 #[test]
@@ -1774,7 +1826,8 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 /// must already be formatted, at rustfmt's default width and at the 120 the starter kits use.
 #[test]
 fn generated_rust_is_already_formatted() {
-    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned()];
+    let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded];
     for app in apps {
         let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);

@@ -50,9 +50,7 @@ impl Places {
             return self.inside(path);
         }
         if real.exists() {
-            let name = real.file_name().unwrap_or_default().to_string_lossy();
-            let what = "already exists in Downloads, and this app didn't save it.";
-            return Err(format!("{name} {what} Choose another name."));
+            return Err(taken(&real));
         }
         Ok(real)
     }
@@ -200,6 +198,13 @@ fn create_folder(folder: &Path) -> Answer<()> {
     fs::create_dir_all(folder).map_err(failed)
 }
 
+/// Why a page can't write to the user's own file in Downloads.
+fn taken(real: &Path) -> String {
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let what = "already exists in Downloads, and this app didn't save it.";
+    format!("{name} {what} Choose another name.")
+}
+
 fn has_colon(name: &std::ffi::OsStr) -> bool {
     name.to_string_lossy().contains(':')
 }
@@ -285,6 +290,10 @@ fn replace(to: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The rules of the guards, which an app gets only with the plugin they guard.
+    include!("transfer_rules.rs");
+    include!("store_rules.rs");
 
     /// The folders of one test, deleted when it ends.
     struct Device(PathBuf);
@@ -594,5 +603,98 @@ mod tests {
         let new = device.0.join("documents/new");
         assert!(write(&new, false, || replace(&new, half)).is_err());
         assert_eq!(device.names("documents"), ["old"]);
+    }
+
+    #[test]
+    fn a_page_uploads_only_the_apps_files() {
+        let device = Device::new();
+        let phone = device.phone();
+        for path in ["documents/a.pdf", "data/lairport-files/a", "cache/lairport-microphone/a.m4a"] {
+            let full = device.write(path, "a");
+            assert_eq!(phone.upload(&full).unwrap(), device.0.join(path));
+        }
+        // It exists as a bare name, but the plugin would look for it elsewhere.
+        for path in ["a.pdf", "../x", "documents/a.pdf", ""] {
+            assert_eq!(
+                phone.upload(path).unwrap_err(),
+                format!("{path} isn't a full path. Use a path from native.files.")
+            );
+        }
+        let cookies = device.write("data/app_webview/Default/Cookies", "secret");
+        let around = shown(&device.0.join("documents/../data/app_webview/Default/Cookies"));
+        for path in ["/etc/passwd", &cookies, &around] {
+            assert_eq!(
+                phone.upload(path).unwrap_err(),
+                format!("{path} is outside the app's own folders, so the app can't reach it.")
+            );
+            assert!(phone.download(path).is_err(), "{path}");
+        }
+        for path in ["documents", "documents/missing.pdf"] {
+            let error = phone.upload(&shown(&device.0.join(path))).unwrap_err();
+            assert!(error.starts_with("There is no file at"), "{error}");
+        }
+
+        let mut desktop = device.desktop();
+        let download = device.write("Downloads/report.pdf", "a");
+        assert!(desktop.upload(&download).unwrap_err().contains("outside the app's own folders"));
+        assert!(desktop.remember(Path::new(&download)));
+        assert!(desktop.upload(&download).is_ok());
+    }
+
+    #[test]
+    fn a_page_downloads_only_to_new_files_and_the_apps_own() {
+        let device = Device::new();
+        let phone = device.phone();
+        let documents = shown(&device.0.join("documents/report.pdf"));
+        assert_eq!(phone.download(&documents).unwrap(), None);
+        assert!(!device.0.join("documents/report.pdf").exists());
+        assert!(phone.download("report.pdf").unwrap_err().contains("isn't a full path"));
+
+        let mut desktop = device.desktop();
+        let new = device.0.join("Downloads/report.pdf");
+        assert_eq!(desktop.download(&shown(&new)).unwrap(), Some(new.clone()));
+        assert_eq!(device.read("Downloads/report.pdf"), "");
+        // Until it's remembered, it could be the user's.
+        assert_eq!(
+            desktop.download(&shown(&new)).unwrap_err(),
+            "report.pdf already exists in Downloads, and this app didn't save it. Choose another name."
+        );
+        assert!(desktop.remember(&new));
+        device.write("Downloads/report.pdf", "downloaded");
+        assert_eq!(desktop.download(&shown(&new)).unwrap(), None);
+        assert_eq!(device.read("Downloads/report.pdf"), "downloaded");
+
+        let taxes = device.write("Downloads/taxes.pdf", "private");
+        assert!(desktop.download(&taxes).unwrap_err().contains("this app didn't save it"));
+        assert_eq!(device.read("Downloads/taxes.pdf"), "private");
+        let start = shown(&device.0.join("autostart.desktop"));
+        assert!(desktop.download(&start).unwrap_err().contains("outside the app's own folders"));
+        assert!(!device.0.join("autostart.desktop").exists());
+    }
+
+    #[test]
+    fn a_page_names_a_store_by_one_json_file() {
+        for path in ["lairport.json", "draft.json"] {
+            assert_eq!(store_file(path), Ok(()));
+        }
+        let refused = [
+            "/etc/passwd",
+            "/home/me/.config/x.json",
+            "../x.json",
+            "a/b.json",
+            "C:\\x.json",
+            "C:x.json",
+            "cookies.db",
+            "json",
+            "..",
+            "",
+        ];
+        for path in refused {
+            assert_eq!(
+                store_file(path).unwrap_err(),
+                "The store can only open a .json file in the app's own data folder.",
+                "{path}"
+            );
+        }
     }
 }
