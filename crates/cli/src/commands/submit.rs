@@ -2,9 +2,10 @@
 //! from this machine.
 
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 
 use lairport_config::Config;
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord};
@@ -158,6 +159,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         }
         Platform::Ios => {
             let key = ApiKey::find()?;
+            if let Some(warning) = compliance_warning(&config) {
+                ui::warn(warning);
+            }
             let mut altool = Process::new(
                 "altool",
                 "xcrun",
@@ -219,12 +223,22 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             }
             // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
             let (status, text) = altool.run_captured(&project)?;
-            if let Some(problem) = altool_failure(&text).or_else(|| (!status.success()).then(|| status.to_string())) {
-                return Err(miette!(
-                    code = "submit::altool",
-                    help = "altool's output above has Apple's full message",
-                    "App Store Connect did not accept the upload: {problem}"
-                ));
+            match altool_result(&text, status) {
+                Altool::Accepted => {}
+                Altool::Rejected(problem) => {
+                    return Err(miette!(
+                        code = "submit::altool",
+                        help = "altool's output above has Apple's full message",
+                        "App Store Connect did not accept the upload: {problem}"
+                    ));
+                }
+                Altool::Unknown => {
+                    return Err(miette!(
+                        code = "submit::altool_unknown",
+                        help = "look in App Store Connect under TestFlight before you upload again",
+                        "altool did not say whether the upload worked"
+                    ));
+                }
             }
             drop(staged);
             ui::success(format!(
@@ -232,10 +246,12 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
             if !config.release.testflight_groups.is_empty() {
                 let (version, number) = match &record {
-                    Some(record) => (record.version.as_str(), record.build),
-                    None => (config.app.version.as_str(), config.app.build),
+                    Some(record) => (record.version.as_str(), record.build.to_string()),
+                    None => (config.app.version.as_str(), config.app.build.to_string()),
                 };
-                add_to_testflight_groups(&key, &config, version, number)?;
+                AppStore::sign_in(&key)
+                    .and_then(|store| add_to_testflight_groups(&store, &config, version, &number))
+                    .map_err(|error| groups_failed(&number, error))?;
             }
             Ok(0)
         }
@@ -359,9 +375,8 @@ pub(crate) fn confirm_release(what: &str, release: &Release, force: bool, about:
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.
-fn add_to_testflight_groups(key: &ApiKey, config: &Config, version: &str, number: u32) -> Result<()> {
+fn add_to_testflight_groups(store: &AppStore, config: &Config, version: &str, number: &str) -> Result<()> {
     let groups = &config.release.testflight_groups;
-    let store = AppStore::sign_in(key)?;
     let app = store.app_id(&config.app.id)?.ok_or_else(|| {
         miette!(
             code = "submit::no_app",
@@ -385,7 +400,7 @@ fn add_to_testflight_groups(key: &ApiKey, config: &Config, version: &str, number
             return Err(miette!(
                 code = "submit::still_processing",
                 help = "add it to the groups in App Store Connect under TestFlight once it is ready",
-                "build {number} was still processing after an hour"
+                "the upload worked, but App Store Connect did not finish build {number} within an hour"
             ));
         }
         std::thread::sleep(std::time::Duration::from_secs(30));
@@ -395,14 +410,57 @@ fn add_to_testflight_groups(key: &ApiKey, config: &Config, version: &str, number
     Ok(())
 }
 
-/// The first line of altool's output that reports a failed upload. altool has exited 0 while
-/// printing these, so they are checked whatever its exit code.
-fn altool_failure(output: &str) -> Option<String> {
+/// The warning for an app that leaves Apple's encryption question open. Lairport never answers it, as
+/// it is a legal answer that depends on the app.
+fn compliance_warning(config: &Config) -> Option<&'static str> {
+    (!config.info_plist_entries().contains_key("ITSAppUsesNonExemptEncryption")).then_some(
+        "TestFlight holds each build until you answer Apple's export compliance question in App Store Connect. To \
+         answer it in the app, set ITSAppUsesNonExemptEncryption under [ios.info_plist] in lairport.toml, such as \
+         `ITSAppUsesNonExemptEncryption = false` when the app only uses exempt encryption, then build again.",
+    )
+}
+
+/// Says that the upload worked when a step after it fails, so nobody uploads the build again.
+fn groups_failed(number: &str, error: Report) -> Report {
+    // These already say what became of the build.
+    const CLEAR: [&str; 3] = ["submit::missing_compliance", "submit::build_rejected", "submit::still_processing"];
+    if error.code().is_some_and(|code| CLEAR.contains(&code.to_string().as_str())) {
+        return error;
+    }
+    let add = "add it in App Store Connect under TestFlight";
+    miette!(
+        code = "submit::groups_failed",
+        help = error.help().map_or_else(|| add.to_owned(), |help| format!("{add}. To fix the cause: {help}")),
+        "the upload worked, but build {number} was not added to its TestFlight groups: {error}"
+    )
+}
+
+/// What altool said about an upload.
+#[derive(Debug, PartialEq)]
+enum Altool {
+    Accepted,
+    /// The line that says why, or how altool exited.
+    Rejected(String),
+    Unknown,
+}
+
+/// Reads altool's output, because it has exited 0 after a failed upload. Only a line that says the
+/// upload worked counts as accepted.
+fn altool_result(output: &str, status: ExitStatus) -> Altool {
     const FAILED: [&str; 4] = ["*** error", "error itms-", "upload failed", "failed to upload"];
-    output
-        .lines()
-        .find(|line| FAILED.iter().any(|marker| line.to_lowercase().contains(marker)))
-        .map(|line| line.trim().to_owned())
+    const ACCEPTED: [&str; 3] = ["upload succeeded", "no errors uploading", "delivery uuid:"];
+    let line_with = |markers: &[&str]| {
+        output.lines().find(|line| markers.iter().any(|marker| line.to_lowercase().contains(marker)))
+    };
+    if let Some(line) = line_with(&FAILED) {
+        Altool::Rejected(line.trim().to_owned())
+    } else if !status.success() {
+        Altool::Rejected(status.to_string())
+    } else if line_with(&ACCEPTED).is_some() {
+        Altool::Accepted
+    } else {
+        Altool::Unknown
+    }
 }
 
 /// Where an app on its own Play developer account keeps its key: `~/.lairport/google-play/<app.id>.json`.
@@ -435,14 +493,80 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::altool_failure;
+    use super::*;
 
     #[test]
-    fn altool_output_decides_whether_the_upload_failed() {
+    fn altool_output_decides_whether_the_upload_worked() {
+        let result = |output| altool_result(output, ExitStatus::default());
         let rejected = "Running altool...\n*** Error: Error uploading 'Acme.ipa'.\n*** Error: ERROR ITMS-90189: \"Redundant Binary Upload.\"\n";
-        assert_eq!(altool_failure(rejected).as_deref(), Some("*** Error: Error uploading 'Acme.ipa'."));
-        assert!(altool_failure("UPLOAD FAILED with 1 error.\n").is_some());
-        assert_eq!(altool_failure("UPLOAD SUCCEEDED with no errors\nDelivery UUID: 1234\n"), None);
-        assert_eq!(altool_failure("No errors uploading 'Acme.ipa'\n"), None);
+        assert_eq!(result(rejected), Altool::Rejected("*** Error: Error uploading 'Acme.ipa'.".into()));
+        assert_eq!(result("UPLOAD FAILED with 1 error.\n"), Altool::Rejected("UPLOAD FAILED with 1 error.".into()));
+        assert_eq!(result("UPLOAD SUCCEEDED with no errors\n"), Altool::Accepted);
+        assert_eq!(result("Delivery UUID: 1234\n"), Altool::Accepted);
+        assert_eq!(result("No errors uploading 'Acme.ipa'\n"), Altool::Accepted);
+        assert_eq!(result("Running altool...\n"), Altool::Unknown);
+        assert_eq!(result(""), Altool::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn altool_that_exits_with_an_error_did_not_upload() {
+        let failed: ExitStatus = std::os::unix::process::ExitStatusExt::from_raw(1 << 8);
+        assert_eq!(altool_result("No errors uploading 'Acme.ipa'\n", failed), Altool::Rejected(failed.to_string()));
+    }
+
+    fn config(more: &str) -> Config {
+        let app = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n";
+        Config::parse(&format!("{app}{more}"), "lairport.toml").unwrap()
+    }
+
+    #[test]
+    fn an_app_without_an_encryption_answer_is_warned() {
+        assert!(compliance_warning(&config("")).unwrap().contains("ITSAppUsesNonExemptEncryption = false"));
+        for answer in ["true", "false"] {
+            let answered = config(&format!("[ios.info_plist]\nITSAppUsesNonExemptEncryption = {answer}"));
+            assert_eq!(compliance_warning(&answered), None);
+        }
+    }
+
+    /// Runs the TestFlight step against an App Store Connect whose build has this answer about
+    /// encryption, and whose groups answer with `status`. Returns the error, and how often a group
+    /// was asked to take the build.
+    fn groups_step(encryption: &str, status: usize) -> (Option<Report>, bool) {
+        let mut server = mockito::Server::new();
+        let mut get = |path: &str, body: String| {
+            server.mock("GET", path).match_query(mockito::Matcher::Any).with_body(body).create();
+        };
+        get("/v1/apps", r#"{"data":[{"id":"app-1","attributes":{"bundleId":"com.acme.app"}}]}"#.into());
+        get("/v1/betaGroups", r#"{"data":[{"id":"g-1","attributes":{"name":"Team"}}]}"#.into());
+        let build = format!(r#"{{"processingState":"VALID","usesNonExemptEncryption":{encryption}}}"#);
+        get("/v1/builds", format!(r#"{{"data":[{{"id":"b-7","attributes":{build}}}]}}"#));
+        let added = server.mock("POST", "/v1/builds/b-7/relationships/betaGroups").with_status(status).create();
+
+        let config = config("[release]\ntestflight_groups = [\"Team\"]");
+        let result = add_to_testflight_groups(&AppStore::at(&server.url()), &config, "1.2.0", "7");
+        (result.err().map(|error| groups_failed("7", error)), added.matched())
+    }
+
+    #[test]
+    fn app_store_build_without_an_encryption_answer_reaches_no_group() {
+        let (error, asked) = groups_step("null", 204);
+        let error = error.unwrap();
+        assert_eq!(error.code().unwrap().to_string(), "submit::missing_compliance");
+        assert!(error.to_string().contains("build 7 waits for an export compliance answer"), "{error}");
+        assert!(!asked);
+
+        let (error, asked) = groups_step("false", 204);
+        assert!(error.is_none(), "{error:?}");
+        assert!(asked);
+    }
+
+    #[test]
+    fn app_store_groups_that_fail_still_say_the_upload_worked() {
+        let (error, asked) = groups_step("true", 409);
+        let error = error.unwrap();
+        assert_eq!(error.code().unwrap().to_string(), "submit::groups_failed");
+        assert!(error.to_string().contains("the upload worked, but build 7 was not added"), "{error}");
+        assert!(asked);
     }
 }

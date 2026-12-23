@@ -1,13 +1,15 @@
 //! A small App Store Connect API client, signed in with an API key's .p8 file.
 //! https://developer.apple.com/documentation/appstoreconnectapi
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use miette::{Result, miette};
 use serde_json::{Value, json};
 use ureq::Agent;
+use ureq::http::Response;
 
-use crate::http;
+use crate::{cloud, http};
 
 /// Overrides the App Store Connect host, for tests.
 const API_ENV: &str = "LAIRPORT_APPLE_API";
@@ -15,6 +17,9 @@ const API_ENV: &str = "LAIRPORT_APPLE_API";
 const KEY_HELP: &str = "create an API key in App Store Connect (Users and Access, Integrations, App Store Connect API) \
                         with the App Manager role. Set APPLE_API_KEY to its key ID and APPLE_API_ISSUER to the issuer \
                         ID, and save the .p8 to ~/.appstoreconnect/private_keys/ or set APPLE_API_KEY_PATH to it";
+
+/// How long one token is used, in seconds. Waiting for a build takes longer than any token lasts.
+const TOKEN_AGE: u64 = 5 * 60;
 
 /// The App Store Connect API key from the environment, as altool and Xcode read it.
 pub struct ApiKey {
@@ -55,12 +60,16 @@ pub struct BundleId {
 
 pub struct AppStore {
     agent: Agent,
-    token: String,
+    key_id: String,
+    issuer: String,
+    encoding: jsonwebtoken::EncodingKey,
+    /// The last token, and when it was signed.
+    token: RefCell<Option<(u64, String)>>,
     base: String,
 }
 
 impl AppStore {
-    /// Signs a token with the key. App Store Connect accepts it for at most 20 minutes.
+    /// Reads the private key that signs each request's token.
     pub fn sign_in(key: &ApiKey) -> Result<Self> {
         let pem = std::fs::read(&key.path).map_err(|_| {
             miette!(
@@ -82,20 +91,38 @@ impl AppStore {
                 key.path.display()
             )
         })?;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        let claims = json!({ "iss": key.issuer, "iat": now, "exp": now + 1200, "aud": "appstoreconnect-v1" });
+        let agent = http::agent();
+        let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://api.appstoreconnect.apple.com".into());
+        let (key_id, issuer) = (key.id.clone(), key.issuer.clone());
+        Ok(Self { agent, key_id, issuer, encoding, token: RefCell::default(), base })
+    }
+
+    /// The token for a request at `now`, in seconds since 1970: the last one, or a new one when that
+    /// is 5 minutes old.
+    fn token(&self, now: u64) -> Result<String> {
+        if let Some((signed, token)) = &*self.token.borrow()
+            && now.abs_diff(*signed) < TOKEN_AGE
+        {
+            return Ok(token.clone());
+        }
+        // A minute back, because Apple refuses a token from a clock that runs ahead of its own.
+        let claims = json!({ "iss": self.issuer, "iat": now - 60, "exp": now + 600, "aud": "appstoreconnect-v1" });
         let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
-        header.kid = Some(key.id.clone());
-        let token = jsonwebtoken::encode(&header, &claims, &encoding).map_err(|error| {
+        header.kid = Some(self.key_id.clone());
+        let token = jsonwebtoken::encode(&header, &claims, &self.encoding).map_err(|error| {
             miette!(
                 code = "app_store::bad_key",
                 help = "check that APPLE_API_KEY points to the .p8 key App Store Connect gave you",
                 "cannot sign the App Store Connect token: {error}"
             )
         })?;
-        let agent = http::agent();
-        let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://api.appstoreconnect.apple.com".into());
-        Ok(Self { agent, token, base })
+        *self.token.borrow_mut() = Some((now, token.clone()));
+        Ok(token)
+    }
+
+    fn authorization(&self) -> Result<String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        Ok(format!("Bearer {}", self.token(now.as_secs())?))
     }
 
     /// The registered bundle ID with exactly this identifier, if any.
@@ -149,16 +176,26 @@ impl AppStore {
     }
 
     /// The ID of build `build` of version `version` once Apple has processed it; `None` while
-    /// it hasn't appeared or is still processing.
-    pub fn processed_build(&self, app: &str, version: &str, build: u32) -> Result<Option<String>> {
-        let body = self.get(
-            &format!(
-                "/v1/builds?filter[app]={app}&filter[version]={build}&filter[preReleaseVersion.version]={version}"
-            ),
-            "read builds",
-        )?;
+    /// it hasn't appeared, is still processing, or App Store Connect can't be reached.
+    pub fn processed_build(&self, app: &str, version: &str, build: &str) -> Result<Option<String>> {
+        let url = format!(
+            "{}/v1/builds?filter[app]={app}&filter[version]={build}&filter[preReleaseVersion.version]={version}",
+            self.base
+        );
+        // Sent once, as the caller asks again until the build is ready.
+        let response = match self.agent.get(&url).header("Authorization", self.authorization()?).call() {
+            Ok(response) if !cloud::transient(response.status().as_u16()) => http::text(response),
+            _ => return Ok(None),
+        };
+        let body = accepted(response, "read builds")?;
         let Some(found) = data(&body).next() else { return Ok(None) };
         match found["attributes"]["processingState"].as_str() {
+            Some("VALID") if found["attributes"]["usesNonExemptEncryption"].is_null() => Err(miette!(
+                code = "submit::missing_compliance",
+                help = "answer it in App Store Connect under TestFlight, then add the build to its groups there. For later \
+                        builds, set `ITSAppUsesNonExemptEncryption` under [ios.info_plist] in lairport.toml",
+                "the upload worked, but build {build} waits for an export compliance answer"
+            )),
             Some("VALID") => Ok(found["id"].as_str().map(str::to_owned)),
             Some(state @ ("FAILED" | "INVALID")) => Err(miette!(
                 code = "submit::build_rejected",
@@ -187,7 +224,7 @@ impl AppStore {
 
     fn send(&self, method: &str, path: &str, body: Option<Value>, action: &str) -> Result<Value> {
         let url = format!("{}{path}", self.base);
-        let authorization = format!("Bearer {}", self.token);
+        let authorization = self.authorization()?;
         let response = match body {
             Some(body) => self.agent.post(&url).header("Authorization", &authorization).send_json(body).map(http::text),
             None if method == "GET" => {
@@ -198,21 +235,26 @@ impl AppStore {
         let response = response.map_err(|error| {
             miette!(code = "app_store::network", help = "check your internet connection", "cannot {action}: {error}")
         })?;
-        let status = response.status();
-        let body: Value = serde_json::from_str(response.body()).unwrap_or(Value::Null);
-        if status.is_success() {
-            return Ok(body);
-        }
-        let message = body["errors"][0]["detail"].as_str().unwrap_or("no details").to_owned();
-        let help = match status.as_u16() {
-            401 => {
-                "check that APPLE_API_ISSUER is the issuer ID shown above the keys in App Store Connect, and that the key has not been revoked"
-            }
-            403 => "give the key the App Manager or Admin role in App Store Connect (Users and Access, Integrations)",
-            _ => "the message from App Store Connect says what to change",
-        };
-        Err(miette!(code = "app_store::api", help = help, "App Store Connect could not {action} ({status}): {message}"))
+        accepted(response, action)
     }
+}
+
+/// The body of an answer that says the request worked, or the error App Store Connect gave.
+fn accepted(response: Response<String>, action: &str) -> Result<Value> {
+    let status = response.status();
+    let body: Value = serde_json::from_str(response.body()).unwrap_or(Value::Null);
+    if status.is_success() {
+        return Ok(body);
+    }
+    let message = body["errors"][0]["detail"].as_str().unwrap_or("no details").to_owned();
+    let help = match status.as_u16() {
+        401 => {
+            "check that APPLE_API_ISSUER is the issuer ID shown above the keys in App Store Connect, and that the key has not been revoked"
+        }
+        403 => "give the key the App Manager or Admin role in App Store Connect (Users and Access, Integrations)",
+        _ => "the message from App Store Connect says what to change",
+    };
+    Err(miette!(code = "app_store::api", help = help, "App Store Connect could not {action} ({status}): {message}"))
 }
 
 fn data(body: &Value) -> impl Iterator<Item = &Value> {
@@ -220,12 +262,72 @@ fn data(body: &Value) -> impl Iterator<Item = &Value> {
 }
 
 #[cfg(test)]
+impl AppStore {
+    /// An App Store Connect at `base`, for tests.
+    pub fn at(base: &str) -> Self {
+        // A P-256 private key in PKCS#8, whose 32 secret bytes are all 1.
+        let mut key = b"\x30\x41\x02\x01\x00\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\
+            \x03\x01\x07\x04\x27\x30\x25\x02\x01\x01\x04\x20"
+            .to_vec();
+        key.extend([1; 32]);
+        Self {
+            agent: http::agent(),
+            key_id: "KEY1234567".into(),
+            issuer: "issuer-uuid".into(),
+            encoding: jsonwebtoken::EncodingKey::from_ec_der(&key),
+            token: RefCell::default(),
+            base: base.to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn store(server: &mockito::Server) -> AppStore {
-        let agent = crate::http::agent();
-        AppStore { agent, token: "token".into(), base: server.url() }
+        AppStore::at(&server.url())
+    }
+
+    #[test]
+    fn a_token_is_signed_again_after_five_minutes() {
+        let store = store(&mockito::Server::new());
+        let now = 1_800_000_000;
+        let first = store.token(now).unwrap();
+        let claims = jsonwebtoken::dangerous::insecure_decode::<Value>(&first).unwrap().claims;
+        assert_eq!((claims["iat"].as_u64(), claims["exp"].as_u64()), (Some(now - 60), Some(now + 600)));
+
+        assert_eq!(store.token(now + 299).unwrap(), first);
+        let second = store.token(now + 300).unwrap();
+        let claims = jsonwebtoken::dangerous::insecure_decode::<Value>(&second).unwrap().claims;
+        assert_eq!(claims["iat"], now + 240);
+    }
+
+    #[test]
+    fn waiting_for_a_build_goes_on_while_app_store_connect_is_down() {
+        let mut server = mockito::Server::new();
+        let mut store = store(&server);
+        for status in [429, 503] {
+            let busy = server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_status(status).create();
+            assert_eq!(store.processed_build("app-1", "1.2.0", "7").unwrap(), None);
+            busy.remove();
+        }
+        store.base = "http://127.0.0.1:9".into();
+        assert_eq!(store.processed_build("app-1", "1.2.0", "7").unwrap(), None);
+
+        store.base = server.url();
+        server
+            .mock("GET", "/v1/builds")
+            .match_query(mockito::Matcher::UrlEncoded("filter[version]".into(), "7.1".into()))
+            .with_body(
+                r#"{"data":[{"id":"b-7","attributes":{"processingState":"VALID","usesNonExemptEncryption":false}}]}"#,
+            )
+            .create();
+        assert_eq!(store.processed_build("app-1", "1.2.0", "7.1").unwrap().as_deref(), Some("b-7"));
+
+        // A key without access never gets better by waiting.
+        server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_status(403).create();
+        assert!(store.processed_build("app-1", "1.2.0", "7").is_err());
     }
 
     #[test]
@@ -245,25 +347,27 @@ mod tests {
         assert!(format!("{missing:?}").contains("use one of the app's groups: Team, Beta"), "{missing:?}");
 
         let builds = |state: &str| {
-            format!(r#"{{"data":[{{"id":"b-7","attributes":{{"version":"7","processingState":"{state}"}}}}]}}"#)
+            format!(
+                r#"{{"data":[{{"id":"b-7","attributes":{{"version":"7","processingState":"{state}","usesNonExemptEncryption":false}}}}]}}"#
+            )
         };
         let processing = server
             .mock("GET", "/v1/builds")
             .match_query(mockito::Matcher::Any)
             .with_body(builds("PROCESSING"))
             .create();
-        assert_eq!(store.processed_build("app-1", "1.2.0", 7).unwrap(), None);
+        assert_eq!(store.processed_build("app-1", "1.2.0", "7").unwrap(), None);
         processing.remove();
         let valid =
             server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_body(builds("VALID")).create();
-        assert_eq!(store.processed_build("app-1", "1.2.0", 7).unwrap().as_deref(), Some("b-7"));
+        assert_eq!(store.processed_build("app-1", "1.2.0", "7").unwrap().as_deref(), Some("b-7"));
         valid.remove();
         server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_body(builds("INVALID")).create();
-        assert!(store.processed_build("app-1", "1.2.0", 7).is_err());
+        assert!(store.processed_build("app-1", "1.2.0", "7").is_err());
 
         let added = server
             .mock("POST", "/v1/builds/b-7/relationships/betaGroups")
-            .match_header("authorization", "Bearer token")
+            .match_header("authorization", mockito::Matcher::Regex("^Bearer .+".into()))
             .match_body(mockito::Matcher::Json(json!({ "data": [{ "type": "betaGroups", "id": "g-2" }] })))
             .with_status(204)
             .create();

@@ -52,6 +52,20 @@ impl ServiceAccount {
     }
 }
 
+/// What the account signs at `now`, in seconds since 1970, to get an access token.
+fn claims(account: &ServiceAccount, now: u64) -> Value {
+    // A minute back, because Google refuses a token from a clock that runs ahead of its own. It also
+    // refuses one that lasts more than an hour.
+    let issued = now - 60;
+    json!({
+        "iss": account.client_email,
+        "scope": SCOPE,
+        "aud": account.token_uri,
+        "iat": issued,
+        "exp": issued + 3600,
+    })
+}
+
 /// What goes out with a release besides the build.
 #[derive(Debug, Default, Clone)]
 pub struct Release {
@@ -88,13 +102,7 @@ impl Play {
             Err(_) => account.token_uri.clone(),
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        let claims = json!({
-            "iss": account.client_email,
-            "scope": SCOPE,
-            "aud": account.token_uri,
-            "iat": now,
-            "exp": now + 3600,
-        });
+        let claims = claims(account, now);
         let key = jsonwebtoken::EncodingKey::from_rsa_pem(account.private_key.as_bytes()).map_err(|error| {
             miette!(
                 code = "submit::invalid_service_account",
@@ -389,4 +397,20 @@ fn check(response: Result<Response<String>, ureq::Error>, action: &str) -> Resul
         _ => "the message from Google Play says what to change",
     };
     Err(miette!(code = "submit::google_play", help = help, "Google Play could not {action} ({status}): {message}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sign_in_starts_a_minute_back_and_lasts_an_hour() {
+        let account = ServiceAccount {
+            client_email: "release@acme.iam.gserviceaccount.com".into(),
+            private_key: String::new(),
+            token_uri: "https://oauth2.googleapis.com/token".into(),
+        };
+        let claims = claims(&account, 1_800_000_000);
+        assert_eq!((claims["iat"].as_u64(), claims["exp"].as_u64()), (Some(1_799_999_940), Some(1_800_003_540)));
+    }
 }
