@@ -59,15 +59,46 @@ fn refused(code: Option<&str>, message: Option<String>) -> Value {
     }
 }
 
-/// The address of a web page the browser can show, encoded as the phones need it: iOS refuses one
-/// with a space. Other schemes, such as `javascript:` or `file:`, would run in or read from the app
+/// The address of a web page the browser can show, encoded as the phones need it: before iOS 17,
+/// `URL(string:)` refuses one with a space or a `|`. Other schemes, such as `javascript:` or `file:`, would run in or read from the app
 /// rather than show a page.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn web_page(url: &str) -> Result<String, Value> {
     match Url::parse(url) {
-        Ok(page) if ["http", "https"].contains(&page.scheme()) && page.has_host() => Ok(page.into()),
+        Ok(page) if ["http", "https"].contains(&page.scheme()) && page.has_host() => Ok(encoded(page).into()),
         _ => Err(refusal("notAllowed", format!("The in-app browser opens http and https pages, not \"{url}\"."))),
     }
+}
+
+/// The address with only the characters RFC 3986 allows. `Url` follows the browsers' rules instead,
+/// and leaves some others as they are, such as `|`, `{`, and a `%` that encodes nothing.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn encoded(mut page: Url) -> Url {
+    let path = percent_encode(page.path());
+    let query = page.query().map(percent_encode);
+    let fragment = page.fragment().map(percent_encode);
+    page.set_path(&path);
+    page.set_query(query.as_deref());
+    page.set_fragment(fragment.as_deref());
+    page
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn percent_encode(part: &str) -> String {
+    let bytes = part.as_bytes();
+    let mut encoded = String::with_capacity(part.len());
+    for (at, &byte) in bytes.iter().enumerate() {
+        let allowed = match byte {
+            b'%' => bytes.get(at + 1..at + 3).is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
+            _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&byte),
+        };
+        if allowed {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 /// The browser's colors around the page. A key this version doesn't know is ignored, as a page may
@@ -203,6 +234,16 @@ mod tests {
             ("https://acme.com/a b", "https://acme.com/a%20b"),
             ("https://acme.com/a%20b", "https://acme.com/a%20b"),
             ("https://acme.com/café", "https://acme.com/caf%C3%A9"),
+            ("https://acme.com/a|b[1]^", "https://acme.com/a%7Cb%5B1%5D%5E"),
+            ("https://acme.com/?q=a|b&f={\"x\":1}", "https://acme.com/?q=a%7Cb&f=%7B%22x%22:1%7D"),
+            ("https://acme.com/?ids[]=1^2`\\", "https://acme.com/?ids%5B%5D=1%5E2%60%5C"),
+            ("https://acme.com/#a|{b}^`\\#c", "https://acme.com/#a%7C%7Bb%7D%5E%60%5C%23c"),
+            ("https://acme.com/100%?a=5%&b=%zz&c=%7c#%", "https://acme.com/100%25?a=5%25&b=%25zz&c=%7c#%25"),
+            (
+                "https://acme.com/a;b=1,2/@me?a=b/c?d+e'(f)*!$~#g/h?i",
+                "https://acme.com/a;b=1,2/@me?a=b/c?d+e%27(f)*!$~#g/h?i",
+            ),
+            ("http://[::1]:8000/a|b", "http://[::1]:8000/a%7Cb"),
         ] {
             assert_eq!(web_page(url).as_deref(), Ok(page));
         }
