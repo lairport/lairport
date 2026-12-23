@@ -1,6 +1,6 @@
-//! `lairport dev`: runs the app's server, queue worker, and Vite on the LAN, plus the Tauri
-//! dev loop or a QR code, and stops them all together. The desktop app runs on this computer, so
-//! `dev desktop` serves on 127.0.0.1 instead.
+//! `lairport dev`: runs the app's server, queue worker, and Vite, plus the Tauri dev loop or a QR
+//! code, and stops them all together. They serve on the LAN only when a phone needs it, and on
+//! 127.0.0.1 for the desktop, a phone over USB, an emulator, a simulator, or a tunnel.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, TcpListener};
@@ -16,9 +16,11 @@ use serde_json::json;
 
 use crate::android::{self, Device};
 use crate::commands::{devices, sync};
+use crate::http::agent_waiting;
 use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
+use crate::tunnel::Tunnel;
 use crate::{DevArgs, Platform, ios, signals, ui};
 
 /// Where phones reach this machine.
@@ -63,6 +65,16 @@ impl Endpoints {
         }
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
         format!("http://{host}:{}", self.port)
+    }
+
+    /// The address the servers listen on: only this machine's own, unless a device reaches them
+    /// over the network. A tunnel and `adb reverse` connect from this machine.
+    fn bind_host(&self) -> &'static str {
+        if self.public_url.is_some() || [LOOPBACK, "localhost", "::1"].contains(&self.host.as_str()) {
+            LOOPBACK
+        } else {
+            "0.0.0.0"
+        }
     }
 }
 
@@ -193,14 +205,17 @@ pub fn plan(
             if !scripts.iter().any(|s| s == script) {
                 return Err(miette!(
                     code = "dev::missing_script",
-                    help = "lairport dev runs the dev:server and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST=0.0.0.0",
+                    help = format!(
+                        "lairport dev runs the dev:server and dev:vite scripts from a `laravel new --rust` app; add them back to package.json, or pass --no-server and run your server yourself with SERVER_HOST={}",
+                        endpoints.bind_host()
+                    ),
                     "package.json has no `{script}` script"
                 ));
             }
         }
         let manager = PackageManager::detect(&project.root);
         let mut server_env = vec![
-            ("SERVER_HOST".to_owned(), "0.0.0.0".to_owned()),
+            ("SERVER_HOST".to_owned(), endpoints.bind_host().to_owned()),
             ("SERVER_PORT".to_owned(), port.to_string()),
             ("APP_URL".to_owned(), url.clone()),
         ];
@@ -236,11 +251,14 @@ pub fn plan(
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
             let port = reverb.server_port.to_string();
             let mut process = match scripts.iter().any(|s| s == "dev:reverb") {
-                true => npm("reverb", "dev:reverb", vec![], vec![], AnsiColors::Cyan),
+                true => {
+                    let host = ("REVERB_SERVER_HOST".to_owned(), endpoints.bind_host().to_owned());
+                    npm("reverb", "dev:reverb", vec![], vec![host], AnsiColors::Cyan)
+                }
                 false => Process::new(
                     "reverb",
                     "cargo",
-                    &["run", "--quiet", "--", "reverb:start", "--host", "0.0.0.0", "--port", &port],
+                    &["run", "--quiet", "--", "reverb:start", "--host", endpoints.bind_host(), "--port", &port],
                     "",
                 ),
             };
@@ -545,15 +563,15 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         _ => None,
     };
     // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
-    let tunnel = match args.tunnel {
-        Some(wanted) if !args.dry_run => {
+    let tunnel = match (args.tunnel, &marker) {
+        (Some(wanted), Some(marker)) => {
             let provider = crate::tunnel::pick(wanted)?;
             let port = plan(&project, &config, &args, Some("https://tunnel"), ios.as_ref())?.0.port;
             ui::step(format!(
                 "Opening a tunnel to port {port} with {}...",
                 ui::cyan(format!("{provider:?}").to_lowercase())
             ));
-            Some(crate::tunnel::open(provider, port)?)
+            Some(crate::tunnel::open(provider, port, marker)?)
         }
         _ => None,
     };
@@ -662,21 +680,27 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     // Read before the build starts: a quick build can install before the server answers.
     let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &config.app.id));
     let stop_watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let ready = || match &watched {
-        Some(device) => {
-            ui::step(format!(
-                "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
-                config.app.name, device.name
-            ));
-            watch_for_launch(
-                device.serial.clone(),
-                config.app.id.clone(),
-                installed_before.clone(),
-                stop_watching.clone(),
-                (config.app.name.clone(), open.clone(), endpoints.clone(), args.no_server),
-            );
+    let ready = || {
+        match &watched {
+            Some(device) => {
+                ui::step(format!(
+                    "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
+                    config.app.name, device.name
+                ));
+                watch_for_launch(
+                    device.serial.clone(),
+                    config.app.id.clone(),
+                    installed_before.clone(),
+                    stop_watching.clone(),
+                    (config.app.name.clone(), open.clone(), endpoints.clone(), args.no_server),
+                );
+            }
+            None => banner(),
         }
-        None => banner(),
+        if let Some(own) = own.clone() {
+            let port = endpoints.port;
+            std::thread::spawn(move || check_own_tunnel(&own, port));
+        }
     };
     let mut quiet = Quiet::default();
     let hear = |process: &str, line: &str| {
@@ -688,11 +712,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
     let code = if args.no_server {
         ready();
-        supervise(&project, marker, processes, None, || {}, hear)
+        supervise(&project, marker, tunnel.as_ref(), processes, None, || {}, hear)
     } else {
         ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
         ui::err_line("");
-        supervise(&project, marker, processes, Some(endpoints.port), ready, hear)
+        supervise(&project, marker, tunnel.as_ref(), processes, Some(endpoints.port), ready, hear)
     };
     stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
     code
@@ -752,6 +776,30 @@ fn own_tunnel(text: &str, from: &str) -> Result<String> {
             },
             "{from} `{text}` is not a public https address"
         )),
+    }
+}
+
+/// Warns when your own tunnel's address doesn't reach this machine.
+fn check_own_tunnel(url: &str, port: u16) {
+    if let Some(problem) = tunnel_problem(url) {
+        ui::warn(format!(
+            "Your tunnel at {url} {problem}. Check that it runs and forwards to port {port} on this computer. A tunnel \
+             in a container needs this computer's network, such as with `docker run --network host`."
+        ));
+    }
+}
+
+/// Requests a tunnel's address once, and says what went wrong when the request didn't get through.
+fn tunnel_problem(url: &str) -> Option<String> {
+    // Not followed to where the app redirects: any answer from the app will do.
+    let request = agent_waiting(Duration::from_secs(30)).get(url).config().max_redirects(0).build();
+    match request.call().map(|answer| answer.status()) {
+        // What tunnels answer when they can't reach this machine; 520 to 530 are Cloudflare's own.
+        Ok(status) if matches!(status.as_u16(), 502..=504 | 520..=530) => {
+            Some(format!("answered with status {status}"))
+        }
+        Ok(_) => None,
+        Err(error) => Some(format!("did not answer ({error})")),
     }
 }
 
@@ -1245,10 +1293,12 @@ impl Drop for Children {
 }
 
 /// Runs every process with prefixed output, calls `ready` once the server accepts connections
-/// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one process exits or Ctrl+C is pressed, stops the rest.
+/// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one
+/// process or the tunnel exits, or Ctrl+C is pressed, stops the rest.
 fn supervise(
     project: &Project,
     marker: &DevMarker,
+    tunnel: Option<&Tunnel>,
     processes: Vec<Process>,
     port: Option<u16>,
     ready: impl FnOnce(),
@@ -1301,7 +1351,8 @@ fn supervise(
         }
         children.0.push((process.name, child));
         // Each child leads its own process group, so a later dev can stop what this one leaves.
-        marker.record(&children.0.iter().map(|(_, child)| child.id()).collect::<Vec<_>>());
+        let groups = tunnel.map(|tunnel| tunnel.group).into_iter().chain(children.0.iter().map(|(_, c)| c.id()));
+        marker.record(&groups.collect::<Vec<_>>());
     }
 
     if port.is_none() {
@@ -1347,6 +1398,16 @@ fn supervise(
         // while another keeps logging, such as Vite, still stops the run.
         if last_exit_check.elapsed() >= std::time::Duration::from_millis(250) {
             last_exit_check = std::time::Instant::now();
+            if let Some(tunnel) = tunnel
+                && let Some(status) = tunnel.exited()
+            {
+                ui::warn(format!(
+                    "The {} tunnel exited with {status}. Stopping the others... Run dev --tunnel again for a new address.",
+                    tunnel.program
+                ));
+                code = 1;
+                break;
+            }
             if let Some((name, status)) =
                 children.0.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
             {
@@ -1364,7 +1425,8 @@ fn supervise(
 }
 
 /// Stops what a `dev` killed without cleaning up (such as with `kill -9`) left running: its
-/// server, Vite, and Tauri still hold the ports and the build lock this run needs.
+/// server, Vite, and Tauri still hold the ports and the build lock this run needs, and its tunnel
+/// is still public.
 fn stop_orphans(project: &Project) {
     for platform in ["ios", "android", "desktop", "web"] {
         let DevState::Orphaned(groups) = project.dev_state(platform) else { continue };
@@ -1388,7 +1450,7 @@ fn stop_orphans(project: &Project) {
             }
         }
         project.clear_dev_marker(platform);
-        ui::info("Stopped the server, Vite, and app processes an earlier lairport dev left running.");
+        ui::info("Stopped the processes an earlier lairport dev left running.");
     }
 }
 
@@ -1407,10 +1469,31 @@ mod tests {
         );
     }
 
+    use std::io::{Read, Write};
     use std::net::IpAddr;
 
     use super::{Quiet, no_device_found, pick_lan_address, tauri_device};
     use crate::android::Device;
+
+    #[test]
+    fn a_tunnel_has_a_problem_only_when_the_app_does_not_answer() {
+        let problem = |answer: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut visitor, _) = listener.accept().unwrap();
+                let _ = visitor.read(&mut [0; 1024]);
+                visitor.write_all(format!("HTTP/1.1 {answer}\r\nContent-Length: 0\r\n\r\n").as_bytes()).unwrap();
+            });
+            super::tunnel_problem(&url)
+        };
+        assert_eq!(problem("502 Bad Gateway").as_deref(), Some("answered with status 502 Bad Gateway"));
+        assert!(problem("530 Origin Error").is_some());
+        // The app's own answers, a redirect to nowhere included.
+        for answer in ["200 OK", "302 Found\r\nLocation: http://127.0.0.1:1/login", "404 Not Found", "500 Oops"] {
+            assert_eq!(problem(answer), None, "{answer}");
+        }
+    }
 
     #[test]
     fn tauri_gets_a_device_name_only_when_it_must_choose() {

@@ -616,6 +616,17 @@ fn dev_dry_run_serves_on_the_lan_with_the_env_port() {
         .stderr(predicate::str::contains("npm run dev:vite -- --host 192.168.1.20 --port 5173 --strictPort"))
         .stderr(predicate::str::contains("tauri").not());
 
+    // Only a phone on the network needs the server to listen there.
+    for private in [&["dev", "desktop"][..], &["dev", "--host", "127.0.0.1"], &["dev", "--host", "localhost"]] {
+        cli(root)
+            .args(private)
+            .arg("--dry-run")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("SERVER_HOST=127.0.0.1 SERVER_PORT=8080"))
+            .stderr(predicate::str::contains("0.0.0.0").not());
+    }
+
     // What the app adds to its own `npm run dev` runs too, reachable from the phone like the server.
     let mut package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
@@ -658,6 +669,8 @@ fn dev_tunnel_serves_built_assets_at_the_tunnel_address() {
         .args(["dev", "android", "--dry-run", "--tunnel"])
         .assert()
         .success()
+        // The tunnel runs on this computer, so the server doesn't listen on the network.
+        .stderr(predicate::str::contains("SERVER_HOST=127.0.0.1 SERVER_PORT=8080"))
         // The tunnel holds idle connections longer than the server's 75 seconds.
         .stderr(predicate::str::contains("APP_URL='https://<tunnel address>' SERVER_IDLE_TIMEOUT=0 npm run dev:server"))
         .stderr(predicate::str::contains("npm run build -- --watch"))
@@ -751,6 +764,7 @@ fn dev_url_uses_your_own_tunnel_and_builds_may_load_it() {
         .args(["dev", "android", "--dry-run", "--url", "https://dev.acme.com/"])
         .assert()
         .success()
+        .stderr(predicate::str::contains("SERVER_HOST=127.0.0.1 SERVER_PORT=8080"))
         .stderr(predicate::str::contains("APP_URL=https://dev.acme.com SERVER_IDLE_TIMEOUT=0 npm run dev:server"))
         .stderr(predicate::str::contains("npm run build -- --watch"))
         .stderr(predicate::str::contains(r#""url":"https://dev.acme.com/""#));
@@ -1646,7 +1660,9 @@ esac
         .success()
         .stderr(predicate::str::contains(format!("{} -s ZY22J64W7V reverse tcp:8080 tcp:8080", adb.display())))
         .stderr(predicate::str::contains("reverse tcp:5173 tcp:5173"))
-        .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
+        .stderr(predicate::str::contains(
+            "SERVER_HOST=127.0.0.1 SERVER_PORT=8080 APP_URL=http://127.0.0.1:8080 npm run dev:server",
+        ))
         .stderr(predicate::str::contains("npm run dev:vite -- --host 127.0.0.1 --port 5173"))
         // With one device, Tauri takes it without matching a name, which can miss a phone.
         .stderr(predicate::str::contains("tauri android dev --config"))
@@ -1674,12 +1690,26 @@ esac
         .assert()
         .success()
         .stderr(predicate::str::contains("-s ZY22J64W7V reverse tcp:6001 tcp:6002"))
-        .stderr(predicate::str::contains("cargo run --quiet -- reverb:start --host 0.0.0.0 --port 6002"))
+        .stderr(predicate::str::contains("cargo run --quiet -- reverb:start --host 127.0.0.1 --port 6002"))
         .stderr(predicate::str::contains("VITE_REVERB_HOST=127.0.0.1 npm run dev:vite"));
     dev(&["--host", "192.168.1.20"])
         .assert()
         .success()
+        .stderr(predicate::str::contains("cargo run --quiet -- reverb:start --host 0.0.0.0 --port 6002"))
         .stderr(predicate::str::contains("VITE_REVERB_HOST=192.168.1.20 npm run dev:vite"));
+
+    // The app's own dev:reverb script hears the address to listen on the way Reverb reads it.
+    let package = std::fs::read_to_string(root.join("package.json")).unwrap();
+    let mut with_reverb: serde_json::Value = serde_json::from_str(&package).unwrap();
+    with_reverb["scripts"]["dev:reverb"] = "cargo run -- reverb:start".into();
+    std::fs::write(root.join("package.json"), with_reverb.to_string()).unwrap();
+    for (extra, listens_on) in [(&[][..], "127.0.0.1"), (&["--host", "192.168.1.20"], "0.0.0.0")] {
+        dev(extra)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(format!("REVERB_SERVER_HOST={listens_on} npm run dev:reverb")));
+    }
+    std::fs::write(root.join("package.json"), package).unwrap();
 
     // Without the `reverb` feature there is no Reverb to start or forward to, so dev says so.
     std::fs::write(root.join("Cargo.toml"), &manifest).unwrap();
@@ -3267,11 +3297,18 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
         .env("APP_KEY", "base64:test")
         .timeout(std::time::Duration::from_secs(30))
         .assert()
-        .stderr(predicate::str::contains(
-            "Stopped the server, Vite, and app processes an earlier lairport dev left running.",
-        ));
+        .stderr(predicate::str::contains("Stopped the processes an earlier lairport dev left running."));
     assert!(!group_alive(), "the orphaned group was stopped");
     assert!(!marker.exists());
+}
+
+/// The process groups in the marker of `lairport dev`.
+#[cfg(unix)]
+fn dev_groups(root: &Path) -> Vec<i32> {
+    let run = std::fs::read_to_string(root.join("target/mobile-build/lairport-dev-web.pid")).unwrap_or_default();
+    let run: serde_json::Value = serde_json::from_str(&run).unwrap_or_default();
+    let groups = run["groups"].as_array().cloned().unwrap_or_default();
+    groups.iter().map(|group| group["id"].as_i64().unwrap() as i32).collect()
 }
 
 /// `command` ready to start in the background, to interrupt it.
@@ -3410,8 +3447,98 @@ fn an_interrupt_while_the_tunnel_opens_stops_it() {
 
     let mut child = in_background(&dev).spawn().unwrap();
     let tunnel = process_id(&pid);
+    // Marked before it has an address, so a dev killed here leaves nothing the next one can't stop.
+    assert!(within(10, || dev_groups(root) == [tunnel]), "the marker names {:?}", dev_groups(root));
     assert_eq!(interrupt(&mut child, libc::SIGTERM), Some(130));
-    assert!(!runs(tunnel), "the tunnel still runs");
+    assert!(!runs(-tunnel), "the tunnel still runs");
+}
+
+/// `lairport dev --tunnel` with a cloudflared that opens a tunnel and then runs `after`, and
+/// scripts that run until they are stopped.
+#[cfg(unix)]
+fn dev_through_a_tunnel(root: &Path, port: &str, after: &str) -> Command {
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    for script in ["dev:server", "dev:queue", "build"] {
+        // The shell ignores the --watch that dev adds.
+        package["scripts"][script] = "sh -c 'sleep 300' stub".into();
+    }
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    fake_program(
+        &root.join("bin/cloudflared"),
+        &format!(
+            "[ \"$1\" != --version ] || exit 0\n\
+             echo 'INF |  https://calm-river.trycloudflare.com  |'\n\
+             echo 'INF Registered tunnel connection connIndex=0'\n{after}\n"
+        ),
+    );
+    let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+    let mut dev = cli(root);
+    dev.args(["dev", "--tunnel", "cloudflared", "--port", port]).env("PATH", path).env("APP_KEY", "base64:test");
+    dev
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_stops_when_its_tunnel_exits() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // An exit without an error ends the public address too.
+    for (after, status) in [("sleep 1; exit 3", "exit status: 3"), ("sleep 1", "exit status: 0")] {
+        dev_through_a_tunnel(root, "18084", after)
+            .timeout(std::time::Duration::from_secs(60))
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(format!("The cloudflared tunnel exited with {status}.")));
+    }
+    assert!(!root.join("target/mobile-build/lairport-dev-web.pid").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_dev_stops_the_tunnel_of_a_killed_one() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut killed = in_background(&dev_through_a_tunnel(root, "18085", "exec sleep 300")).spawn().unwrap();
+    let started = within(30, || dev_groups(root).len() == 4);
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    let groups = dev_groups(root);
+    let left = groups.iter().filter(|group| runs(-**group)).count();
+
+    let next = dev_through_a_tunnel(root, "18085", "exit 3").timeout(std::time::Duration::from_secs(60)).assert();
+    let stopped = !groups.iter().any(|group| runs(-group));
+    for group in &groups {
+        // SAFETY: a group this test started, which is gone when the test passes.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    assert!(started && left == 4, "the tunnel and three scripts ran: {groups:?}");
+    next.code(1).stderr(predicate::str::contains("Stopped the processes an earlier lairport dev left running."));
+    assert!(stopped, "some of {groups:?} still run");
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_warns_when_your_own_tunnel_does_not_answer_and_goes_on() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut dev = cli(root);
+    // `.invalid` never resolves.
+    dev.args(["dev", "--no-server", "--port", "18086", "--url", "https://dev.acme.invalid"]);
+    let log = root.join("dev.log");
+    let mut child = in_background(&dev).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
+    let output = || std::fs::read_to_string(&log).unwrap();
+    let warned = within(60, || output().contains("Your tunnel at https://dev.acme.invalid"));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let goes_on = child.try_wait().unwrap().is_none();
+    let code = interrupt(&mut child, libc::SIGINT);
+    assert!(warned, "{}", output());
+    assert!(output().contains("forwards to port 18086"), "{}", output());
+    assert!(goes_on, "{}", output());
+    assert_eq!(code, Some(0));
 }
 
 #[cfg(unix)]
@@ -3489,14 +3616,8 @@ fn closing_the_terminal_stops_every_dev_process() {
     drop(inside_fd);
 
     let marker = root.join("target/mobile-build/lairport-dev-web.pid");
-    let groups = || -> Vec<i32> {
-        let run = std::fs::read_to_string(&marker).unwrap_or_default();
-        let run: serde_json::Value = serde_json::from_str(&run).unwrap_or_default();
-        let groups = run["groups"].as_array().cloned().unwrap_or_default();
-        groups.iter().map(|group| group["id"].as_i64().unwrap() as i32).collect()
-    };
-    let started = within(30, || groups().len() == 3);
-    let groups = groups();
+    let started = within(30, || dev_groups(root).len() == 3);
+    let groups = dev_groups(root);
     drop(terminal);
 
     let stopped = within(10, || child.try_wait().unwrap().is_some() && !groups.iter().any(|group| runs(-group)));

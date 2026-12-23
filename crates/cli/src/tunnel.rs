@@ -2,13 +2,14 @@
 //! machine's network. It uses whichever tunnel the developer has installed.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
 
-use crate::process::read_lines;
+use crate::process::{read_lines, stop};
+use crate::project::DevMarker;
 use crate::signals::{self, Finally};
 
 /// A tunnel program `dev --tunnel` can run.
@@ -97,27 +98,42 @@ fn install_help() -> String {
 /// A running tunnel, stopped when dropped or when an interrupt ends the command.
 pub struct Tunnel {
     pub url: String,
+    /// The program that runs it, such as `cloudflared`.
+    pub program: &'static str,
+    /// The process group the program leads.
+    pub group: u32,
+    child: Arc<Mutex<Child>>,
     _stop: Finally,
 }
 
-/// Opens a tunnel to `port` on this machine and waits for its public address.
-pub fn open(provider: Provider, port: u16) -> Result<Tunnel> {
-    match open_with(provider, port, false) {
+impl Tunnel {
+    /// How the program ended, once it has.
+    pub fn exited(&self) -> Option<ExitStatus> {
+        self.child.lock().unwrap_or_else(PoisonError::into_inner).try_wait().ok().flatten()
+    }
+}
+
+/// Opens a tunnel to `port` on this machine and waits for its public address. `marker` names its
+/// process group from the start, so a later `dev` can stop it if this one is killed.
+pub fn open(provider: Provider, port: u16, marker: &DevMarker) -> Result<Tunnel> {
+    match open_with(provider, port, false, marker) {
         Err(err) if provider == Provider::Cloudflared && err.to_string().contains("quic") => {
-            open_with(provider, port, true)
+            open_with(provider, port, true, marker)
         }
         other => other,
     }
 }
 
-fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
-    let mut child = Command::new(provider.program())
-        .args(provider.args(port, http2))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+fn open_with(provider: Provider, port: u16, http2: bool, marker: &DevMarker) -> Result<Tunnel> {
+    let mut command = Command::new(provider.program());
+    command.args(provider.args(port, http2)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .spawn()
         .map_err(|error| miette!(code = "dev::tunnel_failed", "cannot start `{}`: {error}", provider.program()))?;
+    let group = child.id();
+    marker.record(&[group]);
 
     let (tx, rx) = mpsc::channel::<String>();
     for stream in [
@@ -137,10 +153,10 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
         });
     }
     drop(tx);
-    let stop = signals::finally(move || {
-        let _ = child.kill();
-        let _ = child.wait();
-    })?;
+    let child = Arc::new(Mutex::new(child));
+    let stopped = child.clone();
+    let stop = signals::finally(move || stop([&mut *stopped.lock().unwrap_or_else(PoisonError::into_inner)]))?;
+    let tunnel = |url| Tunnel { url, program: provider.program(), group, child, _stop: stop };
 
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut output = Vec::new();
@@ -156,7 +172,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
                     found_url = Some(url);
                     if registered {
                         std::thread::spawn(move || for _ in rx {});
-                        return Ok(Tunnel { url: found_url.expect("just set"), _stop: stop });
+                        return Ok(tunnel(found_url.expect("just set")));
                     }
                     continue;
                 }
@@ -164,7 +180,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
                     registered = true;
                     if let Some(url) = found_url {
                         std::thread::spawn(move || for _ in rx {});
-                        return Ok(Tunnel { url, _stop: stop });
+                        return Ok(tunnel(url));
                     }
                 }
                 if provider == Provider::Cloudflared && line.contains("Failed to dial a quic connection") {
@@ -178,7 +194,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
             Err(mpsc::RecvTimeoutError::Timeout) => break,
         }
     }
-    drop(stop);
+    drop(tunnel);
     let tail: Vec<&str> = output.iter().rev().take(8).rev().map(String::as_str).collect();
     Err(miette!(
         code = "dev::tunnel_failed",
