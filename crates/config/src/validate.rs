@@ -9,7 +9,7 @@ use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
 use crate::plugins::{ALWAYS_ON, PLUGINS};
-use crate::{AutomationPlatform, Config, CustomPlugin};
+use crate::{AutomationPlatform, Config, CustomPlugin, ShellArg};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -23,6 +23,10 @@ pub(crate) const TEAM_ID_PATTERN: &str = r"^[A-Z0-9]{10}$";
 pub(crate) const COLOR_PATTERN: &str = r"^#[0-9A-Fa-f]{6}$";
 pub(crate) const SCHEME_PATTERN: &str = r"^[a-z][a-z0-9+.-]*$";
 pub(crate) const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$";
+/// A host with an optional port, for `network.hosts`.
+pub(crate) const NETWORK_HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(:[0-9]{1,5})?$";
+pub(crate) const CLI_ARG_PATTERN: &str = r"^[A-Za-z0-9][A-Za-z0-9_-]*$";
+pub(crate) const CLI_SHORT_PATTERN: &str = r"^[A-Za-z0-9]$";
 /// The characters of an SPDX expression: identifiers, `+`, `:`, parentheses, and `AND`, `OR`, `WITH`.
 pub(crate) const SPDX_EXPRESSION_PATTERN: &str = r"^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$";
 pub(crate) const REPO_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
@@ -41,6 +45,9 @@ static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(TEAM_ID_PATTERN));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re(COLOR_PATTERN));
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(SCHEME_PATTERN));
 static HOST: LazyLock<Regex> = LazyLock::new(|| re(HOST_PATTERN));
+static NETWORK_HOST: LazyLock<Regex> = LazyLock::new(|| re(NETWORK_HOST_PATTERN));
+static CLI_ARG: LazyLock<Regex> = LazyLock::new(|| re(CLI_ARG_PATTERN));
+static CLI_SHORT: LazyLock<Regex> = LazyLock::new(|| re(CLI_SHORT_PATTERN));
 static SPDX_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| re(SPDX_EXPRESSION_PATTERN));
 /// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
 pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
@@ -358,6 +365,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         ("NSLocationWhenInUseUsageDescription", "permissions.location"),
         ("NSContactsUsageDescription", "permissions.contacts"),
         ("NSFaceIDUsageDescription", "permissions.biometrics"),
+        ("NFCReaderUsageDescription", "permissions.nfc"),
     ];
     for key in config.ios.info_plist.keys() {
         if let Some((_, instead)) = owned_keys.iter().find(|(owned, _)| owned == key) {
@@ -458,6 +466,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         ("location", &config.permissions.location),
         ("contacts", &config.permissions.contacts),
         ("biometrics", &config.permissions.biometrics),
+        ("nfc", &config.permissions.nfc),
     ];
     for (key, reason) in permissions {
         if reason.as_ref().is_some_and(|reason| reason.trim().is_empty()) {
@@ -490,6 +499,10 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     validate_tabs(config, &mut invalid);
     validate_menu(config, &mut invalid);
     validate_oauth(config, &mut invalid);
+    validate_network(config, &mut invalid);
+    validate_shell(config, &mut invalid);
+    validate_cli(config, &mut invalid);
+    validate_updater(config, &mut invalid);
     validate_cloud(config, &mut invalid);
 
     for (index, rule) in config.rules.iter().enumerate() {
@@ -503,13 +516,11 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             );
         }
         for (pattern_index, pattern) in rule.patterns.iter().enumerate() {
-            if let Err(error) = Regex::new(pattern) {
-                let detail = error.to_string();
-                let reason = detail.lines().last().unwrap_or("invalid").trim().trim_start_matches("error: ");
+            if let Err(reason) = compiles(pattern) {
                 invalid(
                     at.clone().key("patterns").index(pattern_index),
                     format!("`{pattern}` is not a valid regular expression"),
-                    reason,
+                    &reason,
                     Some("patterns use Rust regex syntax: https://docs.rs/regex/#syntax".into()),
                 );
             }
@@ -550,6 +561,14 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         validate_custom_plugin(name, plugin, &mut issues);
     }
     issues
+}
+
+/// Whether `pattern` is a regular expression, or else why not.
+fn compiles(pattern: &str) -> Result<(), String> {
+    Regex::new(pattern).map(drop).map_err(|error| {
+        let detail = error.to_string();
+        detail.lines().last().unwrap_or("invalid").trim().trim_start_matches("error: ").to_owned()
+    })
 }
 
 type Report<'a> = dyn FnMut(KeyPath, String, &str, Option<String>) + 'a;
@@ -953,6 +972,167 @@ fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
             "no scheme to come back to",
             Some("add `schemes = [\"acme\"]` under [deep_links], with your app's own scheme".into()),
         );
+    }
+}
+
+fn validate_network(config: &Config, invalid: &mut Report<'_>) {
+    for (index, host) in config.network.hosts.iter().enumerate() {
+        let at = path("network.hosts").index(index);
+        if host == "*" {
+            invalid(
+                at,
+                "`*` in `network.hosts` lets pages reach every server".into(),
+                "every server",
+                Some("name each host, such as `api.acme.com`".into()),
+            );
+            continue;
+        }
+        let port = host.split_once(':').map(|(_, port)| port);
+        if NETWORK_HOST.is_match(host) && port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port > 0)) {
+            continue;
+        }
+        let bare = Url::parse(host).ok().and_then(|url| {
+            let name = url.host_str()?;
+            Some(url.port().map_or_else(|| name.to_owned(), |port| format!("{name}:{port}")))
+        });
+        let help = match bare {
+            Some(bare) => format!("list the host only, as `{bare}`"),
+            None => "use a hostname such as `api.acme.com`, `*.acme.dev` for every subdomain, or `api.acme.com:8443` \
+                     for a port"
+                .into(),
+        };
+        invalid(at, format!("`{host}` is not a hostname"), "invalid host", Some(help));
+    }
+}
+
+/// Programs that run any code they are given, so a pattern can't limit what a page does with them.
+const INTERPRETERS: [&str; 15] = [
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "cmd",
+    "powershell",
+    "pwsh",
+    "env",
+    "sudo",
+    "python",
+    "node",
+    "perl",
+    "ruby",
+    "osascript",
+];
+
+/// Whether `program` is one of [`INTERPRETERS`], also by its path, as `bash.exe`, or as `python3.12`.
+fn is_interpreter(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).trim().to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    INTERPRETERS.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
+}
+
+fn validate_shell(config: &Config, invalid: &mut Report<'_>) {
+    for (name, command) in &config.shell.commands {
+        let at = path("shell.commands").key(name);
+        let takes_text = command.args.iter().any(|arg| matches!(arg, ShellArg::Pattern { .. }));
+        if command.program.trim().is_empty() {
+            invalid(
+                at.clone().key("program"),
+                format!("`shell.commands.{name}` needs a program"),
+                "no program",
+                Some("name the program to run, such as `ffmpeg`".into()),
+            );
+        } else if takes_text && is_interpreter(&command.program) {
+            invalid(
+                at.clone().key("program"),
+                format!("`{}` with a pattern runs any command a page sends", command.program),
+                "runs any command",
+                Some("set `program` to the tool itself, or give fixed `args`".into()),
+            );
+        }
+        for (index, arg) in command.args.iter().enumerate() {
+            let ShellArg::Pattern { pattern } = arg else { continue };
+            // Alone first, so that a stray `)` can't close the group.
+            if let Err(reason) = compiles(pattern).and_then(|()| compiles(&format!("^{}$", whole_argument(pattern)))) {
+                invalid(
+                    at.clone().key("args").index(index).key("pattern"),
+                    format!("`{pattern}` is not a valid regular expression"),
+                    &reason,
+                    Some("patterns use Rust regex syntax: https://docs.rs/regex/#syntax".into()),
+                );
+            }
+        }
+    }
+}
+
+/// `pattern` as the `shell` plugin must get it to match a whole argument. The plugin adds only `^`
+/// and `$`, which without a group leave each side of `a|b` open at one end.
+pub(crate) fn whole_argument(pattern: &str) -> String {
+    format!("(?:{pattern})")
+}
+
+fn validate_cli(config: &Config, invalid: &mut Report<'_>) {
+    // The app stops at launch when two options share a name, also with its own `--help` and `--version`.
+    let mut names = HashSet::from(["help", "version"]);
+    let mut shorts = HashSet::from(["h", "V"]);
+    for (index, arg) in config.cli.args.iter().enumerate() {
+        let at = path("cli.args").index(index);
+        if !CLI_ARG.is_match(&arg.name) {
+            invalid(
+                at.clone().key("name"),
+                format!("`{}` is not an option name", arg.name),
+                "invalid name",
+                Some(
+                    "use letters, digits, and dashes, without the dashes in front, such as `open` for `--open`".into(),
+                ),
+            );
+        } else if !names.insert(&arg.name) {
+            invalid(
+                at.clone().key("name"),
+                format!("`--{}` is already an option", arg.name),
+                "duplicate name",
+                Some("choose another name; every app has `--help` and `--version`".into()),
+            );
+        }
+        let Some(short) = &arg.short else { continue };
+        if !CLI_SHORT.is_match(short) {
+            invalid(
+                at.clone().key("short"),
+                format!("`{short}` is not one letter or digit"),
+                "invalid short name",
+                Some("use one letter or digit without the dash, such as `o` for `-o`".into()),
+            );
+        } else if !shorts.insert(short) {
+            invalid(
+                at.clone().key("short"),
+                format!("`-{short}` is already an option"),
+                "duplicate short name",
+                Some("choose another letter; every app has `-h` and `-V`".into()),
+            );
+        }
+    }
+}
+
+fn validate_updater(config: &Config, invalid: &mut Report<'_>) {
+    let Some(text) = &config.updater.url else { return };
+    match Url::parse(text) {
+        Err(error) => invalid(
+            path("updater.url"),
+            format!("`{text}` is not a URL: {error}"),
+            "invalid URL",
+            Some("use the full address, such as `https://acme.com/updates/{{target}}-{{arch}}.json`".into()),
+        ),
+        Ok(url) if url.scheme() != "https" && !(url.scheme() == "http" && is_local(&url)) => invalid(
+            path("updater.url"),
+            "`updater.url` must use https".into(),
+            "not https",
+            Some(
+                "a release build refuses to update over plain http; set `updater.url` to an https address, or remove it \
+                 to use `server.url`"
+                    .into(),
+            ),
+        ),
+        Ok(_) => {}
     }
 }
 

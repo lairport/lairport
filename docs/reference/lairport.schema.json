@@ -98,6 +98,28 @@
         "transfer": false
       }
     },
+    "network": {
+      "$ref": "#/$defs/Network",
+      "description": "The servers that pages reach through the `http` and `websocket` plugins.",
+      "default": {
+        "hosts": []
+      }
+    },
+    "shell": {
+      "$ref": "#/$defs/Shell",
+      "description": "The programs that pages run through the `shell` plugin, on the desktop.",
+      "default": {}
+    },
+    "cli": {
+      "$ref": "#/$defs/Cli",
+      "description": "The command line options that the desktop app reads through the `cli` plugin.",
+      "default": {}
+    },
+    "updater": {
+      "$ref": "#/$defs/Updater",
+      "description": "Where the desktop app gets its updates, for the `updater` plugin. Phones update through\ntheir stores.",
+      "default": {}
+    },
     "tabs": {
       "type": "array",
       "items": {
@@ -685,6 +707,16 @@
             "Unlock Acme with Face ID."
           ]
         },
+        "nfc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the app reads and writes NFC tags.",
+          "examples": [
+            "Read the tag on your equipment."
+          ]
+        },
         "notifications": {
           "type": "boolean",
           "description": "Whether the app shows notifications (POST_NOTIFICATIONS on Android).",
@@ -1004,6 +1036,171 @@
         "linux"
       ],
       "description": "A system the app runs on."
+    },
+    "Network": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+(:[0-9]{1,5})?$"
+          },
+          "description": "Hosts that pages reach besides their own, over `https` and `wss`, such as `api.acme.com`,\nor `*.acme.dev` for every subdomain. Add a port as `api.acme.com:8443`. Defaults to none:\nthe page's own host always works.",
+          "default": [],
+          "examples": [
+            [
+              "api.acme.com"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Shell": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ShellCommand"
+          },
+          "description": "Each program that pages may run, in a table named after it, such as\n`[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`.\nDefaults to none, so pages can run nothing."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ShellCommand": {
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": "string",
+          "description": "The program, by its name or its full path. It must be installed on the user's computer.",
+          "examples": [
+            "ffmpeg"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellArg"
+          },
+          "description": "The arguments the program gets, in order. Text is always sent as written, and\n`{ pattern = \"[a-z]+\" }` takes an argument from the page. Defaults to none.",
+          "examples": [
+            [
+              "-version"
+            ]
+          ]
+        }
+      },
+      "required": [
+        "program"
+      ],
+      "description": "A program that pages may run.",
+      "additionalProperties": false
+    },
+    "ShellArg": {
+      "description": "An argument as fixed text, or a pattern for what a page may send.",
+      "type": [
+        "string",
+        "object"
+      ],
+      "properties": {
+        "pattern": {
+          "description": "A regular expression that the page's whole argument must match.",
+          "type": "string",
+          "examples": [
+            "[a-z]+"
+          ]
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "additionalProperties": false
+    },
+    "Cli": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CliArg"
+          },
+          "description": "The options, each under its own `[[cli.args]]`. Pages read them with\n`native.cli.matches()`. Defaults to none."
+        }
+      },
+      "additionalProperties": false
+    },
+    "CliArg": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The option's name, without the dashes: `open` for `--open`.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "examples": [
+            "open"
+          ]
+        },
+        "short": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One letter or digit that also sets the option: `o` for `-o`.",
+          "pattern": "^[A-Za-z0-9]$",
+          "examples": [
+            "o"
+          ]
+        },
+        "takes_value": {
+          "type": "boolean",
+          "description": "Whether a value follows the option, as in `--open /receipts`. Defaults to `false`.",
+          "default": false
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the option does, for the app's `--help`.",
+          "examples": [
+            "The page to open."
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "An option of the desktop app's command line, such as `--open /receipts`.",
+      "additionalProperties": false
+    },
+    "Updater": {
+      "type": "object",
+      "properties": {
+        "public_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The public half of the key that signs your updates. `lairport install updater` writes it.",
+          "examples": [
+            "dW50cnVzdGVk..."
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The address of the file that describes the newest version. The app fills in `{{target}}`,\nsuch as `windows`, and `{{arch}}`, such as `x86_64`. Must use `https`, except\n`localhost` in a debug build. Defaults to `/updates/{{target}}-{{arch}}.json` on `server.url`.",
+          "examples": [
+            "https://acme.com/updates/{{target}}-{{arch}}.json"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Tab": {
       "type": "object",
@@ -1572,6 +1769,60 @@
             "store": false,
             "transfer": false
           }
+        },
+        "network": {
+          "$ref": "#/$defs/Network",
+          "description": "The servers that pages reach through the `http` and `websocket` plugins.",
+          "default": {
+            "hosts": []
+          }
+        },
+        "shell": {
+          "type": "object",
+          "properties": {
+            "commands": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "program": {
+                    "type": "string",
+                    "description": "The program, by its name or its full path. It must be installed on the user's computer.",
+                    "examples": [
+                      "ffmpeg"
+                    ]
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/ShellArg"
+                    },
+                    "description": "The arguments the program gets, in order. Text is always sent as written, and\n`{ pattern = \"[a-z]+\" }` takes an argument from the page. Defaults to none.",
+                    "examples": [
+                      [
+                        "-version"
+                      ]
+                    ]
+                  }
+                },
+                "description": "A program that pages may run.",
+                "additionalProperties": false
+              },
+              "description": "Each program that pages may run, in a table named after it, such as\n`[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`.\nDefaults to none, so pages can run nothing."
+            }
+          },
+          "description": "The programs that pages run through the `shell` plugin, on the desktop.",
+          "additionalProperties": false
+        },
+        "cli": {
+          "$ref": "#/$defs/Cli",
+          "description": "The command line options that the desktop app reads through the `cli` plugin.",
+          "default": {}
+        },
+        "updater": {
+          "$ref": "#/$defs/Updater",
+          "description": "Where the desktop app gets its updates, for the `updater` plugin. Phones update through\ntheir stores.",
+          "default": {}
         },
         "tabs": {
           "type": "array",

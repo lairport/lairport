@@ -3189,6 +3189,7 @@ impl Config {
             ("NSLocationWhenInUseUsageDescription", &p.location),
             ("NSContactsUsageDescription", &p.contacts),
             ("NSFaceIDUsageDescription", &p.biometrics),
+            ("NFCReaderUsageDescription", &p.nfc),
         ];
         let mut entries = BTreeMap::from([("CFBundleDisplayName".to_owned(), json!(self.app.name))]);
         entries.extend(reasons.into_iter().filter_map(|(key, reason)| Some((key.to_owned(), json!(reason.as_ref()?)))));

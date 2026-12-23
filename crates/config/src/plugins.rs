@@ -563,6 +563,7 @@ impl Config {
             "location" => p.location.is_some(),
             "contacts" => p.contacts.is_some(),
             "biometrics" => p.biometrics.is_some(),
+            "nfc" => p.nfc.is_some(),
             "notifications" => p.notifications,
             _ => false,
         }

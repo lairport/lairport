@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::plugins::{Os, PHONES};
 use crate::validate::{
-    APP_ID_PATTERN, COLOR_PATTERN, CRATE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK,
-    MAJOR_MINOR_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN,
-    SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
+    APP_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK,
+    LOWEST_MIN_SDK, MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN,
+    PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
+    VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -44,6 +45,19 @@ pub struct Config {
     /// Plugins to install, such as `haptics = true`.
     #[serde(default)]
     pub plugins: Plugins,
+    /// The servers that pages reach through the `http` and `websocket` plugins.
+    #[serde(default)]
+    pub network: Network,
+    /// The programs that pages run through the `shell` plugin, on the desktop.
+    #[serde(default)]
+    pub shell: Shell,
+    /// The command line options that the desktop app reads through the `cli` plugin.
+    #[serde(default)]
+    pub cli: Cli,
+    /// Where the desktop app gets its updates, for the `updater` plugin. Phones update through
+    /// their stores.
+    #[serde(default)]
+    pub updater: Updater,
     /// The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides
     /// on others, such as the login page, and while the keyboard is open.
     #[serde(default)]
@@ -466,6 +480,10 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["Unlock Acme with Face ID."]))]
     pub biometrics: Option<String>,
+    /// Why the app reads and writes NFC tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["Read the tag on your equipment."]))]
+    pub nfc: Option<String>,
     /// Whether the app shows notifications (POST_NOTIFICATIONS on Android).
     #[serde(default)]
     pub notifications: bool,
@@ -695,6 +713,109 @@ impl JsonSchema for CustomPermission {
             "required": ["identifier"]
         })
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Network {
+    /// Hosts that pages reach besides their own, over `https` and `wss`, such as `api.acme.com`,
+    /// or `*.acme.dev` for every subdomain. Add a port as `api.acme.com:8443`. Defaults to none:
+    /// the page's own host always works.
+    #[serde(default)]
+    #[schemars(inner(regex(pattern = NETWORK_HOST_PATTERN)), extend("examples" = [["api.acme.com"]]))]
+    pub hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Shell {
+    /// Each program that pages may run, in a table named after it, such as
+    /// `[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`.
+    /// Defaults to none, so pages can run nothing.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub commands: std::collections::BTreeMap<String, ShellCommand>,
+}
+
+/// A program that pages may run.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ShellCommand {
+    /// The program, by its name or its full path. It must be installed on the user's computer.
+    #[schemars(extend("examples" = ["ffmpeg"]))]
+    pub program: String,
+    /// The arguments the program gets, in order. Text is always sent as written, and
+    /// `{ pattern = "[a-z]+" }` takes an argument from the page. Defaults to none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("examples" = [["-version"]]))]
+    pub args: Vec<ShellArg>,
+}
+
+/// An argument of a shell command: fixed text, or a pattern for what a page may send.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ShellArg {
+    Fixed(String),
+    Pattern { pattern: String },
+}
+
+/// One schema for both forms, as for [`CustomPermission`].
+impl JsonSchema for ShellArg {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ShellArg".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "An argument as fixed text, or a pattern for what a page may send.",
+            "type": ["string", "object"],
+            "properties": {
+                "pattern": {
+                    "description": "A regular expression that the page's whole argument must match.",
+                    "type": "string",
+                    "examples": ["[a-z]+"]
+                }
+            },
+            "required": ["pattern"]
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Cli {
+    /// The options, each under its own `[[cli.args]]`. Pages read them with
+    /// `native.cli.matches()`. Defaults to none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<CliArg>,
+}
+
+/// An option of the desktop app's command line, such as `--open /receipts`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CliArg {
+    /// The option's name, without the dashes: `open` for `--open`.
+    #[schemars(regex(pattern = CLI_ARG_PATTERN), extend("examples" = ["open"]))]
+    pub name: String,
+    /// One letter or digit that also sets the option: `o` for `-o`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = CLI_SHORT_PATTERN), extend("examples" = ["o"]))]
+    pub short: Option<String>,
+    /// Whether a value follows the option, as in `--open /receipts`. Defaults to `false`.
+    #[serde(default)]
+    pub takes_value: bool,
+    /// What the option does, for the app's `--help`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["The page to open."]))]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Updater {
+    /// The public half of the key that signs your updates. `lairport install updater` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["dW50cnVzdGVk..."]))]
+    pub public_key: Option<String>,
+    /// The address of the file that describes the newest version. The app fills in `{{target}}`,
+    /// such as `windows`, and `{{arch}}`, such as `x86_64`. Must use `https`, except
+    /// `localhost` in a debug build. Defaults to `/updates/{{target}}-{{arch}}.json` on `server.url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["https://acme.com/updates/{{target}}-{{arch}}.json"]))]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

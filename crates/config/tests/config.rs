@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
     AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, Os, PHONES, PLUGINS,
-    PlayTrack, Presentation, TabIcon, app_id_problem,
+    PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem,
 };
 use serde_json::json;
 
@@ -871,6 +871,10 @@ fn the_schema_documents_every_table() {
             "deep_links",
             "permissions",
             "plugins",
+            "network",
+            "shell",
+            "cli",
+            "updater",
             "tabs",
             "header",
             "menu",
@@ -921,10 +925,14 @@ fn the_schema_refuses_unknown_keys_and_bad_values() {
         ("Splash", "background"),
         ("Splash", "dark_background"),
         ("CloudSettings", "repo"),
+        ("CliArg", "name"),
+        ("CliArg", "short"),
     ] {
         assert!(defs[table]["properties"][key]["pattern"].is_string(), "{table}.{key}");
     }
-    for (table, key) in [("Server", "allowed_hosts"), ("DeepLinks", "hosts"), ("DeepLinks", "schemes")] {
+    for (table, key) in
+        [("Server", "allowed_hosts"), ("DeepLinks", "hosts"), ("DeepLinks", "schemes"), ("Network", "hosts")]
+    {
         assert!(defs[table]["properties"][key]["items"]["pattern"].is_string(), "{table}.{key}");
     }
     assert_eq!(defs["Android"]["properties"]["min_sdk"]["minimum"], 24);
@@ -1598,6 +1606,216 @@ fn a_profile_can_change_a_custom_plugin_and_the_server_steps_over_a_bad_one() {
     let (config, issues) = Config::parse_lenient(&bad, "lairport.toml", None).unwrap();
     assert!(!issues.is_empty());
     assert!(config.plugins.custom.contains_key("hello"));
+}
+
+/// The only problem in the minimal file with `tables` added: its path, line, message, and help.
+/// `tables` starts on line 8.
+fn only_problem(tables: &str) -> (String, usize, String, String) {
+    let mut problems = summary(&errors(&format!("{MINIMAL}\n{tables}\n")));
+    assert_eq!(problems.len(), 1, "{tables}: {problems:?}");
+    let (path, line, message, help) = problems.remove(0);
+    (path, line.unwrap(), message, help.unwrap())
+}
+
+#[test]
+fn network_hosts_name_the_servers_pages_reach() {
+    let source = format!(
+        "{MINIMAL}\n[network]\nhosts = [\"api.acme.com\", \"*.acme.dev\", \"api.acme.com:8443\", \"10.0.0.2\"]\n"
+    );
+    let config = Config::parse(&source, "lairport.toml").unwrap();
+    assert_eq!(config.network.hosts, ["api.acme.com", "*.acme.dev", "api.acme.com:8443", "10.0.0.2"]);
+    assert!(Config::parse(MINIMAL, "lairport.toml").unwrap().network.hosts.is_empty());
+
+    let host = |host: &str| only_problem(&format!("[network]\nhosts = [\n\"api.acme.com\",\n\"{host}\",\n]"));
+    assert_eq!(
+        host("*"),
+        (
+            "network.hosts[1]".into(),
+            11,
+            "`*` in `network.hosts` lets pages reach every server".into(),
+            "name each host, such as `api.acme.com`".into()
+        )
+    );
+    for (bad, help) in [
+        ("https://api.acme.dev/v1", "list the host only, as `api.acme.dev`"),
+        ("wss://api.acme.dev:8443", "list the host only, as `api.acme.dev:8443`"),
+        (
+            "api.acme.com:99999",
+            "use a hostname such as `api.acme.com`, `*.acme.dev` for every subdomain, or `api.acme.com:8443` for a port",
+        ),
+    ] {
+        assert_eq!(host(bad), ("network.hosts[1]".into(), 11, format!("`{bad}` is not a hostname"), help.into()));
+    }
+}
+
+#[test]
+fn shell_commands_take_fixed_text_and_patterns() {
+    let source = format!(
+        "{MINIMAL}\n{}",
+        indoc! {r#"
+            [shell.commands.convert]
+            program = "ffmpeg"
+            args = ["-i", { pattern = "[\\w-]+\\.mov" }]
+
+            [shell.commands.greet]
+            program = "bash"
+            args = ["-c", "echo hello"]
+        "#}
+    );
+    let commands = Config::parse(&source, "lairport.toml").unwrap().shell.commands;
+    let convert = &commands["convert"];
+    assert_eq!(convert.program, "ffmpeg");
+    assert_eq!(convert.args, [ShellArg::Fixed("-i".into()), ShellArg::Pattern { pattern: r"[\w-]+\.mov".into() }]);
+    assert!(Config::parse(MINIMAL, "lairport.toml").unwrap().shell.commands.is_empty());
+
+    let command = |program: &str, args: &str| {
+        only_problem(&format!("[shell.commands.run]\nprogram = '{program}'\nargs = [\n\"-c\",\n{args},\n]"))
+    };
+    let any = r#"{ pattern = "[a-z]+" }"#;
+    for program in ["bash", "/bin/sh", "python3.12", r"C:\Windows\System32\CMD.EXE", "osascript"] {
+        assert_eq!(
+            command(program, any),
+            (
+                "shell.commands.run.program".into(),
+                9,
+                format!("`{program}` with a pattern runs any command a page sends"),
+                "set `program` to the tool itself, or give fixed `args`".into()
+            )
+        );
+    }
+    let (path, line, message, _) = command(" ", any);
+    assert_eq!((path.as_str(), line), ("shell.commands.run.program", 9));
+    assert_eq!(message, "`shell.commands.run` needs a program");
+
+    // The second is valid only in the group Lairport adds, and the third only without it.
+    for pattern in ["[a-z", "a)|(b", "(?x)a #"] {
+        let (path, line, message, help) = command("ffmpeg", &format!("{{ pattern = \"{pattern}\" }}"));
+        assert_eq!((path.as_str(), line), ("shell.commands.run.args[1].pattern", 12));
+        assert_eq!(message, format!("`{pattern}` is not a valid regular expression"));
+        assert_eq!(help, "patterns use Rust regex syntax: https://docs.rs/regex/#syntax");
+    }
+
+    // Types and keys, checked against the schema.
+    let (path, _, message, _) = command("ffmpeg", "3");
+    assert_eq!(path, "shell.commands.run.args[1]");
+    assert_eq!(message, "`shell.commands.run.args[1]` must be text or a table");
+    let (path, ..) = command("ffmpeg", r#"{ pattern = "a", raw = true }"#);
+    assert_eq!(path, "shell.commands.run.args[1].raw");
+    assert_eq!(only_problem("[shell.commands.run]").2, "`shell.commands.run.program` is missing");
+}
+
+#[test]
+fn cli_args_describe_the_desktop_apps_options() {
+    let source = format!(
+        "{MINIMAL}\n{}",
+        indoc! {r#"
+            [[cli.args]]
+            name = "open"
+            short = "o"
+            takes_value = true
+            description = "The page to open."
+
+            [[cli.args]]
+            name = "hidden"
+        "#}
+    );
+    let args = Config::parse(&source, "lairport.toml").unwrap().cli.args;
+    assert_eq!((args[0].name.as_str(), args[0].short.as_deref(), args[0].takes_value), ("open", Some("o"), true));
+    assert_eq!(args[0].description.as_deref(), Some("The page to open."));
+    assert_eq!((args[1].short.as_deref(), args[1].takes_value, args[1].description.as_deref()), (None, false, None));
+
+    let second =
+        |keys: &str| only_problem(&format!("[[cli.args]]\nname = \"open\"\nshort = \"o\"\n[[cli.args]]\n{keys}"));
+    for (keys, key, line, message) in [
+        ("name = \"--page\"", "name", 12, "`--page` is not an option name"),
+        ("name = \"open\"", "name", 12, "`--open` is already an option"),
+        ("name = \"help\"", "name", 12, "`--help` is already an option"),
+        ("name = \"page\"\nshort = \"-p\"", "short", 13, "`-p` is not one letter or digit"),
+        ("name = \"page\"\nshort = \"o\"", "short", 13, "`-o` is already an option"),
+        ("name = \"page\"\nshort = \"V\"", "short", 13, "`-V` is already an option"),
+    ] {
+        let (path, found, text, _) = second(keys);
+        assert_eq!((path, found, text.as_str()), (format!("cli.args[1].{key}"), line, message));
+    }
+}
+
+#[test]
+fn the_updater_has_a_key_and_an_https_address() {
+    let updater = |keys: &str| format!("[updater]\npublic_key = \"dW50cnVzdGVk\"\n{keys}");
+    let parse =
+        |keys: &str| Config::parse(&format!("{MINIMAL}\n{}\n", updater(keys)), "lairport.toml").unwrap().updater;
+    let url = "https://acme.com/updates/{{target}}-{{arch}}.json";
+    let config = parse(&format!("url = \"{url}\""));
+    assert_eq!((config.public_key.as_deref(), config.url.as_deref()), (Some("dW50cnVzdGVk"), Some(url)));
+    assert_eq!(parse("").url, None);
+    // A debug build can try an update from this computer.
+    assert!(parse("url = \"http://localhost:8000/latest.json\"").url.is_some());
+
+    assert_eq!(
+        only_problem(&updater("url = \"http://acme.com/latest.json\"")),
+        (
+            "updater.url".into(),
+            10,
+            "`updater.url` must use https".into(),
+            "a release build refuses to update over plain http; set `updater.url` to an https address, or remove it to use `server.url`".into()
+        )
+    );
+    let (path, line, message, _) = only_problem(&updater("url = \"/updates\""));
+    assert_eq!((path.as_str(), line), ("updater.url", 10));
+    assert!(message.starts_with("`/updates` is not a URL"), "{message}");
+}
+
+#[test]
+fn the_nfc_reason_reaches_the_iphone() {
+    let with = |tables: &str| format!("{MINIMAL}\n{tables}\n");
+    let source = with("[permissions]\nnfc = \"Read the tag on your equipment.\"");
+    let config = Config::parse(&source, "lairport.toml").unwrap();
+    assert_eq!(config.info_plist_entries()["NFCReaderUsageDescription"], "Read the tag on your equipment.");
+    assert!(!config.macos_info_plist().contains("NFC"));
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!plain.info_plist_entries().contains_key("NFCReaderUsageDescription"));
+
+    let (path, line, message, _) = only_problem("[permissions]\nnfc = \" \"");
+    assert_eq!((path.as_str(), line, message.as_str()), ("permissions.nfc", 9, "`permissions.nfc` needs a reason"));
+    let (path, line, _, help) = only_problem("[ios.info_plist]\nNFCReaderUsageDescription = \"Read tags.\"");
+    assert_eq!((path.as_str(), line), ("ios.info_plist.NFCReaderUsageDescription", 9));
+    assert_eq!(help, "remove it here and set `permissions.nfc` instead");
+}
+
+#[test]
+fn a_profile_changes_the_new_tables_and_the_server_steps_over_a_bad_one() {
+    let source = format!(
+        "{MINIMAL}\n{}",
+        indoc! {r#"
+            [network]
+            hosts = ["api.acme.com", "*"]
+
+            [shell.commands.convert]
+            program = "bash"
+            args = [{ pattern = ".*" }]
+
+            [profiles.staging.network]
+            hosts = ["api.staging.acme.com"]
+
+            [profiles.staging.shell.commands.convert]
+            program = "ffmpeg"
+        "#}
+    );
+    let (config, issues) = Config::parse_lenient(&source, "lairport.toml", None).unwrap();
+    assert_eq!(
+        places(&issues),
+        [("network.hosts[1]".into(), Some(9)), ("shell.commands.convert.program".into(), Some(12))]
+    );
+    assert_eq!(config.network.hosts, ["api.acme.com"]);
+    assert!(config.shell.commands.is_empty());
+
+    let good = source.replace(", \"*\"", "").replace("program = \"bash\"", "program = \"magick\"");
+    let staging = Config::parse_profile(&good, "lairport.toml", Some("staging")).unwrap();
+    assert_eq!(staging.network.hosts, ["api.staging.acme.com"]);
+    assert_eq!(
+        (staging.shell.commands["convert"].program.as_str(), staging.shell.commands["convert"].args.len()),
+        ("ffmpeg", 1)
+    );
 }
 
 /// `lairport dev` builds for one system, so one capability has all of its plugins.
