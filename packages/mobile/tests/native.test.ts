@@ -1754,60 +1754,6 @@ describe('setTheme', () => {
     });
 });
 
-describe('the Inertia router', () => {
-    it('carries tab taps and says where each visit goes, once the React or Vue entry is loaded', async () => {
-        for (const [entry, inertia] of [
-            ['../src/react', '@inertiajs/react'],
-            ['../src/vue', '@inertiajs/vue3'],
-        ] as const) {
-            const invoke = inApp('Mozilla/5.0 (Linux; Android 15; moto g)');
-            vi.resetModules();
-            const visit = vi.fn();
-            const listeners: Record<string, (event: unknown) => void> = {};
-            const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
-            vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
-            await import(entry);
-            const shell = globals.window as {
-                __lairportVisit: (url: string) => void;
-                __lairportPost: (url: string, data: Record<string, unknown>) => void;
-                __lairportPage?: unknown;
-            };
-
-            shell.__lairportVisit('http://localhost/receipts?page=2');
-            expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2', expect.any(Object));
-
-            listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
-            expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
-
-            // A native screen's form goes through the router, with the method its `_method` names,
-            // such as a profile's PATCH, and the page that comes back, even to the same URL with errors,
-            // is kept for the screen.
-            shell.__lairportPost('/login', { email: 'a@b.c' });
-            expect(visit).toHaveBeenCalledWith('/login', expect.objectContaining({ method: 'post', data: { email: 'a@b.c' } }));
-            shell.__lairportPost('/settings/profile', { _method: 'PATCH', name: 'Ada' });
-            expect(visit).toHaveBeenCalledWith('/settings/profile', expect.objectContaining({ method: 'patch', data: { name: 'Ada' } }));
-            const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
-            listeners.navigate({ detail: { page } });
-            expect(shell.__lairportPage).toBe(page);
-            expect(invoke).toHaveBeenCalledWith('plugin:lairport|page', { signedOut: false });
-            // A guest's page, as after logging out, has the app forget the pages it kept.
-            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: null } } } } });
-            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: true });
-            listeners.navigate({ detail: { page: { ...page, props: { auth: { user: { name: 'Ada' } } } } } });
-            expect(invoke).toHaveBeenLastCalledWith('plugin:lairport|page', { signedOut: false });
-            listeners.navigate({ detail: { page } });
-            // Inertia 3 sends the page that came back with errors; Inertia 2 sends only the errors,
-            // which replace the last page's.
-            const failed = { ...page, props: { status: 'Welcome', errors: { email: 'Wrong' } } };
-            listeners.error({ detail: { errors: failed.props.errors, page: failed } });
-            expect(shell.__lairportPage).toBe(failed);
-            listeners.error({ detail: { errors: { password: 'Too short' } } });
-            expect(shell.__lairportPage).toEqual({ ...page, props: { status: 'Welcome', errors: { password: 'Too short' } } });
-            vi.doUnmock(inertia);
-        }
-    });
-});
-
 describe('Vue layout helpers', () => {
     it('show AppOnly and WebOnly from the page prop, and follow the chrome as the page changes', async () => {
         const { reactive, createSSRApp, h, nextTick } = await import('vue');

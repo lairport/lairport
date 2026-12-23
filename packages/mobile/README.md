@@ -42,6 +42,8 @@ In React or Vue components, use `useNative()` from `@lairport/core/react` or `@l
 | `native.deepLink.onOpen(callback)` | Calls `callback` with each link that opens the app while the page is open, and returns a function that stops listening. Needs `[deep_links]`. Alpha. | Never calls back. |
 | `native.scanner.scan(options?)`, `.cancel()` | The first barcode or QR code read, or `null`. On iOS the camera covers the page, with a Cancel button. On Android it shows behind the page, which needs a transparent background and its own Cancel button. `options.windowed` changes that, but `true` can hang on iOS. `options.camera` is `'back'` (default) or `'front'`. `options.timeout` closes the camera after that many milliseconds. Needs `barcode-scanner = true` and `permissions.camera`. | `null` |
 | `native.network.online()`, `.onChange(callback)` | Whether the device is online, and a listener for changes. | The same. |
+| `native.navigation.reset()` | Forgets where each tab was, for pages that don't share `auth.user`. | Nothing. |
+| `native.forgetPages()` | Deletes the pages kept on the phone by `save_offline = true` under `[[rules]]`, for pages that don't share `auth.user`. | Nothing. |
 | `native.share(data)` | The system share sheet. | The browser's share sheet, or `false`. |
 | `native.invoke(command, args?)` | Calls your own Tauri command in `apps/native/src/lib.rs`. | Throws. |
 | `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |

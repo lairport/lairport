@@ -132,6 +132,8 @@ const METHODS: Record<string, Method> = {
     setTheme: { command: 'plugin:lairport|set_theme' },
     toast: { command: 'plugin:lairport|toast' },
     share: { plugin: 'share', command: 'plugin:lairport|share' },
+    forgetPages: { command: 'plugin:lairport|forget_pages' },
+    'navigation.reset': { command: 'plugin:lairport|reset_navigation' },
     'app.onPause': { command: 'plugin:lairport|register_listener' },
     'app.onResume': {},
     'app.onBack': {},
@@ -1149,6 +1151,19 @@ const app = {
                 backHandlers.splice(at, 1);
             }
         };
+    },
+};
+
+/** The history that the app's tab bar and Back keep. */
+const navigation = {
+    /**
+     * Has the app forget where each tab was, so a tab opens its own page again. The app does this
+     * by itself when your pages share `auth.user` with its `id` and the user changes. If they
+     * don't, call it on the first page after a login or logout. Does nothing in a browser, the
+     * desktop app, or an app without it.
+     */
+    async reset(): Promise<void> {
+        await callExtra('plugin:lairport|reset_navigation');
     },
 };
 
@@ -2520,8 +2535,13 @@ function changeOwner(change: () => void): void {
     resumeSync();
 }
 
-/** Takes the user from a page object the server just sent. */
-function readPageUser(user: PageUser | null | undefined): void {
+/**
+ * Takes the user from a page object the server just sent. Returns whether a signed-in user left or
+ * another one took over, also since the last full load. A user without an ID can't be told apart.
+ */
+function readPageUser(user: PageUser | null | undefined): boolean {
+    const last = pageUser === undefined ? savedPageUser() : pageUser;
+
     changeOwner(() => {
         awaitingUser = false;
 
@@ -2532,6 +2552,12 @@ function readPageUser(user: PageUser | null | undefined): void {
             pageUser = savedPageUser();
         }
     });
+
+    if (!last || user === undefined) {
+        return false;
+    }
+
+    return user === null || (last.id !== null && user.id !== null && user.id !== last.id);
 }
 
 /** Warns once when neither the pages nor `native.offline.as()` say who is signed in. */
@@ -4513,7 +4539,7 @@ interface InertiaResponse {
 interface InertiaRouter {
     visit(url: string, options?: InertiaVisitOptions): unknown;
     reload(options?: InertiaVisitOptions): unknown;
-    on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
+    on(event: 'before', callback: (event: CustomEvent<{ visit: PendingVisit }>) => void): unknown;
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
     on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
     on(event: 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
@@ -4525,6 +4551,18 @@ interface InertiaPage {
     url: string;
     props: Record<string, unknown>;
     scrollProps?: Record<string, { pageName: string; nextPage: string | number | null }>;
+}
+
+/** The parts of an Inertia visit about to start that the app reads. Older Inertia versions lack some. */
+interface PendingVisit {
+    url: URL;
+    method: string;
+    replace?: boolean;
+    only?: string[];
+    except?: string[];
+    async?: boolean;
+    prefetch?: boolean;
+    viewTransition?: unknown;
 }
 
 /** The parts of an Inertia visit the app reads. */
@@ -4541,6 +4579,8 @@ interface RouterWindow {
     __lairportReload?: (only?: string[]) => void;
     __lairportMore?: (prop: string) => void;
     __lairportPage?: unknown;
+    /** Shows the app's own messages on the desktop, which has no native toast. */
+    __lairportToast?: (text: string) => void;
 }
 
 /** Whether a native screen covers the page, which then can't show an error of its own. */
@@ -4722,8 +4762,11 @@ export function connectRouter(router: InertiaRouter): void {
     const shell = window as unknown as RouterWindow;
     // Native screens and the tab bar of a web page both visit through here. A web page has Inertia's
     // own progress bar and error dialog, so the app hears only about the visits of a screen.
-    shell.__lairportVisit = (url, options = {}) => {
+    // The tab bar gives no options, and a tab switch is no step forward, so it doesn't move the page.
+    let switchingTab = false;
+    shell.__lairportVisit = (url, options) => {
         let told = false;
+        switchingTab = options === undefined;
         router.visit(url, {
             ...options,
             onStart: () => {
@@ -4747,6 +4790,7 @@ export function connectRouter(router: InertiaRouter): void {
                 }
             },
         });
+        switchingTab = false;
     };
     shell.__lairportPost = formSender(router);
     // A native screen's pull to refresh asks for the page's props again, keeping its state. A list
@@ -4782,41 +4826,51 @@ export function connectRouter(router: InertiaRouter): void {
             },
         });
     };
+    shell.__lairportToast = (text) => toastInPage(text, 3.5);
+    // Only a visit that opens a page for the user counts, not a prefetch, a form, or a reload.
     router.on('before', (event) => {
-        tellApp('plugin:lairport|visiting', { url: event.detail.visit.url.href });
+        const { url, method, replace, only, except, async, prefetch, viewTransition } = event.detail.visit;
+
+        if (method !== 'get' || prefetch || async || only?.length || except?.length) {
+            return;
+        }
+
+        const animate = !switchingTab && !replace && !viewTransition && url.pathname !== window.location.pathname;
+        tellApp('plugin:lairport|visiting', { url: url.href, animate });
     });
     // `navigate` is each new page, `success` also a form that comes back to the same URL, and
     // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
     // page. The app reads the page object itself only for a native screen.
     // A page whose shared `auth.user` is empty, such as after logging out, also has the app
-    // forget the native pages it kept for offline, which show the last user's data.
-    const changed = (page: InertiaPage) => {
+    // forget the native pages it kept for offline, which show the last user's data. Guests see such
+    // pages all the time, so `userChanged` says once that a user left or another took over.
+    const changed = (page: InertiaPage, userChanged = false) => {
         shell.__lairportPage = page;
-        tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null });
+        tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null, userChanged });
     };
     router.on('navigate', (event) => {
         const { page, type } = event.detail;
-        changed(page);
+        let userChanged = false;
 
         // Going back shows an old page object, which can name a user who has left. So only the first
         // page counts here, and later ones when `success` or `error` says the server sent them.
         if (pageUser === undefined) {
             const saved = type === 'history' ? savedPageUser() : undefined;
-            readPageUser(saved === undefined ? sharedUser(page) : saved);
+            userChanged = readPageUser(saved === undefined ? sharedUser(page) : saved);
         }
+
+        changed(page, userChanged);
     });
     router.on('success', (event) => {
-        changed(event.detail.page);
-        readPageUser(sharedUser(event.detail.page));
+        const { page } = event.detail;
+        changed(page, readPageUser(sharedUser(page)));
     });
     router.on('error', (event) => {
-        if (event.detail.page) {
-            readPageUser(sharedUser(event.detail.page));
-        }
+        const userChanged = event.detail.page !== undefined && readPageUser(sharedUser(event.detail.page));
         const last = shell.__lairportPage as InertiaPage | undefined;
         const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
         if (page) {
-            changed(page);
+            changed(page, userChanged);
         }
     });
     // A form may log a user in or out, and the cookie changes before the page does, so offline
@@ -4934,7 +4988,19 @@ export const native = {
         inPage();
     },
 
+    /**
+     * Deletes the pages the app keeps on the phone so their native screens open without a
+     * connection, those with `save_offline = true` under [[rules]] in lairport.toml. The app does
+     * this by itself on a page whose shared `auth.user` is empty. If your pages don't share it,
+     * call this when the user logs out. Does nothing in a browser, the desktop app, or an app
+     * without it.
+     */
+    async forgetPages(): Promise<void> {
+        await callExtra('plugin:lairport|forget_pages');
+    },
+
     app,
+    navigation,
     screen: screenTurns,
     haptics,
     biometrics,

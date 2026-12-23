@@ -318,8 +318,10 @@ describe('an app that refuses every call', () => {
         const on = (name: string, callback: (event: never) => void) => (listeners[name] = callback);
         connectRouter({ visit: vi.fn(), reload: vi.fn(), on } as unknown as Parameters<typeof connectRouter>[0]);
 
+        Object.assign(globals.window as object, { location: new URL('http://localhost/') });
+
         for (const url of ['/a', '/b', '/c']) {
-            listeners.before({ detail: { visit: { url: new URL(url, 'http://localhost') } } } as never);
+            listeners.before({ detail: { visit: { url: new URL(url, 'http://localhost'), method: 'get' } } } as never);
             await settle();
             listeners.navigate({ detail: { page: { component: 'A', url, props: {} } } } as never);
             await settle();
