@@ -9,6 +9,7 @@ use lairport_config::{Config, PLUGINS};
 use miette::{Result, miette};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
+use crate::cloud::Cloud;
 use crate::project::{NATIVE_DIR, Project};
 use crate::{split, ui};
 
@@ -128,8 +129,20 @@ fn implicit_table() -> Item {
     Item::Table(table)
 }
 
-/// Prints the cloud token for Cargo, which runs this as the registry's credential provider.
+/// Prints the cloud token for Cargo, which runs this as the registry's credential provider. An
+/// app's Cargo settings can name any index, so only Lairport's and your own mirror get the token.
 pub fn registry_token() -> Result<u8> {
+    let mirror = std::env::var("LAIRPORT_REGISTRY_INDEX").ok().filter(|index| !index.is_empty());
+    if let Ok(index) = std::env::var("CARGO_REGISTRY_INDEX_URL")
+        && !same_index(&index, INDEX)
+        && !mirror.is_some_and(|mirror| same_index(&index, &mirror))
+    {
+        return Err(miette!(
+            code = "paid::unknown_index",
+            help = "remove `index` under [registries.lairport] in .cargo/config.toml and run `lairport sync`, or set LAIRPORT_REGISTRY_INDEX to your mirror",
+            "{index} is not Lairport's plugin registry, so it gets no token"
+        ));
+    }
     let token = token().ok_or_else(|| {
         miette!(
             code = "paid::signed_out",
@@ -141,6 +154,80 @@ pub fn registry_token() -> Result<u8> {
     Ok(0)
 }
 
+/// Whether two index URLs are the same, with or without Cargo's `sparse+`.
+fn same_index(one: &str, other: &str) -> bool {
+    let url = |index: &str| index.strip_prefix("sparse+").unwrap_or(index).trim_end_matches('/').to_owned();
+    url(one) == url(other)
+}
+
+/// Fails with [`NOT_IN_PLAN`] when the signed-in account's plan doesn't include the paid plugins
+/// with these `[plugins]` keys, and with the cloud's own error when it can't say.
+pub fn require_plan(keys: &[&str]) -> Result<()> {
+    let cloud = Cloud::connect()?;
+    let me = cloud.call("GET", "/v1/me", None)?;
+    if me["account"]["plan"].as_str().unwrap_or("free") != "free" {
+        return Ok(());
+    }
+    Err(miette!(
+        code = NOT_IN_PLAN,
+        help = format!(
+            "choose the Starter plan at {}, then run `lairport install {}` again",
+            cloud.usage_url(),
+            keys.join(" ")
+        ),
+        "{}, and your account's Free plan doesn't include {}",
+        are_paid(keys),
+        if keys.len() == 1 { "it" } else { "them" }
+    ))
+}
+
+/// The code of the error for a plan without the paid plugins.
+const NOT_IN_PLAN: &str = "paid::not_in_plan";
+
+/// Whether [`require_plan`] failed because of the plan, and not because the cloud couldn't say.
+pub fn is_not_in_plan(error: &miette::Report) -> bool {
+    error.code().is_some_and(|code| code.to_string() == NOT_IN_PLAN)
+}
+
+/// Checks the plan before paid plugins are added. Without an answer from the cloud it warns and
+/// goes on, as Cargo needs the plan only when it downloads them.
+pub fn check_plan(keys: &[&str]) -> Result<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let one = keys.len() == 1;
+    if token().is_none() {
+        ui::warn(format!(
+            "{}, which {} with the Starter and Pro plans. Run `lairport login` before you build, so Cargo can download {}.",
+            are_paid(keys),
+            if one { "comes" } else { "come" },
+            if one { "it" } else { "them" }
+        ));
+        return Ok(());
+    }
+    match require_plan(keys) {
+        Err(error) if !is_not_in_plan(&error) => {
+            ui::warn(format!(
+                "{}, and your plan couldn't be checked: {}. Run `lairport auth status` before you build, to see that your plan includes {}.",
+                are_paid(keys),
+                error.to_string().trim_end_matches('.'),
+                if one { "it" } else { "them" }
+            ));
+            Ok(())
+        }
+        checked => checked,
+    }
+}
+
+/// "`offline` is a paid plugin", or "`offline` and `sqlite` are paid plugins".
+fn are_paid(keys: &[&str]) -> String {
+    let names = keys.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last} are paid plugins", rest.join(", ")),
+        _ => format!("{} is a paid plugin", names.concat()),
+    }
+}
+
 /// Tells the developer where a paid plugin's crate comes from, by its `[plugins]` key.
 pub fn notice(project: &Project, key: &str) {
     let Some(plugin) = PLUGINS.iter().find(|plugin| plugin.key == key) else { return };
@@ -150,11 +237,6 @@ pub fn notice(project: &Project, key: &str) {
     if token().is_some() {
         ui::info(format!(
             "`{key}` is a paid plugin. Cargo downloads `{}` with the cloud account you signed in to, which needs a Starter or Pro plan.",
-            plugin.crate_name
-        ));
-    } else {
-        ui::warn(format!(
-            "`{key}` is a paid plugin, which comes with the Starter and Pro plans. Run `lairport login` before you build, so Cargo can download `{}`.",
             plugin.crate_name
         ));
     }
@@ -229,6 +311,20 @@ mod tests {
         // One you set stays.
         let yours = after.replace("../../target", "/var/cache/target");
         assert_eq!(cargo_config(&yours, Some("lairport"), CARGO_CONFIG, Some("../../target")).unwrap(), None);
+    }
+
+    #[test]
+    fn an_index_is_the_same_with_and_without_sparse() {
+        assert!(same_index("https://registry.lairport.app/cargo/index/", INDEX));
+        assert!(same_index(INDEX, INDEX));
+        for other in [
+            "",
+            "sparse+https://registry.lairport.app.example.com/cargo/index/",
+            "sparse+http://registry.lairport.app/cargo/index/",
+            "sparse+https://registry.lairport.app/cargo/index/other/",
+        ] {
+            assert!(!same_index(other, INDEX), "{other}");
+        }
     }
 
     #[test]

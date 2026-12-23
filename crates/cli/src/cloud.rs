@@ -84,6 +84,11 @@ impl Cloud {
         format!("{}/apps/{app_id}{rest}", self.url)
     }
 
+    /// The dashboard's page to choose a plan on.
+    pub(crate) fn usage_url(&self) -> String {
+        format!("{}/usage", self.url)
+    }
+
     /// The build's page in the dashboard.
     fn build_url(&self, id: &str) -> String {
         format!("{}/builds/{id}", self.url)
@@ -346,7 +351,7 @@ pub fn build(
         return Ok(1);
     }
     let lairport_version = project.recorded_version()?.map(|version| version.to_string());
-    check_sources(&cloud, project, config)?;
+    check_sources(project, config)?;
     let format = kind.format();
     let format = format.as_str();
     if let Kind::Android(format) = kind {
@@ -665,7 +670,7 @@ fn check_uncommitted(root: &Path, submit: bool, allow_dirty: bool) -> Result<boo
 /// Before anything is uploaded or charged, checks what a cloud build can't fix: a `path`
 /// dependency outside the app, which the upload leaves behind, and paid plugins on a plan that
 /// doesn't include them. The cloud serves the paid plugins to the account that builds.
-fn check_sources(cloud: &Cloud, project: &Project, config: &Config) -> Result<()> {
+fn check_sources(project: &Project, config: &Config) -> Result<()> {
     let root = std::fs::canonicalize(&project.root).map_err(cannot_read(&project.root))?;
     let mut outside = Vec::new();
     for manifest in ["Cargo.toml", "apps/native/Cargo.toml", "crates/shared/Cargo.toml"] {
@@ -713,15 +718,17 @@ fn check_sources(cloud: &Cloud, project: &Project, config: &Config) -> Result<()
     if paid.is_empty() {
         return Ok(());
     }
-    let me = cloud.call("GET", "/v1/me", None)?;
-    if me["account"]["plan"].as_str().unwrap_or("free") == "free" {
-        return Err(miette!(
+    crate::paid::require_plan(&paid).map_err(|error| {
+        if !crate::paid::is_not_in_plan(&error) {
+            return error;
+        }
+        miette!(
             code = "cloud::paid_plugins_not_in_plan",
             help = "upgrade to a Starter or Pro plan in your dashboard, or turn these off under [plugins]",
             "this app uses paid plugins ({}), and your account's Free plan doesn't include them",
             paid.join(", ")
-        ));
-    }
+        )
+    })?;
     ui::info(format!("Your plan includes the paid plugins, so the cloud build downloads {}.", paid.join(", ")));
     Ok(())
 }

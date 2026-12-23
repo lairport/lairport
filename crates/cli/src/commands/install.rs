@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use clap::ValueEnum;
-use lairport_config::{Config, OFFLINE_PAGE_PATH};
+use lairport_config::{Config, OFFLINE_PAGE_PATH, PLUGINS};
 use miette::Result;
 use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
@@ -162,8 +162,22 @@ pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
     }
     let project = Project::find(cwd)?;
     features.dedup();
+    let config = project.config()?;
+    let installed = config.enabled_plugins();
+    let mut paid = paid_plugins(&features);
+    paid.retain(|key| !installed.iter().any(|plugin| plugin.key == *key));
+    paid::check_plan(&paid)?;
     install(&project, &features, args.dry_run)?;
     Ok(0)
+}
+
+/// The `[plugins]` keys of the paid plugins among `features`.
+pub fn paid_plugins(features: &[Feature]) -> Vec<&'static str> {
+    PLUGINS
+        .iter()
+        .filter(|plugin| plugin.registry.is_some() && features.iter().any(|feature| feature.name() == plugin.key))
+        .map(|plugin| plugin.key)
+        .collect()
 }
 
 /// Prints the library, grouped, with the command that adds each feature.

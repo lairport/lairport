@@ -14,7 +14,7 @@ use crate::commands::{sync, upgrade};
 use crate::process::Process;
 use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url};
 use crate::tauri::{self, PackageManager};
-use crate::{skill, ui};
+use crate::{paid, skill, ui};
 
 const LAIRPORT_TOML: &str = include_str!("../../templates/lairport.toml");
 const ICON: &[u8] = include_bytes!("../../templates/icon.png");
@@ -121,6 +121,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     let (answers, mut features, starter_kit) = ask(&project, &args).map_err(|error| match ui::cancelled(&error) {
         true => miette!(code = "cli::cancelled", "Cancelled. Nothing was written."),
+        false => error,
+    })?;
+    paid::check_plan(&install::paid_plugins(&features)).map_err(|error| match paid::is_not_in_plan(&error) {
+        true => miette!(
+            code = "paid::not_in_plan",
+            help = "choose the Starter plan in your dashboard, or leave paid plugins out of `--with`, then run `lairport init` again",
+            "{error}"
+        ),
         false => error,
     })?;
     let cargo_path = project.path("Cargo.toml");

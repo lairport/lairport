@@ -6339,6 +6339,39 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
 }
 
+/// Cargo settings that come with an app can name any index, so the token goes only to Lairport's.
+#[test]
+fn registry_token_refuses_another_index() {
+    let token = |index: &str| {
+        let mut command = lairport();
+        command
+            .arg("registry-token")
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .env("CARGO_REGISTRY_INDEX_URL", index)
+            .env("CARGO_REGISTRY_NAME_OPT", "lairport");
+        command
+    };
+    for ours in ["sparse+https://registry.lairport.app/cargo/index/", "https://registry.lairport.app/cargo/index/"] {
+        token(ours).assert().success().stdout("lrm_test\n");
+    }
+
+    let mirror = "sparse+https://mirror.example.com/index/";
+    for index in [mirror, "sparse+https://registry.lairport.app.example.com/cargo/index/"] {
+        token(index)
+            .env("NO_COLOR", "1")
+            .assert()
+            .failure()
+            .stdout("")
+            .stderr(predicate::str::contains("paid::unknown_index"))
+            .stderr(predicate::str::contains("LAIRPORT_REGISTRY_INDEX"));
+    }
+    token(mirror)
+        .env("LAIRPORT_REGISTRY_INDEX", "https://mirror.example.com/index/")
+        .assert()
+        .success()
+        .stdout("lrm_test\n");
+}
+
 /// `lairport login` against `server`, which hands out the code dev-1.
 fn login(home: &Path, server: &mut mockito::ServerGuard) -> Command {
     server
@@ -7822,6 +7855,97 @@ fn an_app_from_an_older_release_moves_too() {
         std::fs::read_to_string(root.join(".github/workflows/lairport.yml")).unwrap(),
         workflow.replacen("cargo check -p native\n", "cd apps/native && cargo check\n", 1)
     );
+}
+
+/// A command in `root` that is signed in to `server`.
+fn signed_in(root: &Path, server: &mockito::ServerGuard, args: &[&str]) -> Command {
+    let mut command = cli(root);
+    command.args(args).env("LAIRPORT_CLOUD_URL", server.url()).env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+    command
+}
+
+#[test]
+fn install_checks_the_plan_before_it_writes() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let files = ["lairport.toml", "Cargo.toml", "apps/native/Cargo.toml", "apps/native/.cargo/config.toml"];
+    let read = || files.map(|path| std::fs::read_to_string(root.join(path)).ok());
+    let before = read();
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/me").with_body(r#"{"account":{"plan":"free"}}"#).create();
+
+    for args in [&["install", "offline"][..], &["install", "offline", "--dry-run"]] {
+        signed_in(&root, &server, args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("paid::not_in_plan"))
+            .stderr(predicate::str::contains("`offline` is a paid plugin"))
+            .stderr(predicate::str::contains(format!("{}/usage", server.url())));
+        assert_eq!(read(), before, "{args:?}");
+    }
+    signed_in(&root, &server, &["install", "tabs", "sqlite", "offline"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("are paid plugins"));
+    assert_eq!(read(), before);
+    // A free plugin needs no plan.
+    signed_in(&root, &server, &["install", "haptics"]).assert().success();
+
+    server.reset();
+    server.mock("GET", "/v1/me").with_body(r#"{"account":{"plan":"starter"}}"#).create();
+    signed_in(&root, &server, &["install", "offline"]).assert().success();
+    assert!(std::fs::read_to_string(root.join("lairport.toml")).unwrap().contains("offline = true"));
+
+    // The app keeps a plugin it already has after the plan ends.
+    server.reset();
+    server.mock("GET", "/v1/me").with_body(r#"{"account":{"plan":"free"}}"#).create();
+    signed_in(&root, &server, &["install", "offline"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("already has offline"));
+    // A cloud build needs the plan, and keeps its own code.
+    lock_packages(&root);
+    signed_in(&root, &server, &["build", "android", "--cloud"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cloud::paid_plugins_not_in_plan"));
+}
+
+#[test]
+fn init_checks_the_plan_before_it_writes() {
+    let dir = laravel_app();
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/me").with_body(r#"{"account":{"plan":"free"}}"#).create();
+    signed_in(dir.path(), &server, &["init", "--yes", "--no-install", "--with", "offline"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("paid::not_in_plan"))
+        .stderr(predicate::str::contains("run `lairport init` again"));
+    assert!(!dir.path().join("lairport.toml").exists());
+    assert!(!dir.path().join("apps").exists());
+}
+
+#[test]
+fn install_goes_on_when_the_plan_cannot_be_checked() {
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/me").with_status(401).with_body(r#"{"error":"unauthenticated"}"#).create();
+    let revoked = server.url();
+    for (url, token, warning) in [
+        ("http://127.0.0.1:9", "lrm_test", "your plan couldn't be checked: couldn't reach http://127.0.0.1:9"),
+        (revoked.as_str(), "lrm_test", "your plan couldn't be checked: Lairport Cloud didn't accept your sign-in"),
+        (revoked.as_str(), "", "Run `lairport login` before you build"),
+    ] {
+        let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+        for args in [&["install", "offline", "--dry-run"][..], &["install", "offline"]] {
+            cli(&root)
+                .args(args)
+                .env("LAIRPORT_CLOUD_URL", url)
+                .env("LAIRPORT_CLOUD_TOKEN", token)
+                .assert()
+                .success()
+                .stderr(predicate::str::contains(warning).count(1));
+        }
+        assert!(std::fs::read_to_string(root.join("lairport.toml")).unwrap().contains("offline = true"));
+    }
 }
 
 #[test]
