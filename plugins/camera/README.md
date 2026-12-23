@@ -71,6 +71,34 @@ The file is in the app's cache, in `lairport-files/camera`, until the app next s
 
 `save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos.
 
+### Size, Format and Location
+
+`takePhoto`, `pickOne` and `pick` take these options for photos:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `maxSize` | Full size | The longest side in pixels. A larger photo is scaled down, and saved as a JPEG. |
+| `quality` | `0.8` with `maxSize`, `1` without it | The JPEG quality, from 0 to 1, when the photo is saved as a new JPEG. |
+| `keepLocation` | `false` | Whether the photo keeps the location it was taken at. |
+
+A picked HEIC photo comes back as a JPEG on both phones, as most browsers and servers can't show HEIC. Android 8.1 and earlier can't read HEIC, so there the plugin refuses it, unless you pass `keepLocation: true`, which gives you the original.
+
+By default, photos lose their location, so your app doesn't upload where your user was. The rest of a picked photo's metadata stays, such as its orientation. When the location can't be taken out of the file, the photo is saved as a new JPEG. A new JPEG has no metadata, so with `maxSize`, or from HEIC, there is no location left to keep. A photo from `takePhoto` on iOS never has one, and Android's photo picker may remove it before your app gets the photo, even with `keepLocation: true`.
+
+Videos keep their location. Remove it on your server if you don't want it.
+
+### Photos That Can't Be Saved
+
+When some of the photos your user picks can't be read, `pick` gives you the others, and names the rest in `onFailed`:
+
+```js
+const photos = await pick({
+    onFailed: (failed) => alert(failed.map(({ message }) => message).join('\n')),
+});
+```
+
+When none of them can be read, `pick` throws `unreadable`.
+
 ### Permissions and Errors
 
 `takePhoto` and `recordVideo` ask for the camera the first time. They resolve `null` only when the user cancels. When the plugin refuses, it throws a `CameraError` whose `code` says why:

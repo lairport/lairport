@@ -78,8 +78,16 @@ export interface PhotoOptions {
     camera?: 'back' | 'front';
     /** The longest side in pixels; larger photos are scaled down and saved as JPEG. Full size by default. */
     maxSize?: number;
-    /** The JPEG quality from 0 to 1 when the photo is scaled down. Defaults to `0.8`. */
+    /**
+     * The JPEG quality from 0 to 1 when the photo is saved as a new JPEG. Defaults to `0.8` with
+     * `maxSize`, and `1` without it.
+     */
     quality?: number;
+    /**
+     * Whether the photo keeps the location the camera app wrote in it. Defaults to `false`. With
+     * `maxSize`, and always on iOS, the photo has no location to keep.
+     */
+    keepLocation?: boolean;
 }
 
 export interface VideoOptions {
@@ -96,8 +104,28 @@ export interface PickOptions {
     limit?: number;
     /** The longest side of each photo in pixels; larger photos are scaled down and saved as JPEG. */
     maxSize?: number;
-    /** The JPEG quality from 0 to 1 when a photo is scaled down. Defaults to `0.8`. */
+    /**
+     * The JPEG quality from 0 to 1 when a photo is saved as a new JPEG. Defaults to `0.8` with
+     * `maxSize`, and `1` without it.
+     */
     quality?: number;
+    /**
+     * Whether photos keep the location they were taken at. Defaults to `false`. A photo saved as a
+     * new JPEG, with `maxSize` or from HEIC, has none left to keep. Videos always keep theirs.
+     */
+    keepLocation?: boolean;
+    /**
+     * Called with the photos and videos that could not be saved, when others were. When none could
+     * be saved, `pick` throws `unreadable` instead.
+     */
+    onFailed?: (failed: FailedFile[]) => void;
+}
+
+/** A photo or video the user picked that could not be saved. */
+export interface FailedFile {
+    name: string;
+    /** Why, as a sentence that names the file. */
+    message: string;
 }
 
 /** A photo or video on the phone, which `as: 'path'` gives in place of a `File`. */
@@ -128,12 +156,24 @@ interface Saved {
     type: string;
 }
 
+/** A file the plugin could not save, which it lists only for a page that sends `failures`. */
+interface Failed {
+    name: string;
+    error: string;
+}
+
 async function media(
     command: string,
-    { as, ...options }: { as?: 'file' | 'path'; multiple?: boolean },
+    { as, onFailed, ...options }: { as?: 'file' | 'path' } & Pick<PickOptions, 'onFailed'> & { multiple?: boolean },
 ): Promise<(File | MediaFile)[]> {
-    const saved = await call<Saved[]>(command, { options });
+    const list = await call<(Saved | Failed)[]>(command, { options: { ...options, failures: true } });
+    const saved = list.filter((item): item is Saved => 'id' in item);
+    const failed = list.filter((item): item is Failed => 'error' in item);
     const files = [];
+
+    if (failed.length > 0) {
+        onFailed?.(failed.map(({ name, error }) => ({ name, message: error })));
+    }
 
     // One at a time, so memory holds a second copy of one file only.
     for (const { id, name, type } of saved) {
@@ -168,8 +208,8 @@ export async function recordVideo(options = {}): Promise<File | MediaFile | null
 }
 
 /** Lets the user pick one photo or video from the library, or resolves `null` when they cancel. */
-export async function pickOne(options: Omit<PickOptions, 'limit'> & AsPath): Promise<MediaFile | null>;
-export async function pickOne(options?: Omit<PickOptions, 'limit'> & AsFile): Promise<File | null>;
+export async function pickOne(options: Omit<PickOptions, 'limit' | 'onFailed'> & AsPath): Promise<MediaFile | null>;
+export async function pickOne(options?: Omit<PickOptions, 'limit' | 'onFailed'> & AsFile): Promise<File | null>;
 export async function pickOne(options = {}): Promise<File | MediaFile | null> {
     return (await media('pick', { ...options, multiple: false }))[0] ?? null;
 }

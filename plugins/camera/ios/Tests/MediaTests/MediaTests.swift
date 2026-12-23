@@ -35,14 +35,29 @@ final class MediaTests: XCTestCase {
     return output as Data
   }
 
+  func source(_ data: Data) -> CGImageSource {
+    CGImageSourceCreateWithData(data as CFData, nil)!
+  }
+
+  /// Writes `data` as a file the picker could give, deleted when the test ends.
+  func picked(_ data: Data, as ext: String) throws -> URL {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+    try data.write(to: file)
+    addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+    return file
+  }
+
+  func properties(of data: Data) -> [CFString: Any] {
+    CGImageSourceCopyPropertiesAtIndex(source(data), 0, nil) as! [CFString: Any]
+  }
+
   func size(of data: Data) -> (Int, Int) {
-    let source = CGImageSourceCreateWithData(data as CFData, nil)!
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as! [CFString: Any]
+    let properties = self.properties(of: data)
     return (properties[kCGImagePropertyPixelWidth] as! Int, properties[kCGImagePropertyPixelHeight] as! Int)
   }
 
   func testShrinksAndTurnsAPhotoUpright() throws {
-    let jpeg = try media.encodeJPEG(sidewaysPhoto(), maxSize: 100, quality: 0.8)
+    let jpeg = try media.encodeJPEG(source(sidewaysPhoto()), maxSize: 100, quality: 0.8)
     let (width, height) = size(of: jpeg)
 
     XCTAssertEqual(width, 50)
@@ -50,18 +65,56 @@ final class MediaTests: XCTestCase {
   }
 
   func testKeepsTheSizeWithoutAMaximum() throws {
-    let (width, height) = size(of: try media.encodeJPEG(sidewaysPhoto(), maxSize: nil, quality: 0.8))
+    let (width, height) = size(of: try media.encodeJPEG(source(sidewaysPhoto()), maxSize: nil, quality: 0.8))
 
     XCTAssertEqual(width, 200)
     XCTAssertEqual(height, 400)
   }
 
   func testDropsTheLocation() throws {
-    let jpeg = try media.encodeJPEG(sidewaysPhoto(), maxSize: 100, quality: 0.8)
-    let source = CGImageSourceCreateWithData(jpeg as CFData, nil)!
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as! [CFString: Any]
+    let jpeg = try media.encodeJPEG(source(sidewaysPhoto()), maxSize: 100, quality: 0.8)
+
+    XCTAssertNil(properties(of: jpeg)[kCGImagePropertyGPSDictionary])
+  }
+
+  func testEncodesAFileOnceAtFullQualityWithoutAMaximum() throws {
+    let file = try picked(sidewaysPhoto(), as: "heic")
+
+    let saved = try media.save(file, name: "IMG_1.heic", maxSize: nil, quality: nil, keepLocation: true)
+
+    XCTAssertEqual(saved.name, "IMG_1.jpg")
+    XCTAssertEqual(saved.mimeType, "image/jpeg")
+    XCTAssertEqual(
+      try Data(contentsOf: URL(fileURLWithPath: saved.path)),
+      try media.encodeJPEG(source(sidewaysPhoto()), maxSize: nil, quality: 1))
+  }
+
+  func testRemovesTheLocationAndKeepsTheOrientation() throws {
+    let file = try picked(sidewaysPhoto(), as: "jpg")
+
+    let saved = try media.save(file, name: "a.jpg", maxSize: nil, quality: nil, keepLocation: false)
+    let properties = self.properties(of: try Data(contentsOf: URL(fileURLWithPath: saved.path)))
 
     XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
+    XCTAssertEqual(properties[kCGImagePropertyOrientation] as? Int, 6)
+    XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 400)
+  }
+
+  func testKeepsTheLocationWhenAsked() throws {
+    let file = try picked(sidewaysPhoto(), as: "jpg")
+
+    let saved = try media.save(file, name: "a.jpg", maxSize: nil, quality: nil, keepLocation: true)
+
+    XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: saved.path)), sidewaysPhoto())
+  }
+
+  func testLeavesNothingBehindForAPhotoItCanNotDecode() throws {
+    let file = try picked(Data("not a photo".utf8), as: "jpg")
+
+    XCTAssertThrowsError(try media.save(file, name: "a.jpg", maxSize: 100, quality: nil, keepLocation: false)) {
+      XCTAssertEqual($0.localizedDescription, "the photo could not be decoded")
+    }
+    XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: media.folder.path)) ?? [], [])
   }
 
   func testSavesAVideoAsItIs() throws {
@@ -69,7 +122,7 @@ final class MediaTests: XCTestCase {
     try Data([1, 2, 3]).write(to: source)
     defer { try? FileManager.default.removeItem(at: source) }
 
-    let saved = try media.save(source, name: "Beach.mov", maxSize: 100, quality: 0.8)
+    let saved = try media.save(source, name: "Beach.mov", maxSize: 100, quality: 0.8, keepLocation: false)
 
     XCTAssertEqual(saved.name, "Beach.mov")
     XCTAssertEqual(saved.mimeType, "video/quicktime")
@@ -89,6 +142,6 @@ final class MediaTests: XCTestCase {
   }
 
   func testRejectsAFileThatIsNotAPhoto() {
-    XCTAssertThrowsError(try media.encodeJPEG(Data("not a photo".utf8), maxSize: 100, quality: 0.8))
+    XCTAssertThrowsError(try media.encodeJPEG(source(Data("not a photo".utf8)), maxSize: 100, quality: 0.8))
   }
 }

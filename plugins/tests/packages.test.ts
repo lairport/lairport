@@ -35,12 +35,27 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         const files = await camera.pick({ limit: 2 });
 
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { limit: 2, multiple: true } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { limit: 2, multiple: true, failures: true } });
         expect(core.invoke).toHaveBeenCalledWith('plugin:camera|read', { id: '2' });
         expect(files.map((file) => [file.name, file.type, file.size])).toEqual([
             ['a.jpg', 'image/jpeg', 2],
             ['b.png', 'image/png', 2],
         ]);
+    });
+
+    it('gives the photos that were saved, and names the ones that failed', async () => {
+        const error = '"b.jpg" could not be saved: the photo could not be decoded.';
+        core.invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:camera|pick' ? [{ id: '1', name: 'a.jpg', type: 'image/jpeg' }, { name: 'b.jpg', error }] : [104, 105],
+        );
+        const onFailed = vi.fn();
+
+        const files = await camera.pick({ keepLocation: true, onFailed });
+
+        expect(files.map((file) => file.name)).toEqual(['a.jpg']);
+        expect(onFailed).toHaveBeenCalledExactlyOnceWith([{ name: 'b.jpg', message: error }]);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { keepLocation: true, multiple: true, failures: true } });
+        expect(await camera.pick()).toHaveLength(1);
     });
 
     it('reads photos one at a time, so only one is copied into memory at once', async () => {
@@ -71,7 +86,7 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         const video: camera.MediaFile | null = await camera.recordVideo({ maxDuration: 60, as: 'path' });
         expect(video).toEqual(kept);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|record_video', { options: { maxDuration: 60 } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|record_video', { options: { maxDuration: 60, failures: true } });
         expect(core.invoke).toHaveBeenCalledWith('plugin:camera|keep', { id: '1' });
 
         expect(await camera.takePhoto({ as: 'path' })).toEqual(kept);
@@ -94,7 +109,7 @@ describe('the plugin packages send the commands the native code takes', () => {
         core.invoke.mockResolvedValue([]);
 
         expect(await camera.takePhoto({ camera: 'front' })).toBeNull();
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { camera: 'front' } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { camera: 'front', failures: true } });
     });
 
     it("turns the camera's refusals into a CameraError with their code", async () => {

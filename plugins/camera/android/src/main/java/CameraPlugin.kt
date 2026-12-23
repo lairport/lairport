@@ -16,6 +16,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.core.content.FileProvider
+import app.tauri.Logger
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -41,7 +42,8 @@ class CameraFileProvider : FileProvider()
 class PhotoArgs {
     var camera: String? = null
     var maxSize: Int? = null
-    var quality: Double = 0.8
+    var quality: Double? = null
+    var keepLocation: Boolean = false
 }
 
 @InvokeArg
@@ -56,7 +58,8 @@ class PickArgs {
     var limit: Int? = null
     var multiple: Boolean = false
     var maxSize: Int? = null
-    var quality: Double = 0.8
+    var quality: Double? = null
+    var keepLocation: Boolean = false
 }
 
 @InvokeArg
@@ -203,7 +206,9 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
             listOfNotNull(PickVisualMedia().parseResult(result.resultCode, result.data))
         }
         // Without the system photo picker, Android 10 and earlier open a file chooser with no limit.
-        save(invoke) { uris.take(args.limit ?: Int.MAX_VALUE).map { Media.save(activity, it, folder, args.maxSize, args.quality) } }
+        save(invoke, uris.take(args.limit ?: Int.MAX_VALUE), { Media.name(activity, it) }) {
+            Media.save(activity, it, folder, args.maxSize, args.quality, args.keepLocation)
+        }
     }
 
     @PermissionCallback
@@ -219,7 +224,7 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     @ActivityCallback
     fun photoTaken(invoke: Invoke, result: ActivityResult) = guarded(invoke) {
         val args = invoke.parseArgs(PhotoArgs::class.java)
-        captured(invoke, result) { Media.savePhoto(it, folder, args.maxSize, args.quality) }
+        captured(invoke, result) { Media.savePhoto(it, args.maxSize, args.quality, args.keepLocation) }
     }
 
     @ActivityCallback
@@ -303,10 +308,10 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         capture = null
         if (file == null || result.resultCode != Activity.RESULT_OK || !file.exists() || file.length() == 0L) {
             file?.delete()
-            done(invoke, emptyList())
+            done(invoke, emptyList(), emptyList())
             return
         }
-        save(invoke) { listOf(keep(file)) }
+        save(invoke, listOf(file), { if (it.extension == "mp4") "video.mp4" else "photo.jpg" }, keep)
     }
 
     /** Marks the camera or picker open, or rejects the call when one already is. */
@@ -319,9 +324,9 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
         return true
     }
 
-    private fun done(invoke: Invoke, files: List<Media.Saved>) {
+    private fun done(invoke: Invoke, files: List<JSObject>, failed: List<JSObject>) {
         busy = false
-        invoke.resolve(saved(files))
+        invoke.resolve(JSObject().put("files", JSArray(files)).put("failed", JSArray(failed)))
     }
 
     private fun fail(invoke: Invoke, message: String, code: String) {
@@ -342,30 +347,28 @@ class CameraPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
-     * Saves off the main thread, as resizing a photo takes a moment. Catches every Throwable, as
-     * an OutOfMemoryError on this thread would otherwise end the app.
+     * Saves each item off the main thread, as resizing a photo takes a moment. One that fails is
+     * answered by its name, beside those that were saved. Catches every Throwable, as an
+     * OutOfMemoryError on this thread would otherwise end the app.
      */
-    private fun save(invoke: Invoke, files: () -> List<Media.Saved>) {
+    private fun <T> save(invoke: Invoke, items: List<T>, name: (T) -> String, keep: (T) -> Media.Saved) {
         worker.execute {
-            try {
-                done(invoke, files())
-            } catch (error: Throwable) {
-                fail(invoke, "The photo or video could not be saved: ${error.message ?: error}", code = "unreadable")
+            val files = mutableListOf<JSObject>()
+            val failed = mutableListOf<JSObject>()
+            for (item in items) {
+                try {
+                    val saved = keep(item)
+                    files += JSObject()
+                        .put("path", saved.file.absolutePath)
+                        .put("name", saved.name)
+                        .put("mimeType", saved.mimeType)
+                } catch (error: Throwable) {
+                    Logger.error("A photo or video could not be saved.", error)
+                    failed += JSObject().put("name", name(item)).put("message", error.message ?: error.toString())
+                }
             }
+            done(invoke, files, failed)
         }
-    }
-
-    private fun saved(files: List<Media.Saved>): JSObject {
-        val list = JSArray()
-        for (file in files) {
-            list.put(
-                JSObject()
-                    .put("path", file.file.absolutePath)
-                    .put("name", file.name)
-                    .put("mimeType", file.mimeType)
-            )
-        }
-        return JSObject().put("files", list)
     }
 
     /** The picker for several items, up to the limit and what the system's picker allows. */

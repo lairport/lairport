@@ -69,6 +69,32 @@ fn refusal(code: &str, message: impl Into<String>) -> Value {
     json!({ "message": message.into(), "code": code })
 }
 
+/// A photo or video the native code could not save, and why.
+#[cfg(any(mobile, test))]
+#[derive(serde::Deserialize)]
+struct Failed {
+    name: String,
+    message: String,
+}
+
+#[cfg(any(mobile, test))]
+impl Failed {
+    /// The whole sentence for the page, as the phone's own reason may not say which file it means.
+    fn sentence(&self) -> String {
+        format!("\"{}\" could not be saved: {}.", self.name, self.message.trim_end_matches('.'))
+    }
+}
+
+/// The list entries for the files that could not be saved. When nothing was `saved`, the call is
+/// refused instead, naming the first.
+#[cfg(any(mobile, test))]
+fn failures(saved: usize, failed: &[Failed]) -> Result<Vec<Value>, Value> {
+    match failed.first() {
+        Some(first) if saved == 0 => Err(refusal("unreadable", first.sentence())),
+        _ => Ok(failed.iter().map(|file| json!({ "name": file.name, "error": file.sentence() })).collect()),
+    }
+}
+
 /// The photo and video types the photo library takes, by file extension.
 #[cfg(any(mobile, test))]
 const LIBRARY_TYPES: &[(&str, &str)] = &[
@@ -186,14 +212,14 @@ mod phone {
     use std::sync::Mutex;
 
     use serde::{Deserialize, Serialize};
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use tauri::ipc::Response;
     use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
     use tauri::{AppHandle, Manager, Runtime, State};
 
-    use super::options::{PhotoOptions, PickOptions, VideoOptions};
-    use super::refusal;
+    use super::options::{self, PhotoOptions, PickOptions, VideoOptions};
+    use super::{refusal, Failed};
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
@@ -218,10 +244,12 @@ mod phone {
         }
     }
 
-    /// What the native code saved: an empty list when the user cancelled.
+    /// What the native code saved, and what it could not: two empty lists when the user cancelled.
     #[derive(Deserialize)]
     struct Saved {
         files: Vec<SavedFile>,
+        #[serde(default)]
+        failed: Vec<Failed>,
     }
 
     #[derive(Deserialize)]
@@ -252,18 +280,18 @@ mod phone {
     }
 
     #[tauri::command]
-    pub async fn take_photo<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
-        run(&app, "takePhoto", PhotoOptions::read(&options)).await
+    pub async fn take_photo<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&app, "takePhoto", PhotoOptions::read(&options), options::failures(&options)).await
     }
 
     #[tauri::command]
-    pub async fn record_video<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
-        run(&app, "recordVideo", VideoOptions::read(&options)).await
+    pub async fn record_video<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&app, "recordVideo", VideoOptions::read(&options), options::failures(&options)).await
     }
 
     #[tauri::command]
-    pub async fn pick<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Picked>, Value> {
-        run(&app, "pick", PickOptions::read(&options)).await
+    pub async fn pick<R: Runtime>(app: AppHandle<R>, options: Value) -> Result<Vec<Value>, Value> {
+        run(&app, "pick", PickOptions::read(&options), options::failures(&options)).await
     }
 
     /// The bytes of a file `take_photo`, `record_video`, or `pick` saved. Each file is read once,
@@ -416,28 +444,30 @@ mod phone {
         refusal("unavailable", format!("The camera or photo picker failed: {error}"))
     }
 
-    /// Opens the camera or the picker with the options the page gave, unless one is wrong.
+    /// Opens the camera or the picker with the options the page gave, unless one is wrong. Answers a
+    /// `Picked` for each file, then an entry with an `error` for each that failed, when the page
+    /// asked for `failures`. The native code logs those either way.
     async fn run<R: Runtime>(
         app: &AppHandle<R>,
         command: &str,
         options: Result<impl Serialize, String>,
-    ) -> Result<Vec<Picked>, Value> {
-        let options = options.map_err(|message| refusal("invalidOption", message))?;
+        failures: Result<bool, String>,
+    ) -> Result<Vec<Value>, Value> {
+        let invalid = |message| refusal("invalidOption", message);
+        let (options, failures) = (options.map_err(invalid)?, failures.map_err(invalid)?);
         let native = app.state::<Native<R>>();
         let saved: Saved = native.0.run_mobile_plugin_async(command, options).await.map_err(refused)?;
+        let failed = super::failures(saved.files.len(), &saved.failed)?;
         let waiting = app.state::<Waiting>();
         let mut files = waiting.files.lock().unwrap();
 
-        Ok(saved
-            .files
-            .into_iter()
-            .map(|file| {
-                let id = waiting.next.fetch_add(1, Ordering::Relaxed).to_string();
-                let picked = Picked { id: id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone() };
-                files.insert(id, file);
-                picked
-            })
-            .collect())
+        let picked = saved.files.into_iter().map(|file| {
+            let id = waiting.next.fetch_add(1, Ordering::Relaxed).to_string();
+            let picked = json!(Picked { id: id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone() });
+            files.insert(id, file);
+            picked
+        });
+        Ok(picked.chain(failed.into_iter().filter(|_| failures)).collect())
     }
 }
 
@@ -449,7 +479,7 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use super::{clear, file_to_save, library_name, library_type, move_to};
+    use super::{clear, failures, file_to_save, library_name, library_type, move_to, Failed};
 
     /// A temporary folder, deleted when the test ends.
     struct Folder(PathBuf);
@@ -483,6 +513,23 @@ mod tests {
     }
 
     const PHOTO: &[u8] = include_bytes!("../tests/fixtures/square.jpg");
+
+    #[test]
+    fn names_the_files_that_failed_and_refuses_when_all_did() {
+        let failed: Vec<Failed> = serde_json::from_value(json!([
+            { "name": "a.jpg", "message": "the photo could not be decoded" },
+            { "name": "b.heic", "message": "The file is not available." },
+        ]))
+        .unwrap();
+        let first = "\"a.jpg\" could not be saved: the photo could not be decoded.";
+
+        let entries = failures(1, &failed).unwrap();
+        assert_eq!(entries[0], json!({ "name": "a.jpg", "error": first }));
+        assert_eq!(entries[1]["error"], "\"b.heic\" could not be saved: The file is not available.");
+        assert_eq!(failures(0, &failed), Err(json!({ "message": first, "code": "unreadable" })));
+        // The user cancelled.
+        assert_eq!(failures(0, &[]), Ok(vec![]));
+    }
 
     #[test]
     fn keeps_the_name_of_a_photo_or_video() {

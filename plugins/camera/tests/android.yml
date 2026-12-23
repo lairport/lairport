@@ -51,6 +51,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Install exiv2, which reads the location in a photo
+        run: sudo apt-get update && sudo apt-get install -y exiv2
+
       - name: Run the check on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:

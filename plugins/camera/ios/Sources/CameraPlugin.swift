@@ -12,6 +12,7 @@ struct PhotoArgs: Decodable {
   var camera: String?
   var maxSize: Int?
   var quality: Double?
+  var keepLocation: Bool?
 }
 
 struct VideoArgs: Decodable {
@@ -25,6 +26,7 @@ struct PickArgs: Decodable {
   var multiple: Bool?
   var maxSize: Int?
   var quality: Double?
+  var keepLocation: Bool?
 }
 
 struct SaveArgs: Decodable {
@@ -36,8 +38,15 @@ struct SaveArgs: Decodable {
 /// The call the open camera or picker answers, with how to save what it returns.
 struct Pending {
   let invoke: Invoke
-  let maxSize: Int?
-  let quality: Double
+  var maxSize: Int?
+  var quality: Double?
+  var keepLocation = false
+}
+
+/// A photo or video the camera or the picker returned, and how to save it.
+struct Item {
+  let name: String
+  let save: (Pending) throws -> Media.Saved
 }
 
 class CameraPlugin: Plugin {
@@ -52,7 +61,8 @@ class CameraPlugin: Plugin {
 
   @objc func takePhoto(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(PhotoArgs.self)
-    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality ?? 0.8)
+    // UIKit gives the photo without its location, so there is none to keep.
+    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality)
     openCamera(call, video: false, front: args.camera == "front") { picker in
       picker.mediaTypes = [UTType.image.identifier]
     }
@@ -67,7 +77,7 @@ class CameraPlugin: Plugin {
         code: "noReason")
       return
     }
-    openCamera(Pending(invoke: invoke, maxSize: nil, quality: 1), video: true, front: args.camera == "front") {
+    openCamera(Pending(invoke: invoke), video: true, front: args.camera == "front") {
       picker in
       picker.mediaTypes = [UTType.movie.identifier]
       picker.videoQuality = .typeHigh
@@ -79,7 +89,7 @@ class CameraPlugin: Plugin {
 
   @objc func pick(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(PickArgs.self)
-    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality ?? 0.8)
+    let call = Pending(invoke: invoke, maxSize: args.maxSize, quality: args.quality, keepLocation: args.keepLocation ?? false)
 
     // The system picker runs outside the app, so the photo library needs no permission.
     var configuration = PHPickerConfiguration()
@@ -214,19 +224,41 @@ class CameraPlugin: Plugin {
     presenter.present(controller, animated: true)
   }
 
-  /// Answers the pending call with the files `save` writes off the main thread, or rejects it
-  /// when saving failed.
-  private func finish(_ save: @escaping (Pending) throws -> [Media.Saved]) {
+  /// Saves each item off the main thread, one at a time, and answers the pending call with the
+  /// files, and with the name of each item that failed.
+  private func finish(_ items: [Item]) {
     guard let call = pending else { return }
     pending = nil
     DispatchQueue.global(qos: .userInitiated).async {
-      do {
-        let files = try save(call).map { ["path": $0.path, "name": $0.name, "mimeType": $0.mimeType] }
-        call.invoke.resolve(["files": files])
-      } catch {
-        call.invoke.reject("The photo or video could not be saved: \(error)", code: "unreadable")
+      var files: [[String: String]] = []
+      var failed: [[String: String]] = []
+      for item in items {
+        do {
+          let saved = try item.save(call)
+          files.append(["path": saved.path, "name": saved.name, "mimeType": saved.mimeType])
+        } catch {
+          Logger.error("A photo or video could not be saved: \(error)")
+          failed.append(["name": item.name, "message": error.localizedDescription])
+        }
       }
+      call.invoke.resolve(["files": files, "failed": failed])
     }
+  }
+
+  /// A photo the camera took as an upright JPEG, no wider or taller than `maxSize`. It is drawn and
+  /// encoded once.
+  private func encode(_ image: UIImage, maxSize: Int?, quality: Double?) -> Data {
+    let width = image.size.width * image.scale
+    let height = image.size.height * image.scale
+    let scale = min(1, CGFloat(maxSize ?? Int.max) / max(width, height))
+    let size = CGSize(width: max(1, (width * scale).rounded()), height: max(1, (height * scale).rounded()))
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: size, format: format)
+      .jpegData(withCompressionQuality: CGFloat(quality ?? (maxSize == nil ? 1 : 0.8))) { _ in
+        image.draw(in: CGRect(origin: .zero, size: size))
+      }
   }
 }
 
@@ -242,25 +274,26 @@ extension CameraPlugin: UIImagePickerControllerDelegate, UINavigationControllerD
     if let movie = info[.mediaURL] as? URL {
       // Moved here, before the picker is released and UIKit deletes its file.
       let moved = Result { try self.media.move(movie, name: "video-\(stamp).mov") }
-      finish { _ in [try moved.get()] }
+      finish([Item(name: "video-\(stamp).mov") { _ in try moved.get() }])
     } else if let image = info[.originalImage] as? UIImage {
-      finish { call in
-        guard let data = image.jpegData(compressionQuality: 1) else { throw MediaError.undecodable }
-        return [try self.media.savePhoto(data, name: "photo-\(stamp).jpg", maxSize: call.maxSize, quality: call.quality)]
+      let name = "photo-\(stamp).jpg"
+      let photo = Item(name: name) { call in
+        try self.media.savePhoto(self.encode(image, maxSize: call.maxSize, quality: call.quality), name: name)
       }
+      finish([photo])
     } else {
-      finish { _ in [] }
+      finish([])
     }
   }
 
   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
     picker.dismiss(animated: true)
-    finish { _ in [] }
+    finish([])
   }
 
   /// The user swiped the picker away.
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    finish { _ in [] }
+    finish([])
   }
 }
 
@@ -268,39 +301,33 @@ extension CameraPlugin: PHPickerViewControllerDelegate {
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
 
-    finish { call in
-      // The picker's files are deleted once each handler returns, so each is saved inside it.
-      var saved = [Media.Saved?](repeating: nil, count: results.count)
-      var failure: Error?
-      let lock = NSLock()
-      let group = DispatchGroup()
-      for (index, result) in results.enumerated() {
+    finish(
+      results.map { result -> Item in
         let provider = result.itemProvider
-        let type = [UTType.movie, UTType.image].first { provider.hasItemConformingToTypeIdentifier($0.identifier) }
-        guard let type = type else { continue }
-        group.enter()
-        provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-          defer { group.leave() }
-          do {
-            guard let url = url else { throw error ?? MediaError.undecodable }
-            let name = (provider.suggestedName ?? "media") + "." + url.pathExtension
-            let file = try self.media.save(url, name: name, maxSize: call.maxSize, quality: call.quality)
-            lock.lock()
-            saved[index] = file
-            lock.unlock()
-          } catch {
-            lock.lock()
-            failure = error
-            lock.unlock()
-          }
-        }
-      }
-      group.wait()
-      if let failure = failure {
-        throw failure
-      }
-      return saved.compactMap { $0 }
+        return Item(name: provider.suggestedName ?? "photo or video") { try self.load(provider, for: $0) }
+      })
+  }
+
+  /// Saves one picked item, waiting for it, so memory holds one photo at a time.
+  private func load(_ provider: NSItemProvider, for call: Pending) throws -> Media.Saved {
+    let types = [UTType.movie, UTType.image]
+    guard let type = types.first(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }) else {
+      throw MediaError.unsupported
     }
+    let loaded = DispatchSemaphore(value: 0)
+    var saved: Result<Media.Saved, Error> = .failure(MediaError.undecodable)
+    provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
+      // The picker's file is deleted once this returns, so it is saved here.
+      saved = Result {
+        guard let url = url else { throw error ?? MediaError.undecodable }
+        let name = (provider.suggestedName ?? "media") + "." + url.pathExtension
+        return try self.media.save(
+          url, name: name, maxSize: call.maxSize, quality: call.quality, keepLocation: call.keepLocation)
+      }
+      loaded.signal()
+    }
+    loaded.wait()
+    return try saved.get()
   }
 }
 

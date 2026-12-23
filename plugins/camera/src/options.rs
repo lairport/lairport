@@ -15,11 +15,17 @@ pub struct PhotoOptions {
     pub max_size: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<f64>,
+    pub keep_location: bool,
 }
 
 impl PhotoOptions {
     pub fn read(options: &Value) -> Result<Self, String> {
-        Ok(Self { camera: camera(options)?, max_size: at_least_one(options, "maxSize")?, quality: quality(options)? })
+        Ok(Self {
+            camera: camera(options)?,
+            max_size: at_least_one(options, "maxSize")?,
+            quality: quality(options)?,
+            keep_location: boolean(options, "keepLocation")?,
+        })
     }
 }
 
@@ -52,6 +58,7 @@ pub struct PickOptions {
     pub max_size: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<f64>,
+    pub keep_location: bool,
 }
 
 impl PickOptions {
@@ -59,14 +66,25 @@ impl PickOptions {
         Ok(Self {
             kind: one_of(options, "type", &["image", "video", "any"])?,
             limit: at_least_one(options, "limit")?,
-            multiple: match &options["multiple"] {
-                Value::Null => false,
-                Value::Bool(multiple) => *multiple,
-                other => return Err(format!("The multiple option must be true or false, but it was {other}.")),
-            },
+            multiple: boolean(options, "multiple")?,
             max_size: at_least_one(options, "maxSize")?,
             quality: quality(options)?,
+            keep_location: boolean(options, "keepLocation")?,
         })
+    }
+}
+
+/// Whether the page wants the files that could not be saved in the list too, as entries with an
+/// `error`. A page from before these entries would take one for a file, so it has to ask.
+pub fn failures(options: &Value) -> Result<bool, String> {
+    boolean(options, "failures")
+}
+
+fn boolean(options: &Value, name: &str) -> Result<bool, String> {
+    match &options[name] {
+        Value::Null => Ok(false),
+        Value::Bool(value) => Ok(*value),
+        other => Err(format!("The {name} option must be true or false, but it was {other}.")),
     }
 }
 
@@ -115,22 +133,24 @@ mod tests {
 
     #[test]
     fn passes_on_the_options_a_page_gives() {
-        let photo = PhotoOptions::read(&json!({ "camera": "front", "maxSize": 2048, "quality": 0.5 })).unwrap();
-        assert_eq!(json!(photo), json!({ "camera": "front", "maxSize": 2048, "quality": 0.5 }));
+        let options = json!({ "camera": "front", "maxSize": 2048, "quality": 0.5, "keepLocation": true });
+        assert_eq!(json!(PhotoOptions::read(&options).unwrap()), options);
 
         let video = VideoOptions::read(&json!({ "camera": "back", "maxDuration": 60 })).unwrap();
         assert_eq!(json!(video), json!({ "camera": "back", "maxDuration": 60 }));
 
-        let pick = PickOptions::read(&json!({ "type": "any", "limit": 5, "multiple": true, "quality": 1 })).unwrap();
-        assert_eq!(json!(pick), json!({ "type": "any", "limit": 5, "multiple": true, "quality": 1.0 }));
+        let options = json!({ "type": "any", "limit": 5, "multiple": true, "quality": 1.0, "keepLocation": true });
+        assert_eq!(json!(PickOptions::read(&options).unwrap()), options);
     }
 
     #[test]
     fn leaves_out_null_and_unknown_options() {
         // The phones' own code would fail on a null quality.
         let options = json!({ "camera": null, "maxSize": null, "quality": null, "flash": "auto" });
-        assert_eq!(json!(PhotoOptions::read(&options).unwrap()), json!({}));
-        assert_eq!(json!(PickOptions::read(&json!({ "multiple": null })).unwrap()), json!({ "multiple": false }));
+        // A photo loses its location unless the page asks to keep it.
+        assert_eq!(json!(PhotoOptions::read(&options).unwrap()), json!({ "keepLocation": false }));
+        let pick = PickOptions::read(&json!({ "multiple": null, "keepLocation": null })).unwrap();
+        assert_eq!(json!(pick), json!({ "multiple": false, "keepLocation": false }));
         assert_eq!(VideoOptions::read(&json!(null)), Ok(VideoOptions::default()));
     }
 
@@ -157,6 +177,13 @@ mod tests {
     }
 
     #[test]
+    fn lists_failures_only_for_a_page_that_asks() {
+        assert_eq!(failures(&json!({})), Ok(false));
+        assert_eq!(failures(&json!({ "failures": true })), Ok(true));
+        assert!(failures(&json!({ "failures": "yes" })).is_err());
+    }
+
+    #[test]
     fn refuses_a_camera_or_type_it_does_not_know() {
         assert_eq!(
             PhotoOptions::read(&json!({ "camera": "side" })).unwrap_err(),
@@ -167,6 +194,10 @@ mod tests {
             r#"The type option must be one of "image", "video", "any", but it was "photo"."#
         );
         assert!(VideoOptions::read(&json!({ "camera": 1 })).is_err());
-        assert!(PickOptions::read(&json!({ "multiple": "yes" })).is_err());
+        assert_eq!(
+            PickOptions::read(&json!({ "multiple": "yes" })).unwrap_err(),
+            r#"The multiple option must be true or false, but it was "yes"."#
+        );
+        assert!(PhotoOptions::read(&json!({ "keepLocation": 1 })).is_err());
     }
 }

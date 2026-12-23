@@ -96,6 +96,42 @@ if (expected.refuse) {
     await new Promise(() => {});
 }
 
+if (expected.photos) {
+    /** Picks photos with `options`, reading each one that was saved. */
+    const pick = async (options) => {
+        const list = await native.invoke('plugin:camera|pick', { options: { ...options, failures: true } });
+        for (const item of list) {
+            if (item.id) item.bytes = new Uint8Array(await native.invoke('plugin:camera|read', { id: item.id }));
+        }
+        return list;
+    };
+
+    await step('name a photo that failed', async () => {
+        const list = await pick({ multiple: true, limit: 2, maxSize: 100 });
+        const detail = list.map((item) => item.error ?? `${item.name} ${item.type}`).join(' ');
+        return [list.length === 2 && list[0].bytes?.length > 0 && list[1].error?.includes(`"${list[1].name}" could not be saved: `), detail];
+    });
+    await step('turn a HEIC photo into a JPEG', async () => {
+        const [photo] = await pick({});
+        if (!photo?.bytes) return [false, JSON.stringify(photo)];
+        const size = await show(new File([photo.bytes], photo.name, { type: photo.type }));
+        const start = [...photo.bytes.slice(0, 2)].map((byte) => byte.toString(16)).join(' ');
+        // The fixture is stored on its side, 400x200, and turned upright by its rotation.
+        return [photo.type === 'image/jpeg' && photo.name.endsWith('.jpg') && start === 'ff d8' && size === '200x400', `${photo.name} ${photo.type} ${start} ${size}`];
+    });
+    // The script reads both uploads with exiv2.
+    for (const [name, file, keepLocation] of [['remove the location', 'location-removed.jpg', false], ['keep the location', 'location-kept.jpg', true]]) {
+        await step(name, async () => {
+            const [photo] = await pick({ keepLocation });
+            if (!photo?.bytes) return [false, JSON.stringify(photo)];
+            return [photo.type === 'image/jpeg', `uploaded ${await upload([new File([photo.bytes], file, { type: photo.type })])}`];
+        });
+    }
+    await report('photos run ended', true);
+    // The script closes the app here, and opens it again for the main run.
+    await new Promise(() => {});
+}
+
 await step('runs in the app', async () => [native.isNative() && ['android', 'ios'].includes(native.platform()), native.platform()]);
 
 if (android) {

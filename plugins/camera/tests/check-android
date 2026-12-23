@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the camera check page on a running Android emulator or phone. The first launch has the camera
-# refused and expects `permissionDenied`. The second passes bad options, allows the camera, takes a
-# photo in the camera app, cancels it, and records a video that the app uploads by its path. Then
-# picks two photos, one, and one to save by its path in the system photo picker, cancels the picker,
+# refused and expects `permissionDenied`. The second picks a photo that can't be read beside a good
+# one, a HEIC photo, and one with a location, which exiv2 then looks for in the upload. The third
+# passes bad options, allows the camera, takes a photo in the camera app, cancels it, and records a
+# video that the app uploads by its path. Then picks two photos, one, and one to save by its path in the system photo picker, cancels the picker,
 # saves a photo and a video to the photo library, and finds them there. Takes a screenshot at each
 # screen into out/, and exits non-zero unless every check passes. It removes the photos it pushed and
 # saved when it ends, pass or fail. With tests/visual in the tree, `results.mjs` then compares
@@ -18,6 +19,7 @@ log="$out/server.log"
 app=app.lairport.cameracheck
 permission=android.permission.CAMERA
 mkdir -p "$out"
+command -v exiv2 > /dev/null || { echo "Install exiv2, which reads the location in a photo."; exit 1; }
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
 # What the run added to the photo library: the fixtures it pushed, and what the page saved to the
@@ -25,7 +27,9 @@ demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /
 clean_library() {
     adb shell content delete --uri content://media/external/images/media \
         --where "\"relative_path = 'Pictures/' AND _display_name LIKE 'check-%'\"" > /dev/null 2>&1 || true
-    adb shell rm -f /sdcard/Pictures/check-sideways.jpg /sdcard/Pictures/check-square.jpg > /dev/null 2>&1 || true
+    for photo in sideways.jpg square.jpg broken.jpg photo.heic located.jpg; do
+        adb shell rm -f "/sdcard/Pictures/check-$photo" > /dev/null 2>&1 || true
+    done
     for kind in images:Pictures video:Movies; do
         adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
             --where "\"relative_path LIKE '${kind#*:}/Camera Check%'\"" > /dev/null 2>&1 || true
@@ -52,13 +56,18 @@ adb logcat -c || true
 # (turn right), as a phone held upright writes, and square.jpg is 300x300. The page checks the
 # first comes back 50x100 at maxSize 100.
 # Straight into Pictures: right after boot, a folder made with mkdir can refuse its first write.
-for photo in sideways square; do
+push_photo() {
     for _ in 1 2 3 4 5; do
-        adb push "$here/fixtures/$photo.jpg" "/sdcard/Pictures/check-$photo.jpg" > /dev/null && break
+        adb push "$here/fixtures/$1" "/sdcard/Pictures/check-$1" > /dev/null && break
         sleep 2
     done
-done
-adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
+}
+scan_photos() {
+    adb shell content call --uri content://media/ --method scan_volume --arg external_primary > /dev/null || true
+}
+push_photo sideways.jpg
+push_photo square.jpg
+scan_photos
 # What an interrupted earlier run left in the app's albums, so this run's files keep their names.
 for kind in images:Pictures video:Movies; do
     adb shell content delete --uri "content://media/external/${kind%%:*}/media" \
@@ -262,7 +271,61 @@ wait_for_result 'refused run ended'
 screenshot refused
 adb shell am force-stop "$app"
 
-# Run 2: Android asks again, and the script allows it.
+# Run 2: photos that need more care. Each gets a year of its own, by which the script finds it in
+# the picker, and later than any other photo's, so it is at the top. They go again before run 3.
+year=2031
+for photo in broken.jpg photo.heic located.jpg; do
+    push_photo "$photo"
+    adb shell touch -t "${year}01020304" "/sdcard/Pictures/check-$photo"
+    year=$((year + 1))
+done
+scan_photos
+sleep 3
+rm -f "$out/uploads/location-removed.jpg" "$out/uploads/location-kept.jpg"
+echo '{ "photos": true }' > "$here/page/expect.json"
+launch
+
+wait_for_step 'name a photo that failed'
+wait_away picker
+tap_steady 'Photo taken on.*2031'
+tap_steady 'Photo taken on.*2033'
+tap_steady '^Add'
+wait_for_result 'name a photo that failed'
+
+wait_for_step 'turn a HEIC photo into a JPEG'
+wait_away picker
+tap_steady 'Photo taken on.*2032'
+wait_for_result 'turn a HEIC photo into a JPEG'
+
+for name in 'remove the location' 'keep the location'; do
+    wait_for_step "$name"
+    wait_away picker
+    tap_steady 'Photo taken on.*2033'
+    wait_for_result "$name"
+done
+wait_for_result 'photos run ended'
+screenshot photos
+adb shell am force-stop "$app"
+adb shell rm -f /sdcard/Pictures/check-broken.jpg /sdcard/Pictures/check-photo.heic /sdcard/Pictures/check-located.jpg
+scan_photos
+sleep 3
+
+# The upload has no location left, and is still turned as the camera held it.
+tags="$(exiv2 -PEkv "$out/uploads/location-removed.jpg" || true)"
+if grep -qE '^Exif.Image.Orientation +6$' <<< "$tags" && ! grep -q GPS <<< "$tags"; then
+    echo "PASS the upload has no location" >> "$log"
+else
+    echo "FAIL the upload has no location: $tags" >> "$log"
+fi
+# With keepLocation, the plugin leaves the photo as the picker gives it, and the picker may have
+# removed the location itself. So this only says what this phone does.
+if exiv2 -PEkv "$out/uploads/location-kept.jpg" | grep -q GPSLatitude; then
+    echo "NOTE the picker keeps the location" >> "$log"
+else
+    echo "NOTE the picker removes the location, even with keepLocation" >> "$log"
+fi
+
+# Run 3: Android asks again, and the script allows it.
 rm -f "$here/page/expect.json"
 adb shell pm clear-permission-flags "$app" "$permission" user-fixed
 launch
