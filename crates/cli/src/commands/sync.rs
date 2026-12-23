@@ -7,11 +7,12 @@ use lairport_config::{
     ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, IOS_SCREENS_DIR, NativeScreens, OFFLINE_PAGE_PATH, PLUGINS, Plugin,
 };
 use miette::{IntoDiagnostic, Result, miette};
+use semver::Version;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::SyncArgs;
 use crate::paid;
-use crate::project::Project;
+use crate::project::{Project, VERSION_FILE, cli_version, refuse_older_cli, skips_version_check};
 use crate::ui;
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
@@ -63,9 +64,24 @@ pub struct Plan {
     /// record of copied assets, so a plan with removals is never empty.
     pub removals: Vec<PathBuf>,
     pub warnings: Vec<String>,
+    /// The older version that made the files, when this plan moves the app to this CLI's.
+    pub moved_from: Option<Version>,
 }
 
 pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
+    plan_with(project, config, project.recorded_version()?, Vec::new())
+}
+
+/// The plan for an app whose files come from the `recorded` version, with `others` to write too.
+fn plan_with(
+    project: &Project,
+    config: &Config,
+    recorded: Option<Version>,
+    others: Vec<(PathBuf, Vec<u8>)>,
+) -> Result<Plan> {
+    if let Some(recorded) = &recorded {
+        refuse_older_cli(recorded)?;
+    }
     let dir = project.native_dir();
     // The app's own screens, for `presentation = "native"` pages, are compiled in when it has them.
     let mut config = config.clone();
@@ -243,8 +259,20 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
 
     files.extend(paid::configure(project, config)?);
 
-    let writes = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
-    Ok(Plan { writes, removals, warnings })
+    let mut writes: Vec<_> = files.into_iter().filter(|(path, contents)| !up_to_date(path, contents)).collect();
+    writes.extend(others);
+
+    // A patch release that changes no file leaves the record alone, so teammates on the patch
+    // before it can go on.
+    let version = cli_version();
+    let same_minor =
+        recorded.as_ref().is_some_and(|made_by| (made_by.major, made_by.minor) == (version.major, version.minor));
+    let mut moved_from = None;
+    if !skips_version_check() && recorded.as_ref() != Some(&version) && !(same_minor && writes.is_empty()) {
+        writes.push((project.path(VERSION_FILE), format!("{version}\n").into_bytes()));
+        moved_from = recorded;
+    }
+    Ok(Plan { writes, removals, warnings, moved_from })
 }
 
 /// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
@@ -312,6 +340,12 @@ pub fn write(plan: &Plan) -> Result<()> {
         }
         std::fs::write(path, contents)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
+    }
+    if let Some(from) = &plan.moved_from {
+        ui::info(format!(
+            "This app moved from Lairport {from} to {}. Run `lairport upgrade` to move its packages too.",
+            cli_version()
+        ));
     }
     Ok(())
 }
@@ -493,9 +527,10 @@ fn implicit_table() -> Item {
 pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let mut plan = plan(&project, &config)?;
+    // Only `sync` writes a damaged record again, so here it counts as none.
+    let recorded = project.recorded_version().unwrap_or_default();
     // The agent skill, refreshed to this version's along with the native files.
-    plan.writes.extend(crate::skill::outdated(&project));
+    let plan = plan_with(&project, &config, recorded, crate::skill::outdated(&project))?;
     for warning in &plan.warnings {
         ui::warn(warning);
     }

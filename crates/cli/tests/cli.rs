@@ -346,6 +346,131 @@ fn syncing_twice_changes_no_file() {
     assert!(snapshot(root, &["apps", "lairport.toml"]) == synced, "the second sync changed a file");
 }
 
+/// The record of the CLI that made the native files.
+const VERSION_FILE: &str = "apps/native/.lairport-version";
+
+/// This CLI's version, as the record holds it.
+const RECORD: &str = concat!(env!("CARGO_PKG_VERSION"), "\n");
+
+/// A release before every other one with this CLI's minor version, such as `0.14.0-0`.
+fn older_patch() -> String {
+    let (major, minor) = (env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"));
+    format!("{major}.{minor}.0-0")
+}
+
+#[test]
+fn sync_records_its_version() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let record = root.join(VERSION_FILE);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), RECORD);
+
+    // An app from before 0.14 has no record, which is not an error.
+    std::fs::remove_file(&record).unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains(VERSION_FILE));
+    assert!(!record.exists(), "--check writes nothing");
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("moved from").not());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), RECORD);
+
+    // Another minor version moves the app, even when no other file differs.
+    std::fs::write(&record, "0.1.0\n").unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(concat!(
+        "This app moved from Lairport 0.1.0 to ",
+        env!("CARGO_PKG_VERSION"),
+        ". Run `lairport upgrade` to move its packages too."
+    )));
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), RECORD);
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn an_older_cli_refuses_to_sync() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join(VERSION_FILE), "99.0.0\n").unwrap();
+    // A change each command would write.
+    let path = root.join("lairport.toml");
+    let edited = std::fs::read_to_string(&path).unwrap().replace("haptics = true", "haptics = true\nstore = true");
+    std::fs::write(&path, edited).unwrap();
+    let files = ["apps", "crates", "resources", ".agents", "lairport.toml", "Cargo.toml", "package.json"];
+    let before = snapshot(root, &files);
+
+    for args in [
+        &["sync"][..],
+        &["sync", "--check"],
+        &["dev", "--no-server"],
+        &["build", "desktop"],
+        &["verify", "browser"],
+        &["install", "native-screens", "clipboard-manager"],
+        &["init", "--yes", "--no-install", "--force", "--id", "com.acme.app", "--url", "https://acme.com"],
+    ] {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("project::older_cli"))
+            .stderr(predicate::str::contains("this app's native files come from Lairport 99.0.0"))
+            .stderr(predicate::str::contains("cargo install lairport --version 99.0.0 --locked"));
+        assert!(snapshot(root, &files) == before, "{args:?} changed a file");
+    }
+
+    // Lairport Cloud's builder may be older. It leaves the record alone.
+    cli(root).arg("sync").env("LAIRPORT_SKIP_VERSION_CHECK", "1").assert().success();
+    assert!(std::fs::read_to_string(root.join("apps/native/src/plugins.rs")).unwrap().contains("tauri_plugin_store"));
+    assert_eq!(std::fs::read_to_string(root.join(VERSION_FILE)).unwrap(), "99.0.0\n");
+}
+
+#[test]
+fn a_newer_patch_with_no_changes_writes_nothing() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let older = older_patch();
+    std::fs::write(root.join(VERSION_FILE), format!("{older}\n")).unwrap();
+    // A file that names the version that made it names the older one.
+    for file in ["apps/native/tauri.conf.json", "apps/native/src/plugins.rs"] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        std::fs::write(root.join(file), text.replace(env!("CARGO_PKG_VERSION"), &older)).unwrap();
+    }
+    let before = snapshot(root, &["apps"]);
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("already up to date"));
+    assert!(snapshot(root, &["apps"]) == before, "sync changed a file");
+
+    // Once a file differs, the agent skill included, the app moves to this version.
+    std::fs::write(root.join(".agents/skills/building-native-apps/SKILL.md"), "old").unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("This app moved from Lairport {older} to ")));
+    assert_eq!(std::fs::read_to_string(root.join(VERSION_FILE)).unwrap(), RECORD);
+}
+
+#[test]
+fn a_bad_version_file_is_named() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let record = root.join(VERSION_FILE);
+    let conflict = "<<<<<<< HEAD\n0.14.0\n=======\n0.14.1\n>>>>>>> main\n";
+    std::fs::write(&record, conflict).unwrap();
+
+    cli(root)
+        .args(["install", "clipboard-manager"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("project::invalid_version_file"))
+        .stderr(predicate::str::contains("apps/native/.lairport-version does not hold a version"))
+        .stderr(predicate::str::contains("run `lairport sync` with the newest CLI to write it again"));
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), conflict);
+
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), RECORD);
+}
+
 #[test]
 fn dev_leaves_every_file_as_it_found_it() {
     let app = laravel_app();

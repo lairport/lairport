@@ -112,6 +112,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
+    // Before the prompts and the first write, as --force would replace a newer CLI's files.
+    if !args.dry_run {
+        project.require_current_cli()?;
+    }
+
     if let Some(kit) = args.starter_kit {
         kit.check(&project)?;
     }

@@ -288,6 +288,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         return Ok(());
     }
 
+    project.require_current_cli()?;
     for (path, contents) in &files {
         let full = project.path(path);
         std::fs::create_dir_all(full.parent().expect("a folder")).into_diagnostic()?;

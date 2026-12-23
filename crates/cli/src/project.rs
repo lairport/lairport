@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
 use miette::{IntoDiagnostic, Result, miette};
+use semver::Version;
 use toml_edit::DocumentMut;
 use url::Url;
 
@@ -13,6 +14,10 @@ use url::Url;
 pub const NATIVE_DIR: &str = "apps/native";
 /// The app's own native files, such as its icon, relative to the project root.
 pub const RESOURCES_DIR: &str = "resources/native";
+/// Holds the version of the CLI that made the native files. The team commits it.
+pub const VERSION_FILE: &str = "apps/native/.lairport-version";
+/// Set to `1` by Lairport Cloud's build scripts, whose CLI may be older than the app's.
+const SKIP_VERSION_CHECK_VAR: &str = "LAIRPORT_SKIP_VERSION_CHECK";
 /// The names from before Lairport 0.5, newest first, each with the name that replaced it. Only
 /// `lairport upgrade` reads them, to rename them; every other command asks for it first.
 pub const RENAMED: [(&str, &str); 3] =
@@ -52,6 +57,29 @@ pub enum DevState {
     Running(u32),
     /// `dev` died, but these process groups it started still run.
     Orphaned(Vec<u32>),
+}
+
+/// This CLI's version.
+pub fn cli_version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo checks a crate's version")
+}
+
+/// Whether to leave the recorded version alone: neither compare it nor write it.
+pub fn skips_version_check() -> bool {
+    std::env::var(SKIP_VERSION_CHECK_VAR).is_ok_and(|value| value == "1")
+}
+
+/// Refuses to go on when a newer CLI made the native files, as this one would undo its changes.
+pub fn refuse_older_cli(recorded: &Version) -> Result<()> {
+    let current = cli_version();
+    if current.cmp_precedence(recorded).is_ge() {
+        return Ok(());
+    }
+    Err(miette!(
+        code = "project::older_cli",
+        help = format!("run `cargo install lairport --version {recorded} --locked`"),
+        "this app's native files come from Lairport {recorded}, and this is {current}"
+    ))
 }
 
 /// The host of `url` in lowercase, such as `acme.com`, and its IP address when it is one. An
@@ -193,6 +221,38 @@ impl Project {
             help = "run `lairport upgrade` to rename them, then run this command again",
             "this app still uses {list}, the names from before Lairport 0.5, which Lairport 0.9 no longer reads"
         ))
+    }
+
+    /// The version of the CLI that made the native files, or none for an app from before
+    /// Lairport 0.14, which has no record.
+    pub fn recorded_version(&self) -> Result<Option<Version>> {
+        if skips_version_check() {
+            return Ok(None);
+        }
+        let bytes = match std::fs::read(self.path(VERSION_FILE)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(miette!(
+                    code = "project::cannot_read",
+                    help = format!("restore it with `git checkout -- {VERSION_FILE}`, or check its permissions"),
+                    "cannot read {VERSION_FILE}: {error}"
+                ));
+            }
+        };
+        Version::parse(String::from_utf8_lossy(&bytes).trim()).map(Some).map_err(|_| {
+            miette!(
+                code = "project::invalid_version_file",
+                help = "run `lairport sync` with the newest CLI to write it again",
+                "{VERSION_FILE} does not hold a version"
+            )
+        })
+    }
+
+    /// Stops a command that writes native files when a newer CLI made them. For commands that
+    /// write or start something before they call `sync::plan`, which checks this too.
+    pub fn require_current_cli(&self) -> Result<()> {
+        self.recorded_version()?.as_ref().map_or(Ok(()), refuse_older_cli)
     }
 
     /// Reads and validates `lairport.toml`.

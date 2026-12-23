@@ -550,6 +550,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
     // Checked before an emulator starts, which can take minutes, so a busy port fails at once.
     if !args.dry_run {
+        project.require_current_cli()?;
         stop_orphans(&project);
         if !args.no_server {
             ensure_free(server_port(&project.env(), &config, &args)?, "Laravel Rust server", "--port")?;
