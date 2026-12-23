@@ -21,12 +21,40 @@ impl Os {
             Os::Linux => "linux",
         }
     }
+
+    /// The system's name in the `platforms` of a Tauri capability.
+    pub(crate) fn tauri_name(self) -> &'static str {
+        match self {
+            Os::Ios => "iOS",
+            Os::Macos => "macOS",
+            Os::Android | Os::Windows | Os::Linux => self.name(),
+        }
+    }
+}
+
+/// The `#[cfg(...)]` of Rust code that only `platforms` run, such as
+/// `#[cfg(any(mobile, target_os = "macos"))]`, or `None` when every system runs it.
+pub(crate) fn cfg_attribute(platforms: &[Os]) -> Option<String> {
+    let on = |os: &Os| platforms.contains(os);
+    if EVERYWHERE.iter().all(on) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for (family, name) in [(PHONES, "mobile"), (DESKTOPS, "desktop")] {
+        if family.iter().all(on) {
+            parts.push(name.to_owned());
+        } else {
+            parts.extend(family.iter().filter(|os| on(os)).map(|os| format!("target_os = {:?}", os.name())));
+        }
+    }
+    let condition = parts.join(", ");
+    Some(if parts.len() == 1 { format!("#[cfg({condition})]") } else { format!("#[cfg(any({condition}))]") })
 }
 
 /// The phones.
 pub const PHONES: &[Os] = &[Os::Ios, Os::Android];
 /// The desktop systems.
-pub const DESKTOPS: &[Os] = &[Os::Macos, Os::Windows, Os::Linux];
+pub const DESKTOPS: &[Os] = &[Os::Linux, Os::Macos, Os::Windows];
 /// Every system an app runs on.
 pub const EVERYWHERE: &[Os] = &[Os::Ios, Os::Android, Os::Macos, Os::Windows, Os::Linux];
 
@@ -48,6 +76,13 @@ pub enum Stage {
     Alpha,
 }
 
+/// What a permission's scope allows, which sync fills in from `lairport.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The servers whose pages may call native code.
+    Servers,
+}
+
 /// A plugin that `lairport.toml` can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
@@ -61,6 +96,8 @@ pub struct Plugin {
     /// it grants something; haptics and geolocation ship none, and clipboard-manager's is empty, so
     /// those list their commands one by one (checked against tauri-apps/plugins-workspace v2).
     pub permissions: &'static [&'static str],
+    /// Those of `permissions` that Tauri limits to a scope, such as the servers a page may reach.
+    pub scopes: &'static [(&'static str, Scope)],
     /// The npm package of the plugin's JavaScript API.
     pub npm: &'static str,
     /// The `[permissions]` key the plugin needs, if any.
@@ -126,6 +163,7 @@ const fn plugin(
         crate_name,
         init,
         permissions,
+        scopes: &[],
         npm,
         requires: None,
         platforms,
@@ -200,7 +238,7 @@ pub const PLUGINS: &[Plugin] = &[
             "tauri_plugin_biometric::init()",
             &["biometric:default"],
             "@tauri-apps/plugin-biometric",
-            PHONES,
+            &[Os::Ios, Os::Android, Os::Macos],
         )
     },
     Plugin {
@@ -510,5 +548,21 @@ impl Config {
             "notifications" => p.notifications,
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cfg_names_whole_families_and_single_systems() {
+        let cfg = |platforms: &[Os]| cfg_attribute(platforms).unwrap_or_default();
+        assert_eq!(cfg(EVERYWHERE), "");
+        assert_eq!(cfg(PHONES), "#[cfg(mobile)]");
+        assert_eq!(cfg(DESKTOPS), "#[cfg(desktop)]");
+        assert_eq!(cfg(&[Os::Ios]), r#"#[cfg(target_os = "ios")]"#);
+        assert_eq!(cfg(&[Os::Ios, Os::Android, Os::Macos]), r#"#[cfg(any(mobile, target_os = "macos"))]"#);
+        assert_eq!(cfg(&[Os::Android, Os::Windows]), r#"#[cfg(any(target_os = "android", target_os = "windows"))]"#);
     }
 }

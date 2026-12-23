@@ -39,7 +39,7 @@ pub use generate::{
     ANDROID_ROOT_GRADLE, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW, OFFLINE_PAGE_PATH,
 };
 pub use json_schema::json_schema;
-pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Stage};
+pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Scope, Stage};
 pub use properties::parse_properties;
 pub use schema::*;
 pub use screens::{ANDROID_SCREENS_DIR, IOS_SCREENS_DIR};

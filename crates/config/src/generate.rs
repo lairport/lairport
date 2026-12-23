@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::Config;
+use crate::plugins::cfg_attribute;
 use crate::validate::{ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, PURPOSE_PREFIX};
+use crate::{Config, DESKTOPS, Os, PHONES, Plugin, Scope};
 
 /// A file `lairport sync` writes, relative to `apps/native`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2872,14 +2873,6 @@ impl Config {
                 path: "tauri.linux.conf.json".into(),
                 contents: pretty(&self.desktop_tauri_config("linux")),
             },
-            GeneratedFile {
-                path: "capabilities/mobile.json".into(),
-                contents: pretty(&self.capability("mobile", &self.native_origins())),
-            },
-            GeneratedFile {
-                path: "capabilities/desktop.json".into(),
-                contents: pretty(&self.desktop_capability("desktop", &self.native_origins())),
-            },
             GeneratedFile { path: "Info.ios.plist".into(), contents: self.info_plist() },
             GeneratedFile { path: "PrivacyInfo.xcprivacy".into(), contents: self.ios_privacy_manifest() },
             GeneratedFile { path: "Info.plist".into(), contents: self.macos_info_plist() },
@@ -2893,6 +2886,10 @@ impl Config {
             GeneratedFile { path: crate::screens::IOS_SCREENS_PATH.into(), contents: self.ios_screens() },
             GeneratedFile { path: OFFLINE_PAGE_PATH.into(), contents: self.offline_page() },
         ];
+        files.extend(self.capability_files().into_iter().map(|(name, capability)| GeneratedFile {
+            path: format!("capabilities/{name}.json"),
+            contents: pretty(&capability),
+        }));
         if let Some(page) = self.connect_page() {
             files.push(GeneratedFile { path: CONNECT_PAGE_PATH.into(), contents: page });
         }
@@ -2983,6 +2980,7 @@ impl Config {
     /// `lairport dev` points the window at this machine on the command line instead.
     /// Phones ignore the window's size, and the desktop app ignores the `iOS` and `android` tables.
     pub fn tauri_config(&self) -> Value {
+        let capabilities: Vec<String> = self.capability_files().into_iter().map(|(name, _)| name).collect();
         let mut config = json!({
             "$schema": "https://schema.tauri.app/config/2",
             "productName": self.product_name(),
@@ -2993,7 +2991,7 @@ impl Config {
             "build": { "frontendDist": if self.picks_server() { "connect" } else { self.server.url.as_str() } },
             "app": {
                 "windows": [self.main_window()],
-                "security": { "capabilities": ["mobile", "desktop"] },
+                "security": { "capabilities": capabilities },
             },
             "bundle": {
                 "active": true,
@@ -3046,48 +3044,75 @@ impl Config {
         config
     }
 
-    /// A Tauri capability that lets `urls` call the few core commands pages need, every enabled
-    /// plugin, and the app's own commands on phones. Other origins, including `server.allowed_hosts`, cannot call native code.
-    pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
-        self.capability_for(identifier, &["iOS", "android"], urls, &[], |plugin| self.on_phones(plugin))
-    }
-
-    /// The same as [`Self::capability`] for the desktop app, without the phone-only plugins it
-    /// leaves out.
-    pub fn desktop_capability(&self, identifier: &str, urls: &[String]) -> Value {
-        let systems = ["linux", "macOS", "windows"];
-        self.capability_for(identifier, &systems, urls, &DESKTOP_CORE_PERMISSIONS, |plugin| plugin.desktop)
-    }
-
-    fn capability_for(
-        &self,
-        identifier: &str,
-        platforms: &[&str],
-        urls: &[String],
-        core: &[&'static str],
-        installed: impl Fn(&crate::Plugin) -> bool,
-    ) -> Value {
-        let permissions: Vec<&str> = CORE_PERMISSIONS
+    /// The Tauri capabilities that let `urls` call native code on `systems`. The first one, named
+    /// `name`, has the few core commands pages need, the app's own commands, and the plugins that
+    /// all of `systems` have. Each system with a plugin that another one lacks gets one more, such as
+    /// `desktop-macos`, because Tauri refuses a permission of a plugin that isn't in the build.
+    /// Other origins, including `server.allowed_hosts`, cannot call native code.
+    pub fn capabilities(&self, name: &str, urls: &[String], systems: &[Os]) -> Vec<Value> {
+        let (shared, partial): (Vec<&Plugin>, Vec<&Plugin>) = self
+            .enabled_plugins()
             .into_iter()
-            .chain(core.iter().copied())
-            .chain(
-                self.enabled_plugins()
-                    .into_iter()
-                    .filter(|plugin| installed(plugin))
-                    .flat_map(|plugin| plugin.permissions.iter().copied()),
-            )
-            .chain([LAIRPORT_PERMISSION, FILES_PERMISSION, APP_COMMANDS_PERMISSION])
-            .collect();
+            .partition(|plugin| systems.iter().all(|os| self.platforms_of(plugin).contains(os)));
+        let granted = |plugin: &&Plugin| plugin_permissions(plugin, urls);
         // No `"local": false`: Tauri counts the window's start URL, the server, as local on
         // every platform, so that would leave the app's own pages without native code.
-        json!({
-            "identifier": identifier,
-            "description": "Generated by lairport from lairport.toml. Do not edit.",
-            "windows": [MAIN_WINDOW],
-            "platforms": platforms,
-            "remote": { "urls": urls },
-            "permissions": permissions,
-        })
+        let capability = |identifier: &str, systems: &[Os], permissions: Vec<Value>| {
+            json!({
+                "identifier": identifier,
+                "description": "Generated by lairport from lairport.toml. Do not edit.",
+                "windows": [MAIN_WINDOW],
+                "platforms": systems.iter().map(|os| os.tauri_name()).collect::<Vec<_>>(),
+                "remote": { "urls": urls },
+                "permissions": permissions,
+            })
+        };
+
+        let desktop: &[&str] =
+            if systems.iter().any(|os| DESKTOPS.contains(os)) { &DESKTOP_CORE_PERMISSIONS } else { &[] };
+        let permissions = CORE_PERMISSIONS
+            .iter()
+            .chain(desktop)
+            .map(|permission| json!(permission))
+            .chain(shared.iter().flat_map(granted))
+            .chain([LAIRPORT_PERMISSION, FILES_PERMISSION, APP_COMMANDS_PERMISSION].map(|permission| json!(permission)))
+            .collect();
+        let mut capabilities = vec![capability(name, systems, permissions)];
+        for os in systems {
+            let own: Vec<Value> =
+                partial.iter().filter(|plugin| self.platforms_of(plugin).contains(os)).flat_map(granted).collect();
+            if !own.is_empty() {
+                capabilities.push(capability(&format!("{name}-{}", os.name()), &[*os], own));
+            }
+        }
+        capabilities
+    }
+
+    /// The capabilities in `apps/native/capabilities`, each named as its file: `mobile`, `desktop`,
+    /// and one for each system with plugins of its own, such as `macos`.
+    fn capability_files(&self) -> Vec<(String, Value)> {
+        [("mobile", PHONES), ("desktop", DESKTOPS)]
+            .into_iter()
+            .flat_map(|(family, systems)| {
+                self.capabilities(family, &self.native_origins(), systems).into_iter().map(move |mut capability| {
+                    let identifier = capability["identifier"].as_str().unwrap_or(family);
+                    let name = identifier.rsplit('-').next().unwrap_or(family).to_owned();
+                    capability["identifier"] = json!(name);
+                    (name, capability)
+                })
+            })
+            .collect()
+    }
+
+    /// The first of [`Self::capabilities`] for the phones.
+    pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
+        self.capabilities(identifier, urls, PHONES).swap_remove(0)
+    }
+
+    /// The first of [`Self::capabilities`] for the desktop app, without the plugins that only some
+    /// desktop systems have.
+    pub fn desktop_capability(&self, identifier: &str, urls: &[String]) -> Value {
+        self.capabilities(identifier, urls, DESKTOPS).swap_remove(0)
     }
 
     /// What the app adds to its user agent on `platform`, such as
@@ -4267,13 +4292,9 @@ dependencies {{
         source.push_str(SINGLE_INSTANCE_RS);
         let mut keys = String::new();
         for plugin in self.enabled_plugins() {
-            // Phone-only plugins, such as haptics, are left out of the desktop app.
-            let only = match (self.on_phones(plugin), plugin.desktop) {
-                (true, true) => "",
-                (true, false) => "    #[cfg(mobile)]\n",
-                (false, _) => "    #[cfg(desktop)]\n",
-            };
-            source.push_str(&register_line(plugin, only));
+            // A plugin is left out of the app on the systems it doesn't run on.
+            let only = cfg_attribute(self.platforms_of(plugin)).map(|cfg| format!("    {cfg}\n")).unwrap_or_default();
+            source.push_str(&register_line(plugin, &only));
             keys.push_str(&format!("{only}    {:?},\n", plugin.key));
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
@@ -4334,6 +4355,22 @@ dependencies {{
         }
         source
     }
+}
+
+/// The permissions of `plugin` as a capability lists them: a name, or a name with what it allows.
+fn plugin_permissions(plugin: &Plugin, urls: &[String]) -> Vec<Value> {
+    let scope = |permission: &str| plugin.scopes.iter().find(|(name, _)| *name == permission).map(|(_, scope)| scope);
+    plugin
+        .permissions
+        .iter()
+        .map(|permission| match scope(permission) {
+            None => json!(permission),
+            Some(Scope::Servers) => {
+                let allow: Vec<Value> = urls.iter().map(|url| json!({ "url": url })).collect();
+                json!({ "identifier": permission, "allow": allow })
+            }
+        })
+        .collect()
 }
 
 /// The lines in `src/plugins.rs` that register `plugin`, behind its guard if it has one, each after
@@ -5388,6 +5425,20 @@ fn optional(value: Option<bool>, none: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// None of the plugins has a scope yet, so this gives one to a plugin that doesn't need it.
+    #[test]
+    fn a_scope_lists_the_servers_a_permission_reaches() {
+        let opener = crate::PLUGINS.iter().find(|plugin| plugin.key == "opener").unwrap();
+        let scoped = Plugin { scopes: &[("opener:allow-open-url", Scope::Servers)], ..*opener };
+        assert_eq!(
+            plugin_permissions(&scoped, &["https://acme.com/*".to_owned()]),
+            [
+                json!({ "identifier": "opener:allow-open-url", "allow": [{ "url": "https://acme.com/*" }] }),
+                json!("opener:allow-default-urls"),
+            ]
+        );
+    }
 
     /// At either width of `generated_rust_is_already_formatted`.
     #[test]

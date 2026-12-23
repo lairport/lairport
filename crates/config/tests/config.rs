@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
-    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, PLUGINS, PlayTrack,
-    Presentation, TabIcon, app_id_problem,
+    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, Os, PHONES, PLUGINS,
+    PlayTrack, Presentation, TabIcon, app_id_problem,
 };
 use serde_json::json;
 
@@ -1295,7 +1295,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
 
     let tauri = config.tauri_config();
     assert_eq!(tauri["mainBinaryName"], "acme", "not every app's Cargo package name, `mobile`");
-    assert_eq!(tauri["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
+    assert_eq!(tauri["app"]["security"]["capabilities"], json!(["mobile", "desktop", "macos"]));
     assert_eq!(tauri["plugins"]["deep-link"]["desktop"], json!({ "schemes": ["acme"] }));
     assert_eq!(tauri["bundle"]["macOS"]["bundleVersion"], "7");
     let icons = tauri["bundle"]["icon"].as_array().unwrap();
@@ -1312,7 +1312,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
 
     // Phone-only plugins build only for phones; the rest, link routing, and deep links run everywhere.
     let plugins = config.plugins_rs();
-    assert!(plugins.contains("    #[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_biometric::init());"));
+    assert!(plugins.contains("    #[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_haptics::init());"));
     assert!(plugins.contains("\n    let builder = builder.plugin(tauri_plugin_opener::init());"));
     assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(tauri_plugin_opener"), "{plugins}");
     assert!(!plugins.contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport())"), "{plugins}");
@@ -1331,6 +1331,89 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
     assert!(entitlements.contains("<key>com.apple.security.device.camera</key>\n    <true/>"), "{entitlements}");
     assert!(!entitlements.contains("audio-input"), "{entitlements}");
     assert!(config.generated_files(&[]).iter().any(|file| file.path == "Entitlements.plist"));
+}
+
+/// What the generated capability files grant on `os`, beyond what every app's pages get.
+fn plugin_permissions_on(config: &Config, os: &str) -> Vec<String> {
+    let listed = config.tauri_config()["app"]["security"]["capabilities"].clone();
+    config
+        .generated_files(&[])
+        .iter()
+        .filter_map(|file| file.path.strip_prefix("capabilities/")?.strip_suffix(".json").map(|name| (name, file)))
+        .flat_map(|(name, file)| {
+            let capability: serde_json::Value = serde_json::from_str(&file.contents).unwrap();
+            assert_eq!(capability["identifier"], name);
+            assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]), "{name}");
+            assert!(listed.as_array().unwrap().contains(&json!(name)), "tauri.conf.json leaves out {name}");
+            let here = capability["platforms"].as_array().unwrap().contains(&json!(os));
+            if here { capability["permissions"].as_array().unwrap().clone() } else { Vec::new() }
+        })
+        .map(|permission| permission.as_str().unwrap().to_owned())
+        .filter(|name| !name.starts_with("core:") && !name.starts_with("lairport") && name != "allow-app-commands")
+        .collect()
+}
+
+#[test]
+fn each_system_gets_the_permissions_of_its_own_plugins() {
+    let app = format!(
+        "{MINIMAL}\n[permissions]\nbiometrics = \"Unlock.\"\nnotifications = true\n\n\
+         [plugins]\nbiometric = true\nnotification = true\npush-notifications = true\nreview = true\n"
+    );
+    let config = Config::parse(&app, "lairport.toml").unwrap();
+    let phone = [
+        "biometric:default",
+        "dialog:default",
+        "notifications:default",
+        "opener:allow-open-url",
+        "opener:allow-default-urls",
+        "os:default",
+        "review:default",
+    ];
+    let desktop =
+        ["dialog:default", "notification:default", "opener:allow-open-url", "opener:allow-default-urls", "os:default"];
+    assert_eq!(plugin_permissions_on(&config, "iOS"), phone);
+    assert_eq!(plugin_permissions_on(&config, "android"), phone);
+    assert_eq!(plugin_permissions_on(&config, "macOS"), [&desktop[..], &["biometric:default"]].concat());
+    assert_eq!(plugin_permissions_on(&config, "windows"), desktop);
+    assert_eq!(plugin_permissions_on(&config, "linux"), desktop);
+}
+
+#[test]
+fn a_plugin_that_one_desktop_has_gets_a_capability_file_of_its_own() {
+    let file = |config: &Config, path: &str| {
+        config.generated_files(&[]).into_iter().find(|file| file.path == path).map(|file| file.contents)
+    };
+    let with = Config::parse(FULL, "lairport.toml").unwrap();
+    assert!(!file(&with, "capabilities/desktop.json").unwrap().contains("biometric"));
+    let macos: serde_json::Value = serde_json::from_str(&file(&with, "capabilities/macos.json").unwrap()).unwrap();
+    assert_eq!(macos["platforms"], json!(["macOS"]));
+    assert_eq!(macos["permissions"], json!(["biometric:default"]));
+    let registered = "    #[cfg(any(mobile, target_os = \"macos\"))]\n    \
+                      let builder = builder.plugin(tauri_plugin_biometric::init());\n";
+    assert!(with.plugins_rs().contains(registered), "{}", with.plugins_rs());
+    assert!(with.installed_plugins("macos").contains(&"biometric"));
+    assert!(!with.installed_plugins("linux").contains(&"biometric"));
+
+    let without = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    for os in EVERYWHERE {
+        assert_eq!(file(&without, &format!("capabilities/{}.json", os.name())), None);
+    }
+    assert_eq!(without.tauri_config()["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
+}
+
+/// `lairport dev` builds for one system, so one capability has all of its plugins.
+#[test]
+fn capabilities_split_only_where_the_systems_differ() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let names = |systems: &[Os]| -> Vec<String> {
+        let capabilities = config.capabilities("dev", &[], systems);
+        capabilities.iter().map(|capability| capability["identifier"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(names(PHONES), ["dev"]);
+    assert_eq!(names(DESKTOPS), ["dev", "dev-macos"]);
+    let mac = config.capabilities("dev", &[], &[Os::Macos]);
+    assert_eq!(mac.len(), 1);
+    assert!(mac[0]["permissions"].as_array().unwrap().contains(&json!("biometric:default")));
 }
 
 /// Every command `@lairport/core` calls is one some app grants, so narrowing a permission can't
@@ -1491,6 +1574,9 @@ fn plugins_without_a_useful_default_permission_set_grant_each_command() {
     // `clipboard-manager:default` is empty, so granting them allows nothing.
     for plugin in lairport_config::PLUGINS {
         assert!(!plugin.permissions.is_empty(), "{} grants nothing", plugin.key);
+        for (scoped, _) in plugin.scopes {
+            assert!(plugin.permissions.contains(scoped), "{} limits {scoped}, which it doesn't grant", plugin.key);
+        }
         for empty in ["haptics:default", "geolocation:default", "clipboard-manager:default"] {
             assert!(!plugin.permissions.contains(&empty), "{} grants {empty}, which allows nothing", plugin.key);
         }
