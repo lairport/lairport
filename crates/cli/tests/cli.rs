@@ -3047,12 +3047,7 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .failure()
         .stderr(predicate::str::contains("package-lock.json is out of date with package.json: @lairport/core"))
         .stderr(predicate::str::contains("run `npm install`"));
-    let package: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
-    let locked = serde_json::json!({ "packages": { "": {
-        "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
-    } } });
-    std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+    lock_packages(root);
     // A path dependency outside the app isn't uploaded, so the build stops before it's charged.
     let manifest = root.join("apps/native/Cargo.toml");
     let original = std::fs::read_to_string(&manifest).unwrap();
@@ -3182,17 +3177,183 @@ fn build_android_cloud_uploads_builds_and_downloads_the_signed_apk() {
         .stderr(predicate::str::contains("iOS cloud builds are coming soon"));
 }
 
-#[test]
-fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
-    let app = laravel_app();
-    let root = app.path();
-    init(root);
+/// Writes a `package-lock.json` that matches `package.json`, as `npm install` would.
+fn lock_packages(root: &Path) {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
     let locked = serde_json::json!({ "packages": { "": {
         "dependencies": package["dependencies"], "devDependencies": package["devDependencies"]
     } } });
     std::fs::write(root.join("package-lock.json"), locked.to_string()).unwrap();
+}
+
+/// Runs Git in the app, with a name and an email to commit with.
+fn git(root: &Path, args: &[&str]) {
+    let run = std::process::Command::new("git")
+        .args(["-c", "user.name=Acme", "-c", "user.email=acme@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+}
+
+#[test]
+fn a_cloud_submit_from_a_dirty_checkout_needs_allow_dirty() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    std::fs::write(root.join(".gitignore"), "/target\n.env\n").unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--message", "First"]);
+
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(
+            r#"[{"app_id":"com.acme.app","credentials":[{"kind":"android-upload-key"},{"kind":"play-service-account"}]}]"#,
+        )
+        .create();
+    let url = server.url();
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(["build", "android", "--cloud"])
+            .args(args)
+            .env("LAIRPORT_CLOUD_URL", &url)
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+    // The API answers each build with an error, so the test ends once it has read the request.
+    let mut takes = |dirty: bool, times: usize| {
+        server
+            .mock("POST", "/v1/builds")
+            .match_body(mockito::Matcher::PartialJson(
+                serde_json::json!({ "git": { "message": "First", "dirty": dirty } }),
+            ))
+            .with_status(422)
+            .with_body(r#"{"error":"test","message":"The request arrived."}"#)
+            .expect(times)
+            .create()
+    };
+    let arrived = predicate::str::contains("The request arrived.");
+    let warned = predicate::str::contains("uncommitted changes");
+
+    let clean = takes(false, 1);
+    build(&["--submit"]).assert().code(1).stderr(arrived.clone()).stderr(warned.clone().not());
+    clean.assert();
+
+    // Both new files count, though Git shows only their folder by default.
+    std::fs::create_dir(root.join("notes")).unwrap();
+    std::fs::write(root.join("notes/one.md"), "").unwrap();
+    std::fs::write(root.join("notes/two.md"), "").unwrap();
+    std::fs::write(root.join("src/lib.rs"), "// Changed.\n").unwrap();
+    let dirty = takes(true, 2);
+    build(&["--submit"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::uncommitted_changes"))
+        .stderr(predicate::str::contains("3 files have uncommitted changes"))
+        .stderr(predicate::str::contains("pass `--allow-dirty` to submit them as they are"))
+        .stderr(predicate::str::contains("Packing the app").not())
+        .stderr(arrived.clone().not());
+    let warning = "3 files have uncommitted changes, so this build won't match its commit.";
+    build(&["--submit", "--allow-dirty"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(warning))
+        .stderr(arrived.clone());
+    // A build that goes to no store only warns.
+    build(&[]).assert().code(1).stderr(predicate::str::contains(warning)).stderr(arrived);
+    dirty.assert();
+}
+
+#[test]
+fn an_interrupted_cloud_upload_resumes_only_at_the_same_commit() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    std::fs::write(root.join(".gitignore"), "/target\n.env\n").unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["commit", "--quiet", "--allow-empty", "--message", "First"]);
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects").with_body("[]").create();
+    server
+        .mock("GET", "/v1/builds/b1/source")
+        .with_body(r#"{"state":"created","size":1,"part_size":104857600,"parts":1,"uploaded":[]}"#)
+        .create();
+    server.mock("PUT", "/v1/builds/b1/source/1").create();
+    server.mock("POST", "/v1/builds/b1/start").with_status(422).with_body(r#"{"message":"Interrupted."}"#).create();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .expect(2)
+        .create();
+    let build = || {
+        cli(root)
+            .args(["build", "android", "--cloud"])
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("Interrupted."))
+    };
+    let resuming = predicate::str::contains("Resuming the upload");
+    build().stderr(resuming.clone().not());
+    build().stderr(resuming.clone());
+
+    // The same files, now committed: the build the upload was for has the old commit.
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--message", "Second"]);
+    build().stderr(resuming.not());
+    create.assert();
+}
+
+#[test]
+fn a_cloud_build_sends_its_lairport_version() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let recorded = std::fs::read_to_string(root.join("apps/native/.lairport-version")).unwrap();
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects").with_body("[]").create();
+    let message = "This app uses Lairport 0.14, and Lairport Cloud builds up to 0.13 so far. Build it on your machine, or try again later.";
+    let mut build = |version: serde_json::Value| {
+        let create = server
+            .mock("POST", "/v1/builds")
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "lairport_version": version })))
+            .with_status(422)
+            .with_body(serde_json::json!({ "error": "builder_too_old", "message": message }).to_string())
+            .create();
+        let output = cli(root)
+            .args(["build", "android", "--cloud", "--json"])
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .assert()
+            .code(1)
+            .get_output()
+            .stdout
+            .clone();
+        create.assert();
+        assert!(String::from_utf8_lossy(&output).contains(message), "{}", String::from_utf8_lossy(&output));
+    };
+    build(recorded.trim().into());
+
+    // An app from before Lairport 0.14 has no record.
+    std::fs::remove_file(root.join("apps/native/.lairport-version")).unwrap();
+    build(serde_json::Value::Null);
+}
+
+#[test]
+fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();
     let create = server

@@ -193,9 +193,16 @@ pub fn build(
     environment: Option<&str>,
     wait: bool,
     submit: Option<&str>,
+    allow_dirty: bool,
     release: &Release,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
+    let root = &project.root;
+    if !check_uncommitted(root, submit.is_some(), allow_dirty)? {
+        ui::info("Stopped. Nothing was uploaded.");
+        return Ok(1);
+    }
+    let lairport_version = project.recorded_version()?.map(|version| version.to_string());
     check_sources(&cloud, project, config)?;
     let format = kind.format();
     let format = format.as_str();
@@ -205,7 +212,8 @@ pub fn build(
     if submit.is_some() {
         check_submission(&cloud, config)?;
     }
-    let root = &project.root;
+    // Read before packing, which can take long enough for another commit.
+    let git = commit(root);
     let dir = root.join(OUTPUT_DIR);
     std::fs::create_dir_all(&dir).into_diagnostic()?;
     let tarball = dir.join("source.tar.gz");
@@ -227,8 +235,9 @@ pub fn build(
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
-    // A resumed upload keeps the build it was started for, so every setting must match.
+    // A resumed upload keeps the build it was started for, so its commit and every setting must match.
     let same = pending["sha256"] == json!(digest)
+        && pending["git"] == git
         && pending["platform"] == json!(kind.platform())
         && pending["format"] == json!(format)
         && pending["build_number"] == json!(build_number)
@@ -266,7 +275,8 @@ pub fn build(
                     "rollout": release.rollout,
                     "notes": release.notes,
                     "size": size,
-                    "git": commit(root),
+                    "git": git,
+                    "lairport_version": lairport_version,
                     "dev_url": config.dev.url,
                     // lairport.toml's, for the dashboard's production profile.
                     "server_url": config.server.url,
@@ -283,6 +293,7 @@ pub fn build(
             let pending = json!({
                 "id": id,
                 "sha256": digest,
+                "git": git,
                 "platform": kind.platform(),
                 "format": format,
                 "build_number": build_number,
@@ -331,6 +342,28 @@ pub fn build(
         Some(_) => follow_submission(&cloud, config, &id),
         None => Ok(code),
     }
+}
+
+/// Warns when the upload won't match its commit. A build for Google Play then needs a yes, or
+/// --allow-dirty where nobody can answer. False when the developer says no.
+fn check_uncommitted(root: &Path, submit: bool, allow_dirty: bool) -> Result<bool> {
+    let count = uncommitted(root);
+    if count == 0 {
+        return Ok(true);
+    }
+    let files = if count == 1 { "1 file has".to_owned() } else { format!("{count} files have") };
+    if submit && !allow_dirty && !ui::interactive() {
+        return Err(miette!(
+            code = "cloud::uncommitted_changes",
+            help = "commit them, or pass `--allow-dirty` to submit them as they are",
+            "{files} uncommitted changes"
+        ));
+    }
+    ui::warn(format!("{files} uncommitted changes, so this build won't match its commit."));
+    if !submit || allow_dirty {
+        return Ok(true);
+    }
+    cliclack::confirm("Send them to Google Play as they are?").initial_value(false).interact().into_diagnostic()
 }
 
 /// Before anything is uploaded or charged, checks what a cloud build can't fix: a `path`
@@ -969,7 +1002,21 @@ fn project_id(from_build: Option<&Value>, project: &Project) -> String {
         .unwrap_or_else(|| "this app".to_owned())
 }
 
-/// The commit the app is checked out at, for the build's history. Null outside a Git checkout.
+/// How many of the app's files have changes that aren't committed, new files included. Zero outside
+/// a Git checkout.
+fn uncommitted(root: &Path) -> usize {
+    std::process::Command::new("git")
+        // Lists each new file, where Git shows only its folder by default.
+        .args(["status", "--porcelain", "--untracked-files=all", "--", "."])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map_or(0, |out| String::from_utf8_lossy(&out.stdout).lines().count())
+}
+
+/// The commit the app is checked out at, and whether its files have changes since, for the build's
+/// history. Null outside a Git checkout.
 pub(crate) fn commit(root: &Path) -> Value {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -987,6 +1034,7 @@ pub(crate) fn commit(root: &Path) -> Value {
         "ref": git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD"),
         "message": git(&["log", "-1", "--format=%s"]),
         "author": git(&["log", "-1", "--format=%an"]),
+        "dirty": uncommitted(root) > 0,
     })
 }
 

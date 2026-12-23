@@ -383,6 +383,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--submit <DESTINATION>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this destination, such as --submit="QA testers", or a track, or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android setup` or `push` sends them
+* `--allow-dirty` — With --cloud: build files with uncommitted changes as they are. Without it, --submit asks first, or stops where nobody can answer, such as in CI
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md

@@ -875,6 +875,11 @@ pub struct BuildArgs {
     )]
     pub submit: Option<Option<String>>,
 
+    /// With --cloud: build files with uncommitted changes as they are. Without it, --submit asks
+    /// first, or stops where nobody can answer, such as in CI.
+    #[arg(long, requires = "cloud")]
+    pub allow_dirty: bool,
+
     /// With --submit: the staged rollout and release notes.
     #[command(flatten)]
     pub store_release: ReleaseArgs,
