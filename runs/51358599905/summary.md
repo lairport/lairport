@@ -1,0 +1,84 @@
+## 🛫 Screenshots: All 22 screens match
+
+✅ 22 match · ❌ 0 differ · 🆕 0 new · ⚠️ 0 errors · 🗄️ 20 of 20 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51358599905/)**
+
+| Kit | Android emulator | Linux desktop |
+| --- | --- | --- |
+| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
+| huis, an open source household app | ✅ ✅ ✅ ✅ ✅ | — |
+| dont-text-them, an open source game | ✅ ✅ | — |
+
+<details><summary><b>Hybrid starter kit · Android emulator</b> ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅</summary>
+
+<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
+<tr><td><b>Log in</b><br>✅ Matches<br><sub>0.07% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/login.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/login.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/login.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, with the native header and tab bar</b><br>✅ Matches<br><sub>0.25% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings</b><br>✅ Matches<br><sub>0.28% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>✅ Matches<br><sub>0.31% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-dark.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-dark.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-dark.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Appearance settings in dark mode</b><br>✅ Matches<br><sub>0.35% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/appearance-dark.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/appearance-dark.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/appearance-dark.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Safe areas</b><br>✅ Matches<br><sub>0.27% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>A focused field stays above the keyboard</b><br>✅ Matches<br><sub>0.27% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets-keyboard.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets-keyboard.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/insets-keyboard.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings with a larger text size</b><br>✅ Matches<br><sub>0.22% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings-large-text.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings-large-text.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/settings-large-text.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, right to left</b><br>✅ Matches<br><sub>0.18% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-rtl.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-rtl.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/android/dashboard-rtl.diff.png" width="150" alt="Difference"></td></tr>
+</table>
+
+- ✅ Registering creates the user on the server
+- ✅ Saving the profile updates the user on the server
+- ✅ Settings' Log out signs the app out
+- ✅ The app's own pages can call native code
+- ✅ A page on another origin cannot call native code
+- ✅ 100vh is the window height, not 0
+- ✅ A focused field stays above the keyboard
+- ✅ A deep link opens its page with its query, once
+- ✅ A deep link that starts the app opens its page with its query, once
+- ✅ No session or CSRF cookie in the device log
+- ✅ Deleting the account removes the user on the server
+
+</details>
+
+<details><summary><b>Hybrid starter kit · Linux desktop</b> ✅ ✅ ✅ ✅ ✅ ✅</summary>
+
+<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
+<tr><td><b>Log in</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/login.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/login.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/login.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, with the native header and tab bar</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Safe areas</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/insets.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/insets.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/insets.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings with a larger text size</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings-large-text.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings-large-text.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/settings-large-text.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, right to left</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard-rtl.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard-rtl.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/hybrid/desktop-linux/dashboard-rtl.diff.png" width="150" alt="Difference"></td></tr>
+</table>
+
+- ✅ Registering creates the user on the server
+- ✅ Saving the profile updates the user on the server
+- ✅ The app's own pages can call native code
+- ✅ A page on another origin cannot call native code
+- ✅ 100vh is the window height, not 0
+- ✅ No session or CSRF cookie in the device log
+- ✅ Deleting the account removes the user on the server
+
+</details>
+
+<details><summary><b>huis, an open source household app · Android emulator</b> ✅ ✅ ✅ ✅ ✅</summary>
+
+<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
+<tr><td><b>Log in</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/login.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/login.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/login.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Shopping list</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Shopping list with an item</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list-item.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list-item.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/shopping-list-item.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Notes</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/notes.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/notes.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/notes.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Expenses</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/expenses.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/expenses.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/huis/android/expenses.diff.png" width="150" alt="Difference"></td></tr>
+</table>
+
+- ✅ Adding an item saves it on the server
+- ✅ No session or CSRF cookie in the device log
+
+</details>
+
+<details><summary><b>dont-text-them, an open source game · Android emulator</b> ✅ ✅</summary>
+
+<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
+<tr><td><b>Pick three red flags</b><br>✅ Matches<br><sub>0.65% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/first-page.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/first-page.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/first-page.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Three red flags picked, and the monster they make</b><br>✅ Matches<br><sub>0.03% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/three-flags.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/three-flags.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51358599905/dont-text-them/android/three-flags.diff.png" width="150" alt="Difference"></td></tr>
+</table>
+
+
+</details>
+
