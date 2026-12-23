@@ -49,6 +49,28 @@ const photos = await pick({ limit: 5 });
 await save(photo);
 ```
 
+A `File` holds the whole photo or video in memory. For a video, or many photos at once, pass `as: 'path'` to `takePhoto`, `recordVideo`, `pickOne` or `pick`. The file then stays on the phone, and you get its `path`, `name`, `type` and `size`:
+
+```js
+import { recordVideo, save } from '@lairport/plugin-camera';
+
+const video = await recordVideo({ as: 'path' });
+
+if (video) {
+    await save(video.path);
+}
+```
+
+The file is in the app's cache, in `lairport-files/camera`, until the app next starts. Upload it or save it before then.
+
+`save` takes a path only in these folders of your app, and refuses any other:
+
+- The documents folder.
+- `lairport-files` in the data folder and in the cache folder.
+- `lairport-microphone`, where the [microphone plugin](https://docs.lairport.app/microphone/) keeps recordings: in the cache folder on Android and the temporary folder on iOS.
+
+`save` reads the type from the file's first bytes, never from its name. It takes JPEG, PNG, GIF, WebP, HEIC and AVIF photos, and MP4, MOV, M4V, 3GP and WebM videos.
+
 The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.camera.takePhoto()` opens the file chooser.
 
 ## License

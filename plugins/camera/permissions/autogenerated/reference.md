@@ -1,6 +1,6 @@
 ## Default Permission
 
-Take photos and videos, pick them from the photo library, read them, and save photos and videos to the library.
+Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.
 
 #### This default permission set includes the following:
 
@@ -8,6 +8,7 @@ Take photos and videos, pick them from the photo library, read them, and save ph
 - `allow-record-video`
 - `allow-pick`
 - `allow-read`
+- `allow-keep`
 - `allow-save`
 
 ## Permission Table
@@ -18,6 +19,32 @@ Take photos and videos, pick them from the photo library, read them, and save ph
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`lairport-camera:allow-keep`
+
+</td>
+<td>
+
+Enables the keep command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lairport-camera:deny-keep`
+
+</td>
+<td>
+
+Denies the keep command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

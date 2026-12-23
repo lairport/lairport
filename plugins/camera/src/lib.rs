@@ -3,11 +3,20 @@
 //!
 //! Pages call it through `native.camera` and `native.gallery` in `@lairport/core`. The native
 //! code under `android/` and `ios/` opens the camera or the picker and saves what the user chose
-//! in the app's cache. `read` then hands each file to the page once, as bytes, and deletes it.
+//! in the app's cache. `read` then hands each file to the page once, as bytes, and deletes it,
+//! while `keep` leaves it on the phone and gives the page its path, to upload or to save.
 //! `save` goes the other way: it puts a photo or video from the page in the photo library.
+
+#[cfg(any(mobile, test))]
+use std::path::{Path, PathBuf};
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
+
+#[cfg(any(mobile, test))]
+mod folders;
+#[cfg(any(mobile, test))]
+mod kind;
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_camera);
@@ -24,6 +33,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             phone::record_video,
             phone::pick,
             phone::read,
+            phone::keep,
             phone::save
         ])
         .setup(|app, api| {
@@ -39,6 +49,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             // Files an earlier launch was saving to the library when the app closed.
             if let Ok(cache) = app.path().app_cache_dir() {
                 let _ = std::fs::remove_dir_all(cache.join(phone::SAVING));
+                clear(&cache.join(phone::KEPT));
             }
             Ok(())
         });
@@ -47,6 +58,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// The photo and video types the photo library takes, by file extension.
+#[cfg(any(mobile, test))]
 const LIBRARY_TYPES: &[(&str, &str)] = &[
     ("jpg", "image/jpeg"),
     ("jpeg", "image/jpeg"),
@@ -55,6 +67,7 @@ const LIBRARY_TYPES: &[(&str, &str)] = &[
     ("webp", "image/webp"),
     ("heic", "image/heic"),
     ("heif", "image/heif"),
+    ("avif", "image/avif"),
     ("mp4", "video/mp4"),
     ("mov", "video/quicktime"),
     ("m4v", "video/x-m4v"),
@@ -62,38 +75,90 @@ const LIBRARY_TYPES: &[(&str, &str)] = &[
     ("3gp", "video/3gpp"),
 ];
 
-/// The name and type a file keeps in the photo library: the page's type when the library takes
-/// it, else the one its extension names. The name gets the type's extension, so the library
-/// reads it right, and `photo` or `video` when it has none. Anything else is refused.
-#[cfg_attr(not(mobile), allow(dead_code))]
-fn library_file(name: &str, given_type: &str) -> Result<(String, String), String> {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+/// A name's last part, as a page may give a whole path.
+#[cfg(any(mobile, test))]
+fn last_part(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or_default().trim()
+}
+
+/// The name a file of type `mime` keeps in the photo library. It gets the type's extension, so
+/// the library reads it right, and `photo` or `video` when it has none.
+#[cfg(any(mobile, test))]
+fn library_name(name: &str, mime: &str) -> String {
+    let last = last_part(name);
     let (stem, written) = last.rsplit_once('.').unwrap_or((last, ""));
-    let extension = written.to_ascii_lowercase();
-    let known = |mime: &str| LIBRARY_TYPES.iter().any(|(_, known)| *known == mime);
-    let mime = if known(given_type) {
-        given_type.to_owned()
-    } else if let Some((_, mime)) = LIBRARY_TYPES.iter().find(|(known, _)| *known == extension) {
-        (*mime).to_owned()
+    let fits = LIBRARY_TYPES.contains(&(written.to_ascii_lowercase().as_str(), mime));
+    let extension = if fits {
+        written
     } else {
-        let what = if last.is_empty() { given_type } else { last };
-        return Err(format!("Only photos and videos can be saved to the photo library, and \"{what}\" is neither."));
-    };
-    let extension = if LIBRARY_TYPES.contains(&(extension.as_str(), mime.as_str())) {
-        written.to_owned()
-    } else {
-        LIBRARY_TYPES
-            .iter()
-            .find(|(_, known)| *known == mime)
-            .map(|(extension, _)| (*extension).to_owned())
-            .unwrap_or_default()
+        LIBRARY_TYPES.iter().find(|(_, known)| *known == mime).map_or("", |(extension, _)| extension)
     };
     let stem = match stem.trim() {
         "" if mime.starts_with("video/") => "video",
         "" => "photo",
         stem => stem,
     };
-    Ok((format!("{stem}.{extension}"), mime))
+    format!("{stem}.{extension}")
+}
+
+/// The type of the photo or video named `name` that starts with `start`. Any other file is refused.
+#[cfg(any(mobile, test))]
+fn library_type(name: &str, start: &[u8]) -> Result<&'static str, String> {
+    kind::of(start).ok_or_else(|| {
+        let what = match last_part(name) {
+            "" => "this file".to_owned(),
+            last => format!("\"{last}\""),
+        };
+        format!("Only photos and videos can be saved to the photo library, and {what} is neither.")
+    })
+}
+
+/// The photo or video at a path from the page, which must be in one of the app's own `folders`,
+/// with links resolved, and its type.
+#[cfg(any(mobile, test))]
+fn file_to_save(path: &Path, name: &str, folders: &[PathBuf]) -> Result<(PathBuf, &'static str), String> {
+    use std::io::Read;
+
+    if !path.exists() {
+        return Err(format!("There is no file at {} to save.", path.display()));
+    }
+    let file = folders::within(path, folders)
+        .ok_or_else(|| format!("{} is outside the app's own folders, so the app can't reach it.", path.display()))?;
+    let mut start = Vec::new();
+    std::fs::File::open(&file)
+        .and_then(|file| file.take(kind::START as u64).read_to_end(&mut start))
+        .map_err(|error| format!("The file could not be read: {error}"))?;
+    let mime = library_type(name, &start)?;
+    Ok((file, mime))
+}
+
+/// Moves a photo or video to `folder`, giving its new path and size. The name starts with its
+/// `id`, and ends at random, as the ids start again with each launch.
+#[cfg(any(mobile, test))]
+fn move_to(folder: &Path, file: &Path, id: &str) -> std::io::Result<(PathBuf, u64)> {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+
+    let random = RandomState::new().build_hasher().finish();
+    let mut kept = folder.join(format!("{id}-{random:016x}"));
+    if let Some(extension) = file.extension() {
+        kept.set_extension(extension);
+    }
+    std::fs::create_dir_all(folder)?;
+    std::fs::rename(file, &kept)?;
+    let size = kept.metadata()?.len();
+    Ok((kept, size))
+}
+
+/// Deletes the files an earlier launch left in `folder`. They are listed before the page can add
+/// one of its own, and deleted on a thread, so the app doesn't wait.
+#[cfg(any(mobile, test))]
+fn clear(folder: &Path) -> std::thread::JoinHandle<()> {
+    let left: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().collect();
+    std::thread::spawn(move || {
+        for file in left {
+            let _ = std::fs::remove_file(file.path());
+        }
+    })
 }
 
 #[cfg(mobile)]
@@ -114,12 +179,22 @@ mod phone {
     /// The folder in the app's cache that a file from the page waits in while it is saved to the library.
     pub const SAVING: &str = "lairport-camera-saving";
 
-    /// The files saved for the page and not read yet, by id. The page can read only these, so
-    /// it can't ask for any other file on the phone.
+    /// The folder in the app's cache for the files the page keeps, which last until the next
+    /// launch. It is in `lairport-files`, the part of the cache whose files a page may upload.
+    pub const KEPT: &str = "lairport-files/camera";
+
+    /// The files saved for the page and not read or kept yet, by id. The page can ask only for
+    /// these, and not for any other file on the phone.
     #[derive(Default)]
     pub struct Waiting {
-        files: Mutex<HashMap<String, PathBuf>>,
+        files: Mutex<HashMap<String, SavedFile>>,
         next: AtomicU64,
+    }
+
+    impl Waiting {
+        fn take(&self, id: &str) -> Option<SavedFile> {
+            self.files.lock().unwrap().remove(id)
+        }
     }
 
     /// What the native code saved: an empty list when the user cancelled.
@@ -130,7 +205,7 @@ mod phone {
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct SavedFile {
+    pub struct SavedFile {
         path: PathBuf,
         name: String,
         mime_type: String,
@@ -143,6 +218,16 @@ mod phone {
         name: String,
         #[serde(rename = "type")]
         mime_type: String,
+    }
+
+    /// A file the page keeps on the phone, by its path.
+    #[derive(Serialize)]
+    pub struct Kept {
+        path: PathBuf,
+        name: String,
+        #[serde(rename = "type")]
+        mime_type: String,
+        size: u64,
     }
 
     #[tauri::command]
@@ -164,11 +249,8 @@ mod phone {
     /// then deleted, so the cache doesn't fill up with photos.
     #[tauri::command]
     pub async fn read(waiting: State<'_, Waiting>, id: String) -> Result<Response, String> {
-        let path = waiting
-            .files
-            .lock()
-            .unwrap()
-            .remove(&id)
+        let SavedFile { path, .. } = waiting
+            .take(&id)
             .ok_or_else(|| format!("There is no photo or video \"{id}\" to read. Each one can be read once."))?;
 
         tauri::async_runtime::spawn_blocking(move || {
@@ -180,14 +262,49 @@ mod phone {
         .map_err(|error| error.to_string())?
     }
 
+    /// Keeps a file `take_photo`, `record_video`, or `pick` saved, without reading it, and gives
+    /// its path. It is deleted when the app next starts.
+    #[tauri::command]
+    pub async fn keep<R: Runtime>(app: AppHandle<R>, waiting: State<'_, Waiting>, id: String) -> Result<Kept, String> {
+        let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join(KEPT);
+        let SavedFile { path, name, mime_type } = waiting.take(&id).ok_or_else(|| {
+            format!("There is no photo or video \"{id}\" to keep. Each one can be read or kept once.")
+        })?;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let (path, size) = super::move_to(&folder, &path, &id).map_err(|error| {
+                let _ = std::fs::remove_file(&path);
+                format!("The file could not be kept: {error}")
+            })?;
+            Ok(Kept { path, name, mime_type, size })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// The app's own folders, whose files a page may save by path: the documents folder,
+    /// `lairport-files` in the data and cache folders, and the microphone plugin's recordings.
+    /// One the phone doesn't have, such as when its storage is not mounted, is left out.
+    fn own_folders<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
+        let path = app.path();
+        let recordings = if cfg!(target_os = "ios") { path.temp_dir() } else { path.app_cache_dir() };
+        [
+            path.document_dir(),
+            path.app_data_dir().map(|data| data.join("lairport-files")),
+            path.app_cache_dir().map(|cache| cache.join("lairport-files")),
+            recordings.map(|folder| folder.join("lairport-microphone")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// A photo or video for the library: the bytes of a `File` or `Blob` from the page, or a file
-    /// the app has, such as one `native.files.download` saved.
+    /// the app has, such as one `native.files.download` saved. Its type comes from its bytes.
     #[derive(Deserialize)]
     pub struct ToSave {
         #[serde(default)]
         name: String,
-        #[serde(default, rename = "type")]
-        mime_type: String,
         /// The file's bytes, in base64, as Android's WebView can't send raw bytes.
         data: Option<String>,
         path: Option<PathBuf>,
@@ -198,7 +315,7 @@ mod phone {
     struct NativeSave {
         path: PathBuf,
         name: String,
-        mime_type: String,
+        mime_type: &'static str,
     }
 
     /// Where the photo or video went: a `content://` URI on Android, and the asset's local
@@ -213,35 +330,34 @@ mod phone {
     /// user doesn't allow it.
     #[tauri::command]
     pub async fn save<R: Runtime>(app: AppHandle<R>, file: ToSave) -> Result<Option<InLibrary>, String> {
-        let named = match (&file.path, file.name.is_empty()) {
-            (Some(path), true) => path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
-            _ => file.name.clone(),
-        };
-        let (name, mime_type) = super::library_file(&named, &file.mime_type)?;
+        let next = app.state::<Waiting>().next.fetch_add(1, Ordering::Relaxed);
+        let saving = app.path().app_cache_dir().map_err(|error| error.to_string())?.join(SAVING);
+        let folders = own_folders(&app);
 
-        let (path, temporary) = match (file.data, file.path) {
-            (Some(data), _) => {
-                let next = app.state::<Waiting>().next.fetch_add(1, Ordering::Relaxed);
-                let extension = name.rsplit('.').next().unwrap_or_default();
-                let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join(SAVING);
-                let path = folder.join(format!("{next}.{extension}"));
-                let written = path.clone();
-                tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let (path, name, mime_type, temporary) =
+            tauri::async_runtime::spawn_blocking(move || match (file.data, file.path) {
+                (Some(data), _) => {
                     use base64::Engine;
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(&data)
                         .map_err(|error| format!("The file could not be read: {error}"))?;
-                    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-                    std::fs::write(&written, bytes).map_err(|error| format!("The file could not be saved: {error}"))
-                })
-                .await
-                .map_err(|error| error.to_string())??;
-                (path, true)
-            }
-            (None, Some(path)) if path.is_file() => (path, false),
-            (None, Some(path)) => return Err(format!("There is no file at {} to save.", path.display())),
-            (None, None) => return Err("Pass a File, a Blob, or the path of a file the app saved.".to_owned()),
-        };
+                    let mime_type = super::library_type(&file.name, &bytes)?;
+                    let name = super::library_name(&file.name, mime_type);
+                    let path = saving.join(format!("{next}.{}", name.rsplit('.').next().unwrap_or_default()));
+                    std::fs::create_dir_all(&saving)
+                        .and_then(|()| std::fs::write(&path, bytes))
+                        .map_err(|error| format!("The file could not be saved: {error}"))?;
+                    Ok((path, name, mime_type, true))
+                }
+                (None, Some(path)) => {
+                    let named = if file.name.is_empty() { path.to_string_lossy().into_owned() } else { file.name };
+                    let (path, mime_type) = super::file_to_save(&path, &named, &folders)?;
+                    Ok((path, super::library_name(&named, mime_type), mime_type, false))
+                }
+                (None, None) => Err("Pass a File, a Blob, or the path of a file the app saved.".to_owned()),
+            })
+            .await
+            .map_err(|error| error.to_string())??;
 
         let native = app.state::<Native<R>>();
         let saved: Result<InLibrary, String> = native
@@ -268,8 +384,9 @@ mod phone {
             .into_iter()
             .map(|file| {
                 let id = waiting.next.fetch_add(1, Ordering::Relaxed).to_string();
-                files.insert(id.clone(), file.path);
-                Picked { id, name: file.name, mime_type: file.mime_type }
+                let picked = Picked { id: id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone() };
+                files.insert(id, file);
+                picked
             })
             .collect())
     }
@@ -277,39 +394,124 @@ mod phone {
 
 #[cfg(test)]
 mod tests {
-    use super::library_file;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn kept(name: &str, mime_type: &str) -> (String, String) {
-        library_file(name, mime_type).unwrap()
+    use super::{clear, file_to_save, library_name, library_type, move_to};
+
+    /// A temporary folder, deleted when the test ends.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let folder = std::env::temp_dir().join(format!("lairport-camera-{}-{number}", std::process::id()));
+            fs::create_dir_all(folder.join("documents")).unwrap();
+            Self(folder.canonicalize().unwrap())
+        }
+
+        /// Writes a file at `path` in this folder.
+        fn write(&self, path: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.0.join(path);
+            fs::write(&path, bytes).unwrap();
+            path
+        }
+
+        /// What saving `path` by path gives, when only `documents` belongs to the app.
+        fn save(&self, path: &Path) -> Result<(PathBuf, &'static str), String> {
+            file_to_save(path, &path.to_string_lossy(), &[self.0.join("missing"), self.0.join("documents")])
+        }
     }
 
-    #[test]
-    fn keeps_the_name_and_type_of_a_photo_or_video() {
-        assert_eq!(kept("receipt.jpg", "image/jpeg"), ("receipt.jpg".into(), "image/jpeg".into()));
-        assert_eq!(kept("Clip 2.MOV", "video/quicktime"), ("Clip 2.MOV".into(), "video/quicktime".into()));
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
+    const PHOTO: &[u8] = include_bytes!("../tests/fixtures/square.jpg");
+
     #[test]
-    fn reads_the_type_from_the_extension_when_the_page_gives_none() {
-        // A path from native.files.download, and a File the browser couldn't type.
-        assert_eq!(kept("/data/files/tour.mp4", ""), ("tour.mp4".into(), "video/mp4".into()));
-        assert_eq!(kept("scan.HEIC", "application/octet-stream"), ("scan.HEIC".into(), "image/heic".into()));
+    fn keeps_the_name_of_a_photo_or_video() {
+        assert_eq!(library_name("receipt.jpg", "image/jpeg"), "receipt.jpg");
+        assert_eq!(library_name("Clip 2.MOV", "video/quicktime"), "Clip 2.MOV");
+        assert_eq!(library_name("/data/files/tour.mp4", "video/mp4"), "tour.mp4");
     }
 
     #[test]
     fn gives_the_name_the_extension_its_type_has() {
         // A Blob has no name, and a canvas export's name may not match its type.
-        assert_eq!(kept("", "image/png"), ("photo.png".into(), "image/png".into()));
-        assert_eq!(kept("", "video/mp4"), ("video.mp4".into(), "video/mp4".into()));
-        assert_eq!(kept("chart.jpg", "image/png"), ("chart.png".into(), "image/png".into()));
-        assert_eq!(kept("selfie", "image/jpeg"), ("selfie.jpg".into(), "image/jpeg".into()));
+        assert_eq!(library_name("", "image/png"), "photo.png");
+        assert_eq!(library_name("", "video/mp4"), "video.mp4");
+        assert_eq!(library_name("chart.jpg", "image/png"), "chart.png");
+        assert_eq!(library_name("selfie", "image/jpeg"), "selfie.jpg");
+        assert_eq!(library_name("beach.jpg", "image/avif"), "beach.avif");
     }
 
     #[test]
     fn refuses_what_the_photo_library_does_not_take() {
-        let error = library_file("report.pdf", "application/pdf").unwrap_err();
+        let error = library_type("report.pdf", b"%PDF-1.4").unwrap_err();
         assert!(error.contains("\"report.pdf\" is neither"), "{error}");
-        assert!(library_file("logo.svg", "image/svg+xml").is_err());
-        assert!(library_file("", "").is_err());
+        assert!(library_type("", b"").unwrap_err().contains("this file is neither"));
+    }
+
+    #[test]
+    fn saves_a_photo_in_the_app_folders_by_its_path() {
+        let root = Folder::new();
+        // The type comes from the bytes, whatever the name says.
+        for name in ["a.jpg", "a.png", "a.txt"] {
+            let photo = root.write(&format!("documents/{name}"), PHOTO);
+            assert_eq!(root.save(&photo), Ok((photo, "image/jpeg")));
+        }
+    }
+
+    #[test]
+    fn refuses_a_text_file_named_as_a_photo() {
+        let root = Folder::new();
+        let error = root.save(&root.write("documents/x.jpg", b"token=secret")).unwrap_err();
+        assert!(error.contains("\"x.jpg\" is neither"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_path_outside_the_app_folders() {
+        let root = Folder::new();
+        let outside = root.write("outside.jpg", PHOTO);
+        for path in [outside, root.0.join("documents/../outside.jpg"), root.0.join("documents")] {
+            let error = format!("{} is outside the app's own folders, so the app can't reach it.", path.display());
+            assert_eq!(root.save(&path), Err(error));
+        }
+        let missing = root.0.join("documents/missing.jpg");
+        assert_eq!(root.save(&missing), Err(format!("There is no file at {} to save.", missing.display())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_link_out_of_the_app_folders() {
+        let root = Folder::new();
+        let link = root.0.join("documents/link.jpg");
+        std::os::unix::fs::symlink(root.write("outside.jpg", PHOTO), &link).unwrap();
+        assert!(root.save(&link).unwrap_err().contains("is outside the app's own folders"));
+    }
+
+    #[test]
+    fn moves_a_kept_file_until_the_next_launch() {
+        let root = Folder::new();
+        let kept = root.0.join("lairport-files/camera");
+        // The ids start again with each launch, and two files never share a name.
+        let (first, size) = move_to(&kept, &root.write("a.mp4", b"video"), "1").unwrap();
+        let (second, _) = move_to(&kept, &root.write("a.mp4", b"video"), "1").unwrap();
+
+        assert_eq!((fs::read(&first).unwrap().as_slice(), size), (&b"video"[..], 5));
+        assert!(!root.0.join("a.mp4").exists());
+        assert_ne!(first, second);
+        let name = first.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("1-") && name.ends_with(".mp4"), "{name}");
+        assert!(move_to(&kept, &root.0.join("missing.mp4"), "2").is_err());
+
+        clear(&kept).join().unwrap();
+        assert!(!first.exists() && !second.exists());
+        clear(&root.0.join("missing")).join().unwrap();
     }
 }

@@ -40,6 +40,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         # The page uploads each file as a multipart form, as an Inertia form with a File does.
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/raw":
+            # The app uploads a file by its path as the whole body, with no form around it.
+            UPLOADS.mkdir(parents=True, exist_ok=True)
+            (UPLOADS / "kept.mp4").write_bytes(body)
+            print("UPLOAD", f"kept.mp4={len(body)}", flush=True)
+            self.answer(str(len(body)))
+            return
         head = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
         form = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + body)
         UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -50,10 +57,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 (UPLOADS / Path(part.get_filename()).name).write_bytes(data)
                 sizes.append(f"{part.get_filename()}={len(data)}")
         print("UPLOAD", " ".join(sizes), flush=True)
+        self.answer(" ".join(sizes))
+
+    def answer(self, text):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
         self.end_headers()
-        self.wfile.write(" ".join(sizes).encode())
+        self.wfile.write(text.encode())
 
     def log_message(self, *args):
         pass

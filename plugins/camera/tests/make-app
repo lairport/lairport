@@ -41,7 +41,7 @@ for (const deps of [app.dependencies, app.devDependencies]) {
 fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 '
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true/' lairport.toml
+perl -pi -e 's/^\[plugins\]$/[plugins]\ncamera = true\ntransfer = true/' lairport.toml
 printf '\n[permissions]\ncamera = "Take photos for the camera check."\nmicrophone = "Record sound with videos for the camera check."\nsave_photos = "Save photos and videos for the camera check."\n' >> lairport.toml
 grep -q '^camera = true' lairport.toml && grep -q '^camera = "' lairport.toml
 "$lairport" sync

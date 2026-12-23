@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the keep command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-keep",
+          "markdownDescription": "Enables the keep command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the keep command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-keep",
+          "markdownDescription": "Denies the keep command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pick command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pick",
@@ -355,10 +367,10 @@
           "markdownDescription": "Denies the take_photo command without any pre-configured scope."
         },
         {
-          "description": "Take photos and videos, pick them from the photo library, read them, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-save`",
+          "description": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Take photos and videos, pick them from the photo library, read them, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-save`"
+          "markdownDescription": "Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library.\n#### This default permission set includes:\n\n- `allow-take-photo`\n- `allow-record-video`\n- `allow-pick`\n- `allow-read`\n- `allow-keep`\n- `allow-save`"
         }
       ]
     }

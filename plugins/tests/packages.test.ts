@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const core = vi.hoisted(() => ({ invoke: vi.fn(), addPluginListener: vi.fn() }));
@@ -40,6 +41,43 @@ describe('the plugin packages send the commands the native code takes', () => {
             ['a.jpg', 'image/jpeg', 2],
             ['b.png', 'image/png', 2],
         ]);
+    });
+
+    it('reads photos one at a time, so only one is copied into memory at once', async () => {
+        let reading = 0;
+        let most = 0;
+        const read: string[] = [];
+        core.invoke.mockImplementation(async (command: string, args: { id: string }) => {
+            if (command === 'plugin:camera|pick') {
+                return ['1', '2', '3'].map((id) => ({ id, name: `${id}.jpg`, type: 'image/jpeg' }));
+            }
+            most = Math.max(most, ++reading);
+            await new Promise((resolve) => setTimeout(resolve));
+            reading--;
+            read.push(args.id);
+            return [104, 105];
+        });
+
+        expect((await camera.pick()).map((file) => file.name)).toEqual(['1.jpg', '2.jpg', '3.jpg']);
+        expect(read).toEqual(['1', '2', '3']);
+        expect(most).toBe(1);
+    });
+
+    it('keeps a photo or video on the phone and gives its path, without reading it', async () => {
+        const kept = { path: '/data/cache/lairport-files/camera/1-a.mp4', name: 'a.mp4', type: 'video/mp4', size: 9 };
+        core.invoke.mockImplementation(async (command: string) =>
+            command === 'plugin:camera|keep' ? kept : [{ id: '1', name: 'a.mp4', type: 'video/mp4' }],
+        );
+
+        const video: camera.MediaFile | null = await camera.recordVideo({ maxDuration: 60, as: 'path' });
+        expect(video).toEqual(kept);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|record_video', { options: { maxDuration: 60 } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|keep', { id: '1' });
+
+        expect(await camera.takePhoto({ as: 'path' })).toEqual(kept);
+        expect(await camera.pickOne({ as: 'path' })).toEqual(kept);
+        expect(await camera.pick({ as: 'path' })).toEqual([kept]);
+        expect(core.invoke).not.toHaveBeenCalledWith('plugin:camera|read', expect.anything());
     });
 
     it('saves a photo to the library as base64, or a file by its path', async () => {
@@ -145,5 +183,14 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:share|share', {
             share: { title: 'Receipt', text: undefined, url: undefined, files: [{ name: 'receipt.pdf', type: 'application/pdf', data: 'aGk=' }] },
         });
+    });
+});
+
+describe('the plugins that take a path share one check', () => {
+    it('has the same folders.rs in each', () => {
+        const copies = import.meta.glob<string>('../*/src/folders.rs', { query: '?raw', import: 'default', eager: true });
+
+        expect(Object.keys(copies)).toEqual(expect.arrayContaining(['../camera/src/folders.rs', '../transfer/src/folders.rs']));
+        expect(new Set(Object.values(copies)).size).toBe(1);
     });
 });

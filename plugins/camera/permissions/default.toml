@@ -1,5 +1,5 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Take photos and videos, pick them from the photo library, read them, and save photos and videos to the library."
-permissions = ["allow-take-photo", "allow-record-video", "allow-pick", "allow-read", "allow-save"]
+description = "Take photos and videos, pick them from the photo library, read them or keep them on the phone, and save photos and videos to the library."
+permissions = ["allow-take-photo", "allow-record-video", "allow-pick", "allow-read", "allow-keep", "allow-save"]

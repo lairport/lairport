@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs the camera check page on a running Android emulator or phone: allows the camera, takes a
-# photo in the camera app, cancels it, picks two photos and then one in the system photo picker,
-# cancels the picker, then saves a photo and a video to the photo library and finds them there.
-# Takes a screenshot at each screen into out/, and exits non-zero unless every check passes. It
-# removes the photos it pushed and saved when it ends, pass or fail. With tests/visual in the
-# tree, `results.mjs` then compares done.png with its reference for the public screenshot runs.
+# photo in the camera app, cancels it, and records a video that the app uploads by its path. Then
+# picks two photos, one, and one to save by its path in the system photo picker, cancels the picker,
+# saves a photo and a video to the photo library, and finds them there. Takes a screenshot at each
+# screen into out/, and exits non-zero unless every check passes. It removes the photos it pushed and
+# saved when it ends, pass or fail. With tests/visual in the tree, `results.mjs` then compares
+# done.png with its reference for the public screenshot runs.
 #
 #   plugins/camera/tests/check-android out/camera.apk
 set -euo pipefail
@@ -209,43 +210,52 @@ tap_at() {
     adb shell input tap $(( ${size%x*} * $1 / 100 )) $(( ${size#*x} * $2 / 100 ))
 }
 
-wait_for_step 'take a photo'
-# The permission prompt, unless an earlier run allowed the camera, then the camera app's shutter.
-# The camera app's first launch may ask about saving locations first.
-for _ in $(seq 1 40); do
-    if [[ -n "$(find shutter)" ]]; then
-        screenshot camera
-        tap shutter
-        break
-    fi
-    tap '^(While using the app|Only this time|Allow)$' || tap '^(No thanks|Not now|Got it|Skip|Next|Deny)$' || true
-    sleep 1
-done
-sleep 3
-screenshot camera-review
-# The review screen's confirm button, until the page has the photo. Some camera apps label none of
-# their buttons, so try the unlabelled ones from the right; Motorola's has no tappable views at all,
-# so then tap where it draws its ✓. A button that throws the photo away brings the shutter back,
-# so take another.
-guess=0
-for _ in $(seq 1 10); do
-    logged 'take a photo' && break
-    if tap '^(Done|OK)$|done_button|btn_done'; then
-        :
-    elif tap unlabelled "$guess"; then
-        guess=$((guess + 1))
-    else
-        tap_at 59 70
-    fi
+# Takes the photo or video that step $1 opened the camera for, with $2 in front of the names of its
+# screenshots. The page limits a video to 2 seconds, after which the camera app stops by itself.
+capture() {
+    wait_for_step "$1"
+    # The permission prompt, unless an earlier run allowed the camera, then the camera app's shutter.
+    # The camera app's first launch may ask about saving locations first, and the first video about
+    # the microphone.
+    for _ in $(seq 1 40); do
+        if [[ -n "$(find shutter)" ]]; then
+            screenshot "$2"
+            tap shutter
+            break
+        fi
+        tap '^(While using the app|Only this time|Allow)$' || tap '^(No thanks|Not now|Got it|Skip|Next|Deny)$' || true
+        sleep 1
+    done
     sleep 3
-    logged 'take a photo' && break
-    if tap shutter; then sleep 3; fi
-done
-wait_for_result 'take a photo'
+    screenshot "$2-review"
+    # The review screen's confirm button, until the page has the file. Some camera apps label none of
+    # their buttons, so try the unlabelled ones from the right; Motorola's has no tappable views at all,
+    # so then tap where it draws its ✓. A button that throws the file away brings the shutter back,
+    # so take another.
+    local guess=0
+    for _ in $(seq 1 10); do
+        logged "$1" && break
+        if tap '^(Done|OK)$|done_button|btn_done'; then
+            :
+        elif tap unlabelled "$guess"; then
+            guess=$((guess + 1))
+        else
+            tap_at 59 70
+        fi
+        sleep 3
+        logged "$1" && break
+        if tap shutter; then sleep 3; fi
+    done
+    wait_for_result "$1"
+}
+
+capture 'take a photo' camera
 
 wait_for_step 'cancel the camera'
 wait_away camera
 back_until 'cancel the camera'
+
+capture 'record a video' video
 
 wait_for_step 'pick two photos'
 wait_away picker
@@ -265,6 +275,11 @@ wait_away picker
 # On a phone this picker can be a sheet that slides up to half the screen.
 tap_steady 'Photo taken on'
 wait_for_result 'pick one at full size'
+
+wait_for_step 'save a kept photo by its path'
+wait_away picker
+tap_steady 'Photo taken on'
+wait_for_result 'save a kept photo by its path'
 
 wait_for_step 'cancel the picker'
 wait_away picker

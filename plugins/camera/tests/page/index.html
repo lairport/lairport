@@ -86,6 +86,15 @@ if (android) {
         return [photo === null, String(photo)];
     });
 
+    // The page never holds the video: the app keeps it, and uploads it from its path.
+    await step('record a video', async () => {
+        const [video] = await native.invoke('plugin:camera|record_video', { options: { maxDuration: 2 } });
+        if (!video) return [false, 'resolved nothing'];
+        const kept = await native.invoke('plugin:camera|keep', { id: video.id });
+        const sent = await native.files.upload('/raw', kept.path);
+        return [kept.type === 'video/mp4' && kept.size > 0 && sent === String(kept.size), `${JSON.stringify(kept)}, uploaded ${sent}`];
+    });
+
     await step('pick two photos', async () => {
         const files = await native.gallery.pick({ limit: 2, maxSize: 100 });
         const sizes = [];
@@ -101,6 +110,14 @@ if (android) {
         const size = await show(file);
         // Without maxSize, the picked file is the original, EXIF and all, which the WebView turns upright.
         return [file.size > 0 && ['200x400', '300x300'].includes(size), `${file.name} ${file.type} ${file.size} bytes ${size}`];
+    });
+
+    await step('save a kept photo by its path', async () => {
+        const [photo] = await native.invoke('plugin:camera|pick', { options: { type: 'image', multiple: false } });
+        if (!photo) return [false, 'resolved nothing'];
+        const kept = await native.invoke('plugin:camera|keep', { id: photo.id });
+        const saved = await native.gallery.save(kept.path);
+        return [Boolean(saved?.id) && saved.name.endsWith('.jpg'), `${kept.path} ${JSON.stringify(saved)}`];
     });
 
     await step('cancel the picker', async () => {
@@ -144,6 +161,16 @@ await step('refuse a file that is not a photo or video', async () => {
         return [false, 'saved it'];
     } catch (error) {
         return [String(error).includes('"report.pdf" is neither'), String(error)];
+    }
+});
+
+await step('refuse a file outside the app folders', async () => {
+    try {
+        await native.gallery.save('/system/build.prop');
+        return [false, 'saved it'];
+    } catch (error) {
+        // iOS has no such file.
+        return [/is outside the app's own folders|There is no file at/.test(String(error)), String(error)];
     }
 });
 
