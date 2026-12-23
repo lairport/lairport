@@ -1,10 +1,11 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
 
-// The iOS APIs that need a declared reason and are not in the list every Lairport app declares.
+// The iOS APIs that need a declared reason and are not in the list every Lairport app declares,
+// by their Swift names and by the C and Objective-C names that Rust uses.
 // https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
 const REQUIRED_REASON_APIS = {
-    DiskSpace: /\b(volumeAvailableCapacity\w*|volumeTotalCapacity\w*|systemFreeSize|systemSize|f?statv?fs(64)?)\b/,
+    DiskSpace: /\b(volumeAvailableCapacity\w*|volumeTotalCapacity\w*|systemFreeSize|systemSize|NSURLVolume(Available|Total)Capacity\w*|NSFileSystem(Free)?Size|f?statv?fs(64)?|f?getattrlist|getattrlistat)\b/,
     ActiveKeyboards: /\bactiveInputModes\b/,
 };
 
@@ -36,6 +37,13 @@ describe('the plugins need no iOS privacy reasons beyond the ones every app decl
         ['DiskSpace', 'unsafe { libc::fstatvfs(file, &mut stats) }'],
         ['DiskSpace', 'url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])'],
         ['DiskSpace', 'attributesOfFileSystem(forPath: path)[.systemFreeSize]'],
+        ['DiskSpace', 'unsafe { libc::getattrlist(path, attributes, buffer, size, 0) }'],
+        ['DiskSpace', 'unsafe { libc::fgetattrlist(file, attributes, buffer, size, 0) }'],
+        ['DiskSpace', 'unsafe { getattrlistat(folder, path, attributes, buffer, size, 0) }'],
+        ['DiskSpace', 'attributes.objectForKey(NSFileSystemFreeSize)'],
+        ['DiskSpace', 'attributes.objectForKey(NSFileSystemSize)'],
+        ['DiskSpace', 'url.getResourceValue_forKey_error(&mut value, NSURLVolumeAvailableCapacityForImportantUsageKey)'],
+        ['DiskSpace', 'url.getResourceValue_forKey_error(&mut value, NSURLVolumeTotalCapacityKey)'],
         ['ActiveKeyboards', 'UITextInputMode.activeInputModes.count'],
     ])('knows %s in `%s`', (category, line) => {
         expect(undeclared('Plugin.swift', line)).toEqual([expect.stringContaining(`Add ${category} to`)]);
