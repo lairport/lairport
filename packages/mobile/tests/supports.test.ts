@@ -145,6 +145,9 @@ describe('the table behind supports()', () => {
         'cli.matches': mac,
         'shell.run': mac,
         'shortcuts.register': mac,
+        'dialog.pickFile': mac,
+        'dialog.pickFiles': mac,
+        'dialog.saveFile': mac,
     };
 
     /** What each native call answers, for the methods that ask twice. */
@@ -218,9 +221,16 @@ describe('the table behind supports()', () => {
         expect(warn).not.toHaveBeenCalled();
 
         if (called.length > 0) {
-            appThatSays({ ...details, plugins: called });
+            appThatSays({ ...details, plugins: called, platform: agents[method] === mac ? 'macos' : 'android' });
             expect(native.supports(method)).toBe(true);
         }
+    });
+
+    it.each(['pickFile', 'pickFiles', 'saveFile'])('has no dialog.%s on a phone, whose app has the dialog plugin', (method) => {
+        appThatSays(details);
+        expect(native.supports(`dialog.${method}`)).toBe(false);
+        appThatSays({ ...details, platform: 'windows' });
+        expect(native.supports(`dialog.${method}`)).toBe(true);
     });
 
     it('sees the plugins the methods call', async () => {

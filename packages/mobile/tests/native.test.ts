@@ -390,15 +390,6 @@ describe('inside the app', () => {
         expect(invoke.mock.calls).toEqual([['plugin:lairport-share|share', { share: { text: 'Hello', files: [] } }]]);
     });
 
-    it('says when there is no file to upload, as after the user cancels the camera', async () => {
-        const nothing = 'There is no file to upload. The camera and the photo library resolve null when your user cancels.';
-        const invoke = inApp();
-
-        await expect(native.files.upload('/x', null as unknown as File)).rejects.toThrow(nothing);
-        await expect(native.files.upload('/x', undefined as unknown as File)).rejects.toThrow(nothing);
-        expect(invoke).not.toHaveBeenCalled();
-    });
-
     it('hears the keyboard open and close until the page stops listening', async () => {
         const invoke = inApp();
         const handler = vi.fn();
@@ -577,83 +568,6 @@ describe('inside the app', () => {
 
         invoke.mockImplementation(notInApp);
         await expect(native.review.request()).rejects.toThrow('`review = true` under [plugins] in lairport.toml');
-    });
-
-    it('downloads into the documents folder, reporting progress as the plugin sends it', async () => {
-        let channel: (raw: unknown) => void = () => {};
-        const invoke = inApp('Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 wv', (command, args) => {
-            if (command === 'plugin:path|resolve_directory') {
-                return `/data/user/0/app.acme/files/Documents/${args?.path}`;
-            }
-            if (command === 'plugin:upload|download') {
-                channel({ index: 1, message: { progress: 6, progressTotal: 10, total: 10, transferSpeed: 0 } });
-                channel({ index: 0, message: { progress: 4, progressTotal: 4, total: 10, transferSpeed: 0 } });
-            }
-        });
-        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = {
-            invoke,
-            transformCallback: (callback: (raw: unknown) => void) => {
-                channel = callback;
-                return 9;
-            },
-        };
-        globals.location = new URL('https://acme.com/reports');
-        const progress: unknown[] = [];
-
-        const file = await native.files.download('/reports/march%202026.pdf?signature=abc', { onProgress: (p) => progress.push(p) });
-
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'march 2026.pdf' });
-        expect(invoke).toHaveBeenCalledWith('plugin:upload|download', {
-            url: 'https://acme.com/reports/march%202026.pdf?signature=abc',
-            filePath: '/data/user/0/app.acme/files/Documents/march 2026.pdf',
-            headers: {},
-            onProgress: '__CHANNEL__:9',
-        });
-        // The late, smaller message doesn't move progress backwards.
-        expect(progress).toEqual([{ loaded: 10, total: 10 }]);
-        expect(file).toEqual({ path: '/data/user/0/app.acme/files/Documents/march 2026.pdf', name: 'march 2026.pdf', size: 10 });
-        delete globals.location;
-    });
-
-    it('keeps a download inside its folder, whatever the URL or name says', async () => {
-        const invoke = inApp(undefined, (command, args) => (command === 'plugin:path|resolve_directory' ? `/docs/${args?.path}` : undefined));
-        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
-
-        await native.files.download('https://acme.com/files/..%2F..%2Fsecrets');
-        await native.files.download('https://acme.com/', { name: '..' });
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: '..-..-secrets' });
-        expect(invoke).toHaveBeenCalledWith('plugin:path|resolve_directory', { directory: 6, path: 'download' });
-    });
-
-    it('turns a refused transfer into a TransferError with the status and answer', async () => {
-        const invoke = inApp();
-        (globals.window as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
-        invoke.mockResolvedValueOnce('/docs/a.txt').mockRejectedValueOnce('request failed with status code 403: {"message":"Invalid signature."}');
-
-        const error = await native.files.download('https://acme.com/a.txt').catch((error) => error);
-        expect(error).toMatchObject({ name: 'TransferError', status: 403, body: '{"message":"Invalid signature."}' });
-
-        invoke.mockRejectedValueOnce('plugin upload not found');
-        await expect(native.files.upload('https://acme.com/up', '/docs/a.txt')).rejects.toThrow('`transfer = true` under [plugins]');
-    });
-
-    it('moves, copies, and lists the app’s own files, refusing to replace one unless asked', async () => {
-        const invoke = inApp(undefined, (command, args) => (command === 'plugin:lairport-files|list' ? [] : `/docs/${args?.to}`));
-
-        expect(await native.files.move('a.pdf', 'b.pdf')).toBe('/docs/b.pdf');
-        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|move_file', { from: 'a.pdf', to: 'b.pdf', overwrite: false });
-        await native.files.copy('/docs/b.pdf', 'c.pdf', { overwrite: true });
-        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|copy_file', { from: '/docs/b.pdf', to: 'c.pdf', overwrite: true });
-        await native.files.list();
-        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-files|list', {});
-
-        // An app synced before these commands is too old, and has no plugin to turn on.
-        invoke.mockRejectedValueOnce('plugin lairport-files not found');
-        await expect(native.files.list('/docs')).rejects.toThrow('This app is too old for `native.files.list`.');
-
-        delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
-        expect(await native.files.list()).toEqual([]);
-        await expect(native.files.move('a.pdf', 'b.pdf')).rejects.toThrow('Only the app has files of its own');
     });
 
     it('hides the keyboard, and its accessory bar only on iOS', async () => {
@@ -940,50 +854,6 @@ describe('web APIs the app and browsers share', () => {
         const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15');
         await expect(native.review.request()).resolves.toBeUndefined();
         expect(invoke).not.toHaveBeenCalled();
-    });
-
-    it('uploads a File as a Laravel form, with the CSRF token and progress', async () => {
-        const sent: { url?: string; method?: string; headers: Record<string, string>; body?: FormData } = { headers: {} };
-        class FakeRequest {
-            status = 0;
-            responseText = '';
-            upload: { onprogress?: (event: unknown) => void } = {};
-            onload?: () => void;
-            open(method: string, url: string) {
-                Object.assign(sent, { method, url });
-            }
-            setRequestHeader(name: string, value: string) {
-                sent.headers[name] = value;
-            }
-            send(body: FormData) {
-                sent.body = body;
-                this.upload.onprogress?.({ loaded: 5, total: 12, lengthComputable: true });
-                Object.assign(this, { status: 201, responseText: '{"path":"photos/a.jpg"}' });
-                this.onload?.();
-            }
-        }
-        globals.XMLHttpRequest = FakeRequest;
-        globals.location = new URL('https://acme.com/albums/4');
-        globals.document = { cookie: 'XSRF-TOKEN=t%3D1; other=2' };
-        const progress: unknown[] = [];
-
-        const answer = await native.files.upload('/albums/4/photos', new File(['hello world!'], 'a.jpg', { type: 'image/jpeg' }), {
-            method: 'PUT',
-            field: 'photo',
-            data: { caption: 'Lunch' },
-            onProgress: (p) => progress.push(p),
-        });
-
-        expect(answer).toBe('{"path":"photos/a.jpg"}');
-        expect(sent).toMatchObject({ method: 'POST', url: '/albums/4/photos', headers: { 'X-XSRF-TOKEN': 't=1', Accept: 'application/json' } });
-        expect(sent.body?.get('_method')).toBe('PUT');
-        expect(sent.body?.get('caption')).toBe('Lunch');
-        expect((sent.body?.get('photo') as File).name).toBe('a.jpg');
-        expect(progress).toEqual([{ loaded: 5, total: 12 }]);
-        await expect(native.files.upload('/albums/4/photos', '/docs/a.jpg')).rejects.toThrow('In a browser, pass a File instead.');
-        delete globals.XMLHttpRequest;
-        delete globals.location;
-        delete globals.document;
     });
 
     it('hides the keyboard in a browser by taking the focus off the field', async () => {

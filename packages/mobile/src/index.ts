@@ -179,6 +179,8 @@ interface Method {
     plugin?: string | string[];
     /** The Lairport version that added the method, when that came after 0.14.0. */
     since?: string;
+    /** Whether only the desktop app has the method, though phones have its plugin too. */
+    desktop?: boolean;
     /** The command of the app's own plugins behind the method, to name the method when an app lacks it. */
     command?: string;
 }
@@ -217,6 +219,12 @@ const METHODS: Record<string, Method> = {
     'files.move': { command: 'plugin:lairport-files|move_file' },
     'files.copy': { command: 'plugin:lairport-files|copy_file' },
     'files.list': { command: 'plugin:lairport-files|list' },
+    'files.read': { plugin: 'fs' },
+    'files.readText': { plugin: 'fs' },
+    'files.write': { plugin: 'fs' },
+    'files.writeText': { plugin: 'fs' },
+    'files.exists': { plugin: 'fs' },
+    'files.makeFolder': { plugin: 'fs' },
     'keyboard.hide': { plugin: 'keyboard' },
     'keyboard.onChange': { plugin: 'keyboard' },
     'keyboard.accessoryBar': { plugin: 'keyboard' },
@@ -250,6 +258,9 @@ const METHODS: Record<string, Method> = {
     'clipboard.read': { plugin: 'clipboard-manager' },
     'dialog.alert': { plugin: 'dialog' },
     'dialog.confirm': { plugin: 'dialog' },
+    'dialog.pickFile': { plugin: 'dialog', desktop: true },
+    'dialog.pickFiles': { plugin: 'dialog', desktop: true },
+    'dialog.saveFile': { plugin: 'dialog', desktop: true },
     'dialog.actionSheet': { command: 'plugin:lairport|action_sheet' },
     'opener.open': { plugin: 'opener' },
     'os.version': { plugin: 'os' },
@@ -521,7 +532,7 @@ export interface AuthenticateOptions {
 }
 
 interface TauriInternals {
-    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T>;
     transformCallback?(callback: (raw: unknown) => void): number;
     unregisterCallback?(id: number): void;
 }
@@ -619,8 +630,13 @@ async function callPhone<T>(command: string, args?: Record<string, unknown>): Pr
 /**
  * Calls a native plugin command, or does nothing outside the app. Rejects with a `NativeError`.
  * A plugin in `RENAMED` is called by its new name first, and by its old one in an app without that.
+ * A command that takes raw bytes as `args` takes its arguments in `headers`.
  */
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+async function call<T>(
+    command: string,
+    args?: Record<string, unknown> | Uint8Array,
+    headers?: Record<string, string>,
+): Promise<T | undefined> {
     const tauri = internals();
 
     if (!tauri) {
@@ -630,11 +646,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     const key = command.match(/^plugin:([^|]+)\|/)?.[1];
 
     if (key === undefined || !RENAMED.has(key)) {
-        return sendCommand<T>(tauri, command, args);
+        return sendCommand<T>(tauri, command, args, headers);
     }
 
     const callAs = async (name: string) => {
-        const result = await sendCommand<T>(tauri, command.replace(`plugin:${key}|`, `plugin:${name}|`), args);
+        const result = await sendCommand<T>(tauri, command.replace(`plugin:${key}|`, `plugin:${name}|`), args, headers);
         answeredAs.set(key, name);
 
         return result;
@@ -657,9 +673,14 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 /** Sends `command` to the app as it is, turning a refusal into a `NativeError`. */
-async function sendCommand<T>(tauri: TauriInternals, command: string, args?: Record<string, unknown>): Promise<T> {
+async function sendCommand<T>(
+    tauri: TauriInternals,
+    command: string,
+    args?: Record<string, unknown> | Uint8Array,
+    headers?: Record<string, string>,
+): Promise<T> {
     try {
-        return await tauri.invoke<T>(command, args);
+        return await (headers ? tauri.invoke<T>(command, args, { headers }) : tauri.invoke<T>(command, args));
     } catch (error) {
         throw nativeError(error, command);
     }
@@ -1015,9 +1036,29 @@ export interface ConfirmOptions extends AlertOptions {
     cancelLabel?: string;
 }
 
+/** The files a picker offers, such as `{ name: 'Images', extensions: ['png', 'jpg'] }`. */
+export interface FileFilter {
+    /** What the picker calls them. */
+    name: string;
+    /** Their extensions, without the dot. */
+    extensions: string[];
+}
+
+/** Opens a picker of the desktop app for `native.dialog.<method>`, or rejects with what to use `instead`. */
+async function openPicker<T>(method: string, command: string, options: Record<string, unknown>, instead: string): Promise<T> {
+    if (!native.isDesktop()) {
+        throw new UnsupportedError(`\`native.dialog.${method}\` needs the desktop app. ${instead}`, `dialog.${method}`, 'dialog');
+    }
+
+    return (await call<T>(command, { options })) as T;
+}
+
+const USE_FILE_INPUT = 'On a phone and in a browser, use `<input type="file">`, which gives your page a `File`.';
+
 /**
- * The system's own alert and confirm dialogs. Needs `dialog = true` under [plugins]. In a
- * browser they are `window.alert` and `window.confirm`.
+ * The system's own alert and confirm dialogs, and the desktop's file pickers. Needs
+ * `dialog = true` under [plugins]. In a browser the first two are `window.alert` and
+ * `window.confirm`.
  */
 const dialog = {
     /** Shows `message` with an OK button, resolving once the user closes it. */
@@ -1045,6 +1086,53 @@ const dialog = {
         }
 
         return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(message);
+    },
+
+    /**
+     * Asks the user for a file, resolving its path, or `null` when they cancel. Read it with
+     * `native.files.read`, which needs `fs = true` under [plugins]. Every script on your pages can
+     * then read and change that file too.
+     *
+     * Only the desktop app has it. On a phone and in a browser it throws an `UnsupportedError`,
+     * so use `<input type="file">` there.
+     *
+     * ```ts
+     * const path = await native.dialog.pickFile({ filters: [{ name: 'Images', extensions: ['png', 'jpg'] }] });
+     * ```
+     */
+    async pickFile(options: { multiple?: false; filters?: FileFilter[] } = {}): Promise<string | null> {
+        const sent = { multiple: false, filters: options.filters ?? [] };
+
+        return openPicker('pickFile', 'plugin:dialog|open', sent, USE_FILE_INPUT);
+    },
+
+    /** Asks the user for any number of files, as `pickFile` does for one. Resolves `[]` when they cancel. */
+    async pickFiles(options: { filters?: FileFilter[] } = {}): Promise<string[]> {
+        const sent = { multiple: true, filters: options.filters ?? [] };
+
+        return (await openPicker<string[] | null>('pickFiles', 'plugin:dialog|open', sent, USE_FILE_INPUT)) ?? [];
+    },
+
+    /**
+     * Asks the user where to save a file, suggesting `name`, and resolves the path they chose, or
+     * `null` when they cancel. It saves nothing itself: write the file with `native.files.write`,
+     * which needs `fs = true` under [plugins].
+     *
+     * Only the desktop app has it. On a phone and in a browser it throws an `UnsupportedError`,
+     * so give the file to `native.share` there.
+     *
+     * ```ts
+     * const path = await native.dialog.saveFile({ name: 'report.csv' });
+     *
+     * if (path) {
+     *     await native.files.writeText(path, csv);
+     * }
+     * ```
+     */
+    async saveFile(options: { name?: string; filters?: FileFilter[] } = {}): Promise<string | null> {
+        const sent = { defaultPath: options.name, filters: options.filters ?? [] };
+
+        return openPicker('saveFile', 'plugin:dialog|save', sent, 'On a phone and in a browser, give the file to `native.share`.');
     },
 
     /**
@@ -4081,6 +4169,41 @@ async function callFiles<T>(command: string, args: Record<string, unknown>): Pro
     return (await call<T>(`plugin:lairport-files|${command}`, args)) as T;
 }
 
+/** Tauri's number for the app's data folder. */
+const APP_DATA_DIRECTORY = 14;
+
+/** `path` as the fs plugin takes it: a full path as it is, and any other in the app's own `lairport-files` folder. */
+function appFile(method: string, path: string): { path: string; options: { baseDir?: number } } {
+    if (!internals()) {
+        throw needsApp(method, 'fs');
+    }
+
+    // One letter before the colon is a Windows drive.
+    if (/^([a-z][a-z\d+.-]+:\/|(blob|data|file):)/i.test(path)) {
+        throw new Error(
+            `\`native.${method}\` takes a path, not a URL. Save a file from the web with \`native.files.download\` first, and on a phone let the user pick one with a file input.`,
+        );
+    }
+
+    return /^([a-z]:)?[/\\]/i.test(path)
+        ? { path, options: {} }
+        : { path: `lairport-files/${path}`, options: { baseDir: APP_DATA_DIRECTORY } };
+}
+
+/** Calls an fs command for `native.<method>`. */
+async function callFs<T>(method: string, command: string, path: string, extra: Record<string, unknown> = {}): Promise<T> {
+    const file = appFile(method, path);
+
+    return (await call<T>(command, { path: file.path, options: { ...file.options, ...extra } })) as T;
+}
+
+/** Sends `bytes` to an fs command as they are, with the path and options in headers, which hold only ASCII. */
+async function writeFs(method: string, command: string, path: string, bytes: Uint8Array): Promise<void> {
+    const file = appFile(method, path);
+
+    await call(command, bytes, { path: encodeURIComponent(file.path), options: JSON.stringify(file.options) });
+}
+
 export interface UploadOptions {
     /** `'POST'` (the default), `'PUT'`, or `'PATCH'`. A `File` is always posted, with `_method` set for the others, as Inertia does. */
     method?: 'POST' | 'PUT' | 'PATCH';
@@ -4223,6 +4346,12 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
  * progress bar, and need `transfer = true` under [plugins]. Moving, copying, and listing work in
  * every app, inside its own folders: documents, data, cache, and Downloads on the desktop. Alpha.
  *
+ * Reading and writing need `fs = true` under [plugins], and throw an `UnsupportedError` in a
+ * browser. They take a bare name, such as `notes.txt`, for a file in the app's own
+ * `lairport-files` folder, or a full path, such as one from `list`, from `download` on a phone,
+ * or from `native.dialog.pickFile` on the desktop. On a phone, bare names in `move` and `copy`
+ * mean the documents folder instead. Every script on your pages can read these files.
+ *
  * ```ts
  * const report = await native.files.download(signedUrl, {
  *     onProgress: ({ loaded, total }) => setProgress(total ? loaded / total : null),
@@ -4235,6 +4364,15 @@ const files = {
      * where it saved the file. The app sends no session cookie, so download your own routes
      * through a signed URL, as you would link from an email. In a browser, the file goes to the
      * browser's downloads.
+     *
+     * `read` and `write` don't reach Downloads. To read a download on the desktop, move it into
+     * the app's own folder first:
+     *
+     * ```ts
+     * const { path, name } = await native.files.download(signedUrl);
+     * const report = native.isDesktop() ? await native.files.move(path, name) : path;
+     * const text = await native.files.readText(report);
+     * ```
      */
     async download(url: string, options: DownloadOptions = {}): Promise<DownloadedFile> {
         const name = downloadName(url, options.name);
@@ -4319,6 +4457,46 @@ const files = {
         }
 
         return callFiles<ListedFile[]>('list', folder === undefined ? {} : { folder });
+    },
+
+    /** Reads a file's bytes. Rejects when there is no such file. */
+    async read(path: string): Promise<Uint8Array> {
+        // Android answers with a list of numbers, and the others with an `ArrayBuffer`.
+        return new Uint8Array(await callFs<ArrayBuffer | number[]>('files.read', 'plugin:fs|read_file', path));
+    },
+
+    /** Reads a file as UTF-8 text. Rejects when there is no such file. */
+    async readText(path: string): Promise<string> {
+        const bytes = await callFs<ArrayBuffer | number[]>('files.readText', 'plugin:fs|read_text_file', path);
+
+        return new TextDecoder().decode(new Uint8Array(bytes));
+    },
+
+    /** Writes `bytes` to a file, replacing what it had. Its folder must exist. */
+    async write(path: string, bytes: Uint8Array): Promise<void> {
+        await writeFs('files.write', 'plugin:fs|write_file', path, bytes);
+    },
+
+    /**
+     * Writes `text` to a file as UTF-8, replacing what it had. Its folder must exist.
+     *
+     * ```ts
+     * await native.files.makeFolder('drafts');
+     * await native.files.writeText('drafts/42.txt', draft);
+     * ```
+     */
+    async writeText(path: string, text: string): Promise<void> {
+        await writeFs('files.writeText', 'plugin:fs|write_text_file', path, new TextEncoder().encode(text));
+    },
+
+    /** Whether there is a file or folder at `path`. */
+    async exists(path: string): Promise<boolean> {
+        return callFs('files.exists', 'plugin:fs|exists', path);
+    },
+
+    /** Makes a folder, and the folders it is in. Does nothing when it exists. */
+    async makeFolder(path: string): Promise<void> {
+        await callFs('files.makeFolder', 'plugin:fs|mkdir', path, { recursive: true });
     },
 };
 
@@ -6258,9 +6436,13 @@ export const native = {
         }
 
         if (Object.prototype.hasOwnProperty.call(METHODS, feature)) {
-            const { plugin, since } = METHODS[feature];
+            const { plugin, since, desktop } = METHODS[feature];
 
-            return (!plugin || [plugin].flat().some((key) => plugins.includes(key))) && (!since || isAtLeast(lairport, since));
+            return (
+                (!plugin || [plugin].flat().some((key) => plugins.includes(key))) &&
+                (!since || isAtLeast(lairport, since)) &&
+                (!desktop || native.isDesktop())
+            );
         }
 
         if (commands.includes(feature)) {
