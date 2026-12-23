@@ -70,7 +70,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config, None)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        ui::success(format!("Regenerated {} native files from {}.", plan.writes.len(), project.config_file()));
+        ui::success(plan.updated(&project));
     }
     let runner = project.path("target/lairport/verify-runner");
     let settings_file = runner.join("settings.json");

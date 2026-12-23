@@ -2989,6 +2989,24 @@ fn verify_never_deletes_a_folder_it_did_not_write() {
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "keep");
 }
 
+#[test]
+fn verify_names_the_skill_it_updates() {
+    const SKILL: &str = ".claude/skills/building-native-apps/SKILL.md";
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join(SKILL), "my rules").unwrap();
+    // This folder stops `verify` after it updates the native files.
+    std::fs::create_dir_all(root.join("docs/browser")).unwrap();
+    std::fs::write(root.join("docs/browser/keep.md"), "keep").unwrap();
+    cli(root)
+        .args(["verify", "browser", "--output", "docs"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(format!("Updated 1 file: {SKILL}.")));
+    assert_ne!(std::fs::read_to_string(root.join(SKILL)).unwrap(), "my rules");
+}
+
 /// `lairport verify browser` with a login, where `node` and the other programs come from `bin`.
 #[cfg(unix)]
 fn verify_with_login(root: &Path, bin: &Path) -> Command {

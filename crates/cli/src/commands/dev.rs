@@ -828,13 +828,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let plan = sync::plan(&project, &config, android)?;
     if !plan.writes.is_empty() {
         sync::write(&plan)?;
-        let files: Vec<String> = plan.writes.iter().map(|(path, _)| ui::relative(path, &project.path(""))).collect();
-        ui::success(format!(
-            "Updated {} from {}: {}.",
-            files_count(files.len()),
-            project.config_file(),
-            files.join(", ")
-        ));
+        ui::success(plan.updated(&project));
     }
     for &platform in &args.platforms {
         crate::native::prepare(&project, &config, platform)?;
@@ -1208,11 +1202,6 @@ fn logcat_line(text: &str) -> Option<(char, &str, &str)> {
     let level = rest.chars().next().filter(|level| "VDIWEFA".contains(*level))?;
     let (tag, message) = rest[1..].split_once(": ")?;
     Some((level, tag.trim(), message))
-}
-
-/// "1 file" or "3 files".
-fn files_count(n: usize) -> String {
-    if n == 1 { "1 file".to_owned() } else { format!("{n} files") }
 }
 
 /// Who else listens on `port` on an IPv6 address, which `localhost` may reach first, such as

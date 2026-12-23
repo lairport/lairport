@@ -845,7 +845,9 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         sync::write(&plan)?;
         skill::remove_old_files(&project);
         ui::data("files", plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect::<Vec<_>>());
-        ui::success(format!("Generated {} files from {}.", plan.writes.len(), project.config_file()));
+        if !plan.writes.is_empty() {
+            ui::success(plan.updated(&project));
+        }
     }
     let held_back = update_cargo_lock(&project, &pins)?;
     repair_lock(&project);

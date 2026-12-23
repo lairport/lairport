@@ -342,7 +342,7 @@ impl Drop for DevMarker {
 #[derive(Debug, Clone)]
 pub struct Project {
     pub root: PathBuf,
-    /// The `[package] name` in the root `Cargo.toml`.
+    /// The `[package] name` of the server's crate, or `app` when it has none.
     pub package_name: String,
 }
 
@@ -353,13 +353,12 @@ impl Project {
         let mut nearest: Option<Self> = None;
         for dir in cwd.ancestors() {
             if let Some(doc) = manifest_in(dir) {
-                let package_name = doc
-                    .get("package")
-                    .and_then(|package| package.get("name"))
-                    .and_then(|name| name.as_str())
-                    .unwrap_or("app")
-                    .to_owned();
-                let project = Self { root: dir.to_path_buf(), package_name };
+                let mut project = Self { root: dir.to_path_buf(), package_name: "app".to_owned() };
+                // A virtual workspace has no name of its own; its server is a member.
+                let server = project.manifest(&project.server_dir());
+                if let Some(name) = server.as_ref().and_then(|doc| doc.get("package")?.get("name")?.as_str()) {
+                    project.package_name = name.to_owned();
+                }
                 let configured = [FILE_NAME, LEGACY_FILE_NAME].iter().any(|name| dir.join(name).exists());
                 match &nearest {
                     None if depends_on_laravel(&doc) => {

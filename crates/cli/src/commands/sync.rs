@@ -98,6 +98,16 @@ pub struct Plan {
     pub moved_from: Option<Version>,
 }
 
+impl Plan {
+    /// Names the files a command wrote before its own work. Not all come from `lairport.toml`: the
+    /// agent skills come from this CLI, and replace a developer's edits.
+    pub fn updated(&self, project: &Project) -> String {
+        let files: Vec<String> = self.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect();
+        let count = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
+        format!("Updated {count}: {}.", files.join(", "))
+    }
+}
+
 /// What `sync` would write. A variable that only the Android app needs stops the plan when
 /// `platform` is Android, and is a warning otherwise.
 pub fn plan(project: &Project, config: &Config, platform: Option<Platform>) -> Result<Plan> {

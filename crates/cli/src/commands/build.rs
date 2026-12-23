@@ -886,6 +886,25 @@ mod tests {
     }
 
     #[test]
+    fn a_server_in_a_virtual_workspace_is_known_by_its_own_name() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(app.path().join("server")).unwrap();
+        std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nmembers = [\"server\"]\n").unwrap();
+        let manifest = "[package]\nname = \"receipts\"\n\n[dependencies]\nlaravel-rust = \"0.8\"\n";
+        std::fs::write(app.path().join("server/Cargo.toml"), manifest).unwrap();
+        std::fs::write(app.path().join("lairport.toml"), "").unwrap();
+        let warning = |name: &str| {
+            let toml = format!(
+                "[app]\nname = \"{name}\"\nid = \"com.acme.receipts\"\n\n[server]\nurl = \"https://acme.com\"\n"
+            );
+            let config = Config::parse(&toml, "lairport.toml").unwrap();
+            replaced_server(&Project::find(app.path()).unwrap(), &config, &build("desktop"))
+        };
+        assert!(warning("Receipts").is_some());
+        assert_eq!(warning("App"), None);
+    }
+
+    #[test]
     fn desktop_bundles_are_where_cargo_builds_the_native_app() {
         if std::env::var_os("CARGO_TARGET_DIR").is_some() {
             return;
@@ -907,6 +926,16 @@ mod tests {
         std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nmembers = [\"apps/native\"]\n").unwrap();
         assert_eq!(bundles(), app.path().join("target/release/bundle"));
         assert!(replaced_server(&project, &config, &build("desktop")).is_some());
+
+        // An app inside a parent workspace builds into the parent's folder.
+        let parent = Project { root: app.path().join("apps"), package_name: "receipts".into() };
+        std::fs::rename(&native, app.path().join("native")).unwrap();
+        std::fs::create_dir_all(app.path().join("apps/apps")).unwrap();
+        std::fs::rename(app.path().join("native"), app.path().join("apps/apps/native")).unwrap();
+        std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nmembers = [\"apps/apps/native\"]\n").unwrap();
+        let shared = app.path().canonicalize().unwrap().join("target/release/bundle");
+        assert_eq!(bundle_dir(&parent, &build("desktop")), shared);
+        std::fs::rename(app.path().join("apps/apps/native"), &native).unwrap();
 
         std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nexclude = [\"apps/native\"]\n").unwrap();
         std::fs::write(native.join("Cargo.toml"), format!("{manifest}\n[workspace]\n")).unwrap();
