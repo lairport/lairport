@@ -864,7 +864,7 @@ fn native_files_carry_the_config() {
     // check, whatever path a page asks for, so no path, such as
     // `lairport://localhost/../../databases`, reaches the app's files.
     assert!(plugins.contains(".register_asynchronous_uri_scheme_protocol(\"lairport\","), "{plugins}");
-    assert!(plugins.contains(".body(include_bytes!(\"../offline.html\").to_vec())"), "{plugins}");
+    assert!(plugins.contains("include_bytes!(\"../offline.html\").to_vec()"), "{plugins}");
     // It returns only to a page of the app, and loads nothing from elsewhere.
     assert!(plugins.contains("stays_in_app(config, to)"), "{plugins}");
     // Behind a proxy, the direct check stops deciding once the WebView has reached the server.
@@ -2925,6 +2925,79 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
         assert_eq!(window["dragDropEnabled"], false);
     }
     assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; lairport/"));
+}
+
+/// A tab tapped on the offline page opened an address on the offline page's own host, and that
+/// address became the tab's last page.
+#[test]
+fn the_offline_page_keeps_its_server() {
+    let config = Config::parse(&format!("{FULL}\n[header]\n"), "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    let follow = between(&ios, "    private func follow() {", "\n    }\n");
+    let returns = follow.find(r#"if url.scheme == "lairport" { return followOfflinePage(webview) }"#).unwrap();
+    assert!(returns < follow.find("stacks[current] = stacked(").unwrap(), "{follow}");
+    let offline = between(&ios, "    private func followOfflinePage(", "\n    }\n");
+    // The bars change only while no page of the server has shown, and the stacks never.
+    let bars = offline.find("guard appOrigin == nil, let to = offlinePage() else { return }").unwrap();
+    for step in ["refresh.endRefreshing()", "tabTapped = false", "leaveSheet(webview)", "showScreen()"] {
+        assert!(offline.find(step).unwrap() < bars, "{step} in {offline}");
+    }
+    assert!(offline.find("currentTab = tab(for: page)").unwrap() > bars, "{offline}");
+    assert!(!offline.contains("stacks[") && !offline.contains("tabLanding"), "{offline}");
+    let open = between(&ios, "    private func open(", "\n    }\n");
+    assert!(open.contains("let server = appOrigin ?? offlinePage(),"), "{open}");
+    assert!(open.contains("URL(string: path, relativeTo: server)"), "{open}");
+    // The page that didn't load is in the tab's stack, so Back there goes by history instead.
+    let back = between(&ios, "    private func goBack() {", "\n    }\n");
+    assert!(back.contains(r#"if webview.url?.scheme == "lairport" { return historyBack() }"#), "{back}");
+
+    let android = config.android_plugin();
+    let follow = between(&android, "    private fun follow(", "\n    }\n");
+    let returns = follow.find(r#"host == "lairport.localhost") return followOfflinePage(webView, page)"#).unwrap();
+    assert!(returns < follow.find("stacks[current] = stacked(").unwrap(), "{follow}");
+    let offline = between(&android, "    private fun followOfflinePage(", "\n    }\n");
+    let bars = offline.find("if (appOrigin != null) return").unwrap();
+    for step in ["refresh?.isRefreshing = false", "tabTapped = false", "closeSheet()", "showScreen(webView, url)"] {
+        assert!(offline.find(step).unwrap() < bars, "{step} in {offline}");
+    }
+    assert!(offline.find("currentTab = tabFor(path)").unwrap() > bars, "{offline}");
+    assert!(!offline.contains("stacks[") && !offline.contains("tabLanding"), "{offline}");
+    assert!(android.contains("(appOrigin ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }"));
+    let open = between(&android, "    private fun open(", "\n    }\n");
+    assert!(open.contains("address(webView, tab.path)"), "{open}");
+    // The offline page has no rules of its own to fetch.
+    let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
+    assert!(rules.contains("val origin = origin(url) ?: return"), "{rules}");
+    let origin = between(&android, "    private fun origin(", "\n    }\n");
+    assert!(origin.contains(r#"page.host == "tauri.localhost" || page.host == "lairport.localhost") return null"#));
+
+    // Asked for with no page to return to, it opens the app's first page instead.
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("let body = if to.is_empty() {"), "{plugins}");
+    assert!(plugins.contains("<script>location.replace({start})</script>"), "{plugins}");
+}
+
+/// A tab at `/` took every page of an allowed host, and tabs opened there on that host.
+#[test]
+fn another_hosts_page_is_under_no_tab() {
+    let config = Config::parse(&format!("{FULL}\n[header]\n"), "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(ios.contains("if appOrigin == nil { appOrigin = origin(url) }"), "{ios}");
+    assert!(ios.contains("let elsewhere = origin(url) != appOrigin"), "{ios}");
+    assert!(ios.contains("let current = elsewhere ? nil : tab(for: page)"), "{ios}");
+    assert!(ios.contains("headerItem.rightBarButtonItem = elsewhere ? nil : menuButton"), "{ios}");
+    assert!(ios.contains("let shown = elsewhere || (rule?.header ?? true)"), "{ios}");
+    let android = config.android_plugin();
+    assert!(android.contains("if (appOrigin == null) appOrigin = origin(page)"), "{android}");
+    assert!(android.contains("val elsewhere = origin(page) != appOrigin"), "{android}");
+    assert!(android.contains("val current = if (elsewhere) null else tabFor(path)"), "{android}");
+    assert!(android.contains("header.menu.setGroupVisible(Menu.NONE, !elsewhere)"), "{android}");
+    assert!(android.contains("if (elsewhere || rule.header) View.VISIBLE"), "{android}");
+    // The connect page starts over, as the next server may be another.
+    let connect = between(&ios, "        if onConnectPage(", "            return\n");
+    assert!(connect.contains("appOrigin = nil"), "{connect}");
+    let connect = between(&android, "        if (onConnectPage(webView)) {", "            return\n");
+    assert!(connect.contains("appOrigin = null"), "{connect}");
 }
 
 /// The text of `file` between `start` and the next `end`.

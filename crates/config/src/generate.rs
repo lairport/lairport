@@ -508,6 +508,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private weak var webview: WKWebView?
     private let header = UINavigationBar()
     private let headerItem = UINavigationItem()
+    private var menuButton: UIBarButtonItem?
     private let tabBar = UITabBar()
     private let refresh = UIRefreshControl()
     private var observers: [NSKeyValueObservation] = []
@@ -518,6 +519,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // stack again.
     private var currentTab: Int?
     private var stacks: [Int: [URL]] = [:]
+    // The app's own server, which its tabs and menu open on: `server.url`, this machine under
+    // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
+    private var appOrigin: URL?
     // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
     private var routeValues: [String: String] = [:]
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
@@ -646,9 +650,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 ]))
             }
             if !actions.isEmpty {
-                headerItem.rightBarButtonItem = UIBarButtonItem(
+                menuButton = UIBarButtonItem(
                     title: "Menu", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil,
                     menu: UIMenu(children: actions))
+                headerItem.rightBarButtonItem = menuButton
             }
             header.translatesAutoresizingMaskIntoConstraints = false
             parent.addSubview(header)
@@ -759,6 +764,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         webview.load(URLRequest(url: first))
     }
 
+    // A web page's server, such as https://acme.com, or nil for the pages the app serves itself.
+    private func origin(_ url: URL) -> URL? {
+        guard ["http", "https"].contains(url.scheme ?? ""),
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        parts.user = nil
+        parts.password = nil
+        parts.path = ""
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
     private func follow() {
         guard let webview = webview, let url = webview.url else { return }
         fetchRules(url)
@@ -774,6 +791,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             currentTab = nil
             stacks.removeAll()
             tabLanding = nil
+            appOrigin = nil
             hideScreen()
             if hasHeader {
                 header.isHidden = true
@@ -784,6 +802,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             showTabBar()
             return
         }
+        if url.scheme == "lairport" { return followOfflinePage(webview) }
+        if appOrigin == nil { appOrigin = origin(url) }
+        let elsewhere = origin(url) != appOrigin
         let path = url.path
         let page = path.isEmpty ? "/" : path
         let rule = rule(for: page)
@@ -798,20 +819,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             tabTapped = false
             return present(webview, page: page)
         }
-        if let sheet = sheet {
-            // A page that isn't a sheet, such as where a form in the sheet redirects to, opens
-            // under it as the sheet closes.
-            sheet.dismiss(animated: true)
-            restore(webview)
-        }
-        backdrop?.removeFromSuperview()
-        backdrop = nil
+        // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
+        // it as the sheet closes.
+        leaveSheet(webview)
 
-        // The tab the page is under, such as /receipts for /receipts/42, or /{household}/lists for
-        // /sunny-house/lists/7. Of two, the one that ranks higher, and then the first.
-        let current = tabs.indices
-            .filter { parameters(tabs[$0].path, page) != nil }
-            .max { rank(tabs[$0].path) < rank(tabs[$1].path) }
+        let current = elsewhere ? nil : tab(for: page)
         if let current = current {
             routeValues.merge(parameters(tabs[current].path, page) ?? [:]) { $1 }
         }
@@ -827,29 +839,62 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if let current = current, let url = webview.url {
             stacks[current] = stacked(url, on: stacks[current] ?? [], root: segments(page).count == segments(tabs[current].path).count || url == tabLanding)
         }
-        if hasHeader {
-            let shown = rule?.header ?? true
-            header.isHidden = !shown
-            toTop?.isActive = false
-            belowHeader?.isActive = false
-            (shown ? belowHeader : toTop)?.isActive = true
-            header.prefersLargeTitles = rule?.largeTitle ?? false
-            headerItem.title = webview.title
-            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out,
-            // except the first tab's in an app that picks its server, where Back returns to the connect page.
-            // Off a tab, WebKit's own canGoBack skips entries a page added without a tap, such as a tab's
-            // visit, so it reads the whole list instead.
-            let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 || (picksServer && $0 == 0) }
-                ?? !webview.backForwardList.backList.isEmpty
-            headerItem.leftBarButtonItem = canGoBack
-                ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
-                : nil
-        }
+        // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out,
+        // except the first tab's in an app that picks its server, where Back returns to the connect page.
+        // Off a tab, WebKit's own canGoBack skips entries a page added without a tap, such as a tab's
+        // visit, so it reads the whole list instead.
+        let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 || (picksServer && $0 == 0) }
+            ?? !webview.backForwardList.backList.isEmpty
+        drawHeader(rule, back: canGoBack, elsewhere: elsewhere)
+        drawTabBar()
+    }
+
+    // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
+    // header stay as they were. Before a page of the server has shown, they are that page's.
+    private func followOfflinePage(_ webview: WKWebView) {
+        refresh.endRefreshing()
+        tabTapped = false
+        leaveSheet(webview)
+        showScreen()
+        guard appOrigin == nil, let to = offlinePage() else { return }
+        let page = to.path.isEmpty ? "/" : to.path
+        currentTab = tab(for: page)
+        // Only the connect page can be behind it.
+        drawHeader(rule(for: page), back: picksServer)
+        drawTabBar()
+    }
+
+    // The tab a page is under, such as /receipts for /receipts/42, or /{household}/lists for
+    // /sunny-house/lists/7. Of two, the one that ranks higher, and then the first.
+    private func tab(for page: String) -> Int? {
+        tabs.indices
+            .filter { parameters(tabs[$0].path, page) != nil }
+            .max { rank(tabs[$0].path) < rank(tabs[$1].path) }
+    }
+
+    // On another host's page the header always shows, as its Back is the way out, but without the
+    // menu. The rules and the menu are for the app's own pages.
+    private func drawHeader(_ rule: LairportRule?, back canGoBack: Bool, elsewhere: Bool = false) {
+        guard hasHeader else { return }
+        let shown = elsewhere || (rule?.header ?? true)
+        header.isHidden = !shown
+        toTop?.isActive = false
+        belowHeader?.isActive = false
+        (shown ? belowHeader : toTop)?.isActive = true
+        header.prefersLargeTitles = rule?.largeTitle ?? false
+        headerItem.title = webview?.title
+        headerItem.rightBarButtonItem = elsewhere ? nil : menuButton
+        headerItem.leftBarButtonItem = canGoBack
+            ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
+            : nil
+    }
+
+    private func drawTabBar() {
         guard !tabs.isEmpty else { return }
-        if let current = current {
+        if let current = currentTab {
             tabBar.selectedItem = tabBar.items?[current]
         }
-        onTabPage = current != nil
+        onTabPage = currentTab != nil
         showTabBar()
     }
 
@@ -1354,8 +1399,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             historyBack()
         } else {
             // The app opened on the sheet's page, from a link, so there is no page under it.
-            open(tabs.first?.path ?? "/")
+            open(filled(tabs.first?.path ?? "/"))
         }
+    }
+
+    // An open sheet closes, and the page it held shows under it.
+    private func leaveSheet(_ webview: WKWebView) {
+        if let sheet = sheet {
+            sheet.dismiss(animated: true)
+            restore(webview)
+        }
+        backdrop?.removeFromSuperview()
+        backdrop = nil
     }
 
     // The page moves back under the picture, which goes once the page before it shows.
@@ -1410,6 +1465,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // page keeps its scroll position.
     private func goBack() {
         guard let webview = webview else { return }
+        // The offline page is in no stack, and the page before it is the last one that loaded.
+        if webview.url?.scheme == "lairport" { return historyBack() }
         guard let tab = currentTab, var stack = stacks[tab], stack.count > 1 else {
             // Back on a server's first tab page returns to the connect page.
             return picksServer && currentTab == 0 ? changeServer() : historyBack()
@@ -1483,13 +1540,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
     }
 
-    // A tab or menu link opens its page on the server the page came from, which is this machine
-    // under `dev`, and reloads it when it is already open.
+    // A tab or menu link opens its page on the app's own server, whatever page shows, and reloads
+    // it when it is already open. When no page of the server has shown yet, that is the server the
+    // offline page waits for.
     private func open(_ path: String, fromTab: Bool = false) {
-        guard let webview = webview, let url = webview.url,
-            let target = URL(string: path, relativeTo: url)?.absoluteURL else { return }
+        guard let webview = webview, let url = webview.url, let server = appOrigin ?? offlinePage(),
+            let target = URL(string: path, relativeTo: server)?.absoluteURL else { return }
         let landedHere = fromTab && url == tabLanding && tabs.firstIndex { $0.path == path } == currentTab
-        if (target.path == url.path && url.query == nil) || landedHere {
+        if (origin(target) == origin(url) && target.path == url.path && url.query == nil) || landedHere {
             webview.reload()
         } else {
             visit(target.absoluteString, fromTab: fromTab)
@@ -1744,6 +1802,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
     private val routeValues = mutableMapOf<String, String>()
     private val stacks = mutableMapOf<Int, List<String>>()
+    // The app's own server, which its tabs and menu open on: `server.url`, this machine under
+    // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
+    private var appOrigin: String? = null
     private var header: MaterialToolbar? = null
     private var backIcon: android.graphics.drawable.Drawable? = null
     private var tabBar: BottomNavigationView? = null
@@ -2063,10 +2124,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // server on the phone fetches again from each new server, starting over from the built-in rules.
     private var rulesFrom: String? = null
     private fun fetchRules(webView: WebView, url: String) {
-        val page = Uri.parse(url)
-        // tauri.localhost is the bundled connect page.
-        if (page.scheme != "https" && page.scheme != "http" || page.host == "tauri.localhost") return
-        val origin = "${page.scheme}://${page.encodedAuthority}"
+        val origin = origin(url) ?: return
         if (origin == rulesFrom || (rulesFrom != null && !picksServer)) return
         rulesFrom = origin
         rules = builtInRules
@@ -2090,6 +2148,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }.start()
     }
 
+    // A web page's server, such as https://acme.com, or null for the pages the app serves itself:
+    // tauri.localhost is the bundled connect page, and lairport.localhost the offline page.
+    private fun origin(url: String): String? {
+        val page = Uri.parse(url)
+        if (page.scheme != "https" && page.scheme != "http") return null
+        if (page.host == "tauri.localhost" || page.host == "lairport.localhost") return null
+        return "${page.scheme}://${page.encodedAuthority?.substringAfterLast('@')}"
+    }
+
     private fun follow(webView: WebView) {
         val page = webView.url ?: return
         askForLocalNetwork(webView, page)
@@ -2104,6 +2171,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             currentTab = null
             stacks.clear()
             tabLanding = null
+            appOrigin = null
             header?.visibility = View.GONE
             onTabPage = false
             showTabBar()
@@ -2113,6 +2181,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             connectBars = null
             paint(activity.resources.configuration)
         }
+        if (Uri.parse(page).host == "lairport.localhost") return followOfflinePage(webView, page)
+        if (appOrigin == null) appOrigin = origin(page)
+        val elsewhere = origin(page) != appOrigin
         val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
         refresh?.isRefreshing = false
@@ -2126,12 +2197,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         closeSheet()
-        // The tab the page is under, such as /receipts for /receipts/42, or /{household}/lists for
-        // /sunny-house/lists/7. Of two, the one with more segments, then with more plain ones, so
-        // /settings wins over /{household}, and then the first.
-        val current = tabs.indices
-            .filter { parameters(tabs[it].path, path) != null }
-            .maxWithOrNull(compareBy<Int>({ segments(tabs[it].path).size }, { plainSegments(tabs[it].path) }))
+        val current = if (elsewhere) null else tabFor(path)
         if (current != null) parameters(tabs[current].path, path)?.let { routeValues.putAll(it) }
         if (tabTapped) {
             tabLanding = webView.url
@@ -2143,17 +2209,51 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val root = segments(path).size == segments(tabs[current].path).size || url == tabLanding
             stacks[current] = stacked(url, stacks[current].orEmpty(), root)
         }
-        header?.let { header ->
-            header.visibility = if (rule.header) View.VISIBLE else View.GONE
-            webView.title?.let { header.title = it }
-            // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
-            // Chromium's own Back check skips entries a page added without a tap, such as a tab's visit, so it
-            // reads the whole list instead.
-            val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.copyBackForwardList().currentIndex > 0
-            header.navigationIcon = if (back) backIcon else null
-            header.navigationContentDescription = if (back) "Back" else null
-        }
+        // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out.
+        // Chromium's own Back check skips entries a page added without a tap, such as a tab's visit, so it
+        // reads the whole list instead.
+        val back = if (current != null) stacks[current].orEmpty().size > 1 else webView.copyBackForwardList().currentIndex > 0
+        drawHeader(webView, rule, back, elsewhere)
+        drawTabBar()
+    }
+
+    // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
+    // header stay as they were. Before a page of the server has shown, they are that page's.
+    private fun followOfflinePage(webView: WebView, url: String) {
+        refresh?.isRefreshing = false
+        tabTapped = false
+        closeSheet()
+        showScreen(webView, url)
+        if (appOrigin != null) return
+        val to = offlinePage(webView) ?: return
+        val path = Uri.parse(to).path ?: "/"
+        currentTab = tabFor(path)
+        // Only the connect page can be behind it.
+        drawHeader(webView, rule(path), picksServer)
+        drawTabBar()
+    }
+
+    // The tab a page is under, such as /receipts for /receipts/42, or /{household}/lists for
+    // /sunny-house/lists/7. Of two, the one with more segments, then with more plain ones, so
+    // /settings wins over /{household}, and then the first.
+    private fun tabFor(path: String): Int? = tabs.indices
+        .filter { parameters(tabs[it].path, path) != null }
+        .maxWithOrNull(compareBy<Int>({ segments(tabs[it].path).size }, { plainSegments(tabs[it].path) }))
+
+    // On another host's page the header always shows, as its Back is the way out, but without the
+    // menu. The rules and the menu are for the app's own pages.
+    private fun drawHeader(webView: WebView, rule: PageRule, back: Boolean, elsewhere: Boolean = false) {
+        val header = header ?: return
+        header.visibility = if (elsewhere || rule.header) View.VISIBLE else View.GONE
+        header.menu.setGroupVisible(Menu.NONE, !elsewhere)
+        webView.title?.let { header.title = it }
+        header.navigationIcon = if (back) backIcon else null
+        header.navigationContentDescription = if (back) "Back" else null
+    }
+
+    private fun drawTabBar() {
         val tabBar = tabBar ?: return
+        val current = currentTab
         if (current != null && tabBar.selectedItemId != current) {
             tabBar.menu.findItem(current).isChecked = true
         }
@@ -2468,7 +2568,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 // added without a tap, which every visit a tab starts is.
                 history.currentIndex + steps >= 0 -> webView.evaluateJavascript("history.go($steps)", null)
                 // The app opened on the sheet's page, from a link, so there is no page under it.
-                sheet != null -> visit(webView, page.buildUpon().encodedPath(tabs.firstOrNull()?.path ?: "/").encodedQuery(null).fragment(null).build().toString(), false)
+                sheet != null -> address(webView, tabs.firstOrNull()?.path ?: "/")?.let { visit(webView, it, false) }
                 else -> leave()
             }
         }
@@ -2517,14 +2617,17 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         webView.copyBackForwardList().getItemAtIndex(0)?.url?.let { webView.loadUrl(it) }
     }
 
-    // A tab opens its page on the server the WebView shows, which is this machine under `dev`.
+    // Where a tab or menu link opens: on the app's own server, whatever page shows. When no page of
+    // the server has shown yet, that is the server the offline page waits for.
+    private fun address(webView: WebView, path: String): String? =
+        (appOrigin ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }
+
     private fun open(webView: WebView, tab: Tab) {
-        val current = Uri.parse(webView.url ?: return)
-        val target = current.buildUpon().encodedPath(filled(tab.path)).encodedQuery(null).fragment(null).build()
+        val target = address(webView, tab.path) ?: return
         val fromTab = tabs.contains(tab)
         val landedHere = fromTab && webView.url == tabLanding && tabs.indexOf(tab) == currentTab
-        if (target.toString() == webView.url || landedHere) return webView.reload()
-        visit(webView, target.toString(), fromTab)
+        if (target == webView.url || landedHere) return webView.reload()
+        visit(webView, target, fromTab)
     }
 
     private fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
@@ -4772,25 +4875,12 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
         let named = link.query_pairs().find(|(key, _)| key == "url");
         let https = link.scheme() == "https" && link.host_str().is_some_and(app_link);
         if let (true, Some((_, server))) = (ours(link.scheme()) || https, named) {
-            // Tauri serves the bundled connect page from here.
-            let origin = if cfg!(any(target_os = "ios", target_os = "macos")) {
-                "tauri://localhost"
-            } else {
-                "http://tauri.localhost"
-            };
-            let mut page = tauri::Url::parse(&format!("{origin}/index.html")).ok()?;
+            let mut page = connect_page();
             page.query_pairs_mut().append_pair("open", &server);
             return Some(page);
         }
     }
-    let window = config.app.windows.iter().find_map(|window| match &window.url {
-        tauri::WebviewUrl::External(url) => Some(url.clone()),
-        _ => None,
-    });
-    let mut page = window.or_else(|| match &config.build.frontend_dist {
-        Some(tauri::utils::config::FrontendDist::Url(url)) => Some(url.clone()),
-        _ => None,
-    })?;
+    let mut page = start_page(config)?;
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
         (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
@@ -5262,6 +5352,14 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 });
                 return;
             }
+            // With no page to return to, there is nothing to wait for, so the app starts again. When
+            // the server can't be reached, that leads back here with the start page in `?to=`.
+            let body = if to.is_empty() {
+                let start = serde_json::Value::from(start_page(config).unwrap_or_else(connect_page).as_str());
+                format!("<!doctype html><script>location.replace({start})</script>").into_bytes()
+            } else {
+                include_bytes!("../offline.html").to_vec()
+            };
             let page = tauri::http::Response::builder()
                 .header("Content-Type", "text/html; charset=utf-8")
                 // The page is bundled and shown offline, so it loads nothing from elsewhere; it
@@ -5271,7 +5369,7 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; \
                      font-src data:; connect-src 'self' http: https:; base-uri 'none'; form-action 'none'",
                 )
-                .body(include_bytes!("../offline.html").to_vec())
+                .body(body)
                 .expect("a static response");
             responder.respond(page);
         })
@@ -5343,6 +5441,31 @@ fn offline_page() -> &'static str {
     } else {
         "lairport://localhost/"
     }
+}
+
+/// The page the app opens on, or `None` for a build that opens on its connect page.
+fn start_page(config: &tauri::Config) -> Option<tauri::Url> {
+    let window = config.app.windows.first().map(|window| &window.url);
+    if let Some(tauri::WebviewUrl::External(url)) = window {
+        return Some(url.clone());
+    }
+    let Some(tauri::utils::config::FrontendDist::Url(server)) = &config.build.frontend_dist else {
+        return None;
+    };
+    match window {
+        Some(tauri::WebviewUrl::App(path)) => server.join(&path.to_string_lossy()).ok(),
+        _ => Some(server.clone()),
+    }
+}
+
+/// Where Tauri serves the bundled connect page.
+fn connect_page() -> tauri::Url {
+    let page = if cfg!(any(target_os = "android", target_os = "windows")) {
+        "http://tauri.localhost/index.html"
+    } else {
+        "tauri://localhost/index.html"
+    };
+    tauri::Url::parse(page).expect("a valid address")
 }
 
 /// Sends an Inertia visit that fails because the server can't be reached to the offline page,
