@@ -67,6 +67,7 @@ Examples:
   lairport dev               Serve the app to phones on your network
   lairport dev ios           Run the app in the iOS simulator
   lairport dev desktop       Run the desktop app on this computer
+  lairport dev ios android   Run the app on both, with one server
   lairport build ios --simulator   Build the app for the iOS simulator
   lairport build android     Build a release APK and AAB
   lairport build desktop     Build this computer's desktop installers
@@ -305,13 +306,13 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
 
 Run the app on a phone, simulator, or emulator with live reload.
 
-Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
+Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. With several, such as `lairport dev ios android`, the apps share one server and one Vite. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
 
-**Usage:** `lairport dev [OPTIONS] [PLATFORM]`
+**Usage:** `lairport dev [OPTIONS] [PLATFORM]...`
 
 ###### **Arguments:**
 
-* `<PLATFORM>` — Also build and launch the native app on this platform
+* `<PLATFORM>` — Also build and launch the native app on these platforms, up to three
 
   Possible values:
   - `ios`
@@ -322,7 +323,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 ###### **Options:**
 
-* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends
+* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends. With both ios and android, pass it once for each; `simulator` is then for iOS and `emulator` for Android
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host. A connected Android phone or emulator is otherwise reached over USB
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one

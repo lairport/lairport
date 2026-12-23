@@ -3628,6 +3628,186 @@ fn usb_forwards_come_back_after_a_reconnect() {
     assert_eq!(std::fs::read_to_string(&forwards).unwrap(), "", "the forwards are removed at the end");
 }
 
+/// `lairport dev <args> --no-server --dry-run` with a phone called `moto g play - 2024` on USB, an
+/// iPhone called `Jane's iPhone`, and the simulators in [`SIMULATORS`].
+#[cfg(unix)]
+fn dev_beside_phones(root: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    fake_program(
+        &root.join("sdk/platform-tools/adb"),
+        "case \"$*\" in\n  \
+         devices) printf 'List of devices attached\\nZY22J64W7V\\tdevice\\n' ;;\n  \
+         *'getprop ro.product.model') echo 'moto g play - 2024' ;;\n  \
+         *) exit 1 ;;\nesac\n",
+    );
+    cli(root)
+        .arg("dev")
+        .args(args)
+        .args(["--no-server", "--dry-run"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .env("ANDROID_AVD_HOME", root.join("avds"))
+        .env("LAIRPORT_XCRUN", fake_xcrun(root, &[("Jane's iPhone", "00008110-AA")], &SIMULATORS))
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .env_remove("BROADCAST_CONNECTION")
+        .assert()
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_runs_several_platforms_at_one_address() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), format!("{config}\n[dev]\nhost = \"192.168.1.20\"\n")).unwrap();
+    let output = |args: &[&str]| {
+        let assert = dev_beside_phones(root, args).success();
+        String::from_utf8(assert.get_output().stderr.clone()).unwrap()
+    };
+    let build_dir = |platform: &str, args: &str| format!("/target/mobile-build/{platform} {}", tauri(args));
+
+    let local = output(&["android", "desktop"]);
+    assert!(local.contains(&build_dir("android", "android dev --config")), "{local}");
+    assert!(local.contains(&build_dir("desktop", "dev --config")), "{local}");
+    assert!(local.contains("App URL: http://127.0.0.1:8080"), "{local}");
+    assert!(local.contains("-s ZY22J64W7V reverse tcp:8080 tcp:8080"), "{local}");
+    assert_eq!(local.matches(r#""url":"http://127.0.0.1:8080/""#).count(), 2, "{local}");
+    assert!(!local.contains("192.168.1.20"), "{local}");
+    let simulator = output(&["ios", "android", "desktop", "--device", "simulator"]);
+    assert_eq!(simulator.matches(r#""url":"http://127.0.0.1:8080/""#).count(), 3, "{simulator}");
+
+    // An iPhone needs the network, so every app loads from there, and USB carries nothing.
+    let network = output(&["ios", "android"]);
+    assert_eq!(network.matches(r#""url":"http://192.168.1.20:8080/""#).count(), 2, "{network}");
+    assert!(!network.contains("127.0.0.1"), "{network}");
+    assert!(!network.contains(" reverse "), "{network}");
+
+    // One platform keeps the build folder it had.
+    let one = output(&["android"]);
+    assert!(one.contains(&tauri_in_build_dir("android dev --config")), "{one}");
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_gives_each_device_to_its_platform() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let dev = |args: &[&str]| dev_beside_phones(root, args);
+
+    // In any order, and by part of a name.
+    for devices in [["iphone 17 pro", "moto"], ["moto", "iphone 17 pro"]] {
+        dev(&["ios", "android", "--device", devices[0], "--device", devices[1]])
+            .success()
+            .stderr(predicate::str::contains("tauri ios dev 'iPhone 17 Pro' --config"))
+            .stderr(predicate::str::contains("-s ZY22J64W7V reverse tcp:8080 tcp:8080"));
+    }
+    // `p` is in both `iPhone` and `moto g play`, so the other name decides.
+    dev(&["ios", "android", "--device", "play", "--device", "mini"])
+        .success()
+        .stderr(predicate::str::contains("tauri ios dev 'iPad mini' --config"));
+    dev(&["ios", "android", "--device", "p"])
+        .code(1)
+        .stderr(predicate::str::contains("dev::ambiguous_device"))
+        .stderr(predicate::str::contains("`p` matches a device for iOS and one for Android"));
+    dev(&["ios", "android", "--device", "p", "--device", "iPad mini"])
+        .success()
+        .stderr(predicate::str::contains("tauri ios dev 'iPad mini' --config"));
+    dev(&["ios", "android", "--device", "Pixel 9"])
+        .code(1)
+        .stderr(predicate::str::contains("dev::unknown_device"))
+        .stderr(predicate::str::contains("lairport devices"));
+    dev(&["ios", "android", "--device", "iPad mini", "--device", "iPhone 17"])
+        .code(1)
+        .stderr(predicate::str::contains("dev::too_many_devices"))
+        .stderr(predicate::str::contains("`iPad mini` and `iPhone 17` are both for iOS"));
+    dev(&["android", "desktop", "--device", "moto", "--device", "ZY22J64W7V"])
+        .code(1)
+        .stderr(predicate::str::contains("--device is given 2 times for Android"));
+
+    dev(&["android", "desktop", "android"])
+        .code(1)
+        .stderr(predicate::str::contains("dev::repeated_platform"))
+        .stderr(predicate::str::contains("`android` is given more than once"))
+        .stderr(predicate::str::contains("run `lairport dev android desktop`"));
+}
+
+#[test]
+fn port_in_use_by_another_dev_of_this_app_says_how_to_run_both() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = other.local_addr().unwrap().port().to_string();
+    let (_marker, lock) = dev_marker(root, "android", 4321, &[]);
+    fs4::FileExt::lock(&lock).unwrap();
+    let dev = |args: &[&str]| {
+        cli(root)
+            .arg("dev")
+            .args(args)
+            .args(["--port", &port])
+            .timeout(std::time::Duration::from_secs(60))
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("dev::port_in_use"))
+            .stderr(predicate::str::contains("lairport dev (process 4321) already runs this app."))
+    };
+    dev(&["desktop"])
+        .stderr(predicate::str::contains("Stop it and run `lairport dev android desktop`, or add --no-server"));
+    dev(&[]).stderr(predicate::str::contains("Stop it, or add --no-server to use its server"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_starts_an_app_on_each_platform_and_says_when_each_runs() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // Each platform's stand-in for Tauri writes a file when it starts, and stays.
+    let seen = root.join("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        &format!(
+            "case \"$*\" in\n  \
+             'android dev'*) echo \"$CARGO_BUILD_BUILD_DIR\" > '{seen}/android'; exec sleep 300 ;;\n  \
+             dev*) echo \"$CARGO_BUILD_BUILD_DIR\" > '{seen}/desktop'\n    \
+             echo '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.00s' >&2\n    \
+             echo '     Running `target/debug/native`' >&2\n    \
+             exec sleep 300 ;;\nesac\necho 'tauri-cli 2.13.0'\n",
+            seen = seen.display()
+        ),
+    );
+    // The phone gets the app once its Tauri has started.
+    fake_program(
+        &root.join("sdk/platform-tools/adb"),
+        &format!(
+            "case \"$*\" in\n  \
+             devices) printf 'List of devices attached\\nZY22J64W7V\\tdevice\\n' ;;\n  \
+             *'getprop ro.product.model') echo 'moto g play - 2024' ;;\n  \
+             *'dumpsys package'*) [ -e '{seen}/android' ] && printf \"Package [$6]\\n versionCode=1 \\n pkgFlags=[ DEBUGGABLE ]\\n lastUpdateTime=now\\n\" ;;\n  \
+             *pidof*) echo 77 ;;\nesac\nexit 0\n",
+            seen = seen.display()
+        ),
+    );
+    let mut dev = cli(root);
+    dev.args(["dev", "android", "desktop", "--no-server", "--port", "18091"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .env_remove("BROADCAST_CONNECTION");
+    let output = dev_until(root, &dev, "Acme is running on moto g play - 2024.");
+    if output.contains("native::desktop_prerequisites") {
+        return;
+    }
+    assert!(output.contains("Acme is running on moto g play - 2024."), "{output}");
+    assert!(output.contains("Acme is running in a window."), "{output}");
+    assert_eq!(output.matches("Press Ctrl+C to stop.").count(), 1, "the addresses come once: {output}");
+    for platform in ["android", "desktop"] {
+        let dir = std::fs::read_to_string(seen.join(platform)).unwrap();
+        assert!(dir.trim().ends_with(&format!("target/mobile-build/{platform}")), "{dir}");
+        assert!(!root.join(format!("target/mobile-build/lairport-dev-{platform}.pid")).exists());
+    }
+}
+
 /// Runs `dev` until its output has `last` or it exits, for at most 60 seconds, and returns the output.
 #[cfg(unix)]
 fn dev_until(root: &Path, dev: &Command, last: &str) -> String {

@@ -83,6 +83,14 @@ pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process 
     process
 }
 
+/// Gives `process` a build folder of its own for `platform`, such as `target/mobile-build/ios`, so
+/// Tauri processes that run at the same time don't wait for each other's build lock.
+pub fn apart(process: &mut Process, project: &Project, platform: &str) {
+    if let Some((_, dir)) = process.env.iter_mut().find(|(name, _)| name == "CARGO_BUILD_BUILD_DIR") {
+        *dir = project.path(&format!("{BUILD_DIR}/{platform}")).display().to_string();
+    }
+}
+
 /// What `tauri --version` says about the Tauri CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {

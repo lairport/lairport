@@ -38,6 +38,7 @@ Examples:
   lairport dev               Serve the app to phones on your network
   lairport dev ios           Run the app in the iOS simulator
   lairport dev desktop       Run the desktop app on this computer
+  lairport dev ios android   Run the app on both, with one server
   lairport build ios --simulator   Build the app for the iOS simulator
   lairport build android     Build a release APK and AAB
   lairport build desktop     Build this computer's desktop installers
@@ -98,7 +99,8 @@ pub enum Command {
     /// Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach
     /// them. With no platform, prints a URL and QR code to open on any phone on the same network.
     /// With ios or android, also builds and launches the native app, pointed at this machine. With
-    /// desktop, serves on 127.0.0.1 and opens the desktop app on this computer.
+    /// desktop, serves on 127.0.0.1 and opens the desktop app on this computer. With several, such
+    /// as `lairport dev ios android`, the apps share one server and one Vite.
     /// Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets
     /// BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at
     /// the same address.
@@ -770,16 +772,17 @@ pub struct DoctorArgs {
 
 #[derive(Debug, Args)]
 pub struct DevArgs {
-    /// Also build and launch the native app on this platform.
-    #[arg(value_enum)]
-    pub platform: Option<Platform>,
+    /// Also build and launch the native app on these platforms, up to three.
+    #[arg(value_enum, value_name = "PLATFORM", num_args = 0..=3)]
+    pub platforms: Vec<Platform>,
 
     /// The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17
     /// Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a
     /// running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name
-    /// starts it too, and dev stops what it started when it ends.
-    #[arg(long, requires = "platform", add = clap_complete::engine::ArgValueCandidates::new(commands::completions::devices))]
-    pub device: Option<String>,
+    /// starts it too, and dev stops what it started when it ends. With both ios and android, pass
+    /// it once for each; `simulator` is then for iOS and `emulator` for Android.
+    #[arg(long, requires = "platforms", add = clap_complete::engine::ArgValueCandidates::new(commands::completions::devices))]
+    pub device: Vec<String>,
 
     /// The address phones use to reach this machine. Overrides dev.host. A connected Android
     /// phone or emulator is otherwise reached over USB.
@@ -1055,7 +1058,13 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     let mut parts = Vec::new();
     let platform = match command {
         Command::Doctor(args) => args.platform,
-        Command::Dev(args) => args.platform,
+        Command::Dev(args) => {
+            // It may run several.
+            if push && args.platforms.contains(&Platform::Ios) {
+                parts.push("push notifications on iOS".to_owned());
+            }
+            args.platforms.iter().copied().find(|platform| *platform == Platform::Desktop)
+        }
         Command::Build(args) => Some(args.platform),
         Command::Submit(args) => Some(args.platform),
         Command::Credentials(CredentialsCommand::Ios(_)) => Some(Platform::Ios),
@@ -1101,7 +1110,7 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
 /// Whether an iOS command's app has push notifications, which are still alpha on iOS.
 fn ios_push(command: &Command, cwd: &std::path::Path) -> bool {
     let ios = match command {
-        Command::Dev(args) => args.platform == Some(Platform::Ios),
+        Command::Dev(args) => args.platforms.contains(&Platform::Ios),
         Command::Build(args) => args.platform == Platform::Ios,
         Command::Submit(args) => args.platform == Platform::Ios,
         _ => false,

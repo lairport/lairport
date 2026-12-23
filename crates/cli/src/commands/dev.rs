@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use lairport_config::Config;
@@ -79,24 +80,113 @@ impl Endpoints {
     }
 }
 
+/// The device `--device` names for each phone platform.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    ios: Option<String>,
+    android: Option<String>,
+}
+
+/// Gives each `--device` to its platform. With both iOS and Android, that is the one with a device
+/// of that name.
+fn wanted_devices(args: &DevArgs) -> Result<Wanted> {
+    let phones: Vec<Platform> = args.platforms.iter().copied().filter(|platform| platform.is_phone()).collect();
+    let mut wanted = Wanted::default();
+    if args.device.is_empty() {
+        return Ok(wanted);
+    }
+    if phones.is_empty() {
+        return Err(miette!(
+            code = "dev::device_for_phones",
+            help = "the desktop app opens on this computer; drop --device",
+            "--device picks a phone, simulator, or emulator"
+        ));
+    }
+    if let ([platform], [device]) = (phones.as_slice(), args.device.as_slice()) {
+        match platform {
+            Platform::Ios => wanted.ios = Some(device.clone()),
+            _ => wanted.android = Some(device.clone()),
+        }
+        return Ok(wanted);
+    }
+    let too_many = |what: String| {
+        miette!(
+            code = "dev::too_many_devices",
+            help = "pass --device once for each platform, such as `lairport dev ios android --device simulator --device emulator`",
+            "{what}"
+        )
+    };
+    if args.device.len() > phones.len() {
+        let names: Vec<&str> = phones.iter().map(|platform| platform.name()).collect();
+        return Err(too_many(format!("--device is given {} times for {}", args.device.len(), names.join(" and "))));
+    }
+
+    let (connected, avds, apple) = (android::devices(), android::avd_names(), devices::ios());
+    let mut either = Vec::new();
+    for device in &args.device {
+        let on_android = device == "emulator"
+            || (device != "simulator"
+                && (avds.contains(device) || !matches!(android::pick(&connected, Some(device)), Ok(None))));
+        // Without Xcode there is no list to look in. The error for that comes later, and says so.
+        let on_ios = device == "simulator"
+            || (device != "emulator"
+                && match ios::xcrun() {
+                    Some(_) => !matches!(ios::pick(&apple, Some(device)), Ok(None)),
+                    None => !on_android,
+                });
+        let place = match (on_ios, on_android) {
+            (true, true) => {
+                either.push(device);
+                continue;
+            }
+            (true, false) => &mut wanted.ios,
+            (false, true) => &mut wanted.android,
+            (false, false) => {
+                return Err(miette!(
+                    code = "dev::unknown_device",
+                    help = "run `lairport devices` to see the names you can pass",
+                    "no phone, simulator, or emulator is called `{device}`"
+                ));
+            }
+        };
+        if let Some(other) = place.replace(device.clone()) {
+            let platform = if on_ios { Platform::Ios } else { Platform::Android };
+            return Err(too_many(format!("`{other}` and `{device}` are both for {}", platform.name())));
+        }
+    }
+    for device in either {
+        match (&wanted.ios, &wanted.android) {
+            (Some(_), None) => wanted.android = Some(device.clone()),
+            (None, Some(_)) => wanted.ios = Some(device.clone()),
+            _ => {
+                return Err(miette!(
+                    code = "dev::ambiguous_device",
+                    help = "pass more of the name, or the ID that `lairport devices` shows",
+                    "`{device}` matches a device for iOS and one for Android"
+                ));
+            }
+        }
+    }
+    Ok(wanted)
+}
+
 /// The host, ports, and processes for a `dev` run. Pure apart from reading `.env` and the LAN
 /// address, so `--dry-run` and the tests see exactly what runs. `public_url` is the tunnel's
 /// address with `--tunnel`, and `ios` the device `dev ios` opens the app on.
-pub fn plan(
+fn plan(
     project: &Project,
     config: &Config,
     args: &DevArgs,
+    wanted_devices: &Wanted,
     public_url: Option<&str>,
     ios: Option<&devices::Device>,
 ) -> Result<(Endpoints, Vec<Process>)> {
     let env = project.env();
     // A connected Android phone or emulator is reached over USB unless --host says otherwise. With
     // --tunnel, pages come through the tunnel, and USB still carries Reverb.
-    let devices = match args.platform {
-        Some(Platform::Android) => android::devices(),
-        _ => Vec::new(),
-    };
-    let wanted = args.device.as_deref().filter(|wanted| !android::any_emulator(Some(wanted)));
+    let on_android = args.platforms.contains(&Platform::Android);
+    let devices = if on_android { android::devices() } else { Vec::new() };
+    let wanted = wanted_devices.android.as_deref().filter(|wanted| !android::any_emulator(Some(wanted)));
     let device = android::pick(&devices, wanted).map_err(|matches| {
         let list: Vec<String> = matches.iter().map(named).collect();
         miette!(
@@ -108,18 +198,11 @@ pub fn plan(
             list.join(", ")
         )
     })?;
-    if args.platform == Some(Platform::Desktop) && args.device.is_some() {
-        return Err(miette!(
-            code = "dev::device_for_phones",
-            help = "the desktop app opens on this computer; drop --device",
-            "--device picks a phone, simulator, or emulator"
-        ));
-    }
     // Tauri asks which device to use when it cannot tell, and `dev` cannot answer: its output
     // is piped, so the prompt repeats forever. Choose here, or say how to.
     // An emulator that isn't running yet is started by `run`, before the plan.
     let stopped_emulator = wanted.is_some_and(|wanted| android::avd_names().iter().any(|avd| avd == wanted));
-    if args.platform == Some(Platform::Android)
+    if on_android
         && device.is_none()
         && ((wanted.is_some() && !stopped_emulator) || (wanted.is_none() && devices.len() > 1))
     {
@@ -148,7 +231,7 @@ pub fn plan(
         });
     }
     // adb's own error for these comes after the whole build and doesn't say what to do (catalog DEV-16).
-    if let Some(device) = device.as_ref().filter(|_| args.platform == Some(Platform::Android))
+    if let Some(device) = &device
         && let Some(installed) = android::installed(&device.serial, &config.app.id)
         && (!installed.debuggable || installed.version_code > u64::from(config.app.build))
     {
@@ -172,30 +255,33 @@ pub fn plan(
             config.app.build
         ));
     }
-    let tauri_device = tauri_device(&devices, device.as_ref(), args.device.as_deref())?;
-    let usb = device.clone().filter(|_| args.host.is_none());
-    let desktop = args.platform == Some(Platform::Desktop) && args.host.is_none();
-    let (host, interface) = match (&usb, args.host.as_deref().unwrap_or(&config.dev.host)) {
-        (Some(_), _) => (LOOPBACK.to_owned(), None),
-        (None, _) if public_url.is_some() => (LOOPBACK.to_owned(), None),
-        (None, _) if desktop => (LOOPBACK.to_owned(), None),
-        // The iOS simulator shares this machine's network, and 127.0.0.1 keeps pages a secure
-        // context, which camera and clipboard APIs need, and working without Wi-Fi.
-        (None, _) if args.host.is_none() && ios.is_some_and(|device| !device.is_iphone()) => {
-            (LOOPBACK.to_owned(), None)
-        }
-        (None, "auto") => {
+    let tauri_devices = Wanted {
+        ios: wanted_devices.ios.clone(),
+        android: tauri_device(&devices, device.as_ref(), wanted_devices.android.as_deref())?,
+    };
+    // The iOS simulator shares this machine's network, and 127.0.0.1 keeps pages a secure context,
+    // which camera and clipboard APIs need, and working without Wi-Fi.
+    let on_this_machine = |platform: &Platform| match platform {
+        Platform::Ios => ios.is_some_and(|device| !device.is_iphone()),
+        Platform::Android => device.is_some(),
+        Platform::Desktop => true,
+    };
+    // Every app loads one APP_URL, so a single phone on the network moves them all there.
+    let private = !args.platforms.is_empty() && args.platforms.iter().all(on_this_machine);
+    let (host, interface) = match args.host.as_deref().unwrap_or(&config.dev.host) {
+        _ if public_url.is_some() || (private && args.host.is_none()) => (LOOPBACK.to_owned(), None),
+        "auto" => {
             let (interface, address) = lan_address()?;
             (address.to_string(), Some(interface))
         }
-        (None, host) => (host.to_owned(), None),
+        host => (host.to_owned(), None),
     };
+    let usb = device.clone().filter(|_| args.host.is_none() && host == LOOPBACK);
     let port = server_port(&env, config, args)?;
     let reverb = reverb(project, &env, args.no_server)?;
     let public_url = public_url.map(str::to_owned);
-    let android = device.clone().filter(|_| args.platform == Some(Platform::Android));
     let endpoints =
-        Endpoints { host, port, vite_port: config.dev.vite_port, usb, android, reverb, interface, public_url };
+        Endpoints { host, port, vite_port: config.dev.vite_port, usb, android: device, reverb, interface, public_url };
     let url = endpoints.app_url();
 
     let mut processes = Vec::new();
@@ -278,7 +364,7 @@ pub fn plan(
         // server serves, and rebuilt on each save instead of served by Vite's dev server.
         if endpoints.public_url.is_some() {
             processes.push(npm("vite", "build", vec!["--watch".into()], vite_env, AnsiColors::Magenta));
-            return finish(project, config, args, endpoints, processes, tauri_device);
+            return Ok(finish(project, config, args, endpoints, processes, tauri_devices));
         }
         // laravel-vite-plugin writes this host into public/hot, so pages load scripts and HMR from
         // an address the phone can reach. It also allows APP_URL as a CORS origin.
@@ -297,20 +383,20 @@ pub fn plan(
         ));
     }
 
-    finish(project, config, args, endpoints, processes, tauri_device)
+    Ok(finish(project, config, args, endpoints, processes, tauri_devices))
 }
 
-/// Adds the Tauri dev loop for `dev <platform>`, which opens the app at `endpoints`.
+/// Adds the Tauri dev loop for each platform, which opens the app at `endpoints`.
 fn finish(
     project: &Project,
     config: &Config,
     args: &DevArgs,
     endpoints: Endpoints,
     mut processes: Vec<Process>,
-    tauri_device: Option<String>,
-) -> Result<(Endpoints, Vec<Process>)> {
+    mut tauri_devices: Wanted,
+) -> (Endpoints, Vec<Process>) {
     let url = endpoints.app_url();
-    if let Some(platform) = args.platform {
+    for &platform in &args.platforms {
         // Point the app at this machine and let the LAN origin call native code, without writing
         // either into tauri.conf.json. The window opens the LAN URL itself rather than through
         // `devUrl`: Tauri serves a localhost or IP `devUrl` through its own protocol on phones,
@@ -341,12 +427,19 @@ fn finish(
             overrides["build"] = json!({ "devUrl": url });
         }
         let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
-        tauri.args.extend(tauri_device);
+        if args.platforms.len() > 1 {
+            crate::tauri::apart(&mut tauri, project, platform.tauri());
+        }
+        tauri.args.extend(match platform {
+            Platform::Ios => tauri_devices.ios.take(),
+            Platform::Android => tauri_devices.android.take(),
+            Platform::Desktop => None,
+        });
         tauri.args.extend(["--config".to_owned(), overrides.to_string()]);
         tauri.color = AnsiColors::Yellow;
         processes.push(tauri);
     }
-    Ok((endpoints, processes))
+    (endpoints, processes)
 }
 
 /// The `dev:*` scripts the app's `dev` script runs, such as `concurrently "npm run dev:server" …`,
@@ -551,29 +644,72 @@ fn server_port(env: &std::collections::HashMap<String, String>, config: &Config,
 /// lets another program listen on `0.0.0.0`.
 const LOCALHOST: [IpAddr; 2] = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
 
-/// Fails when a program answers on `port` at one of `addresses`, or `0.0.0.0` can't have it.
-fn ensure_free(port: u16, addresses: &[IpAddr], what: &str, flag: &str) -> Result<()> {
+/// What to do about a `lairport dev` that already serves this app, for another platform.
+fn beside(project: &Project, platforms: &[Platform]) -> Option<String> {
+    let running = |platform: &str| match project.dev_state(platform) {
+        DevState::Running(pid) => Some(pid),
+        _ => None,
+    };
+    let all = [Platform::Ios, Platform::Android, Platform::Desktop];
+    let (others, pids): (Vec<Platform>, Vec<u32>) = all
+        .into_iter()
+        .filter(|platform| !platforms.contains(platform))
+        .filter_map(|platform| Some((platform, running(platform.tauri())?)))
+        .unzip();
+    let pid = pids.first().copied().or_else(|| running("web").filter(|_| !platforms.is_empty()))?;
+    if platforms.is_empty() {
+        return Some(format!(
+            "lairport dev (process {pid}) already runs this app. Stop it, or add --no-server to use its server"
+        ));
+    }
+    let together = all.into_iter().filter(|platform| platforms.contains(platform) || others.contains(platform));
+    let names: Vec<&str> = together.map(Platform::tauri).collect();
+    Some(format!(
+        "lairport dev (process {pid}) already runs this app. Stop it and run `lairport dev {}`, or add --no-server to \
+         use its server",
+        names.join(" ")
+    ))
+}
+
+/// Fails when a program answers on `port` at one of `addresses`, or `0.0.0.0` can't have it. The
+/// help is `beside`, when this app's own `dev` is likely to have the port.
+fn ensure_free(port: u16, addresses: &[IpAddr], what: &str, flag: &str, beside: Option<&str>) -> Result<()> {
     let answers = |address: &IpAddr| {
         TcpStream::connect_timeout(&SocketAddr::new(*address, port), Duration::from_millis(200)).is_ok()
     };
     if !addresses.iter().any(answers) && TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok() {
         return Ok(());
     }
-    let stop = match port_owner(port) {
-        Some(owner) => format!("stop {owner}, which listens on {port}"),
-        None => format!("stop whatever is listening on {port} (such as `laravel dev`)"),
+    let help = match (beside, port_owner(port)) {
+        (Some(beside), _) => beside.to_owned(),
+        (None, Some(owner)) => {
+            format!("stop {owner}, which listens on {port}, or choose another port with {flag}")
+        }
+        (None, None) => {
+            format!("stop whatever is listening on {port} (such as `laravel dev`), or choose another port with {flag}")
+        }
     };
-    Err(miette!(
-        code = "dev::port_in_use",
-        help = format!("{stop}, or choose another port with {flag}"),
-        "port {port} for the {what} is already in use"
-    ))
+    Err(miette!(code = "dev::port_in_use", help = help, "port {port} for the {what} is already in use"))
 }
 
 pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
-    let mut args = args;
+    let (mut names, mut repeated) = (Vec::new(), None);
+    for name in args.platforms.iter().map(|platform| platform.tauri()) {
+        match names.contains(&name) {
+            true => repeated = Some(name),
+            false => names.push(name),
+        }
+    }
+    if let Some(name) = repeated {
+        return Err(miette!(
+            code = "dev::repeated_platform",
+            help = format!("run `lairport dev {}`", names.join(" ")),
+            "`{name}` is given more than once"
+        ));
+    }
+    let mut wanted = wanted_devices(&args)?;
     // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time or --host
     // names the address to serve on: a flag for this run beats a saved setting.
     let saved = project.development_url(&config)?;
@@ -594,10 +730,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     } else {
         project.require_current_cli()?;
         stop_orphans(&project);
-        let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri))?;
+        let marker = project.mark_dev_running(if names.is_empty() { &["web"] } else { &names })?;
         if !args.no_server {
+            let beside = beside(&project, &args.platforms);
             let port = server_port(&project.env(), &config, &args)?;
-            ensure_free(port, &LOCALHOST, "Laravel Rust server", "--port")?;
+            ensure_free(port, &LOCALHOST, "Laravel Rust server", "--port", beside.as_deref())?;
             if args.tunnel.is_none() && own.is_none() {
                 // Another project's Vite on `::1` only gets a warning, below.
                 ensure_free(
@@ -605,6 +742,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
                     &LOCALHOST[..1],
                     "Vite dev server",
                     &format!("dev.vite_port in {}", project.config_file()),
+                    beside.as_deref(),
                 )?;
             }
         }
@@ -614,19 +752,19 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let mut steps = Vec::new();
     // Started before the plan, so it is connected when dev picks a device, and stopped when dev
     // ends, on Ctrl+C too.
-    let _emulator = match args.platform {
-        Some(Platform::Android) => start_emulator(&config, &mut args, &mut steps)?,
-        _ => None,
+    let _emulator = match args.platforms.contains(&Platform::Android) {
+        true => start_emulator(&config, &mut wanted.android, args.dry_run, &mut steps)?,
+        false => None,
     };
-    let ios = match args.platform {
-        Some(Platform::Ios) => pick_ios_device(&mut args, &mut steps)?,
-        _ => None,
+    let ios = match args.platforms.contains(&Platform::Ios) {
+        true => pick_ios_device(&mut wanted.ios, args.dry_run, &mut steps)?,
+        false => None,
     };
     // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
     let tunnel = match (args.tunnel, &marker) {
-        (Some(wanted), Some(marker)) => {
-            let provider = crate::tunnel::pick(wanted)?;
-            let port = plan(&project, &config, &args, Some("https://tunnel"), ios.as_ref())?.0.port;
+        (Some(provider), Some(marker)) => {
+            let provider = crate::tunnel::pick(provider)?;
+            let port = plan(&project, &config, &args, &wanted, Some("https://tunnel"), ios.as_ref())?.0.port;
             ui::step(format!(
                 "Opening a tunnel to port {port} with {}...",
                 ui::cyan(format!("{provider:?}").to_lowercase())
@@ -640,7 +778,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         (None, Some(_), _) => Some("https://<tunnel address>"),
         (None, None, own) => own.as_deref(),
     };
-    let (endpoints, processes) = plan(&project, &config, &args, public_url, ios.as_ref())?;
+    let (endpoints, processes) = plan(&project, &config, &args, &wanted, public_url, ios.as_ref())?;
     let url = endpoints.app_url();
     let open = match config.server.start_path.as_str() {
         "/" => url.clone(),
@@ -648,7 +786,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
 
     let Some(marker) = &marker else {
-        if let Some(platform) = args.platform {
+        for &platform in &args.platforms {
             steps.extend(crate::native::steps(&project, &config, platform));
         }
         steps.extend(reverse(&endpoints, false).iter().chain(&processes).map(Process::display));
@@ -669,7 +807,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             files.join(", ")
         ));
     }
-    if let Some(platform) = args.platform {
+    for &platform in &args.platforms {
         crate::native::prepare(&project, &config, platform)?;
     }
     if !args.no_server {
@@ -683,7 +821,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             ));
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
-            ensure_free(reverb.server_port, &LOCALHOST, "Reverb server", "REVERB_SERVER_PORT in .env")?;
+            ensure_free(reverb.server_port, &LOCALHOST, "Reverb server", "REVERB_SERVER_PORT in .env", None)?;
         }
     }
 
@@ -729,68 +867,87 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let _usb = watch_usb(&project, &endpoints)?;
 
     // Show the exact Tauri command, as build does, so the device it targets is visible.
-    if let Some(platform) = args.platform
-        && let Some(tauri) = processes.iter().find(|process| process.name == platform.tauri())
-    {
-        ui::step(format!("Running {}...", ui::cyan(tauri.display())));
+    for platform in &args.platforms {
+        if let Some(tauri) = processes.iter().find(|process| process.name == platform.tauri()) {
+            ui::step(format!("Running {}...", ui::cyan(tauri.display())));
+        }
     }
-    let desktop = args.platform == Some(Platform::Desktop);
-    let place = match &ios {
-        Some(device) if device.is_iphone() => Some(format!("on {}", device.name)),
-        Some(device) => Some(format!("in the {} simulator", device.name)),
-        None => desktop.then(|| "in a window".to_owned()),
+    let several = args.platforms.len() > 1;
+    let desktop = args.platforms.contains(&Platform::Desktop);
+    let android = args.platforms.contains(&Platform::Android);
+    let place = |platform: Platform| match platform {
+        Platform::Ios => ios.as_ref().map(|device| match device.is_iphone() {
+            true => format!("on {}", device.name),
+            false => format!("in the {} simulator", device.name),
+        }),
+        // Alone, the banner says more about how the phone reaches this machine.
+        Platform::Android => {
+            endpoints.android.as_ref().filter(|_| several).map(|device| match device.serial.starts_with("emulator-") {
+                true => format!("on the {} emulator", device.name),
+                false => format!("on {}", device.name),
+            })
+        }
+        Platform::Desktop => Some("in a window".to_owned()),
     };
     let banner = Banner {
         name: config.app.name.clone(),
         open,
         endpoints: endpoints.clone(),
-        platform: args.platform,
-        place,
+        browser: args.platforms.is_empty(),
+        place: None,
         no_server: args.no_server,
+        details_shown: Arc::default(),
     };
+    let banner_for = |platform: Platform| Banner { place: place(platform), ..banner.clone() };
     // "Running" waits until the app is open, not until the server answers. A phone, an emulator,
     // and a simulator say so themselves, and on the desktop Cargo does.
-    let android = args.platform == Some(Platform::Android);
-    let watched = endpoints.android.clone().filter(|_| android);
+    let watched = endpoints.android.clone();
     let simulator = ios.as_ref().filter(|device| !device.is_iphone()).map(|device| device.id.clone());
     // Read before the build starts: a quick build can install before the server answers.
     let app_id = config.app.id.clone();
     let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &app_id));
     let process_before = simulator.as_ref().and_then(|udid| ios::app_process(udid, &app_id));
-    let stop_watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_watching = Arc::new(AtomicBool::new(false));
     // The desktop app can open before the server is seen to answer.
     let (waiting, opened) = (Cell::new(false), Cell::new(false));
     let ready = || {
-        if let Some(device) = &watched {
+        if let Some(device) = watched {
             ui::step(format!(
                 "{} opens on {} once the Android build finishes. The first build can take a few minutes...",
                 config.app.name, device.name
             ));
-            let serial = device.serial.clone();
+            let (serial, app_id) = (device.serial, app_id.clone());
             // Tauri's output isn't a reliable sign, and the app may still be running from an earlier install.
             let running = move || {
                 let installed = android::last_installed(&serial, &app_id);
                 installed.is_some() && installed != installed_before && android::app_running(&serial, &app_id)
             };
-            watch_for_launch(running, stop_watching.clone(), banner.clone());
-        } else if let Some(place) = banner.place.as_ref().filter(|_| !opened.get()) {
+            watch_for_launch(running, stop_watching.clone(), banner_for(Platform::Android));
+        } else if !desktop && ios.is_none() {
+            banner.print();
+        }
+        let mut server = if args.no_server { "" } else { "The server is ready. " };
+        if let Some(device) = &ios {
+            let banner = banner_for(Platform::Ios);
             // Nothing says yet when the app opens on an iPhone, so the banner's addresses come now.
-            if ios.as_ref().is_some_and(devices::Device::is_iphone) {
+            if device.is_iphone() {
                 ui::err_line("");
                 banner.print_details();
             }
-            let server = if args.no_server { "" } else { "The server is ready. " };
-            ui::step(format!("{server}{} opens {place} once the build finishes.", config.app.name));
-            waiting.set(true);
+            banner.print_waiting(std::mem::take(&mut server));
             if let Some(udid) = simulator {
                 let running = move || {
                     let process = ios::app_process(&udid, &app_id);
                     process.is_some() && process != process_before
                 };
-                watch_for_launch(running, stop_watching.clone(), banner.clone());
+                watch_for_launch(running, stop_watching.clone(), banner);
             }
-        } else {
-            banner.print();
+        }
+        if desktop && opened.get() {
+            banner_for(Platform::Desktop).print();
+        } else if desktop {
+            banner_for(Platform::Desktop).print_waiting(server);
+            waiting.set(true);
         }
         if let Some(own) = own.clone() {
             let port = endpoints.port;
@@ -803,7 +960,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         if desktop && process == Platform::Desktop.tauri() && !opened.get() && cargo_opens_app(line, &mut built) {
             opened.set(true);
             if waiting.get() {
-                banner.print();
+                banner_for(Platform::Desktop).print();
             }
         }
         let from_android = android && process == Platform::Android.tauri();
@@ -820,7 +977,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::err_line("");
         supervise(&project, marker, tunnel.as_ref(), processes, Some(endpoints.port), ready, hear)
     };
-    stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
+    stop_watching.store(true, Ordering::SeqCst);
     code
 }
 
@@ -923,13 +1080,9 @@ fn cargo_opens_app(line: &str, built: &mut bool) -> bool {
 }
 
 /// Prints the banner once `running` says that the device runs the app this build installed.
-fn watch_for_launch(
-    running: impl Fn() -> bool + Send + 'static,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    banner: Banner,
-) {
+fn watch_for_launch(running: impl Fn() -> bool + Send + 'static, stop: Arc<AtomicBool>, banner: Banner) {
     std::thread::spawn(move || {
-        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        while !stop.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if running() {
                 banner.print();
@@ -1070,20 +1223,21 @@ fn port_owner(port: u16) -> Option<String> {
 }
 
 /// For `dev android`: starts the emulator `--device` asks for, by AVD name or as `emulator`, or,
-/// with nothing connected, offers to start one. Points `--device` at the running emulator. A dry
+/// with nothing connected, offers to start one. Points `device` at the running emulator. A dry
 /// run only adds the start to `steps`.
 fn start_emulator(
     config: &Config,
-    args: &mut DevArgs,
+    device: &mut Option<String>,
+    dry_run: bool,
     steps: &mut Vec<String>,
 ) -> Result<Option<android::StartedEmulator>> {
     let connected = android::devices();
     let avds = android::avd_names();
-    let wanted = args.device.clone();
+    let wanted = device.clone();
     let avd = match wanted.as_deref() {
         Some(wanted) if android::any_emulator(Some(wanted)) => {
             if let Some(running) = connected.iter().find(|device| device.serial.starts_with("emulator-")) {
-                args.device = Some(running.serial.clone());
+                *device = Some(running.serial.clone());
                 return Ok(None);
             }
             choose_avd(config, &avds)?
@@ -1094,7 +1248,7 @@ fn start_emulator(
         {
             wanted.to_owned()
         }
-        None if connected.is_empty() && !avds.is_empty() && ui::interactive() && !args.dry_run => {
+        None if connected.is_empty() && !avds.is_empty() && ui::interactive() && !dry_run => {
             let avd = choose_avd(config, &avds)?;
             let start = ui::answer(
                 cliclack::confirm(format!("No phone or emulator is connected. Start the {avd} emulator?"))
@@ -1108,16 +1262,16 @@ fn start_emulator(
         }
         _ => return Ok(None),
     };
-    if args.dry_run {
+    if dry_run {
         steps.push(format!("start the {avd} emulator"));
-        args.device = None;
+        *device = None;
         return Ok(None);
     }
     ui::step(format!("Starting the {avd} emulator..."));
     let started = std::time::Instant::now();
     let emulator = android::start_emulator(&avd)?;
     ui::success(format!("The {avd} emulator is ready after {} s.", started.elapsed().as_secs()));
-    args.device = Some(emulator.serial.clone());
+    *device = Some(emulator.serial.clone());
     Ok(Some(emulator))
 }
 
@@ -1160,16 +1314,20 @@ fn choose_avd(config: &Config, avds: &[String]) -> Result<String> {
 }
 
 /// For `dev ios`: the iPhone or simulator `--device` names, else the connected iPhone, else a
-/// simulator, which it starts. Points `--device` at its whole name, so Tauri never asks. `None`
+/// simulator, which it starts. Points `device` at its whole name, so Tauri never asks. `None`
 /// without Xcode. A dry run only adds the start to `steps`.
-fn pick_ios_device(args: &mut DevArgs, steps: &mut Vec<String>) -> Result<Option<devices::Device>> {
+fn pick_ios_device(
+    device: &mut Option<String>,
+    dry_run: bool,
+    steps: &mut Vec<String>,
+) -> Result<Option<devices::Device>> {
     if ios::xcrun().is_none() {
         return Ok(None);
     }
     let devices = devices::ios();
     let (phones, simulators): (Vec<_>, Vec<_>) = devices.iter().cloned().partition(devices::Device::is_iphone);
-    let any_simulator = android::any_emulator(args.device.as_deref());
-    let wanted = args.device.as_deref().filter(|_| !any_simulator);
+    let any_simulator = android::any_emulator(device.as_deref());
+    let wanted = device.as_deref().filter(|_| !any_simulator);
     let label = |device: &devices::Device| format!("{} ({})", shell_quote(&device.name), device.id);
     let labels = |devices: &[devices::Device]| devices.iter().map(label).collect::<Vec<_>>().join(", ");
     let picked = if let Some(wanted) = wanted {
@@ -1220,12 +1378,12 @@ fn pick_ios_device(args: &mut DevArgs, steps: &mut Vec<String>) -> Result<Option
     }
     // Tauri starts a simulator that --device names.
     if wanted.is_none() && !picked.running() {
-        match args.dry_run {
+        match dry_run {
             true => steps.push(format!("start the {} simulator", picked.name)),
             false => start_simulator(&picked),
         }
     }
-    args.device = Some(picked.name.clone());
+    *device = Some(picked.name.clone());
     Ok(Some(picked))
 }
 
@@ -1291,16 +1449,20 @@ fn no_android_device() -> miette::Report {
 }
 
 /// What `dev` says once the app runs: where, at which addresses, and what to do when it doesn't load.
+/// With several platforms, each app has one, and the first to open prints the addresses.
 #[derive(Clone)]
 struct Banner {
     name: String,
     /// The address of the app's first page.
     open: String,
     endpoints: Endpoints,
-    platform: Option<Platform>,
-    /// Where the app opens on the desktop and iOS, such as `in the iPhone 17 simulator`.
+    /// Whether pages open in a browser only, with no native app.
+    browser: bool,
+    /// Where the app opens on the desktop and iOS, such as `in the iPhone 17 simulator`, and with
+    /// several platforms on Android too.
     place: Option<String>,
     no_server: bool,
+    details_shown: Arc<AtomicBool>,
 }
 
 impl Banner {
@@ -1326,8 +1488,18 @@ impl Banner {
         self.print_details();
     }
 
-    /// The addresses, and what can keep a phone from them.
+    /// Says where the app opens, after `server`, which says that the server is ready.
+    fn print_waiting(&self, server: &str) {
+        if let Some(place) = &self.place {
+            ui::step(format!("{server}{} opens {place} once the build finishes.", self.name));
+        }
+    }
+
+    /// The addresses, and what can keep a phone from them, the first time only.
     fn print_details(&self) {
+        if self.details_shown.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let Self { open, endpoints, .. } = self;
         ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
         if endpoints.public_url.is_some() {
@@ -1337,7 +1509,7 @@ impl Banner {
             };
             ui::err_line(format_args!("  {}", ui::dim(assets)));
             ui::err_line(format_args!("  {}", ui::dim("Anyone with the address can open it while dev runs.")));
-            if self.platform.is_none() {
+            if self.browser {
                 print_qr_code(open);
             }
             ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
@@ -1363,15 +1535,19 @@ impl Banner {
                     ports.join(", ")
                 ))
             ));
+            // Beside an app that needs the network, USB doesn't help.
+            let fix = match self.place.is_some() && endpoints.android.is_some() {
+                true => "Run `lairport dev android` alone, with the phone on USB, to use them.",
+                false => "Plug an Android phone in over USB to use them.",
+            };
             ui::err_line(format_args!(
                 "  {}",
-                ui::dim(
-                    "Over the network, pages are not a secure context, so camera and microphone streams are off. \
-                     Plug an Android phone in over USB to use them."
-                )
+                ui::dim(format!(
+                    "Over the network, pages are not a secure context, so camera and microphone streams are off. {fix}"
+                ))
             ));
         }
-        if self.platform.is_none() {
+        if self.browser {
             print_qr_code(open);
             ui::err_line(format_args!(
                 "  {}",
@@ -1649,8 +1825,8 @@ mod tests {
         // A machine without IPv6 has nothing to check.
         let Ok(other) = std::net::TcpListener::bind("[::1]:0") else { return };
         let port = other.local_addr().unwrap().port();
-        assert!(super::ensure_free(port, &super::LOCALHOST, "Laravel Rust server", "--port").is_err());
-        assert!(super::ensure_free(port, &super::LOCALHOST[..1], "Vite dev server", "dev.vite_port").is_ok());
+        assert!(super::ensure_free(port, &super::LOCALHOST, "Laravel Rust server", "--port", None).is_err());
+        assert!(super::ensure_free(port, &super::LOCALHOST[..1], "Vite dev server", "dev.vite_port", None).is_ok());
     }
 
     #[test]

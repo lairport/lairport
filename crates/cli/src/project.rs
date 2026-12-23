@@ -41,14 +41,14 @@ pub const DEV_URL_VAR: &str = "LAIRPORT_DEV_URL";
 /// Where a running `dev` keeps its lock and its marker, next to the build it holds.
 const DEV_MARKER_DIR: &str = "target/mobile-build";
 
-/// Marks a running `dev`: it holds the platform's lock, and names its process and the ones it
-/// started. Removed, and the lock freed, when dropped.
+/// Marks a running `dev`: for each of its platforms, it holds the lock, and names its process and
+/// the ones it started. Removed, and the locks freed, when dropped.
 #[derive(Debug)]
 pub struct DevMarker {
-    path: PathBuf,
     run: DevRun,
-    /// Held until `dev` ends. The system frees it when `dev` is killed.
-    lock: File,
+    /// Each platform's marker, and its lock, held until `dev` ends. The system frees it when `dev`
+    /// is killed.
+    held: Vec<(PathBuf, File)>,
 }
 
 /// What the marker file holds. Process IDs are used again, so each has the time it started, and the
@@ -70,9 +70,13 @@ struct ProcessGroup {
 
 impl DevMarker {
     /// Adds the process groups `dev` started, so a later `dev` can stop them if this one is killed.
+    /// Each platform's marker has them all: its app needs the one server.
     pub fn record(&self, groups: &[u32]) {
         let groups = groups.iter().map(|&id| ProcessGroup { id, started: started(id) }).collect();
-        let _ = DevRun { groups, ..self.run.clone() }.write(&self.path);
+        let run = DevRun { groups, ..self.run.clone() };
+        for (path, _) in &self.held {
+            let _ = run.write(path);
+        }
     }
 }
 
@@ -308,12 +312,14 @@ fn output_of(program: &str, args: &[&str]) -> Option<String> {
 
 impl Drop for DevMarker {
     fn drop(&mut self) {
-        // Without its lock file, such as after `cargo clean`, another dev may have marked itself here.
-        if DevRun::read(&self.path).is_some_and(|run| (run.pid, &run.started) == (self.run.pid, &self.run.started)) {
-            let _ = std::fs::remove_file(&self.path);
+        for (path, lock) in &self.held {
+            // Without its lock file, such as after `cargo clean`, another dev may have marked itself here.
+            if DevRun::read(path).is_some_and(|run| (run.pid, &run.started) == (self.run.pid, &self.run.started)) {
+                let _ = std::fs::remove_file(path);
+            }
+            // Not left to the closing file: a process just being started holds a copy of it for a moment.
+            let _ = fs4::FileExt::unlock(lock);
         }
-        // Not left to the closing file: a process just being started holds a copy of it for a moment.
-        let _ = fs4::FileExt::unlock(&self.lock);
     }
 }
 
@@ -599,32 +605,37 @@ impl Project {
             .unwrap_or_default()
     }
 
-    /// Records that `dev` runs, for `platform` (`ios`, `android`, `desktop`, or `web`), until the
-    /// marker drops. Tauri's dev loop holds Cargo's build lock the whole time, so a `build` or a
-    /// second `dev` alongside it would wait forever.
-    pub fn mark_dev_running(&self, platform: &str) -> Result<DevMarker> {
-        let (path, lock_path) = (self.dev_marker(platform), self.dev_lock(platform));
+    /// Records that `dev` runs, for each of `platforms` (`ios`, `android`, `desktop`, or `web`),
+    /// until the marker drops. Tauri's dev loop holds Cargo's build lock the whole time, so a
+    /// `build` or a second `dev` alongside it would wait forever.
+    pub fn mark_dev_running(&self, platforms: &[&str]) -> Result<DevMarker> {
         let dir = self.path(DEV_MARKER_DIR);
         std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(cannot_write(&lock_path))?;
-        // Any other error is a file system without locks, where dev runs unguarded.
-        if let Err(fs4::TryLockError::WouldBlock) = fs4::FileExt::try_lock(&lock) {
-            let process = DevRun::read(&path).map(|run| format!(" (process {})", run.pid)).unwrap_or_default();
-            return Err(miette!(
-                code = "dev::already_running",
-                help = "stop it with Ctrl+C in its terminal, then run dev again",
-                "lairport dev{process} is already running the app"
-            ));
-        }
         let pid = std::process::id();
         let run = DevRun { boot: boot(), pid, started: started(pid), groups: Vec::new() };
-        run.write(&path).map_err(cannot_write(&path))?;
-        Ok(DevMarker { path, run, lock })
+        // Filled one by one, so an error drops the marker, which frees the platforms before it.
+        let mut marker = DevMarker { run, held: Vec::new() };
+        for platform in platforms {
+            let (path, lock_path) = (self.dev_marker(platform), self.dev_lock(platform));
+            let lock = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+                .map_err(cannot_write(&lock_path))?;
+            // Any other error is a file system without locks, where dev runs unguarded.
+            if let Err(fs4::TryLockError::WouldBlock) = fs4::FileExt::try_lock(&lock) {
+                let process = DevRun::read(&path).map(|run| format!(" (process {})", run.pid)).unwrap_or_default();
+                return Err(miette!(
+                    code = "dev::already_running",
+                    help = "stop it with Ctrl+C in its terminal, then run dev again",
+                    "lairport dev{process} is already running the app"
+                ));
+            }
+            marker.run.write(&path).map_err(cannot_write(&path))?;
+            marker.held.push((path, lock));
+        }
+        Ok(marker)
     }
 
     /// Removes the marker of a `dev` that no longer runs.
@@ -1021,10 +1032,10 @@ mod tests {
         let mut command = std::process::Command::new("sleep");
         std::os::unix::process::CommandExt::process_group(command.arg("300"), 0);
         let child = command.spawn().unwrap();
-        let marker = project.mark_dev_running("android").unwrap();
+        let marker = project.mark_dev_running(&["android"]).unwrap();
         marker.record(&[child.id()]);
-        let left = std::fs::read(&marker.path).unwrap();
-        let path = marker.path.clone();
+        let path = project.dev_marker("android");
+        let left = std::fs::read(&path).unwrap();
         drop(marker);
         std::fs::write(path, left).unwrap();
         (dir, project, child)
@@ -1072,19 +1083,40 @@ mod tests {
         let project = Project { root: dir.path().to_path_buf(), package_name: "acme".into() };
         let path = project.dev_marker("android");
 
-        let marker = project.mark_dev_running("android").unwrap();
+        let marker = project.mark_dev_running(&["android"]).unwrap();
         assert_eq!(project.dev_state("android"), DevState::Running(std::process::id()));
         assert_eq!(project.dev_state("ios"), DevState::Stopped);
-        assert!(project.mark_dev_running("android").is_err());
-        assert!(project.mark_dev_running("ios").is_ok(), "the lock is for one platform");
+        assert!(project.mark_dev_running(&["android"]).is_err());
+        assert!(project.mark_dev_running(&["ios"]).is_ok(), "the lock is for one platform");
+        assert!(project.mark_dev_running(&["ios", "android"]).is_err());
+        assert_eq!(project.dev_state("ios"), DevState::Stopped, "a dev that can't have both keeps neither");
+        assert!(!project.dev_marker("ios").exists());
         drop(marker);
         assert!(!path.exists());
 
-        let marker = project.mark_dev_running("android").unwrap();
+        let marker = project.mark_dev_running(&["android"]).unwrap();
         let other = DevRun { pid: marker.run.pid + 1, ..marker.run.clone() };
         other.write(&path).unwrap();
         drop(marker);
         assert_eq!(DevRun::read(&path), Some(other));
+    }
+
+    #[test]
+    fn dev_for_several_platforms_marks_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "acme".into() };
+        let marker = project.mark_dev_running(&["android", "desktop"]).unwrap();
+        marker.record(&[std::process::id()]);
+        for platform in ["android", "desktop"] {
+            assert_eq!(project.dev_state(platform), DevState::Running(std::process::id()));
+            let groups = DevRun::read(&project.dev_marker(platform)).unwrap().groups;
+            assert_eq!(groups.len(), 1, "{platform} names the process groups");
+        }
+        drop(marker);
+        for platform in ["android", "desktop"] {
+            assert_eq!(project.dev_state(platform), DevState::Stopped);
+            assert!(!project.dev_marker(platform).exists());
+        }
     }
 
     #[cfg(unix)]
