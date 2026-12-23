@@ -119,7 +119,25 @@ impl Device {
 /// Dispatched when Firebase or Apple says a device no longer exists: the app was uninstalled, or
 /// the phone got a new token. Listen for it to forget the device:
 ///
-/// ```ignore
+/// ```no_run
+/// use lairport::push::DeviceGone;
+/// use laravel::event::{Event, listener};
+///
+/// # // Stands in for the app's model, which needs the `database` feature of `laravel-rust`.
+/// # struct Device;
+/// # struct Token;
+/// # struct Query;
+/// # impl Device {
+/// #     const token: Token = Token;
+/// #     fn query() -> Query { Query }
+/// # }
+/// # impl Token {
+/// #     fn eq(&self, _token: &str) -> bool { true }
+/// # }
+/// # impl Query {
+/// #     fn filter(self, _matches: bool) -> Self { self }
+/// #     async fn delete(self) -> laravel::Result<u64> { Ok(1) }
+/// # }
 /// #[listener]
 /// pub async fn forget_device(event: Event<DeviceGone>) -> laravel::Result<()> {
 ///     Device::query().filter(Device::token.eq(&event.device.token)).delete().await?;

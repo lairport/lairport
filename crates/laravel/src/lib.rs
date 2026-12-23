@@ -2,11 +2,14 @@
 //!
 //! Add the provider in `src/app.rs`, which `lairport init` does for you:
 //!
-//! ```ignore
+//! ```no_run
+//! # use laravel::Application;
+//! # fn configure() -> laravel::foundation::ApplicationBuilder {
 //! Application::configure()
 //!     .with_providers(|providers| {
 //!         providers.add(lairport::NativeServiceProvider);
 //!     })
+//! # }
 //! ```
 //!
 //! It registers the `lairport:*` commands and, from `lairport.toml`, serves the files the app and

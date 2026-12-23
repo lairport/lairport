@@ -43,10 +43,14 @@ impl FromStr for Platform {
 /// What a request says about the app that sent it, read from the `Lairport/<version>
 /// (<platform>)` marker the app adds to its user agent. Share it with every page as a prop:
 ///
-/// ```ignore
+/// ```no_run
+/// # use laravel::http::Request;
+/// # use laravel::inertia::{Props, props};
+/// # fn share(request: &Request) -> Props {
 /// props! {
 ///     native => lairport::Native::from(request),
 /// }
+/// # }
 /// ```
 ///
 /// The app says which version it is, but not which plugins it has. A page asks for a plugin with

@@ -58,12 +58,15 @@ impl Saved {
 ///
 /// Add it to the `web` group in `src/app.rs`, after the group's session middleware:
 ///
-/// ```ignore
+/// ```no_run
+/// # fn configure() -> laravel::foundation::ApplicationBuilder {
+/// # laravel::Application::configure()
 /// .with_middleware(|middleware, _| {
 ///     middleware.web(|web| {
 ///         web.append(lairport::idempotent);
 ///     });
 /// })
+/// # }
 /// ```
 ///
 /// The first successful (`2xx`) response to a POST, PUT, PATCH, or DELETE request is kept in the
