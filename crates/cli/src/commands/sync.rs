@@ -11,6 +11,7 @@ use semver::Version;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::SyncArgs;
+use crate::commands::upgrade;
 use crate::paid;
 use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check,
@@ -625,6 +626,13 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     ui::data(if args.check { "out_of_date" } else { "files" }, &files);
 
     if args.check {
+        if let Some(repair) = upgrade::lock_repair(&project) {
+            ui::warn(format!(
+                "Cargo.lock has laravel-rust {}, so the server won't compile. Run `{}`.",
+                project.locked_laravel_rust().join(" and "),
+                repair.display()
+            ));
+        }
         if plan.writes.is_empty() {
             ui::success("Native files are up to date.");
             return Ok(0);
@@ -648,6 +656,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     for (path, _) in &plan.writes {
         ui::step(format!("Wrote {}.", ui::relative(path, &project.root)));
     }
+    upgrade::repair_lock(&project);
     Ok(0)
 }
 

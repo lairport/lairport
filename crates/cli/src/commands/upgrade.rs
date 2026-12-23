@@ -239,6 +239,11 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         commands.push("lairport sync".to_owned());
     }
     commands.extend(locked.iter().map(|(name, _)| cargo_update(name).display()));
+    if let Some(repair) = lock_repair(&project).map(|repair| repair.display())
+        && !commands.contains(&repair)
+    {
+        commands.push(repair);
+    }
     if installs && !args.no_install {
         commands.push(manager.install());
     }
@@ -287,6 +292,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         ui::success(format!("Generated {} files from {}.", plan.writes.len(), project.config_file()));
     }
     update_cargo_lock(&project, &pins)?;
+    repair_lock(&project);
     if installs && !args.no_install {
         install_packages(&project, manager)?;
     }
@@ -511,6 +517,34 @@ fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The command that takes `Cargo.lock` back to one `laravel-rust` when it holds two, as after a
+/// `cargo update` that gave `lairport-laravel` a newer one than the app asks for. `None` when it
+/// holds one, or no `lairport-laravel` yet, which Cargo then cannot update.
+pub fn lock_repair(project: &Project) -> Option<Process> {
+    let two = project.locked_laravel_rust().len() > 1 && !project.locked(PACKAGE_NAME).is_empty();
+    two.then(|| cargo_update(PACKAGE_NAME))
+}
+
+/// Runs [`lock_repair`]. A failure, such as without a network, is a warning: the caller's own work
+/// is done, and only the server's build needs the repair.
+pub fn repair_lock(project: &Project) {
+    let Some(repair) = lock_repair(project) else { return };
+    let failed = repair.run(project).is_err();
+    let locked = project.locked_laravel_rust();
+    if let [version] = locked.as_slice() {
+        ui::success(format!("Cargo.lock has one laravel-rust again, {version}."));
+        return;
+    }
+    let fix = if failed {
+        format!("Fix the error above, then run `{}`.", repair.display())
+    } else {
+        let trees: Vec<String> =
+            locked.iter().map(|version| format!("`cargo tree -i laravel-rust@{version}`")).collect();
+        format!("Run {} to see which crates ask for them.", trees.join(" and "))
+    };
+    ui::warn(format!("Cargo.lock still has laravel-rust {}, so the server won't compile. {fix}", locked.join(" and ")));
 }
 
 fn install_packages(project: &Project, manager: PackageManager) -> Result<()> {

@@ -124,6 +124,9 @@ pub enum Command {
     /// src/plugins.rs, and the plugin crates in apps/native/Cargo.toml. It also lets your server's
     /// pages call the commands you register with `tauri::generate_handler!`. Run it after editing
     /// lairport.toml or adding a command; dev runs it for you.
+    ///
+    /// When Cargo.lock has two versions of laravel-rust, which your server can't compile with, it
+    /// also runs `cargo update -p lairport-laravel` to go back to one.
     Sync(SyncArgs),
 
     /// Move an app from an earlier release to this version of Lairport.

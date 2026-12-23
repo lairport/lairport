@@ -919,16 +919,81 @@ fn init_and_doctor_check_the_apps_laravel_rust_version() {
     assert_eq!(check["status"], "warn");
     assert_eq!(check["detail"], "0.6.0, newer than this lairport was tested with (0.2, 0.3, 0.4 and 0.5)");
 
-    // init would add a lairport-laravel that can't take it, so it stops first.
+    // init says so and goes on, as the lairport-laravel it adds takes any version below 1.0.
     std::fs::remove_file(root.join("Cargo.lock")).unwrap();
     std::fs::write(root.join("Cargo.toml"), manifest.replace("version = \"0.5\"", "version = \"0.6\"")).unwrap();
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("this app uses laravel-rust 0.6, which came out after this lairport"))
-        .stderr(predicate::str::contains("cargo install lairport"));
-    assert!(!root.join("lairport.toml").exists(), "init writes nothing for a 0.6 app");
+        .success()
+        .stderr(predicate::str::contains(
+            "This app uses laravel-rust 0.6, which this Lairport hasn't been tested with. If the server doesn't compile, set `laravel-rust = \"0.5\"` in Cargo.toml.",
+        ));
+    assert!(root.join("lairport.toml").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_lock_with_two_laravel_rust_versions_is_repaired() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let package = |name: &str, version: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n"
+        )
+    };
+    let one = format!(
+        "version = 4\n\n{}{}",
+        package("lairport-laravel", env!("CARGO_PKG_VERSION")),
+        package("laravel-rust", "0.5.0")
+    );
+    let two = format!("{one}{}", package("laravel-rust", "0.6.0"));
+    let lock = || std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let ran = || std::fs::read_to_string(root.join("commands.log")).unwrap_or_default();
+
+    let bin = TempDir::new().unwrap();
+    let cargo = |script: &str| {
+        let path = bin.path().join("cargo");
+        std::fs::write(&path, format!("#!/bin/sh\necho \"cargo $*\" >> commands.log\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str]| {
+        std::fs::write(root.join("Cargo.lock"), &two).unwrap();
+        std::fs::remove_file(root.join("commands.log")).ok();
+        cli(root).args(args).env("PATH", &path).assert()
+    };
+    let init = ["init", "--force", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"];
+    let repair = "cargo update -p lairport-laravel";
+
+    std::fs::write(root.join("one.lock"), &one).unwrap();
+    cargo("cp one.lock Cargo.lock");
+    for args in [&init[..], &["sync"], &["upgrade", "--no-install"]] {
+        run(args).success().stderr(predicate::str::contains("Cargo.lock has one laravel-rust again, 0.5.0."));
+        assert_eq!(ran(), format!("{repair}\n"), "{args:?}");
+        assert_eq!(lock(), one, "{args:?}");
+    }
+
+    // The checks and dry runs only name the command.
+    for args in [&[&init[..], &["--dry-run"]].concat()[..], &["sync", "--check"], &["upgrade", "--dry-run"]] {
+        run(args).success().stderr(predicate::str::contains(repair));
+        assert_eq!(ran(), "", "{args:?}");
+        assert_eq!(lock(), two, "{args:?}");
+    }
+
+    // Offline, the rest of the work still counts.
+    cargo("echo 'no network' >&2; exit 101");
+    run(&["sync"]).success().stderr(predicate::str::contains("no network")).stderr(predicate::str::contains(
+        "Cargo.lock still has laravel-rust 0.5.0 and 0.6.0, so the server won't compile.",
+    ));
+
+    // Cargo refuses to update a crate the lock doesn't have yet.
+    std::fs::write(root.join("Cargo.lock"), two.replace("lairport-laravel", "other")).unwrap();
+    std::fs::remove_file(root.join("commands.log")).ok();
+    cli(root).arg("sync").env("PATH", &path).assert().success();
+    assert_eq!(ran(), "");
 }
 
 #[test]

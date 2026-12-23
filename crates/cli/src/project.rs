@@ -543,7 +543,7 @@ impl Project {
     }
 
     /// The app's `laravel-rust` version when it is newer than the newest this release of Lairport
-    /// works with, such as a release that came out after it.
+    /// was tested with, such as a release that came out after it.
     pub fn newer_laravel_rust(&self) -> Option<String> {
         self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v > LARAVEL_RUST.1))
     }
@@ -624,8 +624,8 @@ impl Project {
     }
 }
 
-/// The oldest and newest `laravel-rust` minor versions this release works with. `lairport-laravel`
-/// asks Cargo for the same range, and a test keeps the two in step.
+/// The oldest and newest `laravel-rust` minor versions this release was tested with.
+/// `lairport-laravel` asks Cargo for the oldest and up, below 1.0, so a newer one builds too.
 pub const LARAVEL_RUST: ((u64, u64), (u64, u64)) = ((0, 2), (0, 5));
 
 /// The versions in [`LARAVEL_RUST`], as messages name them: "0.2, 0.3, 0.4 and 0.5".
@@ -643,9 +643,6 @@ pub fn laravel_rust_upgrade() -> String {
         "set `laravel-rust = \"{major}.{minor}\"` in Cargo.toml and run `cargo update -p laravel-rust`; Laravel Rust's upgrade guide lists the code changes: https://docs.rs/crate/laravel-rust/latest/source/docs/upgrade.md"
     )
 }
-
-/// How to get a Lairport that works with a newer `laravel-rust`.
-pub const LAIRPORT_UPDATE: &str = "run `cargo install lairport` and `cargo update -p lairport-laravel` for a release that works with it, or stay on the older laravel-rust until one is out";
 
 /// The major and minor parts of a version such as `0.1.4` or `0.2`.
 fn minor_version(version: &str) -> Option<(u64, u64)> {
@@ -745,11 +742,11 @@ mod tests {
     }
 
     #[test]
-    fn the_supported_laravel_rust_matches_lairport_laravels_requirement() {
+    fn lairport_laravel_takes_the_oldest_supported_laravel_rust_and_all_below_1_0() {
         let manifest: DocumentMut =
             include_str!("../../laravel/Cargo.toml").parse().expect("crates/laravel/Cargo.toml parses");
         let requirement = manifest["dependencies"]["laravel"]["version"].as_str().unwrap();
-        let ((a, b), (c, d)) = LARAVEL_RUST;
-        assert_eq!(requirement, format!(">={a}.{b}, <{c}.{}", d + 1));
+        let (major, minor) = LARAVEL_RUST.0;
+        assert_eq!(requirement, format!(">={major}.{minor}, <1"));
     }
 }

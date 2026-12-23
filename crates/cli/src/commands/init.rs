@@ -10,7 +10,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
-use crate::commands::sync;
+use crate::commands::{sync, upgrade};
 use crate::project::{NATIVE_DIR, Project, SHARED_DIR, local_url};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
@@ -80,7 +80,7 @@ impl Answers {
 pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
 
-    // The lairport-laravel that init adds asks for laravel-rust 0.2 to 0.5, so any other version
+    // The lairport-laravel that init adds asks for laravel-rust 0.2 or newer, so an older one
     // builds two `laravel` crates and the server stops compiling. Phone-only builds never compile
     // the server, so say it now.
     if let Some(version) = project.outdated_laravel_rust() {
@@ -93,11 +93,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
 
     if let Some(version) = project.newer_laravel_rust() {
-        return Err(miette!(
-            code = "init::laravel_rust_newer",
-            help = crate::project::LAIRPORT_UPDATE,
-            "this app uses laravel-rust {version}, which came out after this lairport; it works with {}",
-            crate::project::laravel_rust_range()
+        let (major, minor) = crate::project::LARAVEL_RUST.1;
+        ui::warn(format!(
+            "This app uses laravel-rust {version}, which this Lairport hasn't been tested with. If the server doesn't compile, set `laravel-rust = \"{major}.{minor}\"` in Cargo.toml."
         ));
     }
 
@@ -238,6 +236,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         for feature in &features {
             eprintln!("  install {}", feature.name());
         }
+        if let Some(repair) = upgrade::lock_repair(&project) {
+            eprintln!("  run {}", repair.display());
+        }
         return Ok(0);
     }
 
@@ -345,6 +346,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if let Some(kit) = starter_kit {
         kit.configure(&project)?;
     }
+    upgrade::repair_lock(&project);
 
     let mut steps = vec![
         ("lairport doctor".to_owned(), "check the iOS and Android toolchains"),
