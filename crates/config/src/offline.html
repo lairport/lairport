@@ -28,7 +28,7 @@
 <p id="message"></p>
 <button id="retry" type="button"></button>
 <script>
-    // What the page says, for each reason it can open with.
+    // What the page says, for each reason it can open with, in the phone's language if the app has it.
     window.lairportStrings = OFFLINE_STRINGS;
 </script>
 <script>
@@ -36,7 +36,8 @@
     const to = query.get('to');
     const reason = ['busy', 'secure'].includes(query.get('reason')) ? query.get('reason') : 'offline';
     const button = document.getElementById('retry');
-    const { title, message } = window.lairportStrings[reason];
+    const { lang, dir, [reason]: { title, message } } = window.lairportStrings;
+    Object.assign(document.documentElement, { lang, dir });
     document.title = title;
     document.getElementById('title').textContent = title;
     document.getElementById('message').textContent = message;

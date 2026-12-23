@@ -59,7 +59,7 @@ const { http, HttpNetworkError, HttpResponseError, router } = await import(
     '../../../../packages/mobile/node_modules/@inertiajs/core/dist/index.js'
 );
 runInThisContext(
-    readFileSync(new URL('../../src/offline.js', import.meta.url), 'utf8').replace('OFFLINE_PAGE', 'lairport://localhost/'),
+    readFileSync(new URL('../../src/offline.js', import.meta.url), 'utf8').replace('OFFLINE_PAGE', 'lairport://localhost/').replace('TRANSLATIONS', '{}'),
 );
 
 let shown = [];

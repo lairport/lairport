@@ -119,6 +119,7 @@ package screens
 import android.util.Base64
 import android.util.Log
 import PACKAGE.ScreenActions
+import PACKAGE.lairportText
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -288,7 +289,7 @@ fun FormErrors(navigator: NativeNavigator, shown: List<String>) {
     if (others.isEmpty()) return
     Column {
         others.values.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        TextButton(onClick = { navigator.showWebPage() }) { Text("Continue on the web page") }
+        TextButton(onClick = { navigator.showWebPage() }) { Text(lairportText("Continue on the web page")) }
     }
 }
 
@@ -498,7 +499,7 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
                     Column {
                         if (shown.saved) {
                             Text(
-                                "Offline. This is the page as you last saw it.",
+                                lairportText("Offline. This is the page as you last saw it."),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -682,7 +683,7 @@ struct FormErrors: View {
                 ForEach(others, id: \.self) { field in
                     Text(navigator.errors[field] ?? "").font(.footnote).foregroundColor(.red)
                 }
-                Button("Continue on the web page") { navigator.showWebPage() }
+                Button(lairportText("Continue on the web page")) { navigator.showWebPage() }
             }
         }
     }
@@ -945,7 +946,7 @@ struct LairportScreenRoot: View {
     private func content(_ shown: LairportShown) -> some View {
         VStack(spacing: 0) {
             if shown.saved {
-                Text("Offline. This is the page as you last saw it.")
+                Text(lairportText("Offline. This is the page as you last saw it."))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .padding(.vertical, 8)

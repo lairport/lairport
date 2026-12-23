@@ -3029,7 +3029,7 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
 #[test]
 fn the_page_script_is_in_the_app() {
     let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
-    let script = include_str!("../src/offline.js");
+    let script = include_str!("../src/offline.js").replace("TRANSLATIONS", "{}");
     assert!(plugins.contains(&format!("const OFFLINE_SCRIPT: &str = r#\"\n{script}\"#;\n")), "{plugins}");
     assert!(!script.contains("\"#"), "it would end the string in plugins.rs");
     assert_eq!(script.matches("OFFLINE_PAGE").count(), 1);
@@ -5208,8 +5208,8 @@ fn a_failed_visit_of_a_native_screen_says_why() {
         ("429", "case 429", "Too many attempts. Wait a moment, then try again."),
         ("else", "default", "Something went wrong on the server. Try again."),
     ] {
-        assert!(android.contains(&format!("\n        {kotlin} -> \"{text}\"\n")), "{text}");
-        assert!(ios.contains(&format!("\n        {swift}: return \"{text}\"\n")), "{text}");
+        assert!(android.contains(&format!("\n        {kotlin} -> lairportText(\"{text}\")\n")), "{text}");
+        assert!(ios.contains(&format!("\n        {swift}: return lairportText(\"{text}\")\n")), "{text}");
     }
     assert!(android.contains(r#"showFailure(if (args.reason == "expired") 419 else args.status)"#));
     assert!(ios.contains(r#"showFailure(args.reason == "expired" ? 419 : args.status)"#));
@@ -5591,20 +5591,151 @@ fn every_control_the_app_draws_has_a_name() {
     let toml = FULL.replace("[server]", "[header]\n\n[server]");
     let config = Config::parse(&toml, "lairport.toml").unwrap();
     let ios = config.ios_plugin();
-    assert!(ios.contains(r#"headerItem.leftBarButtonItem?.accessibilityLabel = "Back""#));
-    assert!(ios.contains(r#"content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close""#));
+    assert!(ios.contains(r#"headerItem.leftBarButtonItem?.accessibilityLabel = lairportText("Back")"#));
+    assert!(ios.contains(r#"content.navigationItem.leftBarButtonItem?.accessibilityLabel = lairportText("Close")"#));
     let items = between(&ios, "    private func barItems(", "\n    }\n");
     assert!(items.contains("button.accessibilityLabel = item.label"), "{items}");
-    assert!(items.contains(r#"button.accessibilityLabel = "Menu""#), "{items}");
-    assert!(ios.contains("UITabBarItem(title: tab.title,"));
+    assert!(items.contains(r#"button.accessibilityLabel = lairportText("Menu")"#), "{items}");
+    assert!(ios.contains("UITabBarItem(title: lairportText(tab.title),"));
 
     let android = config.android_plugin();
-    assert!(android.contains(r#"header.navigationContentDescription = if (back) "Back" else null"#));
-    assert!(android.contains(r#"navigationContentDescription = "Close""#));
+    assert!(android.contains(r#"header.navigationContentDescription = if (back) lairportText("Back") else null"#));
+    assert!(android.contains(r#"navigationContentDescription = lairportText("Close")"#));
     assert!(android.contains("menu.add(Menu.NONE, index, index, tab.title)"));
     assert!(android.contains("menu.add(PAGE_GROUP, Menu.NONE, 0, item.label)"));
     let rows = between(&android, "    fun actionSheet(invoke: Invoke) {", "\n    }\n");
     assert!(rows.contains("ViewCompat.setAccessibilityDelegate(this, buttonRole)"), "{rows}");
     let role = between(&android, "    private val buttonRole = ", "\n    }\n");
     assert!(role.contains("info.className = android.widget.Button::class.java.name"), "{role}");
+}
+
+/// `config` with `texts` as `lang/<language>.json`.
+fn with_language(mut config: Config, language: &str, texts: &[(&str, &str)]) -> Config {
+    let texts = texts.iter().map(|(english, text)| ((*english).to_owned(), (*text).to_owned())).collect();
+    config.translations.insert(language.to_owned(), texts);
+    config
+}
+
+#[test]
+fn translations_reach_the_native_text() {
+    let toml = format!(
+        "{MINIMAL}\n[header]\n\n[[tabs]]\ntitle = \"Home\"\npath = \"/\"\nicon = \"home\"\n\n\
+         [[tabs]]\ntitle = \"Notes\"\npath = \"/notes\"\nicon = \"list\"\n\n\
+         [[menu]]\ntitle = \"Help\"\npath = \"/help\"\nicon = \"inbox\"\n"
+    );
+    let english = Config::parse(&toml, "lairport.toml").unwrap();
+    assert!(english.ios_plugin().contains("lairportTranslations: [String: [String: String]] = [:]\n"));
+    assert!(english.android_plugin().contains("translations: Map<String, Map<String, String>> = mapOf()\n"));
+    assert!(!english.info_plist_entries().contains_key("CFBundleLocalizations"));
+
+    let slow = "Still sending. Keep this page open.";
+    let config = with_language(
+        english,
+        "es",
+        &[
+            ("Home", "Inicio"),
+            ("Help", "Ayuda \"$5\""),
+            ("Back", "Atrás"),
+            ("Close", ""),
+            ("You're offline", "Sin conexión </script>"),
+            (":app is not answering", ":app no\nresponde"),
+            (slow, "#Enviando"),
+            ("Only in a page", "Solo en una página"),
+        ],
+    );
+    let config = with_language(config, "ar", &[("Home", "الرئيسية"), ("Try again", "أعد المحاولة")]);
+    let config = with_language(config, "pt", &[("Home", "Início"), ("Back", "Voltar")]);
+    let config = with_language(config, "pt_BR", &[("Home", "Começo")]);
+
+    let ios = config.ios_plugin();
+    let android = config.android_plugin();
+    let swift = between(&ios, "lairportTranslations: [String: [String: String]] = [\n", "\n]\n");
+    let kotlin = between(&android, "translations: Map<String, Map<String, String>> = mapOf(\n", "\n)\n");
+    for (table, to, open, close, dollar) in [(swift, ": ", "[", "]", "$"), (kotlin, " to ", "mapOf(", ")", "\\$")] {
+        let language = |tag: &str| between(table, &format!("    \"{tag}\"{to}{open}\n"), &format!("\n    {close},"));
+        let has = |tag: &str, key: &str, text: &str| {
+            assert!(language(tag).contains(&format!("\"{key}\"{to}\"{text}\",")), "{tag}: {key}\n{table}");
+        };
+        has("es", "Home", "Inicio");
+        has("es", "Help", &format!("Ayuda \\\"{dollar}5\\\""));
+        has("es", "Back", "Atrás");
+        has("es", ":app is not answering", "Acme no responde");
+        has("ar", "Home", "الرئيسية");
+        has("ar", "Try again", "أعد المحاولة");
+        // `pt-BR` first, and `pt` for what it lacks.
+        has("pt-br", "Home", "Começo");
+        has("pt-br", "Back", "Voltar");
+        // Neither a page's own text nor an empty one.
+        assert!(!table.contains("Only in a page") && !language("es").contains("Close"), "{table}");
+    }
+    assert!(ios.contains("lairportText(link.title)") && ios.contains("lairportText(tab.title)"));
+    assert!(android.contains("lairportText(link.title)") && android.contains("lairportText(tab.title)"));
+
+    let page = config.offline_page();
+    let script = between(&page, "window.lairportStrings = ", ";\n</script>");
+    let (languages, fallback) = script.split_once("\n    })(").unwrap().1.split_once(") ?? ").unwrap();
+    let languages: serde_json::Value = serde_json::from_str(languages).expect(languages);
+    let fallback: serde_json::Value = serde_json::from_str(fallback).expect(fallback);
+    assert_eq!((&fallback["lang"], &fallback["dir"]), (&json!("en"), &json!("ltr")));
+    assert_eq!(languages["es"]["offline"]["title"], "Sin conexión </script>");
+    assert_eq!(languages["es"]["busy"]["title"], "Acme no responde");
+    assert_eq!(languages["es"]["try_again"], "Try again", "a missing text stays in English");
+    assert_eq!((&languages["es"]["lang"], &languages["es"]["dir"]), (&json!("es"), &json!("ltr")));
+    assert_eq!(languages["ar"]["try_again"], "أعد المحاولة");
+    assert_eq!((&languages["ar"]["lang"], &languages["ar"]["dir"]), (&json!("ar"), &json!("rtl")));
+    // It has none of the page's texts, so the page stays in English there.
+    assert_eq!(languages.get("pt-br"), None);
+    assert!(config.own_offline_page("<head></head>").contains(r"Sin conexión \u003c/script>"));
+
+    // In a raw string of plugins.rs, which `"#` would end.
+    assert!(config.plugins_rs().contains(&format!(r#"({{"es":{{"{slow}":"\u0023Enviando"}}}}) ?? {{}};"#)));
+
+    let plist = config.info_plist_entries();
+    assert_eq!(plist["CFBundleLocalizations"], json!(["ar", "en", "es", "pt", "pt-BR"]));
+}
+
+/// A text left out of the list in `src/texts.rs` would stay in English.
+#[test]
+fn every_text_of_the_app_can_be_translated() {
+    let texts = regex::Regex::new(r#"lairportText\("([^"]+)"\)"#).unwrap();
+    let literal = regex::Regex::new(
+        r#"(?x)(?:accessibilityLabel\ =|\.title\ =|\btitle:|ContentDescription\ =|cancelLabel\ \?\?|okLabel\ \?\?
+        |showBanner\(|showSnackbar\(\w+,|setMessage\(|tiveButton\(|\bButton\(|\bText\(|makeText\(\w+,|1,)\s*"[A-Z][^"]*""#,
+    )
+    .unwrap();
+    let sources = |config: &Config| {
+        [
+            config.ios_plugin(),
+            config.ios_screens(),
+            config.android_plugin(),
+            config.android_screens(),
+            config.android_navigator(),
+        ]
+    };
+    let english = with_screens("com.acme.app");
+    let mut shown: Vec<String> = Vec::new();
+    for source in sources(&english) {
+        assert_eq!(literal.find(&source).map(|found| found.as_str()), None);
+        shown.extend(texts.captures_iter(&source).map(|found| found[1].to_owned()));
+    }
+    assert!(shown.len() > 25, "{shown:?}");
+    let page = english.offline_page();
+    let strings: serde_json::Value =
+        serde_json::from_str(between(&page, "window.lairportStrings = ", ";\n</script>")).unwrap();
+    let of_the_page = ["/offline/title", "/offline/message", "/busy/title", "/busy/message", "/secure/title"]
+        .into_iter()
+        .chain(["/secure/message", "/try_again"])
+        .map(|text| strings.pointer(text).unwrap().as_str().unwrap().replace("Acme", ":app"));
+    shown.extend(of_the_page);
+    let script = between(include_str!("../src/offline.js"), "const texts = {\n", "\n    };");
+    let of_the_script: Vec<String> =
+        script.lines().map(|line| line.split_once(": ").unwrap().1.trim_matches([',', '"', '\'']).to_owned()).collect();
+    assert_eq!(of_the_script.len(), 3);
+
+    for text in shown.iter().chain(&of_the_script) {
+        let spanish = with_language(english.clone(), "es", &[(text, "Traducido")]);
+        assert!(spanish.ios_plugin().contains("Traducido") && spanish.android_plugin().contains("Traducido"), "{text}");
+        let in_pages = of_the_script.contains(text);
+        assert_eq!(spanish.plugins_rs().contains("Traducido"), in_pages, "{text}");
+    }
 }

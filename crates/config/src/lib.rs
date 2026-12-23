@@ -39,6 +39,7 @@ mod screens;
 #[cfg(test)]
 #[rustfmt::skip]
 mod servers;
+mod texts;
 mod validate;
 
 pub use diagnostic::{ConfigError, Issue};

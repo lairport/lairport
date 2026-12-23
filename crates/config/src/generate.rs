@@ -324,6 +324,23 @@ struct LairportTab {
     let symbol: String
 }
 
+/// The app's own texts and titles in other languages, by lowercase language tag and then by the
+/// English text, from the app's `lang/*.json`.
+private let lairportTranslations: [String: [String: String]] = TRANSLATIONS
+
+/// The translations for the phone's language: the exact one, then the same without its script, such
+/// as `zh-cn` for `zh-hans-cn`, then ever shorter ones.
+private let lairportTexts: [String: String] = {
+    let tag = (Locale.preferredLanguages.first ?? "en").lowercased()
+    let parts = tag.components(separatedBy: "-")
+    let shorter = parts.indices.reversed().map { parts[...$0].joined(separator: "-") }
+    let tags = [tag, "\(parts[0])-\(parts[parts.count - 1])"] + shorter
+    return tags.compactMap { lairportTranslations[$0] }.first ?? [:]
+}()
+
+/// `text`, which is English, in the phone's language when the app has it.
+func lairportText(_ text: String) -> String { lairportTexts[text] ?? text }
+
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
 /// that sets it, so `nil` leaves it to the rules before.
 struct LairportRule {
@@ -878,14 +895,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             header.items = [headerItem]
             headerItem.largeTitleDisplayMode = .always
             menuItems = links.map { link in
-                UIAction(title: link.title, image: UIImage(systemName: link.symbol)) { [weak self] _ in
+                UIAction(title: lairportText(link.title), image: UIImage(systemName: link.symbol)) { [weak self] _ in
                     self?.open(link.path)
                 }
             }
             // Last, in a section of its own.
             if picksServer {
                 menuItems.append(UIMenu(options: .displayInline, children: [
-                    UIAction(title: "Change server", image: UIImage(systemName: "server.rack")) { [weak self] _ in
+                    UIAction(title: lairportText("Change server"), image: UIImage(systemName: "server.rack")) { [weak self] _ in
                         self?.changeServer()
                     },
                 ]))
@@ -901,7 +918,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         }
         if !tabs.isEmpty {
             tabBar.items = tabs.enumerated().map { index, tab in
-                UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: index)
+                UITabBarItem(title: lairportText(tab.title), image: UIImage(systemName: tab.symbol), tag: index)
             }
             // In the header's colors, which are the splash screen's, in dark mode too.
             let appearance = UITabBarAppearance()
@@ -1251,7 +1268,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             ? UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: self, action: #selector(back))
             : nil
         // Without it, VoiceOver says the name of the picture.
-        headerItem.leftBarButtonItem?.accessibilityLabel = "Back"
+        headerItem.leftBarButtonItem?.accessibilityLabel = lairportText("Back")
     }
 
     // `<NativeHeader>`: the page's own buttons and menu items. The page sends them again after each
@@ -1302,8 +1319,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let all: [UIMenuElement] = rest.isEmpty ? menu : [UIMenu(options: .displayInline, children: rest)] + menu
         if !all.isEmpty {
             let button = UIBarButtonItem(
-                title: "Menu", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil, menu: UIMenu(children: all))
-            button.accessibilityLabel = "Menu"
+                title: lairportText("Menu"), image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil, menu: UIMenu(children: all))
+            button.accessibilityLabel = lairportText("Menu")
             items.insert(button, at: 0)
         }
         return items
@@ -1498,7 +1515,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 })
             }
             // On iPad, a tap outside the popover chooses Cancel too.
-            sheet.addAction(UIAlertAction(title: args.cancelLabel ?? "Cancel", style: .cancel) { _ in invoke.resolve([:]) })
+            sheet.addAction(UIAlertAction(title: args.cancelLabel ?? lairportText("Cancel"), style: .cancel) { _ in invoke.resolve([:]) })
             // An iPad shows it as a popover, which needs a place to point at. An iPhone shows it
             // from the bottom of the screen, with Cancel.
             if UIDevice.current.userInterfaceIdiom == .pad, let popover = sheet.popoverPresentationController {
@@ -1531,7 +1548,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             if let cancelLabel = args.cancelLabel {
                 alert.addAction(UIAlertAction(title: cancelLabel, style: .cancel) { _ in invoke.resolve(["ok": false]) })
             }
-            let ok = UIAlertAction(title: args.okLabel ?? "OK", style: .default) { _ in invoke.resolve(["ok": true]) }
+            let ok = UIAlertAction(title: args.okLabel ?? lairportText("OK"), style: .default) { _ in invoke.resolve(["ok": true]) }
             alert.addAction(ok)
             alert.preferredAction = ok
             host.present(alert, animated: true)
@@ -1551,7 +1568,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 return invoke.reject("The app has no window to show the Cancel button in. Scan once the page is on screen.")
             }
             var look = UIButton.Configuration.filled()
-            look.title = "Cancel"
+            look.title = lairportText("Cancel")
             look.buttonSize = .large
             look.cornerStyle = .capsule
             look.baseBackgroundColor = .systemBackground
@@ -1923,7 +1940,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             // A saved screen on the offline page has no server to send its form to.
             if self.offlinePage() != nil {
                 self.endVisit()
-                return self.showBanner("You're offline. Connect to the internet, then try again.", for: 3.5)
+                return self.showBanner(lairportText("You're offline. Connect to the internet, then try again."), for: 3.5)
             }
             guard let page = self.webview?.url, let server = self.appOrigin, self.onServer(page) else { return self.hideScreen() }
             guard self.onServer(self.resolve(url, on: page)) else {
@@ -2072,7 +2089,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         content.title = webview.title
         content.navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(closeSheet))
-        content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close"
+        content.navigationItem.leftBarButtonItem?.accessibilityLabel = lairportText("Close")
         webview.removeFromSuperview()
         webview.translatesAutoresizingMaskIntoConstraints = true
         webview.frame = content.view.bounds
@@ -2684,6 +2701,20 @@ class ShareArgs {
 /// A tab from `[[tabs]]`, or a link from `[[menu]]`, in lairport.toml.
 class Tab(val title: String, val path: String, val icon: Int)
 
+/// The app's own texts and titles in other languages, by lowercase language tag and then by the
+/// English text, from the app's `lang/*.json`.
+private val translations: Map<String, Map<String, String>> = TRANSLATIONS
+
+/// `text`, which is English, in the phone's language when the app has it: the exact one, then the
+/// same without its script, such as `zh-cn` for `zh-hans-cn`, then ever shorter ones.
+fun lairportText(text: String): String {
+    val tag = android.os.LocaleList.getDefault()[0].toLanguageTag().lowercase(java.util.Locale.ROOT)
+    val parts = tag.split("-")
+    val shorter = parts.indices.reversed().map { parts.take(it + 1).joinToString("-") }
+    val texts = (listOf(tag, "${parts.first()}-${parts.last()}") + shorter).firstNotNullOfOrNull { translations[it] }
+    return texts?.get(text) ?: text
+}
+
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
 /// that sets it, so `null` leaves it to the rules before.
 /// `presentation` is `push`, `modal`, or `native`.
@@ -3010,11 +3041,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         askedForWebView = true
         val chrome = "com.android.chrome"
         val app = WebViewCompat.getCurrentWebViewPackage(activity)?.packageName ?: "com.google.android.webview"
-        val name = if (app == chrome) "Chrome" else "Android System WebView"
+        val message = if (app == chrome) lairportText("Update Chrome to use this app's features.")
+            else lairportText("Update Android System WebView to use this app's features.")
         androidx.appcompat.app.AlertDialog.Builder(activity)
-            .setMessage("Update $name to use this app's features.")
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Update") { _, _ ->
+            .setMessage(message)
+            .setNegativeButton(lairportText("Not now"), null)
+            .setPositiveButton(lairportText("Update")) { _, _ ->
                 // A phone without the Play Store opens its web page.
                 val addresses = listOf("market://details?id=$app", "https://play.google.com/store/apps/details?id=$app")
                 addresses.any { runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }.isSuccess }
@@ -3128,7 +3160,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun restore(view: WebView, url: String) {
         if (pageCrashed) {
             pageCrashed = false
-            showSnackbar(view, "That page stopped working, so the app opened its first page.", Snackbar.LENGTH_LONG)
+            showSnackbar(view, lairportText("That page stopped working, so the app opened its first page."), Snackbar.LENGTH_LONG)
         }
         val saved = restorePage ?: return
         restorePage = null
@@ -3316,6 +3348,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
         drawButtons()
         tabBar?.apply {
+            // Here rather than where the tabs are made, so they follow a change of language too.
+            tabs.forEachIndexed { index, tab -> menu.getItem(index).title = lairportText(tab.title) }
             val colors = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(foreground, ColorUtils.setAlphaComponent(foreground, 0x99)),
@@ -3635,7 +3669,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         drawButtons()
         webView.title?.let { header.title = it }
         header.navigationIcon = if (back) backIcon else null
-        header.navigationContentDescription = if (back) "Back" else null
+        header.navigationContentDescription = if (back) lairportText("Back") else null
     }
 
     // `<NativeHeader>`: the page's own buttons and menu items. The page sends them again after each
@@ -3693,12 +3727,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val place = if (actions.isEmpty() && rest.isEmpty()) android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM
             else android.view.MenuItem.SHOW_AS_ACTION_NEVER
             links.forEach { link ->
-                menu.add(APP_GROUP, Menu.NONE, 1, link.title).setIcon(link.icon)
+                menu.add(APP_GROUP, Menu.NONE, 1, lairportText(link.title)).setIcon(link.icon)
                     .setOnMenuItemClickListener { webView?.let { open(it, link) }; true }
                     .setShowAsAction(place)
             }
             // Last, out of the way in the overflow menu.
-            if (picksServer) menu.add(APP_GROUP, Menu.NONE, 1, "Change server")
+            if (picksServer) menu.add(APP_GROUP, Menu.NONE, 1, lairportText("Change server"))
                 .setOnMenuItemClickListener { webView?.let { changeServer(it) }; true }
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
             for (index in 0 until menu.size()) {
@@ -4008,7 +4042,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // A saved screen on the offline page has no server to send its form to.
         if (offlinePage(webView) != null) {
             endVisit()
-            showSnackbar(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG)
+            showSnackbar(webView, lairportText("You're offline. Connect to the internet, then try again."), Snackbar.LENGTH_LONG)
             return
         }
         val server = appOrigin
@@ -4113,7 +4147,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
         val bar = MaterialToolbar(activity).apply {
             navigationIcon = androidx.core.content.ContextCompat.getDrawable(activity, androidx.appcompat.R.drawable.abc_ic_clear_material)?.mutate()
-            navigationContentDescription = "Close"
+            navigationContentDescription = lairportText("Close")
             setNavigationOnClickListener { closeToPage() }
         }
         val card = LinearLayout(activity).apply {
@@ -4651,7 +4685,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (localNetworkAllowed()) {
             webView?.loadUrl(page)
         } else {
-            Toast.makeText(activity, "Allow Nearby devices for this app in Settings to reach your computer.", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, lairportText("Allow Nearby devices for this app in Settings to reach your computer."), Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -5218,6 +5252,12 @@ impl Config {
                 "NSLocalNetworkUsageDescription".into(),
                 json!("Opens apps from servers on your Wi-Fi, such as lairport dev on your computer."),
             );
+        }
+        if !self.translations.is_empty() {
+            // iOS mirrors the app, and lists its languages in Settings, only for these.
+            let mut languages = self.languages();
+            languages.insert("en".into(), "en".into());
+            entries.insert("CFBundleLocalizations".into(), json!(languages.into_values().collect::<Vec<_>>()));
         }
         entries.extend(self.ios.info_plist.clone());
         // `media` plays on with the app in the background, which iOS allows only in the `audio`
@@ -6048,7 +6088,7 @@ dependencies {{
             .iter()
             .map(|(status, text)| {
                 let status = status.map_or_else(|| "else".to_owned(), |status| status.to_string());
-                format!("        {status} -> {}\n", quote(text))
+                format!("        {status} -> lairportText({})\n", quote(text))
             })
             .collect();
         ANDROID_PLUGIN
@@ -6064,6 +6104,8 @@ dependencies {{
             // Without `dark_background`, the bars take Material's dark surface, as iOS takes the system's.
             .replace("DARK_BACKGROUND", self.splash.dark_background.as_deref().unwrap_or("#121212"))
             .replace("BACKGROUND", &self.splash.background)
+            // Last, so no other word is looked for in a translation.
+            .replacen("TRANSLATIONS", &self.translations_literal(quote, " to ", ["mapOf(", "mapOf()", ")"]), 1)
     }
 
     /// The native iOS side of the app: the tab bar and pull to refresh from `[[tabs]]` and
@@ -6125,7 +6167,7 @@ dependencies {{
             .iter()
             .map(|(status, text)| {
                 let case = status.map_or_else(|| "default".to_owned(), |status| format!("case {status}"));
-                format!("        {case}: return {}\n", quote(text))
+                format!("        {case}: return lairportText({})\n", quote(text))
             })
             .collect();
         IOS_PLUGIN
@@ -6146,6 +6188,8 @@ dependencies {{
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("MARKER", &self.user_agent_marker("ios"))
+            // Last, so no other word is looked for in a translation.
+            .replacen("TRANSLATIONS", &self.translations_literal(quote, ": ", ["[", "[:]", "]"]), 1)
     }
 
     /// `offline.html`, the page the app shows when it can't reach the server, in the splash
@@ -6153,35 +6197,14 @@ dependencies {{
     pub fn offline_page(&self) -> String {
         let light = &self.splash.background;
         let dark = self.splash.dark_background.as_ref().unwrap_or(light);
-        let texts = serde_json::to_string_pretty(&self.offline_strings()).expect("texts serialize");
+        let texts = self.offline_strings(|strings| pretty(strings).trim_end().to_owned());
         OFFLINE_HTML
             .replace("LIGHT_BACKGROUND", light)
             .replace("LIGHT_TEXT", text_on(light))
             .replace("DARK_BACKGROUND", dark)
             .replace("DARK_TEXT", text_on(dark))
             .replace("APP_NAME", &xml_escape(&self.app.name))
-            .replace("OFFLINE_STRINGS", &in_a_script(&texts).replace('\n', "\n    "))
-    }
-
-    /// The offline page's texts, which it reads as `window.lairportStrings`: a title and a message
-    /// for each `reason` it opens with, and its button.
-    fn offline_strings(&self) -> Value {
-        let app = &self.app.name;
-        json!({
-            "offline": {
-                "title": "You're offline",
-                "message": format!("{app} will continue when you're connected again."),
-            },
-            "busy": {
-                "title": format!("{app} is not answering"),
-                "message": "It may be updating. This page will continue by itself.",
-            },
-            "secure": {
-                "title": "No secure connection",
-                "message": "Check the date and time on this device, and the network you're on.",
-            },
-            "try_again": "Try again",
-        })
+            .replace("OFFLINE_STRINGS", &texts.replace('\n', "\n    "))
     }
 
     /// Your own `offline.html`, with the `[splash]` colors as CSS variables at the start of its
@@ -6197,7 +6220,7 @@ dependencies {{
              <script id=\"lairport-strings\">window.lairportStrings = {};</script>",
             text_on(light),
             text_on(dark),
-            in_a_script(&self.offline_strings().to_string())
+            self.offline_strings(Value::to_string)
         );
         let head = page
             .to_ascii_lowercase()
@@ -6479,7 +6502,11 @@ dependencies {{
             source.push_str(VAULTS_RS);
         }
         source.push_str(WINDOW_RS);
-        source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")));
+        source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")).replacen(
+            "TRANSLATIONS",
+            &self.form_translations().replace('\n', "\n    "),
+            1,
+        ));
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
@@ -8015,11 +8042,6 @@ fn plist_value(plist: &mut String, value: &serde_json::Value, depth: usize) {
             plist.push_str(&format!("{indent}</dict>\n"));
         }
     }
-}
-
-/// JSON as it can stand in a page's `<script>`, where `</script>` in a text would end it.
-fn in_a_script(json: &str) -> String {
-    json.replace('<', "\\u003c")
 }
 
 fn xml_escape(text: &str) -> String {

@@ -105,6 +105,12 @@ pub struct Config {
     #[serde(skip, default = "this_version")]
     #[schemars(skip)]
     pub made_by: String,
+    /// The app's translations by language, such as `es` or `pt_BR`, each by the English text. They
+    /// are the files in `lang/`, not a key in lairport.toml. The app takes its own texts and the
+    /// titles of its tabs and menu from them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub translations: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 fn this_version() -> String {

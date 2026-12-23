@@ -13,6 +13,8 @@ const html = readFileSync(new URL('../../src/offline.html', import.meta.url), 'u
         busy: { title: 'Not answering', message: 'Updating.' },
         secure: { title: 'No secure connection', message: 'Check the date.' },
         try_again: 'Try again',
+        lang: 'en',
+        dir: 'ltr',
     }),
 );
 const to = 'https://acme.test/notes?tag=a';
@@ -31,7 +33,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
     const window = new EventTarget();
     const context = createContext({
         window,
-        document: { getElementById: (id) => elements[id] },
+        document: { getElementById: (id) => elements[id], documentElement: {} },
         location: { search, set href(url) { page.left.push(url); } },
         addEventListener: window.addEventListener.bind(window),
         sessionStorage: {
@@ -193,4 +195,23 @@ test('a check that gets no answer ends after 4 seconds', async () => {
     assert.deepEqual(page.checks, [2000]);
     await page.pass(2);
     assert.deepEqual(page.checks, [2000, 10000]);
+});
+
+test('the texts come in the closest language of the phone', () => {
+    const script = readFileSync(new URL('../../src/language.js', import.meta.url), 'utf8');
+    const pick = (language, tags) => {
+        const languages = JSON.stringify(Object.fromEntries(tags.map((tag) => [tag, tag])));
+        return runInContext(`${script.trimEnd()}(${languages})`, createContext({ navigator: { language } }));
+    };
+    assert.equal(pick('pt-BR', ['pt', 'pt-br']), 'pt-br');
+    assert.equal(pick('pt-PT', ['pt', 'pt-br']), 'pt');
+    assert.equal(pick('zh-Hans-CN', ['zh', 'zh-cn', 'zh-tw']), 'zh-cn');
+    assert.equal(pick('zh-Hant-HK', ['zh-hans', 'zh-hant']), 'zh-hant');
+    assert.equal(pick('es', ['es']), 'es');
+    assert.equal(pick('de-DE', ['es', 'ar']), undefined);
+});
+
+test('the page says the language and direction of its texts', () => {
+    const page = open();
+    assert.deepEqual({ ...page.document.documentElement }, { lang: 'en', dir: 'ltr' });
 });

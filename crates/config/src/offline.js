@@ -6,6 +6,8 @@
         failed: 'Something went wrong on the server. Your changes are still here, so try again.',
         slow: 'Still sending. Keep this page open.',
     };
+    // The same texts in the phone's language, by the English text.
+    const translations = TRANSLATIONS;
 
     // Goes to the offline page, which returns to `url` once the server answers.
     const leave = (url, reason) => {
@@ -14,7 +16,8 @@
     };
 
     // The desktop has no native toast, so `@lairport/core` shows the message in the page there.
-    const toast = (message) => {
+    const toast = (text) => {
+        const message = translations[text] ?? text;
         const inPage = () => window.__lairportToast?.(message);
         const app = window.__TAURI_INTERNALS__;
         if (app) app.invoke('plugin:lairport|toast', { message, duration: 'long' }).catch(inPage);
