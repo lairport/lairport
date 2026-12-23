@@ -500,6 +500,236 @@ fn invalid_rule_patterns_and_inline_arrays_point_at_the_element() {
 
     assert_eq!(error.issues()[0].path(), "rules[0].patterns[1]");
     assert_eq!(error.issues()[0].line(), Some(9));
+    assert_eq!(
+        error.issues()[0].help_text(),
+        Some("use a regular expression that works on iOS and Android, such as `/edit$`")
+    );
+}
+
+#[test]
+fn rule_patterns_use_syntax_phones_share() {
+    let warnings = |pattern: &str| {
+        let source = format!("{MINIMAL}\n[[rules]]\npatterns = ['{pattern}']\n");
+        Config::parse(&source, "lairport.toml").unwrap().navigation_warnings()
+    };
+    for shared in [
+        "/edit$",
+        r"^/(?<id>\d+)$",
+        r"\A/a\z",
+        r"\x{2F}a",
+        "[a-z&&[^b]]",
+        "[a-z--b]",
+        "(?i)/a",
+        "(?ismx:a)",
+        "(?-i)a",
+        r"\p{Greek}",
+        r"\bnew\b",
+        r"a\}",
+        "[}]",
+        "a{2,3}",
+        r"\(\?P<id>",
+        r"a~~b",
+    ] {
+        assert!(warnings(shared).is_empty(), "{shared}: {:?}", warnings(shared));
+    }
+    for (pattern, fix) in [
+        (r"(?P<id>\d+)", r"Write `(?<id>\d+)`."),
+        (r"/(?<user_id>\d+)/(?P<id>\d+)", r"Write `/(\d+)/(?<id>\d+)`."),
+        (r"(?P<a>(?P<b>x)\})", r"Write `(?<a>(?<b>x)\})`."),
+        ("[a-g~~b-h]", "Write it without `~~`."),
+        ("(?u)a", "Write it without the flag `u`."),
+        ("(?U:a+)", "Write it without the flag `U`."),
+        ("(?R)a$", "Write it without the flag `R`."),
+        ("(?U)(?P<id>a+)", "Write `(?U)(?<id>a+)`, but without the flag `U`."),
+        ("(?U)a+(?i)[a~~b](?U:b+)", "Write it without the flag `U` and `~~`."),
+        (r"\<new\b{end}", r"Write `\bnew\b`."),
+        ("/a}", r"Write `/a\}`."),
+        (r"\pL[\PN]", r"Write `\p{L}[\P{N}]`."),
+    ] {
+        assert_eq!(warnings(pattern), [format!("`{pattern}` is not a pattern every phone can read. {fix}")]);
+    }
+}
+
+#[test]
+fn navigation_warnings_name_tabs_that_overlap() {
+    let warnings = |paths: &[&str]| {
+        let tabs: String = paths
+            .iter()
+            .map(|path| format!("\n[[tabs]]\ntitle = \"T\"\npath = \"{path}\"\nicon = \"home\"\n"))
+            .collect();
+        Config::parse(&format!("{MINIMAL}{tabs}"), "lairport.toml").unwrap().navigation_warnings()
+    };
+    assert_eq!(
+        warnings(&["/{team}", "/settings", "/{user}"]),
+        ["`/{team}` and `/{user}` can both match one page. The first one wins; make one path longer."]
+    );
+    assert_eq!(warnings(&["/{team}/members", "/acme/{page}"]).len(), 1);
+    assert!(warnings(&["/{team}", "/settings"]).is_empty(), "a plain segment wins");
+    assert!(warnings(&["/{team}/lists", "/{team}/notes"]).is_empty());
+    assert!(warnings(&["/", "/{team}", "/{team}/lists"]).is_empty(), "the longer path wins");
+}
+
+#[test]
+fn page_chrome_follows_the_rules_and_tabs() {
+    let source = format!(
+        "{MINIMAL}\n{}",
+        indoc! {r#"
+            [header]
+
+            [[tabs]]
+            title = "Home"
+            path = "/dashboard"
+            icon = "home"
+
+            [[tabs]]
+            title = "Chat"
+            path = "/chat"
+            icon = "chat"
+
+            [[rules]]
+            patterns = ["^/chat", "^/login$"]
+            header = false
+
+            [[rules]]
+            patterns = ["/new$"]
+            presentation = "modal"
+
+            [[rules]]
+            patterns = ["^/chat/help$"]
+            header = true
+
+            [[rules]]
+            patterns = ["^/import/new$"]
+            presentation = "push"
+        "#}
+    );
+    let config = Config::parse(&source, "lairport.toml").unwrap();
+    for (page, header, tabs) in [
+        ("/dashboard", true, true),
+        ("/chat/7", false, true),
+        // The last rule that sets a key wins.
+        ("/chat/help", true, true),
+        ("/login", false, false),
+        ("", true, false),
+        // The sheet has its own bar, also over a page with neither.
+        ("/chat/new", true, true),
+        ("/teams/new", true, true),
+        ("/import/new", true, false),
+    ] {
+        let chrome = config.page_chrome(page, Some("1.0.0"));
+        assert_eq!((chrome.header, chrome.tabs), (header, tabs), "{page}");
+    }
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap().page_chrome("/dashboard", None);
+    assert!(!plain.header && !plain.tabs);
+}
+
+/// The order itself is tested against `tabs.json` in `navigation.rs`.
+#[test]
+fn the_apps_rank_tabs_by_segments_and_learn_from_the_chosen_one() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(ios.contains(".max { rank(tabs[$0].path) < rank(tabs[$1].path) }"), "{ios}");
+    assert!(ios.contains(r#"return (parts.count, parts.filter { !$0.hasPrefix("{") }.count)"#), "{ios}");
+    assert_eq!(ios.matches("routeValues.merge(").count(), 1);
+    assert!(ios.contains("routeValues.merge(parameters(tabs[current].path, page)"), "{ios}");
+    let android = config.android_plugin();
+    assert!(
+        android.contains("compareBy<Int>({ segments(tabs[it].path).size }, { plainSegments(tabs[it].path) })"),
+        "{android}"
+    );
+    assert_eq!(android.matches("routeValues.putAll(").count(), 1);
+    assert!(android.contains("if (current != null) parameters(tabs[current].path, path)"), "{android}");
+}
+
+#[test]
+fn every_icon_ships_for_both_phones() {
+    for (name, ios, android) in [
+        ("check", "checkmark", "check"),
+        ("edit", "pencil", "edit"),
+        ("filter", "line.3.horizontal.decrease", "filter_list"),
+        ("share", "square.and.arrow.up", "share"),
+        ("trash", "trash", "delete"),
+    ] {
+        let source = FULL.replace("icon = \"home\"", &format!("icon = \"{name}\""));
+        let config = Config::parse(&source, "lairport.toml").unwrap();
+        assert!(config.ios_plugin().contains(&format!("symbol: \"{ios}\"")), "{name}");
+        assert!(config.android_plugin().contains(&format!("R.drawable.lairport_tab_{android}")), "{name}");
+    }
+
+    // Every name in the schema has a drawing for Android.
+    let icons = lairport_config::json_schema()["$defs"]["TabIcon"]["enum"].as_array().unwrap().clone();
+    assert_eq!(icons.len(), 26);
+    for icon in icons {
+        let source = FULL
+            .replace("icon = \"home\"", &format!("icon = {icon}"))
+            .replace("icon = \"settings\"", &format!("icon = {icon}"));
+        assert_eq!(Config::parse(&source, "lairport.toml").unwrap().android_tab_icons().len(), 1, "{icon}");
+    }
+}
+
+#[test]
+fn the_desktop_window_starts_at_its_own_size() {
+    let size = |config: &Config| {
+        let window = config.desktop_tauri_config("linux")["app"]["windows"][0].clone();
+        (window["width"].clone(), window["height"].clone())
+    };
+    assert_eq!(size(&Config::parse(MINIMAL, "lairport.toml").unwrap()), (json!(1200), json!(800)));
+    let source = format!("{MINIMAL}\n[desktop]\nwidth = 360\n");
+    assert_eq!(size(&Config::parse(&source, "lairport.toml").unwrap()), (json!(360), json!(800)));
+
+    let help = "the page needs that much room".to_owned();
+    assert_eq!(
+        only_problem("[desktop]\nwidth = 359"),
+        ("desktop.width".into(), 9, "`desktop.width` must be at least 360".into(), help.clone())
+    );
+    assert_eq!(
+        only_problem("[desktop]\nheight = 479"),
+        ("desktop.height".into(), 9, "`desktop.height` must be at least 480".into(), help)
+    );
+}
+
+#[test]
+fn windows_signing() {
+    let config =
+        |keys: &str| Config::parse(&format!("{MINIMAL}\n[desktop.windows]\n{keys}\n"), "lairport.toml").unwrap();
+    let certificate = config("certificate_thumbprint = \"A1B2\"\ntimestamp_url = \"http://timestamp.digicert.com\"");
+    assert_eq!(
+        certificate.tauri_config()["bundle"]["windows"],
+        json!({ "certificateThumbprint": "A1B2", "timestampUrl": "http://timestamp.digicert.com" })
+    );
+    let command = config(r#"sign_command = ["trusted-signing-cli", "-d", "Acme Notes", "%1"]"#);
+    assert_eq!(
+        command.tauri_config()["bundle"]["windows"],
+        json!({ "signCommand": { "cmd": "trusted-signing-cli", "args": ["-d", "Acme Notes", "%1"] } })
+    );
+    // Tauri merges the Windows file last, so a method there would win over Lairport Cloud's.
+    for config in [&certificate, &command] {
+        assert_eq!(config.desktop_tauri_config("windows").get("bundle"), None);
+    }
+    let unsigned = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert_eq!(unsigned.tauri_config()["bundle"].get("windows"), None);
+
+    assert_eq!(
+        only_problem("[desktop.windows]\ncertificate_thumbprint = \"A1B2\"\nsign_command = [\"sign\", \"%1\"]"),
+        (
+            "desktop.windows.sign_command".into(),
+            10,
+            "`desktop.windows` has a certificate and a sign command".into(),
+            "keep one of them".into()
+        )
+    );
+    // Tauri fills in only an argument that is `%1` and nothing else.
+    for command in [r#"["sign"]"#, "[]", r#"["%1"]"#, r#"["sign", "--in=%1"]"#] {
+        assert_eq!(
+            only_problem(&format!("[desktop.windows]\nsign_command = {command}")),
+            (
+                "desktop.windows.sign_command".into(),
+                9,
+                "`desktop.windows.sign_command` never names the file to sign".into(),
+                "add `%1` where the file's path goes".into()
+            )
+        );
+    }
 }
 
 #[test]
@@ -866,6 +1096,7 @@ fn the_schema_documents_every_table() {
             "dev",
             "ios",
             "android",
+            "desktop",
             "icon",
             "splash",
             "deep_links",

@@ -29,6 +29,7 @@ mod generate;
 mod guards;
 mod icons;
 mod json_schema;
+mod navigation;
 mod parse;
 mod plugins;
 mod properties;
@@ -42,6 +43,7 @@ pub use generate::{
     ANDROID_ROOT_GRADLE, ANDROID_SIGNING_ENV, ANDROID_STRINGS, GeneratedFile, MAIN_WINDOW, OFFLINE_PAGE_PATH,
 };
 pub use json_schema::json_schema;
+pub use navigation::PageChrome;
 pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Scope, Stage};
 pub use properties::parse_properties;
 pub use schema::*;

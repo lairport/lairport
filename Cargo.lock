@@ -2184,6 +2184,7 @@ dependencies = [
  "miette",
  "plist",
  "regex",
+ "regex-syntax",
  "schemars",
  "serde",
  "serde_json",

@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::plugins::cfg_attribute;
-use crate::validate::{ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, DEEP_LINK_ARGUMENT, PURPOSE_PREFIX, whole_argument};
+use crate::validate::{
+    ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, DEEP_LINK_ARGUMENT, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH,
+    PURPOSE_PREFIX, whole_argument,
+};
 use crate::{Config, DESKTOPS, Os, PHONES, Plugin, Scope, ShellArg};
 
 /// A file `lairport sync` writes, relative to `apps/native`.
@@ -804,13 +807,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         backdrop?.removeFromSuperview()
         backdrop = nil
 
-        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42,
-        // or /{household}/lists for /sunny-house/lists/7.
+        // The tab the page is under, such as /receipts for /receipts/42, or /{household}/lists for
+        // /sunny-house/lists/7. Of two, the one that ranks higher, and then the first.
         let current = tabs.indices
             .filter { parameters(tabs[$0].path, page) != nil }
-            .max { tabs[$0].path.count < tabs[$1].path.count }
-        for index in tabs.indices {
-            routeValues.merge(parameters(tabs[index].path, page) ?? [:]) { $1 }
+            .max { rank(tabs[$0].path) < rank(tabs[$1].path) }
+        if let current = current {
+            routeValues.merge(parameters(tabs[current].path, page) ?? [:]) { $1 }
         }
         // Until the tab's page finishes loading, its last address is where the tap landed.
         if tabTapped {
@@ -1428,6 +1431,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private func segments(_ path: String) -> [Substring] {
         path.split(separator: "/")
+    }
+
+    // Tabs rank by their segments, then by their plain ones: /{household}/lists and /settings both
+    // win over /{household}.
+    private func rank(_ pattern: String) -> (Int, Int) {
+        let parts = segments(pattern)
+        return (parts.count, parts.filter { !$0.hasPrefix("{") }.count)
     }
 
     // The values a tab's path takes from a page under it, such as ["household": "sunny-house"]
@@ -2116,12 +2126,13 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         closeSheet()
-        // The tab whose path is the longest prefix of the page's, such as /receipts for /receipts/42,
-        // or /{household}/lists for /sunny-house/lists/7.
+        // The tab the page is under, such as /receipts for /receipts/42, or /{household}/lists for
+        // /sunny-house/lists/7. Of two, the one with more segments, then with more plain ones, so
+        // /settings wins over /{household}, and then the first.
         val current = tabs.indices
             .filter { parameters(tabs[it].path, path) != null }
-            .maxByOrNull { tabs[it].path.length }
-        tabs.forEach { tab -> parameters(tab.path, path)?.let { routeValues.putAll(it) } }
+            .maxWithOrNull(compareBy<Int>({ segments(tabs[it].path).size }, { plainSegments(tabs[it].path) }))
+        if (current != null) parameters(tabs[current].path, path)?.let { routeValues.putAll(it) }
         if (tabTapped) {
             tabLanding = webView.url
             tabTapped = false
@@ -2517,6 +2528,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     private fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
+
+    private fun plainSegments(pattern: String): Int = segments(pattern).count { !it.startsWith("{") }
 
     // The values a tab's path takes from a page under it, such as {household=sunny-house} for
     // /{household}/lists and /sunny-house/lists/7, or null when the page isn't under it.
@@ -2944,10 +2957,10 @@ impl Config {
             "label": MAIN_WINDOW,
             "title": self.app.name,
             "url": if self.picks_server() { "index.html" } else { self.server.start_path.as_str() },
-            "width": 1200,
-            "height": 800,
-            "minWidth": 360,
-            "minHeight": 480,
+            "width": self.desktop.width,
+            "height": self.desktop.height,
+            "minWidth": LOWEST_WINDOW_WIDTH,
+            "minHeight": LOWEST_WINDOW_HEIGHT,
             "center": true,
             // Files dropped on the window reach the page, as in a browser, rather than Tauri.
             "dragDropEnabled": false,
@@ -3068,6 +3081,18 @@ impl Config {
             && !crate::validate::is_local(&url)
         {
             config["bundle"]["homepage"] = json!(self.server.url);
+        }
+        // Not in `tauri.windows.conf.json`: Tauri merges that file last, so a signing method there
+        // would win over the one Lairport Cloud passes on the command line.
+        let signing = &self.desktop.windows;
+        if let Some(thumbprint) = &signing.certificate_thumbprint {
+            config["bundle"]["windows"]["certificateThumbprint"] = json!(thumbprint);
+        }
+        if let Some(url) = &signing.timestamp_url {
+            config["bundle"]["windows"]["timestampUrl"] = json!(url);
+        }
+        if let Some([program, args @ ..]) = signing.sign_command.as_deref() {
+            config["bundle"]["windows"]["signCommand"] = json!({ "cmd": program, "args": args });
         }
         if let Some(team_id) = &self.ios.team_id {
             config["bundle"]["iOS"]["developmentTeam"] = json!(team_id);

@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::plugins::{Os, PHONES};
 use crate::validate::{
     APP_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK,
-    LOWEST_MIN_SDK, MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN,
-    PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
-    VARIABLE_PATTERN,
+    LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH, MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN,
+    PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN,
+    SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -30,6 +30,9 @@ pub struct Config {
     /// Android settings.
     #[serde(default)]
     pub android: Android,
+    /// The desktop app's window, and how its Windows installer is signed.
+    #[serde(default)]
+    pub desktop: Desktop,
     /// The app icon.
     #[serde(default)]
     pub icon: Icon,
@@ -384,6 +387,47 @@ impl Default for Android {
     fn default() -> Self {
         Self { min_sdk: default_min_sdk(), target_sdk: None, compile_sdk: None, meta_data: Default::default() }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Desktop {
+    /// The width of the window when the app first starts, at least 360.
+    #[serde(default = "default_desktop_width")]
+    #[schemars(range(min = LOWEST_WINDOW_WIDTH))]
+    pub width: u32,
+    /// The height of the window when the app first starts, at least 480.
+    #[serde(default = "default_desktop_height")]
+    #[schemars(range(min = LOWEST_WINDOW_HEIGHT))]
+    pub height: u32,
+    /// How `lairport build desktop` signs the Windows app and its installer: with a certificate on
+    /// your machine, or with a command. Without either, Windows warns people who install the app.
+    #[serde(default)]
+    pub windows: WindowsSigning,
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Self { width: default_desktop_width(), height: default_desktop_height(), windows: WindowsSigning::default() }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct WindowsSigning {
+    /// The SHA-1 thumbprint of the code signing certificate, from the certificate's details in
+    /// Windows' certificate store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2"]))]
+    pub certificate_thumbprint: Option<String>,
+    /// The timestamp server of the certificate's issuer, which keeps the signature valid after the
+    /// certificate expires. Goes with `certificate_thumbprint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["http://timestamp.digicert.com"]))]
+    pub timestamp_url: Option<String>,
+    /// A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the
+    /// cloud: the program, then each argument. The argument `%1` becomes the file's path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = [["trusted-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]]))]
+    pub sign_command: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -885,7 +929,9 @@ pub struct Tab {
     pub title: String,
     /// The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages
     /// under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it
-    /// matches any value, and the tab opens with the value from the last page that had one.
+    /// matches any value, and the tab opens with the value from the last page that had one. When
+    /// two tabs match a page, the one with more segments wins, then the one with fewer parameters,
+    /// then the first.
     #[schemars(extend("examples" = ["/dashboard"]))]
     pub path: String,
     /// A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android.
@@ -911,6 +957,9 @@ pub enum TabIcon {
     Cart,
     Chart,
     Chat,
+    Check,
+    Edit,
+    Filter,
     Folder,
     Heart,
     Home,
@@ -921,7 +970,9 @@ pub enum TabIcon {
     Plus,
     Search,
     Settings,
+    Share,
     Star,
+    Trash,
     User,
     Wallet,
 }
@@ -938,6 +989,9 @@ impl TabIcon {
             Self::Cart => ("cart", "shopping_cart"),
             Self::Chart => ("chart.bar", "bar_chart"),
             Self::Chat => ("bubble.left", "chat"),
+            Self::Check => ("checkmark", "check"),
+            Self::Edit => ("pencil", "edit"),
+            Self::Filter => ("line.3.horizontal.decrease", "filter_list"),
             Self::Folder => ("folder", "folder"),
             Self::Heart => ("heart", "favorite"),
             Self::Home => ("house", "home"),
@@ -948,7 +1002,9 @@ impl TabIcon {
             Self::Plus => ("plus", "add"),
             Self::Search => ("magnifyingglass", "search"),
             Self::Settings => ("gearshape", "settings"),
+            Self::Share => ("square.and.arrow.up", "share"),
             Self::Star => ("star", "star"),
+            Self::Trash => ("trash", "delete"),
             Self::User => ("person", "person"),
             Self::Wallet => ("creditcard", "account_balance_wallet"),
         }
@@ -957,7 +1013,8 @@ impl TabIcon {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Rule {
-    /// Regular expressions matched against the URL path, such as `/edit$`.
+    /// Regular expressions matched against the URL path, such as `/edit$`, in the syntax that iOS
+    /// and Android share.
     #[schemars(extend("examples" = [["/edit$"]]))]
     pub patterns: Vec<String>,
     /// How matching pages open: `push`, the default; `modal`, which opens them in a sheet over the
@@ -1186,6 +1243,12 @@ fn default_ios_minimum() -> String {
 }
 fn default_ipad() -> bool {
     true
+}
+fn default_desktop_width() -> u32 {
+    1200
+}
+fn default_desktop_height() -> u32 {
+    800
 }
 fn default_min_sdk() -> u32 {
     24

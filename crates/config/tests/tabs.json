@@ -1,0 +1,26 @@
+[
+    {
+        "tabs": ["/dashboard", "/settings"],
+        "pages": { "/dashboard": 0, "/settings/profile": 1, "/settings-old": null, "/login": null, "/": null }
+    },
+    {
+        "tabs": ["/{household}", "/settings"],
+        "pages": { "/settings": 1, "/settings/profile": 1, "/sunny-house": 0, "/sunny-house/lists/7": 0, "/": null }
+    },
+    {
+        "tabs": ["/settings", "/{organization_name}/projects", "/{organization_name}"],
+        "pages": { "/settings": 0, "/settings/projects": 1, "/acme/projects/7": 1, "/acme": 2, "/acme/members": 2 }
+    },
+    {
+        "tabs": ["/", "/receipts", "/receipts/new"],
+        "pages": { "/": 0, "/help": 0, "/receipts": 1, "/receipts/42": 1, "/receipts/new": 2, "/receipts/new/": 2 }
+    },
+    {
+        "tabs": ["/{team}", "/{user}"],
+        "pages": { "/acme": 0, "/acme/7": 0 }
+    },
+    {
+        "tabs": ["/{team}/members", "/acme/{page}", "/acme/members"],
+        "pages": { "/acme/members": 2, "/acme/files": 1, "/other/members": 0, "/other/files": null }
+    }
+]

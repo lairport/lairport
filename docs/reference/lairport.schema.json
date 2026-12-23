@@ -35,6 +35,15 @@
         "min_sdk": 24
       }
     },
+    "desktop": {
+      "$ref": "#/$defs/Desktop",
+      "description": "The desktop app's window, and how its Windows installer is signed.",
+      "default": {
+        "width": 1200,
+        "height": 800,
+        "windows": {}
+      }
+    },
     "icon": {
       "$ref": "#/$defs/Icon",
       "description": "The app icon.",
@@ -569,6 +578,79 @@
             "type": "string"
           },
           "description": "`<meta-data>` entries for the app's manifest, such as\n`\"com.google.android.geo.API_KEY\" = \"${GOOGLE_MAPS_KEY}\"`. `${NAME}` comes from the\nenvironment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,\nsuch as `@xml/config`, refers to a resource."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Desktop": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 360,
+          "description": "The width of the window when the app first starts, at least 360.",
+          "default": 1200
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 480,
+          "description": "The height of the window when the app first starts, at least 480.",
+          "default": 800
+        },
+        "windows": {
+          "$ref": "#/$defs/WindowsSigning",
+          "description": "How `lairport build desktop` signs the Windows app and its installer: with a certificate on\nyour machine, or with a command. Without either, Windows warns people who install the app.",
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "WindowsSigning": {
+      "type": "object",
+      "properties": {
+        "certificate_thumbprint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The SHA-1 thumbprint of the code signing certificate, from the certificate's details in\nWindows' certificate store.",
+          "examples": [
+            "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2"
+          ]
+        },
+        "timestamp_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The timestamp server of the certificate's issuer, which keeps the signature valid after the\ncertificate expires. Goes with `certificate_thumbprint`.",
+          "examples": [
+            "http://timestamp.digicert.com"
+          ]
+        },
+        "sign_command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the\ncloud: the program, then each argument. The argument `%1` becomes the file's path.",
+          "examples": [
+            [
+              "trusted-signing-cli",
+              "-e",
+              "https://eus.codesigning.azure.net",
+              "-a",
+              "acme",
+              "-c",
+              "acme-apps",
+              "%1"
+            ]
+          ]
         }
       },
       "additionalProperties": false
@@ -1304,7 +1386,7 @@
         },
         "path": {
           "type": "string",
-          "description": "The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages\nunder it. A segment in braces, such as `/{household}/lists`, is a route parameter: it\nmatches any value, and the tab opens with the value from the last page that had one.",
+          "description": "The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages\nunder it. A segment in braces, such as `/{household}/lists`, is a route parameter: it\nmatches any value, and the tab opens with the value from the last page that had one. When\ntwo tabs match a page, the one with more segments wins, then the one with fewer parameters,\nthen the first.",
           "examples": [
             "/dashboard"
           ]
@@ -1346,6 +1428,9 @@
         "cart",
         "chart",
         "chat",
+        "check",
+        "edit",
+        "filter",
         "folder",
         "heart",
         "home",
@@ -1356,7 +1441,9 @@
         "plus",
         "search",
         "settings",
+        "share",
         "star",
+        "trash",
         "user",
         "wallet"
       ],
@@ -1406,7 +1493,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Regular expressions matched against the URL path, such as `/edit$`.",
+          "description": "Regular expressions matched against the URL path, such as `/edit$`, in the syntax that iOS\nand Android share.",
           "examples": [
             [
               "/edit$"
@@ -1795,6 +1882,15 @@
           "description": "Android settings.",
           "default": {
             "min_sdk": 24
+          }
+        },
+        "desktop": {
+          "$ref": "#/$defs/Desktop",
+          "description": "The desktop app's window, and how its Windows installer is signed.",
+          "default": {
+            "width": 1200,
+            "height": 800,
+            "windows": {}
           }
         },
         "icon": {

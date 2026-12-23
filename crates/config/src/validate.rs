@@ -57,6 +57,10 @@ pub(crate) const LOWEST_MIN_SDK: u32 = 24;
 /// androidx.core 1.17 and Tauri's Android libraries refuse to build against less (hardening run).
 pub(crate) const LOWEST_COMPILE_SDK: u32 = 36;
 
+/// The smallest window of the desktop app.
+pub(crate) const LOWEST_WINDOW_WIDTH: u32 = 360;
+pub(crate) const LOWEST_WINDOW_HEIGHT: u32 = 480;
+
 /// Whether `url` is this machine: `localhost` or a loopback address.
 pub(crate) fn is_local(url: &Url) -> bool {
     match url.host() {
@@ -401,6 +405,8 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         }
     }
 
+    validate_desktop(config, &mut invalid);
+
     if !config.icon.source.to_lowercase().ends_with(".png") {
         invalid(
             path("icon.source"),
@@ -530,7 +536,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
                     at.clone().key("patterns").index(pattern_index),
                     format!("`{pattern}` is not a valid regular expression"),
                     &reason,
-                    Some("patterns use Rust regex syntax: https://docs.rs/regex/#syntax".into()),
+                    Some("use a regular expression that works on iOS and Android, such as `/edit$`".into()),
                 );
             }
         }
@@ -971,6 +977,42 @@ fn closest_or_all(name: &str, prefix: &str, known: &[&str]) -> String {
 
 fn quoted(names: &[&str]) -> String {
     names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
+}
+
+fn validate_desktop(config: &Config, invalid: &mut Report<'_>) {
+    let desktop = &config.desktop;
+    for (key, size, lowest) in
+        [("width", desktop.width, LOWEST_WINDOW_WIDTH), ("height", desktop.height, LOWEST_WINDOW_HEIGHT)]
+    {
+        if size < lowest {
+            invalid(
+                path("desktop").key(key),
+                format!("`desktop.{key}` must be at least {lowest}"),
+                "too small",
+                Some("the page needs that much room".into()),
+            );
+        }
+    }
+
+    let Some(command) = &desktop.windows.sign_command else { return };
+    let at = path("desktop.windows.sign_command");
+    if desktop.windows.certificate_thumbprint.is_some() {
+        invalid(
+            at.clone(),
+            "`desktop.windows` has a certificate and a sign command".into(),
+            "second way to sign",
+            Some("keep one of them".into()),
+        );
+    }
+    // Tauri replaces only an argument that is exactly `%1`, and never the program.
+    if !command.iter().skip(1).any(|arg| arg == "%1") {
+        invalid(
+            at,
+            "`desktop.windows.sign_command` never names the file to sign".into(),
+            "no `%1`",
+            Some("add `%1` where the file's path goes".into()),
+        );
+    }
 }
 
 fn validate_oauth(config: &Config, invalid: &mut Report<'_>) {
