@@ -4361,6 +4361,11 @@ function appFile(method: string, path: string): { path: string; options: { baseD
         throw needsApp(method, 'fs');
     }
 
+    // Without this, null would be a file named `null`.
+    if (!path) {
+        throw new Error(`\`native.${method}\` needs a path. The file pickers resolve null when your user cancels.`);
+    }
+
     // One letter before the colon is a Windows drive.
     if (/^([a-z][a-z\d+.-]+:\/|(blob|data|file):)/i.test(path)) {
         throw new Error(
@@ -4553,7 +4558,7 @@ const files = {
      *
      * ```ts
      * const { path, name } = await native.files.download(signedUrl);
-     * const report = native.isDesktop() ? await native.files.move(path, name) : path;
+     * const report = native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path;
      * const text = await native.files.readText(report);
      * ```
      */
@@ -6901,18 +6906,19 @@ const shell = {
     /**
      * Runs the command called `name` and waits for it to end. `args` has a value for each of the
      * command's `args`, in order. Rejects when one doesn't match its pattern. A command that fails
-     * still resolves, so check `code`.
+     * still resolves, so check `code`. Output is read as UTF-8, with `\uFFFD` for bytes that aren't.
      *
      * ```ts
      * const { code, stderr } = await native.shell.run('convert', ['-i', 'holiday.mov']);
      * ```
      */
     async run(name: string, args: string[] = []): Promise<ShellOutput> {
-        // The app refuses `env`, `cwd`, and `sidecar`, even as null.
+        // Without an encoding, one byte that isn't UTF-8 rejects a command that already ran. The app
+        // refuses every other option, even as null.
         const { code, stdout, stderr } = await callDesktop<ShellOutput>('shell.run', 'shell', 'plugin:shell|execute', {
             program: name,
             args,
-            options: {},
+            options: { encoding: 'utf-8' },
         });
 
         return { code, stdout, stderr };
@@ -6921,11 +6927,54 @@ const shell = {
 
 /** A shortcut of this page, with everything that hears it. */
 interface PageShortcut {
+    /** As the page wrote it first. */
+    shortcut: string;
     callbacks: Set<() => void>;
     ready: Promise<void>;
 }
 
+/** This page's shortcuts, by their `shortcutKey`. */
 const pageShortcuts = new Map<string, PageShortcut>();
+
+/** The app's other names for a modifier or a key. */
+const SHORTCUT_ALIASES: Record<string, string> = {
+    CTRL: 'CONTROL',
+    OPTION: 'ALT',
+    CMD: 'SUPER',
+    COMMAND: 'SUPER',
+    ESC: 'ESCAPE',
+    PAUSEBREAK: 'PAUSE',
+    MEDIATRACKPREVIOUS: 'MEDIATRACKPREV',
+    NUMPADPLUS: 'NUMPADADD',
+    '`': 'BACKQUOTE',
+    '\\': 'BACKSLASH',
+    '[': 'BRACKETLEFT',
+    ']': 'BRACKETRIGHT',
+    ',': 'COMMA',
+    '=': 'EQUAL',
+    '-': 'MINUS',
+    '.': 'PERIOD',
+    "'": 'QUOTE',
+    ';': 'SEMICOLON',
+    '/': 'SLASH',
+};
+
+/** One text for every way to write a shortcut, as the app takes `Ctrl+Shift+K` and `shift+control+KeyK` for the same. */
+function shortcutKey(shortcut: string): string {
+    const parts = shortcut.split('+').map((part) => {
+        const name = part
+            .trim()
+            .toUpperCase()
+            .replace(/^(COMMAND|CMD)OR(CONTROL|CTRL)$/, native.platform() === 'macos' ? 'SUPER' : 'CONTROL')
+            .replace(/^KEY(?=[A-Z]$)|^DIGIT(?=\d$)|^ARROW(?=(UP|DOWN|LEFT|RIGHT)$)|^AUDIO(?=VOLUME)/, '')
+            .replace(/^NUM(?!PAD|LOCK)/, 'NUMPAD');
+
+        return Object.prototype.hasOwnProperty.call(SHORTCUT_ALIASES, name) ? SHORTCUT_ALIASES[name] : name;
+    });
+    const key = parts.pop();
+
+    return [...new Set(parts)].sort().concat(key ?? '').join('+');
+}
 
 /** The last change to the app's shortcuts. The next waits for it, so they apply in order. */
 let shortcutChange: Promise<unknown> = Promise.resolve();
@@ -6952,6 +7001,33 @@ async function claimShortcut(shortcut: string, callbacks: Set<() => void>): Prom
     await call('plugin:global-shortcut|register', { shortcuts: [shortcut], handler });
 }
 
+let releasesShortcuts = false;
+
+/** Gives the page's shortcuts back when it goes away, as the app would keep them from every other app. */
+function releaseShortcutsWithPage(): void {
+    if (releasesShortcuts) {
+        return;
+    }
+
+    releasesShortcuts = true;
+    window.addEventListener?.('pagehide', () => {
+        // Sent at once, as a page that goes away gets no answers to wait for. One call each, as
+        // Windows stops at the first shortcut it doesn't have.
+        for (const { shortcut } of pageShortcuts.values()) {
+            call('plugin:global-shortcut|unregister', { shortcuts: [shortcut] }).catch(() => {});
+        }
+    });
+    window.addEventListener?.('pageshow', (event) => {
+        // The back button can bring the page back as it was.
+        if (event.persisted) {
+            for (const entry of pageShortcuts.values()) {
+                entry.ready = changeShortcuts(() => claimShortcut(entry.shortcut, entry.callbacks));
+                entry.ready.catch(warnOfFailure);
+            }
+        }
+    });
+}
+
 /**
  * Keyboard shortcuts that reach the desktop app while another app is in front.
  *
@@ -6961,7 +7037,7 @@ async function claimShortcut(shortcut: string, callbacks: Set<() => void>): Prom
 const shortcuts = {
     /**
      * Calls `callback` each time the user presses `shortcut`, and resolves a function that removes
-     * it. A shortcut needs Ctrl, Alt, Cmd, or Super, or a function or media key.
+     * it. So does leaving the page with a full page load. A shortcut needs Ctrl, Alt, Cmd, or Super, or a function or media key.
      * `CommandOrControl` is Cmd on a Mac and Ctrl elsewhere. Rejects when another app has the
      * shortcut.
      *
@@ -6974,12 +7050,15 @@ const shortcuts = {
             throw needsApp('shortcuts.register', 'global-shortcut', 'desktop app');
         }
 
-        let entry = pageShortcuts.get(shortcut);
+        releaseShortcutsWithPage();
+
+        const key = shortcutKey(shortcut);
+        let entry = pageShortcuts.get(key);
 
         if (!entry) {
             const callbacks = new Set<() => void>();
-            entry = { callbacks, ready: changeShortcuts(() => claimShortcut(shortcut, callbacks)) };
-            pageShortcuts.set(shortcut, entry);
+            entry = { shortcut, callbacks, ready: changeShortcuts(() => claimShortcut(shortcut, callbacks)) };
+            pageShortcuts.set(key, entry);
         }
 
         const { callbacks, ready } = entry;
@@ -6988,8 +7067,8 @@ const shortcuts = {
         callbacks.add(hear);
 
         const forget = () => {
-            if (pageShortcuts.get(shortcut)?.callbacks === callbacks) {
-                pageShortcuts.delete(shortcut);
+            if (pageShortcuts.get(key)?.callbacks === callbacks) {
+                pageShortcuts.delete(key);
             }
         };
 

@@ -251,6 +251,17 @@ describe('reading and writing files', () => {
         },
     );
 
+    it.each([null, undefined, ''])('refuses the path %j, as from a picker the user cancelled', async (path) => {
+        const invoke = inApp(mac);
+
+        for (const [method, run] of Object.entries(calls(path as string))) {
+            expect((await rejection(run())).message).toBe(
+                `\`native.files.${method}\` needs a path. The file pickers resolve null when your user cancels.`,
+            );
+        }
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
     it('throws an UnsupportedError in a browser, and in an app without the plugin', async () => {
         for (const [method, run] of Object.entries(calls('a.txt'))) {
             globals.window = {};

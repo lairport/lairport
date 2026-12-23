@@ -283,8 +283,8 @@ describe('native.shell', () => {
         expect(await native.shell.run('convert', ['-i', 'a.mov'])).toEqual({ code: 1, stdout: 'out', stderr: 'err' });
         await native.shell.run('version');
         expect(invoke.mock.calls).toEqual([
-            ['plugin:shell|execute', { program: 'convert', args: ['-i', 'a.mov'], options: {} }],
-            ['plugin:shell|execute', { program: 'version', args: [], options: {} }],
+            ['plugin:shell|execute', { program: 'convert', args: ['-i', 'a.mov'], options: { encoding: 'utf-8' } }],
+            ['plugin:shell|execute', { program: 'version', args: [], options: { encoding: 'utf-8' } }],
         ]);
     });
 });
@@ -292,11 +292,22 @@ describe('native.shell', () => {
 describe('native.shortcuts', () => {
     const shortcut = 'CommandOrControl+Shift+K';
 
+    /** What the app makes of the spellings these tests use. */
+    const parsed = (name: string) =>
+        name
+            .toLowerCase()
+            .split('+')
+            .map((part) => part.trim())
+            .map((part) => ({ commandorcontrol: 'super', cmdorctrl: 'super', cmd: 'super', ctrl: 'control', option: 'alt' })[part] ?? part)
+            .map((part) => ({ keyk: 'k', digit1: '1', slash: '/', arrowup: 'up', num1: 'numpad1', numplus: 'numpadadd', numpadplus: 'numpadadd', esc: 'escape' })[part] ?? part)
+            .sort()
+            .join('+');
+
     /** A desktop app that keeps its shortcuts when the page loads again, and `press`es one. */
     function appWithShortcuts(registered = new Map<string, string>()) {
         const channels = new Map<string, (raw: unknown) => void>();
         const invoke = inApp(mac, (command, args) => {
-            const name = (args?.shortcut ?? (args?.shortcuts as string[])[0]) as string;
+            const name = parsed((args?.shortcut ?? (args?.shortcuts as string[])[0]) as string);
 
             if (command.endsWith('|is_registered')) {
                 return registered.has(name);
@@ -319,7 +330,7 @@ describe('native.shortcuts', () => {
         });
         const press = (name = shortcut) =>
             ['Pressed', 'Released'].forEach((state, index) =>
-                channels.get(registered.get(name) ?? '')?.({ index, message: { shortcut: name, id: 1, state } }),
+                channels.get(registered.get(parsed(name)) ?? '')?.({ index, message: { shortcut: name, id: 1, state } }),
             );
 
         return { invoke, press, registered };
@@ -347,7 +358,7 @@ describe('native.shortcuts', () => {
     });
 
     it('takes over a shortcut from the page that was open before', async () => {
-        const { press } = appWithShortcuts(new Map([[shortcut, 'gone']]));
+        const { press } = appWithShortcuts(new Map([[parsed(shortcut), 'gone']]));
         const callback = vi.fn();
 
         await native.shortcuts.register(shortcut, callback);
@@ -371,6 +382,72 @@ describe('native.shortcuts', () => {
         press();
         expect(first).toHaveBeenCalledOnce();
         expect(registered.size).toBe(1);
+    });
+
+    it.each([
+        ['CommandOrControl+Shift+K', 'shift + Cmd+KeyK'],
+        ['CmdOrCtrl+K', 'Super+k'],
+        ['Ctrl+Option+1', 'Alt+Control+Digit1'],
+        ['Ctrl+/', 'Control+Slash'],
+        ['Alt+Up', 'Option+ArrowUp'],
+        ['Alt+Num1', 'Alt+Numpad1'],
+        ['Alt+NumPlus', 'Alt+NumpadAdd'],
+        ['Alt+Esc', 'Alt+Escape'],
+    ])('shares %s with %s, the same shortcut in other words', async (one, other) => {
+        const { press, registered } = appWithShortcuts();
+        const [first, second] = [vi.fn(), vi.fn()];
+
+        const stop = await native.shortcuts.register(one, first);
+        const stopOther = await native.shortcuts.register(other, second);
+        press(one);
+        expect(first).toHaveBeenCalledOnce();
+        expect(second).toHaveBeenCalledOnce();
+
+        stop();
+        await settled();
+        press(one);
+        expect(second).toHaveBeenCalledTimes(2);
+
+        stopOther();
+        await settled();
+        expect(registered.size).toBe(0);
+    });
+
+    it('keeps different shortcuts apart', async () => {
+        const { press, registered } = appWithShortcuts();
+        const callback = vi.fn();
+        const others = ['Ctrl+K', 'Cmd+Shift+K', 'Alt+1', 'Alt+Num1', 'Alt+NumLock'];
+
+        await native.shortcuts.register('Cmd+K', callback);
+        for (const other of others) {
+            await native.shortcuts.register(other, () => {});
+        }
+        others.forEach(press);
+        expect(callback).not.toHaveBeenCalled();
+        expect(registered.size).toBe(others.length + 1);
+    });
+
+    it('gives its shortcuts back when the page goes away, and takes them again when it returns', async () => {
+        const { press, registered } = appWithShortcuts();
+        const page = new EventTarget();
+        Object.assign(globals.window as object, { addEventListener: page.addEventListener.bind(page) });
+        const callback = vi.fn();
+        await native.shortcuts.register(shortcut, callback);
+        await native.shortcuts.register('Alt+1', () => {});
+
+        page.dispatchEvent(new Event('pagehide'));
+        await settled();
+        expect(registered.size).toBe(0);
+
+        page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+        await settled();
+        expect(registered.size).toBe(0);
+
+        page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        await settled();
+        press();
+        expect(callback).toHaveBeenCalledOnce();
+        expect(registered.size).toBe(2);
     });
 
     it('calls the other callbacks when one throws', async () => {
