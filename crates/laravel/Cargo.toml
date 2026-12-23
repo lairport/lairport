@@ -29,6 +29,7 @@ reqwest = { version = "0.13", default-features = false, features = ["http2"], op
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
+tracing = "0.1"
 
 [[test]]
 name = "push"
@@ -37,3 +38,4 @@ required-features = ["push"]
 [dev-dependencies]
 laravel = { package = "laravel-rust", version = ">=0.2, <0.6", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

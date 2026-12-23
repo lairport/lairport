@@ -1,3 +1,6 @@
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
 use lairport::NativeServiceProvider;
 use lairport::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use laravel::Application;
@@ -180,6 +183,155 @@ async fn an_uninstalled_app_does_not_keep_the_other_devices_from_their_push() {
             assert!(!http.sent().iter().any(|request| request.url().contains("other")));
         })
         .await;
+}
+
+/// Apple's refusal of a push, with the reason it gives.
+fn refusal(status: u16, reason: &str) -> client::FakeResponse {
+    client::response().status(status).json(json!({ "reason": reason }))
+}
+
+/// Sends a push to one iPhone with `APNS_PRODUCTION` unset, for the answers of Apple's development
+/// and production hosts. Returns the send's error, the hosts asked and the devices called gone.
+async fn send_to_an_iphone(
+    development: client::FakeResponse,
+    production: impl Into<client::FakeHandler>,
+) -> (Option<String>, Vec<String>, Vec<String>) {
+    credentials()
+        .scope(async || {
+            let http = client::fake()
+                .with("api.sandbox.push.apple.com/*", development)
+                .with("api.push.apple.com/*", production)
+                .prevent_stray_requests();
+            let events = laravel::event::fake();
+            let user = User { devices: vec![phone(IPHONE, Platform::Ios)] };
+
+            let sent = notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await;
+
+            let hosts = http.sent().iter().map(|request| request.url().split('/').nth(2).unwrap().into()).collect();
+            let gone = events.dispatched::<DeviceGone>().iter().map(|event| event.device.token.clone()).collect();
+            (sent.err().map(|error| format!("{error:#}")), hosts, gone)
+        })
+        .await
+}
+
+const BOTH_HOSTS: [&str; 2] = ["api.sandbox.push.apple.com", "api.push.apple.com"];
+
+/// Keeps what the application logs, for a test to read.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// The warning is logged once per process, so every check of it belongs in this test.
+#[tokio::test]
+async fn a_token_of_the_other_apns_environment_is_sent_there() {
+    let log = Log::default();
+    let writer = log.clone();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish(),
+    );
+
+    for _ in 0..2 {
+        let (error, hosts, gone) = send_to_an_iphone(refusal(400, "BadDeviceToken"), client::response()).await;
+
+        assert_eq!(error, None);
+        assert_eq!(hosts, BOTH_HOSTS);
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(log.matches("an iPhone's token belongs to Apple's other push environment").count(), 1, "{log}");
+    assert!(log.contains("WARN") && log.contains("`APNS_PRODUCTION=true`"), "{log}");
+}
+
+#[tokio::test]
+async fn apns_production_picks_the_host_that_is_asked_first() {
+    app(&[("APNS_KEY", "../push/AuthKey_TEST123456.p8"), ("APNS_KEY_ID", "TEST123456"), ("APNS_PRODUCTION", "true")])
+        .scope(async || {
+            let http = client::fake()
+                .with("api.push.apple.com/*", refusal(400, "BadDeviceToken"))
+                .with("api.sandbox.push.apple.com/*", refusal(400, "BadDeviceToken"))
+                .prevent_stray_requests();
+            let _events = laravel::event::fake();
+            let user = User { devices: vec![phone(IPHONE, Platform::Ios)] };
+
+            notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
+
+            let urls: Vec<String> = http.sent().iter().map(|request| request.url().to_owned()).collect();
+            assert_eq!(
+                urls,
+                [
+                    format!("https://api.push.apple.com/3/device/{IPHONE}"),
+                    format!("https://api.sandbox.push.apple.com/3/device/{IPHONE}"),
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_token_both_environments_refuse_is_gone() {
+    let (error, hosts, gone) = send_to_an_iphone(refusal(400, "BadDeviceToken"), refusal(400, "BadDeviceToken")).await;
+
+    assert_eq!(error, None);
+    assert_eq!(hosts, BOTH_HOSTS);
+    assert_eq!(gone, [IPHONE]);
+}
+
+#[tokio::test]
+async fn a_second_answer_of_410_is_gone() {
+    let (error, hosts, gone) = send_to_an_iphone(refusal(400, "BadDeviceToken"), refusal(410, "Unregistered")).await;
+
+    assert_eq!(error, None);
+    assert_eq!(hosts, BOTH_HOSTS);
+    assert_eq!(gone, [IPHONE]);
+}
+
+#[tokio::test]
+async fn an_outage_on_the_second_host_keeps_the_device() {
+    for (outage, cause) in [
+        (refusal(503, "ServiceUnavailable").into(), "ServiceUnavailable"),
+        (client::failed_connection(), "the connection failed"),
+    ] {
+        let (error, hosts, gone) = send_to_an_iphone(refusal(400, "BadDeviceToken"), outage).await;
+
+        let error = error.expect("the send reports the outage");
+        assert!(
+            error.contains(
+                "Apple refused the token in the environment `APNS_PRODUCTION` picks, and the other one could not be checked: "
+            ),
+            "{error}"
+        );
+        assert!(error.contains(cause), "{error}");
+        assert_eq!(hosts, BOTH_HOSTS);
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_for_one_environment_keeps_the_device() {
+    // The key isn't for the environment that is asked first.
+    let (error, hosts, gone) = send_to_an_iphone(refusal(403, "BadEnvironmentKeyIdInToken"), client::response()).await;
+    let error = error.expect("the send reports the key");
+    assert!(error.contains("`APNS_PRODUCTION`") && error.contains("`APNS_KEY`"), "{error}");
+    assert_eq!(hosts, BOTH_HOSTS[..1]);
+    assert!(gone.is_empty(), "{gone:?}");
+
+    // The key is for the first environment only, so the other can't be checked.
+    let (error, hosts, gone) =
+        send_to_an_iphone(refusal(400, "BadDeviceToken"), refusal(403, "BadEnvironmentKeyIdInToken")).await;
+    let error = error.expect("the send reports the key");
+    assert!(error.contains("could not be checked") && error.contains("BadEnvironmentKeyIdInToken"), "{error}");
+    assert_eq!(hosts, BOTH_HOSTS);
+    assert!(gone.is_empty(), "{gone:?}");
 }
 
 #[tokio::test]

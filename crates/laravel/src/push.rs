@@ -36,13 +36,19 @@
 //! - `APNS_TEAM_ID` and `APNS_TOPIC` default to `ios.team_id` and `app.id` in `lairport.toml`.
 //! - `APNS_PRODUCTION=true` sends to App Store and TestFlight builds rather than development
 //!   builds.
+//!
+//! An iPhone's token works in one of Apple's two push environments. When Apple refuses a token in
+//! the one `APNS_PRODUCTION` picks, the channel tries the other. If the push arrives there, it logs
+//! a warning, once per process, that the setting doesn't match the build. Only a token that both
+//! refuse is reported as gone.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{LazyLock, Mutex};
+use std::fmt;
+use std::sync::{LazyLock, Mutex, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use laravel::config::{Config, Env, Section};
-use laravel::http::client::{self, Client};
+use laravel::http::client::{self, Client, PendingRequest};
 use laravel::notification;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -53,6 +59,12 @@ pub use crate::request::Platform;
 const PAYLOAD_LIMIT: usize = 4096;
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+/// Where Apple takes pushes for App Store and TestFlight builds.
+const APNS_PRODUCTION_URL: &str = "https://api.push.apple.com";
+
+/// Where Apple takes pushes for development builds.
+const APNS_DEVELOPMENT_URL: &str = "https://api.sandbox.push.apple.com";
 
 /// The push channel. Notifiables implement `Receives<Push>` with the devices they use.
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +161,7 @@ impl From<String> for PushMessage {
 }
 
 /// The push credentials, read from `.env`.
-#[derive(Debug, Clone, Section)]
+#[derive(Clone, Section)]
 pub struct PushSettings {
     /// The Firebase service account's JSON key: a path, or the JSON itself.
     #[env("FIREBASE_CREDENTIALS")]
@@ -165,9 +177,26 @@ pub struct PushSettings {
     /// Defaults to `app.id` in `lairport.toml`.
     #[env("APNS_TOPIC")]
     pub apns_topic: Option<String>,
-    /// Send to App Store and TestFlight builds rather than development builds.
+    /// Which of Apple's push environments to try first: `true` for App Store and TestFlight
+    /// builds, `false` for development builds. A token that belongs to the other one is sent
+    /// there, with a warning in the log.
     #[env("APNS_PRODUCTION", default = false)]
     pub apns_production: bool,
+}
+
+/// Hides the two keys, so a logged configuration doesn't hold them.
+impl fmt::Debug for PushSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |key: &Option<String>| key.as_ref().map(|_| format_args!("[redacted]"));
+        f.debug_struct("PushSettings")
+            .field("firebase_credentials", &redacted(&self.firebase_credentials))
+            .field("apns_key", &redacted(&self.apns_key))
+            .field("apns_key_id", &self.apns_key_id)
+            .field("apns_team_id", &self.apns_team_id)
+            .field("apns_topic", &self.apns_topic)
+            .field("apns_production", &self.apns_production)
+            .finish()
+    }
 }
 
 /// Reads the settings from `.env`, with the APNs team and topic from `lairport.toml`.
@@ -191,7 +220,7 @@ impl Push {
             let sent = match device.platform {
                 Platform::Android => firebase(&settings, &device.token, &message).await,
                 // An APNs token is hex. Anything else would change the request's path, so it is
-                // never sent and the device is forgotten, as Apple would answer BadDeviceToken.
+                // never sent and the device is forgotten, as both of Apple's hosts would refuse it.
                 Platform::Ios if !is_apns_token(&device.token) => Err(SendError::BadToken),
                 Platform::Ios => apple(&settings, &device.token, &message).await,
                 // The desktop app has no push, so a desktop device is never sent one.
@@ -212,6 +241,9 @@ impl Push {
                 }
                 Err(SendError::Provider(error)) => {
                     failure.get_or_insert(laravel::Error::from(error).context("couldn't send the push notification"));
+                }
+                Err(SendError::Environment(error)) => {
+                    failure.get_or_insert(error.context("couldn't send the push notification"));
                 }
                 Err(SendError::Setup(message)) => return Err(laravel::Error::msg(message)),
             }
@@ -275,9 +307,13 @@ fn gone(error: &client::Error) -> bool {
             || reason["error"]["status"] == "UNREGISTERED"
             // Firebase answers a token it has never heard of, or has forgotten, with NOT_FOUND.
             || reason["error"]["status"] == "NOT_FOUND"
-            || reason["reason"] == "BadDeviceToken"
             || reason["reason"] == "Unregistered"
     })
+}
+
+/// Whether Apple refused the push for `reason`.
+fn refused_for(error: &client::Error, reason: &str) -> bool {
+    error.response().is_some_and(|response| response.json::<Value>().unwrap_or_default()["reason"] == reason)
 }
 
 #[derive(Deserialize)]
@@ -344,7 +380,51 @@ async fn google_token(account: &ServiceAccount) -> Result<String, SendError> {
     Ok(token.to_owned())
 }
 
+/// Sends to the environment `APNS_PRODUCTION` picks, and once to the other when Apple doesn't know
+/// the token there: Apple gives a token of the other environment and a wrong one the same answer.
 async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> Result<(), SendError> {
+    static MISMATCH: Once = Once::new();
+
+    let (picked, other) = if settings.apns_production {
+        (APNS_PRODUCTION_URL, APNS_DEVELOPMENT_URL)
+    } else {
+        (APNS_DEVELOPMENT_URL, APNS_PRODUCTION_URL)
+    };
+    match apple_request(settings, picked, token, message)?.send().await {
+        Ok(_) => return Ok(()),
+        Err(error) if refused_for(&error, "BadDeviceToken") => {}
+        Err(error) if refused_for(&error, "BadEnvironmentKeyIdInToken") => {
+            return Err(SendError::Environment(laravel::Error::from(error).context(
+                "`APNS_KEY` doesn't work in the environment `APNS_PRODUCTION` picks. Use a key for both of Apple's \
+                 push environments, or change `APNS_PRODUCTION` to match the key",
+            )));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    match apple_request(settings, other, token, message)?.send().await {
+        Ok(_) => {
+            MISMATCH.call_once(|| {
+                tracing::warn!(
+                    "an iPhone's token belongs to Apple's other push environment. Set `APNS_PRODUCTION=true` for App \
+                     Store and TestFlight builds, or remove it for development builds."
+                );
+            });
+            Ok(())
+        }
+        Err(error) if gone(&error) || refused_for(&error, "BadDeviceToken") => Err(SendError::BadToken),
+        Err(error) => Err(SendError::Environment(laravel::Error::from(error).context(
+            "Apple refused the token in the environment `APNS_PRODUCTION` picks, and the other one could not be checked",
+        ))),
+    }
+}
+
+/// The push to one device, for one of Apple's hosts.
+fn apple_request(
+    settings: &PushSettings,
+    host: &str,
+    token: &str,
+    message: &PushMessage,
+) -> Result<PendingRequest, SendError> {
     let missing = |name: &str| SendError::Setup(format!("iPhone push needs `{name}`"));
     let key = settings.apns_key.as_deref().ok_or_else(|| missing("APNS_KEY"))?;
     let key_id = settings.apns_key_id.as_deref().ok_or_else(|| missing("APNS_KEY_ID"))?;
@@ -355,8 +435,6 @@ async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> R
     let key = contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?.replace("\\n", "\n");
     let bearer = apple_token(&key, key_id, team_id)?;
 
-    let endpoint =
-        if settings.apns_production { "https://api.push.apple.com" } else { "https://api.sandbox.push.apple.com" };
     let mut alert = json!({ "title": message.title });
     if let Some(body) = &message.body {
         alert["body"] = json!(body);
@@ -368,17 +446,14 @@ async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> R
     for (key, value) in message.values() {
         payload[key] = json!(value);
     }
-    CLIENT
-        .post(format!("{endpoint}/3/device/{token}"))
+    Ok(CLIENT
+        .post(format!("{host}/3/device/{token}"))
         .header("authorization", format!("bearer {bearer}"))
         .header("apns-topic", topic)
         .header("apns-push-type", "alert")
         .json(payload)
         .timeout(std::time::Duration::from_secs(30))
-        .ensure_successful()
-        .send()
-        .await?;
-    Ok(())
+        .ensure_successful())
 }
 
 /// Apple's provider token, which Apple asks to be reused for up to an hour.
@@ -401,6 +476,8 @@ fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, SendErr
 enum SendError {
     Setup(String),
     Provider(client::Error),
+    /// The push failed because of Apple's environments, which says nothing about the device.
+    Environment(laravel::Error),
     BadToken,
 }
 
@@ -429,7 +506,29 @@ impl From<client::Error> for SendError {
 
 #[cfg(test)]
 mod tests {
-    use super::is_apns_token;
+    use super::{PushSettings, is_apns_token};
+
+    #[test]
+    fn debug_hides_the_keys() {
+        let mut settings = PushSettings {
+            firebase_credentials: Some("firebase-secret".into()),
+            apns_key: Some("apple-secret".into()),
+            apns_key_id: Some("TEST123456".into()),
+            apns_team_id: None,
+            apns_topic: Some("com.acme.app".into()),
+            apns_production: true,
+        };
+        assert_eq!(
+            format!("{settings:?}"),
+            "PushSettings { firebase_credentials: Some([redacted]), apns_key: Some([redacted]), \
+             apns_key_id: Some(\"TEST123456\"), apns_team_id: None, apns_topic: Some(\"com.acme.app\"), \
+             apns_production: true }"
+        );
+
+        settings.firebase_credentials = None;
+        settings.apns_key = None;
+        assert!(format!("{settings:?}").contains("firebase_credentials: None, apns_key: None"));
+    }
 
     #[test]
     fn only_hex_apns_tokens_reach_the_request_path() {
