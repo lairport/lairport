@@ -150,7 +150,7 @@
       "items": {
         "$ref": "#/$defs/Tab"
       },
-      "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open.",
+      "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open. A change needs a new\nbuild. Installed apps keep the tabs they came with, so once you release a tab, keep its\npath: the route must still show the page there. A redirect to a new path hides the tab bar\nin those apps.",
       "default": []
     },
     "header": {
@@ -162,21 +162,21 @@
           "type": "null"
         }
       ],
-      "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`."
+      "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`. A change to `[header]` needs a new build."
     },
     "menu": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/MenuItem"
       },
-      "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`."
+      "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`. A change\nneeds a new build. Installed apps keep the links they came with, so keep each released path\nworking."
     },
     "rules": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Rule"
       },
-      "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off.",
+      "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off. Apps ask your server\nfor the rules, so a deploy changes them in installed apps too.",
       "default": []
     },
     "release": {
@@ -244,6 +244,17 @@
           "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "default": "1.0.0"
+        },
+        "minimum_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The oldest version of the app your server still serves, such as `1.2.0`, on routes with the\n`lairport::minimum_version` middleware. Older apps get a page that asks the user to update.\nA deploy changes it. Raise it only when every store offers that version to everyone, staged\nrollouts included. Without it, your server serves every version. For the oldest iOS version,\nuse `[ios] minimum_version`.",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "examples": [
+            "1.2.0"
+          ]
         },
         "build": {
           "type": "integer",
@@ -345,6 +356,16 @@
             "https://acme.com"
           ]
         },
+        "next_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving.",
+          "examples": [
+            "https://acme.io"
+          ]
+        },
         "start_path": {
           "type": "string",
           "description": "The first page the app opens, such as `/dashboard`.",
@@ -356,7 +377,7 @@
             "type": "string",
             "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
           },
-          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent.",
+          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
           "default": [],
           "examples": [
             [
@@ -452,6 +473,17 @@
           "pattern": "^[A-Z0-9]{10}$",
           "examples": [
             "ABCDE12345"
+          ]
+        },
+        "app_store_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The app's Apple ID in App Store Connect, such as `123456789`, under App Information. The\npage that asks users of an old version to update links to the App Store with it. Without\nit, the page has no link on iOS.",
+          "pattern": "^[0-9]+$",
+          "examples": [
+            "123456789"
           ]
         },
         "info_plist": {
@@ -1740,6 +1772,39 @@
             "null"
           ],
           "description": "The environment whose values the build gets. Defaults to the one named like the profile."
+        },
+        "paths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]"
+          },
+          "description": "The files whose changes start a build, such as `apps/native/**`: `*` matches inside one\nfolder, and `**` matches any depth. A push that changes none of them starts nothing.\nDefaults to every push. The trigger URL always builds.",
+          "examples": [
+            [
+              "apps/native/**",
+              "lairport.toml"
+            ]
+          ]
+        },
+        "ignore_paths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]"
+          },
+          "description": "Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none.",
+          "examples": [
+            [
+              "**/*.md"
+            ]
+          ]
         }
       },
       "required": [
@@ -1815,6 +1880,17 @@
               "pattern": "^\\d+\\.\\d+\\.\\d+$",
               "default": "1.0.0"
             },
+            "minimum_version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The oldest version of the app your server still serves, such as `1.2.0`, on routes with the\n`lairport::minimum_version` middleware. Older apps get a page that asks the user to update.\nA deploy changes it. Raise it only when every store offers that version to everyone, staged\nrollouts included. Without it, your server serves every version. For the oldest iOS version,\nuse `[ios] minimum_version`.",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "examples": [
+                "1.2.0"
+              ]
+            },
             "build": {
               "type": "integer",
               "format": "uint32",
@@ -1865,6 +1941,16 @@
                 "https://acme.com"
               ]
             },
+            "next_url": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages\nstay in the app and may call native code, as `url`'s do. Release a build with it, wait until\nyour users have that build, and only then move the site. Leave it out when you aren't\nmoving.",
+              "examples": [
+                "https://acme.io"
+              ]
+            },
             "start_path": {
               "type": "string",
               "description": "The first page the app opens, such as `/dashboard`.",
@@ -1876,7 +1962,7 @@
                 "type": "string",
                 "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
               },
-              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent.",
+              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
               "default": [],
               "examples": [
                 [
@@ -2079,7 +2165,7 @@
           "items": {
             "$ref": "#/$defs/Tab"
           },
-          "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open.",
+          "description": "The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides\non others, such as the login page, and while the keyboard is open. A change needs a new\nbuild. Installed apps keep the tabs they came with, so once you release a tab, keep its\npath: the route must still show the page there. A redirect to a new path hides the tab bar\nin those apps.",
           "default": []
         },
         "header": {
@@ -2091,21 +2177,21 @@
               "type": "null"
             }
           ],
-          "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`."
+          "description": "The native header: a title bar above each page, with the page's `<Head title>` and a back\nbutton on pages below a tab's own page. `[header]` alone turns it on; turn it off for some\npages with `header = false` in `[[rules]]`. A change to `[header]` needs a new build."
         },
         "menu": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/MenuItem"
           },
-          "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`."
+          "description": "Links in the native header's menu, such as Help or Settings. Needs `[header]`. A change\nneeds a new build. Installed apps keep the links they came with, so keep each released path\nworking."
         },
         "rules": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Rule"
           },
-          "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off.",
+          "description": "Navigation rules, applied in order. A page takes each key from the last matching rule that\nsets it, then from the key's default, the way CSS cascades, so a rule that only sets\n`pull_to_refresh = false` keeps the header an earlier rule turned off. Apps ask your server\nfor the rules, so a deploy changes them in installed apps too.",
           "default": []
         },
         "release": {

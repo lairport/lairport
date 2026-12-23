@@ -134,7 +134,7 @@ fn messages(issues: Vec<Issue>) -> Vec<String> {
 }
 
 /// The three numbers of a version such as `1.2.0-beta.1`.
-fn version_numbers(version: &str) -> Option<[u64; 3]> {
+pub(crate) fn version_numbers(version: &str) -> Option<[u64; 3]> {
     let numbers = version.split(['-', '+']).next()?;
     let numbers: Vec<u64> = numbers.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
     numbers.try_into().ok()

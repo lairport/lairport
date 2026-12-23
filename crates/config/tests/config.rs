@@ -3652,7 +3652,7 @@ fn the_offline_page_keeps_its_server() {
     assert!(open.contains("address(webView, tab.path)"), "{open}");
     // The offline page has no rules of its own to fetch.
     let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
-    assert!(rules.contains("val server = origin(url) ?: return"), "{rules}");
+    assert!(rules.contains("val current = origin(url) ?: return"), "{rules}");
     let origin = between(&android, "    private fun origin(", "\n    }\n");
     assert!(origin.contains(r#"page.host == "tauri.localhost" || page.host == "lairport.localhost") return null"#));
 
@@ -3791,7 +3791,7 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     assert!(allowed.contains(r#"origin(page) != nil, !page.path.hasPrefix("/.well-known/lairport/")"#), "{allowed}");
     assert!(allowed.contains(r#"["token", "code", "state", "signature"].contains($0.name)"#), "{allowed}");
     let reopen = between(&ios, "    private func reopenPage() {", "\n    }\n");
-    assert!(reopen.contains("if origin(first) == origin(page) {"), "{reopen}");
+    assert!(reopen.contains("if sameServer(origin(first), origin(page)) {"), "{reopen}");
     // A page that opens meanwhile, such as a tapped notification's, wins.
     assert!(between(&ios, "left: { [weak self] in", "\n        })").contains("self?.pageToReopen = nil"));
     assert!(between(&ios, "public func visiting(", "\n    }\n").contains("self.pageToReopen = nil"));
@@ -3835,13 +3835,19 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
 fn another_hosts_page_is_under_no_tab() {
     let config = Config::parse(&format!("{FULL}\n[header]\n"), "lairport.toml").unwrap();
     let ios = config.ios_plugin();
-    assert!(ios.contains("if appOrigin == nil { appOrigin = origin(url) }"), "{ios}");
+    assert!(
+        ios.contains("if appOrigin == nil || sameServer(origin(url), appOrigin) { appOrigin = origin(url) }"),
+        "{ios}"
+    );
     assert!(ios.contains("let elsewhere = origin(url) != appOrigin"), "{ios}");
     assert!(ios.contains("let current = elsewhere ? nil : tab(for: page)"), "{ios}");
     assert!(ios.contains("barItems(buttons, menu: onOtherHost ? [] : menuItems)"), "{ios}");
     assert!(ios.contains("let shown = elsewhere || (rule?.header ?? true)"), "{ios}");
     let android = config.android_plugin();
-    assert!(android.contains("if (appOrigin == null) appOrigin = origin(page)"), "{android}");
+    assert!(
+        android.contains("if (appOrigin == null || sameServer(origin(page), appOrigin)) appOrigin = origin(page)"),
+        "{android}"
+    );
     assert!(android.contains("val elsewhere = origin(page) != appOrigin"), "{android}");
     assert!(android.contains("val current = if (elsewhere) null else tabFor(path)"), "{android}");
     assert!(android.contains("fillBar(it, buttons, !onOtherHost)"), "{android}");
@@ -5738,4 +5744,165 @@ fn every_text_of_the_app_can_be_translated() {
         let in_pages = of_the_script.contains(text);
         assert_eq!(spanish.plugins_rs().contains("Traducido"), in_pages, "{text}");
     }
+}
+
+#[test]
+fn a_minimum_version_an_app_store_id_and_a_next_url_are_checked() {
+    let with = |app: &str, server: &str, ios: &str| {
+        let source = MINIMAL.replace("\n[server]", &format!("version = \"1.4.0\"\n{app}\n\n[server]"));
+        format!("{source}{server}\n\n[ios]\n{ios}\n")
+    };
+    let valid = with("minimum_version = \"1.4.0\"", "next_url = \"https://acme.io\"", "app_store_id = \"123456789\"");
+    let config = Config::parse(&valid, "lairport.toml").unwrap();
+    assert_eq!(config.app.minimum_version.as_deref(), Some("1.4.0"));
+    assert_eq!(config.server.next_url.as_deref(), Some("https://acme.io"));
+    assert_eq!(config.ios.app_store_id.as_deref(), Some("123456789"));
+
+    // Versions compare as numbers, so 1.10.0 is newer than 1.4.0. Every problem shows at once.
+    let error = errors(&with(
+        "minimum_version = \"1.10.0\"",
+        "next_url = \"https://ACME.com:443/\"",
+        "app_store_id = \"id123456789\"",
+    ));
+    let help = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        summary(&error),
+        [
+            (
+                "app.minimum_version".into(),
+                Some(5),
+                "`1.10.0` is newer than `app.version`, so no app could open your pages".into(),
+                help("set `minimum_version` to `1.4.0` or lower")
+            ),
+            (
+                "server.next_url".into(),
+                Some(9),
+                "`next_url` has the same address as `url`".into(),
+                help("remove `next_url`, or set it to the new address")
+            ),
+            (
+                "ios.app_store_id".into(),
+                Some(12),
+                "`id123456789` is not an App Store ID".into(),
+                help("use only the digits, such as `123456789`, from App Information in App Store Connect")
+            ),
+        ]
+    );
+
+    let first = |source: &str| {
+        let error = errors(source);
+        assert_eq!(error.issues().len(), 1, "{source}");
+        let (path, _, message, help) = summary(&error).remove(0);
+        (path, message, help.unwrap())
+    };
+    assert_eq!(
+        first(&with("minimum_version = \"1.4\"", "", "")),
+        (
+            "app.minimum_version".into(),
+            "`1.4` is not a version".into(),
+            "use three numbers, such as `1.2.0`".to_owned()
+        )
+    );
+    for (url, message, fix) in [
+        ("acme", "`acme` is not a URL: relative URL without a base", "use the full address, such as `https://acme.io`"),
+        ("http://acme.io", "`http://acme.io` must use https", "use an https URL, such as `https://acme.io`"),
+        (
+            "https://acme.io/app",
+            "`server.next_url` must be an origin, without a path",
+            "set `next_url = \"https://acme.io\"`",
+        ),
+        (
+            "https://meir:s3cret@acme.io",
+            "`server.next_url` cannot hold a user name or password",
+            "use the bare origin, such as `https://acme.com`; everything in lairport.toml ships inside the app",
+        ),
+    ] {
+        let found = first(&with("", &format!("next_url = \"{url}\""), ""));
+        assert_eq!(found, ("server.next_url".into(), message.into(), fix.to_owned()));
+    }
+}
+
+/// An app keeps its tabs, native calls and native screens when its site moves to another domain.
+#[test]
+fn both_addresses_of_a_site_that_moves_are_the_apps_own() {
+    let moving = format!("{MINIMAL}allowed_hosts = [\"auth.acme.com\"]\nnext_url = \"https://Acme.io/\"\n");
+    let config = Config::parse(&moving, "lairport.toml").unwrap();
+    let origins = config.native_origins();
+    assert_eq!(origins, ["https://acme.com/*", "https://acme.io/*"]);
+    assert_eq!(config.capability("mobile", &origins)["remote"]["urls"], json!(origins));
+    for file in config.generated_files(&[]) {
+        if matches!(file.path.as_str(), "capabilities/mobile.json" | "capabilities/desktop.json") {
+            assert!(file.contents.contains("https://acme.io/*"), "{}", file.path);
+        }
+    }
+
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains(r#"const HOSTS: &[&str] = &["acme.com", "acme.io", "auth.acme.com"];"#), "{plugins}");
+    assert!(plugins.contains(r#"const ORIGINS: &[&str] = &["https://acme.com", "https://acme.io"];"#), "{plugins}");
+    let settings = &config.path_configuration()["settings"];
+    assert_eq!(settings["allowed_hosts"], json!(["acme.com", "acme.io", "auth.acme.com"]));
+
+    let ios = config.ios_plugin();
+    assert!(
+        ios.contains(r#"private let serverAddresses: [String] = ["https://acme.com", "https://acme.io"]"#),
+        "{ios}"
+    );
+    let on_server = between(&ios, "    private func onServer(", "\n    }\n");
+    assert!(on_server.contains("return sameServer(origin(url), server)"), "{on_server}");
+    let android = config.android_plugin();
+    assert!(android.contains(r#"private val serverAddresses = listOf("https://acme.com", "https://acme.io")"#));
+    assert!(android.contains("url != null && sameServer(origin(url), appOrigin)"), "{android}");
+
+    // The app opens on the old address, and the site sends it to the new one.
+    for (code, reopens) in [
+        (&ios, "if sameServer(origin(first), origin(page)) {"),
+        (&android, "if (sameServer(origin(url), origin(saved))) {"),
+    ] {
+        assert!(code.contains(reopens), "{reopens}");
+    }
+    let rules = between(&ios, "    private func fetchRules(", "\n    }\n");
+    assert!(rules.contains("let server = sameServer(current, rulesServer) ? rulesServer! : current"), "{rules}");
+    let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
+    assert!(rules.contains("val server = rulesServer?.takeIf { sameServer(current, it) } ?: current"), "{rules}");
+
+    // Without the key, only `server.url` is.
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert_eq!(config.native_origins(), ["https://acme.com/*"]);
+    assert!(config.ios_plugin().contains(r#"serverAddresses: [String] = ["https://acme.com"]"#));
+}
+
+#[test]
+fn an_automation_can_build_for_some_paths_only() {
+    let automation = |keys: &str| {
+        format!(
+            "{MINIMAL}\n[cloud]\nrepo = \"acme/notes\"\n\n[[cloud.automations]]\nname = \"QA\"\nbranch = \"main\"\n{keys}\n"
+        )
+    };
+    let written = |keys: &str| {
+        let cloud = Config::parse(&automation(keys), "lairport.toml").unwrap().cloud.unwrap();
+        toml::to_string(&cloud.automations[0]).unwrap()
+    };
+    // `paths = []` clears the dashboard's paths, and a file without the key leaves them alone.
+    assert!(!written("").contains("paths"), "{}", written(""));
+    assert!(written("paths = []").contains("paths = []\n"), "{}", written("paths = []"));
+    let both = written("paths = [\"apps/native/**\", \"lairport.toml\"]\nignore_paths = [\"**/a..b.md\"]");
+    assert!(both.contains(r#"paths = ["apps/native/**", "lairport.toml"]"#), "{both}");
+    assert!(both.contains(r#"ignore_paths = ["**/a..b.md"]"#), "{both}");
+
+    let error = errors(&automation(
+        "paths = [\"lairport.toml\", \"\", \"/apps/native/**\"]\nignore_paths = [\"apps/../docs/**\"]",
+    ));
+    let help = Some("write it from the repository's root, such as `apps/native/**`".to_owned());
+    let problem = |at: &str, line: usize, pattern: &str| {
+        let message = format!("`{pattern}` is not a path in the repository");
+        (format!("cloud.automations[0].{at}"), Some(line), message, help.clone())
+    };
+    assert_eq!(
+        summary(&error),
+        [
+            problem("paths[1]", 14, ""),
+            problem("paths[2]", 14, "/apps/native/**"),
+            problem("ignore_paths[0]", 15, "apps/../docs/**"),
+        ]
+    );
 }

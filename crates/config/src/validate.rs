@@ -8,6 +8,7 @@ use regex::Regex;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
+use crate::navigation::version_numbers;
 use crate::plugins::{ALWAYS_ON, PLUGINS};
 use crate::{AutomationPlatform, Config, CustomPlugin, Presentation, ShellArg};
 
@@ -20,6 +21,9 @@ pub(crate) const APP_ID_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-
 pub(crate) const SEMVER_PATTERN: &str = r"^\d+\.\d+\.\d+$";
 pub(crate) const MAJOR_MINOR_PATTERN: &str = r"^(\d+)\.(\d+)$";
 pub(crate) const TEAM_ID_PATTERN: &str = r"^[A-Z0-9]{10}$";
+pub(crate) const APP_STORE_ID_PATTERN: &str = r"^[0-9]+$";
+/// Not empty, and not from the root of the disk. `validate` refuses `..` too.
+pub(crate) const REPO_PATH_PATTERN: &str = r"^[^/]";
 pub(crate) const COLOR_PATTERN: &str = r"^#[0-9A-Fa-f]{6}$";
 pub(crate) const SCHEME_PATTERN: &str = r"^[a-z][a-z0-9+.-]*$";
 pub(crate) const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$";
@@ -42,6 +46,7 @@ static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_ID_PATTERN));
 static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(SEMVER_PATTERN));
 static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(MAJOR_MINOR_PATTERN));
 static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(TEAM_ID_PATTERN));
+static APP_STORE_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_STORE_ID_PATTERN));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re(COLOR_PATTERN));
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(SCHEME_PATTERN));
 static HOST: LazyLock<Regex> = LazyLock::new(|| re(HOST_PATTERN));
@@ -283,6 +288,19 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         );
     }
 
+    if let Some(minimum) = &app.minimum_version {
+        let at = path("app.minimum_version");
+        check_version(minimum, at.clone(), &mut invalid);
+        if version_numbers(minimum).zip(version_numbers(&app.version)).is_some_and(|(minimum, app)| minimum > app) {
+            invalid(
+                at,
+                format!("`{minimum}` is newer than `app.version`, so no app could open your pages"),
+                "newer than the app",
+                Some(format!("set `minimum_version` to `{}` or lower", app.version)),
+            );
+        }
+    }
+
     if !(1..=2_100_000_000).contains(&app.build) {
         invalid(
             path("app.build"),
@@ -368,6 +386,16 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             format!("`{team_id}` is not an Apple team ID"),
             "expected 10 uppercase letters and digits",
             Some("find it under Membership details at https://developer.apple.com/account".into()),
+        );
+    }
+    if let Some(id) = &ios.app_store_id
+        && !APP_STORE_ID.is_match(id)
+    {
+        invalid(
+            path("ios.app_store_id"),
+            format!("`{id}` is not an App Store ID"),
+            "expected digits only",
+            Some("use only the digits, such as `123456789`, from App Information in App Store Connect".into()),
         );
     }
 
@@ -580,13 +608,8 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     let has_native_rule = config.rules.iter().any(|rule| rule.presentation == Some(Presentation::Native));
     for (index, rule) in config.rules.iter().enumerate() {
         let at = path("rules").index(index);
-        if let Some(version) = rule.minimum_version.as_ref().filter(|version| !SEMVER.is_match(version)) {
-            invalid(
-                at.clone().key("minimum_version"),
-                format!("`{version}` is not a version"),
-                "expected MAJOR.MINOR.PATCH",
-                Some("use three numbers, such as `1.2.0`".into()),
-            );
+        if let Some(version) = &rule.minimum_version {
+            check_version(version, at.clone().key("minimum_version"), &mut invalid);
         }
         // Rules merge, so another rule may be the one that makes the page native.
         if rule.save_offline == Some(true) && !has_native_rule {
@@ -796,6 +819,17 @@ fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue>
     Some(Issue::new("lairport_toml::plugin_built_in", entry.clone(), message).label("built in").help(help))
 }
 
+fn check_version(version: &str, at: KeyPath, invalid: &mut Report<'_>) {
+    if !SEMVER.is_match(version) {
+        invalid(
+            at,
+            format!("`{version}` is not a version"),
+            "expected MAJOR.MINOR.PATCH",
+            Some("use three numbers, such as `1.2.0`".into()),
+        );
+    }
+}
+
 fn validate_server(config: &Config, invalid: &mut Report<'_>) {
     let server = &config.server;
     match Url::parse(&server.url) {
@@ -826,6 +860,38 @@ fn validate_server(config: &Config, invalid: &mut Report<'_>) {
                     )),
                 );
             }
+        }
+    }
+
+    if let Some(text) = &server.next_url {
+        let at = path("server.next_url");
+        match Url::parse(text) {
+            _ if has_credentials(text) => refuse_credentials("server.next_url", invalid),
+            Err(error) => invalid(
+                at,
+                format!("`{text}` is not a URL: {error}"),
+                "invalid URL",
+                Some("use the full address, such as `https://acme.io`".into()),
+            ),
+            Ok(url) if url.scheme() != "https" => invalid(
+                at,
+                format!("`{text}` must use https"),
+                "not https",
+                Some("use an https URL, such as `https://acme.io`".into()),
+            ),
+            Ok(url) if url.path() != "/" || url.query().is_some() || url.fragment().is_some() => invalid(
+                at,
+                "`server.next_url` must be an origin, without a path".into(),
+                "has a path",
+                Some(format!("set `next_url = \"{}\"`", url.origin().ascii_serialization())),
+            ),
+            Ok(url) if Url::parse(&server.url).is_ok_and(|now| now.origin() == url.origin()) => invalid(
+                at,
+                "`next_url` has the same address as `url`".into(),
+                "the same address",
+                Some("remove `next_url`, or set it to the new address".into()),
+            ),
+            Ok(_) => {}
         }
     }
 
@@ -1378,6 +1444,19 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
                 "development build for the stores",
                 Some("use `format = \"apk\"`, or build the bundle with a profile that has its own server".into()),
             );
+        }
+        for (key, patterns) in [("paths", &automation.paths), ("ignore_paths", &automation.ignore_paths)] {
+            for (index, pattern) in patterns.iter().flatten().enumerate() {
+                if pattern.trim().is_empty() || pattern.starts_with('/') || pattern.split('/').any(|part| part == "..")
+                {
+                    invalid(
+                        at.clone().key(key).index(index),
+                        format!("`{pattern}` is not a path in the repository"),
+                        "invalid path",
+                        Some("write it from the repository's root, such as `apps/native/**`".into()),
+                    );
+                }
+            }
         }
         if let Some(environment) = &automation.environment
             && !cloud.environments.contains_key(environment)

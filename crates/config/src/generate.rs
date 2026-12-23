@@ -682,6 +682,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private let hasHeader = HAS_HEADER
     // The app opens on its connect page and picks its server there: Preview and development builds.
     private let picksServer = PICKS_SERVER
+    // `server.url`, and `server.next_url` while the site moves there.
+    private let serverAddresses: [String] = [SERVER_ADDRESSES]
     // `haptics = true` under [plugins].
     private let hasHaptics = HAS_HAPTICS
     private weak var webview: WKWebView?
@@ -996,7 +998,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The last time the server sent good rules.
     private var rulesFetched: Date?
     private func fetchRules(_ page: URL) {
-        guard let server = origin(page) else { return }
+        guard let current = origin(page) else { return }
+        let server = sameServer(current, rulesServer) ? rulesServer! : current
         if server != rulesServer {
             guard rulesServer == nil || picksServer else { return }
             rulesServer = server
@@ -1082,7 +1085,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // gets no native screen, and never what the user typed in one.
     private func onServer(_ url: URL?) -> Bool {
         guard let url = url, let server = appOrigin else { return false }
-        return origin(url) == server
+        return sameServer(origin(url), server)
+    }
+
+    // Whether two addresses are one server's. A site that moves has two, and sends its pages from
+    // the old one to the new one.
+    private func sameServer(_ a: URL?, _ b: URL?) -> Bool {
+        guard let a = a, let b = b else { return false }
+        return a == b || (serverAddresses.contains(a.absoluteString) && serverAddresses.contains(b.absoluteString))
     }
 
     private func follow() {
@@ -1115,7 +1125,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             return
         }
         if url.scheme == "lairport" { return followOfflinePage(webview) }
-        if appOrigin == nil { appOrigin = origin(url) }
+        if appOrigin == nil || sameServer(origin(url), appOrigin) { appOrigin = origin(url) }
         let elsewhere = origin(url) != appOrigin
         // A full load gives its address before the page is in the history.
         let history = webview.backForwardList
@@ -1424,7 +1434,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func reopenPage() {
         guard let page = pageToReopen, let webview = webview, let first = webview.url else { return }
         pageToReopen = nil
-        if origin(first) == origin(page) {
+        if sameServer(origin(first), origin(page)) {
             if first != page { webview.load(URLRequest(url: page)) }
         } else if onConnectPage(first) {
             var request = URLRequest(url: page, timeoutInterval: 3)
@@ -2831,6 +2841,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private val hasHeader = HAS_HEADER
     // The app opens on its connect page and picks its server there: Preview and development builds.
     private val picksServer = PICKS_SERVER
+    // `server.url`, and `server.next_url` while the site moves there.
+    private val serverAddresses = listOf(SERVER_ADDRESSES)
     // The page a tab tap landed on, after any redirect, such as /settings/profile for /settings.
     private var tabLanding: String? = null
     private var tabTapped = false
@@ -3165,8 +3177,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val saved = restorePage ?: return
         restorePage = null
         val first = Uri.parse(url)
-        val page = Uri.parse(saved)
-        if (first.scheme == page.scheme && first.encodedAuthority == page.encodedAuthority) {
+        if (sameServer(origin(url), origin(saved))) {
             if (url != saved) view.loadUrl(saved)
         } else if (picksServer && first.host == "tauri.localhost") {
             Thread {
@@ -3398,7 +3409,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The last time the server sent good rules.
     private var rulesFetched: Long? = null
     private fun fetchRules(webView: WebView, url: String) {
-        val server = origin(url) ?: return
+        val current = origin(url) ?: return
+        val server = rulesServer?.takeIf { sameServer(current, it) } ?: current
         if (server != rulesServer) {
             if (rulesServer != null && !picksServer) return
             rulesServer = server
@@ -3412,7 +3424,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (rulesAsking || rulesAnswered || rulesAsked?.let { now - it < 30_000 } == true) return
         rulesAsking = true
         rulesAsked = now
-        val address = "$server/.well-known/lairport/path-configuration.json"
+        val address = "$current/.well-known/lairport/path-configuration.json"
         // Settings answer only on the main thread.
         val userAgent = webView.settings.userAgentString
         Thread {
@@ -3482,7 +3494,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // Whether a page is the app's own. A page of another allowed host, such as a login provider's,
     // gets no native screen, and never what the user typed in one.
-    private fun onServer(url: String?): Boolean = appOrigin != null && url != null && origin(url) == appOrigin
+    private fun onServer(url: String?): Boolean = url != null && sameServer(origin(url), appOrigin)
+
+    // Whether two addresses are one server's. A site that moves has two, and sends its pages from
+    // the old one to the new one.
+    private fun sameServer(a: String?, b: String?): Boolean =
+        a != null && b != null && (a == b || (a in serverAddresses && b in serverAddresses))
 
     // `java.net.URI` refuses characters that Chromium leaves in an address, such as `|`.
     private fun resolve(base: String?, url: String): String? = runCatching { java.net.URL(java.net.URL(base), url).toString() }.getOrNull()
@@ -3520,7 +3537,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             paint(activity.resources.configuration)
         }
         if (Uri.parse(page).host == "lairport.localhost") return followOfflinePage(webView, page)
-        if (appOrigin == null) appOrigin = origin(page)
+        if (appOrigin == null || sameServer(origin(page), appOrigin)) appOrigin = origin(page)
         val elsewhere = origin(page) != appOrigin
         // A page the app loads gives its address before it is in the history.
         val history = webView.copyBackForwardList()
@@ -4799,10 +4816,29 @@ impl Config {
         format!("{}/*", self.server.url.trim_end_matches('/'))
     }
 
-    /// The URL patterns whose pages may call native code from the start: the server's own. An app
-    /// that picks its server on the phone adds each one the user opens, with `open_server`.
+    /// The URL patterns whose pages may call native code from the start: the server's own, and
+    /// `server.next_url`'s while the site moves. An app that picks its server on the phone adds each
+    /// one the user opens, with `open_server`.
     pub fn native_origins(&self) -> Vec<String> {
-        vec![self.origin_pattern()]
+        let next = self.next_url().map(|url| format!("{}/*", url.origin().ascii_serialization()));
+        std::iter::once(self.origin_pattern()).chain(next).collect()
+    }
+
+    fn next_url(&self) -> Option<Url> {
+        Url::parse(self.server.next_url.as_ref()?).ok()
+    }
+
+    /// The addresses of [`Self::native_origins`] as quoted text, written as `location.origin` is.
+    fn server_addresses(&self) -> String {
+        let patterns = self.native_origins();
+        let urls = patterns.iter().filter_map(|pattern| Url::parse(pattern).ok());
+        urls.map(|url| format!("{:?}", url.origin().ascii_serialization())).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The hosts whose pages open inside the app.
+    fn hosts_in_app(&self) -> Vec<String> {
+        let next = self.next_url().and_then(|url| url.host_str().map(str::to_owned));
+        std::iter::once(self.server_host()).chain(next).chain(self.server.allowed_hosts.iter().cloned()).collect()
     }
 
     /// The app's one window. Phones ignore its size.
@@ -5479,8 +5515,6 @@ impl Config {
     /// leaves out each rule whose `minimum_version` is newer, and without a version, such as from
     /// an app that doesn't send its own, every rule that has the key.
     pub fn path_configuration_for(&self, app_version: Option<&str>) -> Value {
-        let mut hosts = vec![self.server_host()];
-        hosts.extend(self.server.allowed_hosts.iter().cloned());
         let tabs: Vec<Value> = self
             .tabs
             .iter()
@@ -5535,7 +5569,7 @@ impl Config {
             "version": 1,
             "settings": {
                 "start_path": self.server.start_path,
-                "allowed_hosts": hosts,
+                "allowed_hosts": self.hosts_in_app(),
                 "tabs": tabs,
                 "header": self.header.is_some(),
                 "menu": menu,
@@ -6098,6 +6132,7 @@ dependencies {{
             .replace("PACKAGE", &self.kotlin_package())
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
+            .replace("SERVER_ADDRESSES", &self.server_addresses())
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        MENU\n", &links.iter().map(|line| format!("{line}\n")).collect::<String>())
             .replace("        RULES\n", &rules.iter().map(|line| format!("{line}\n")).collect::<String>())
@@ -6176,6 +6211,7 @@ dependencies {{
             .replace("SCREENS", if self.native_screens.ios { "LairportScreens()" } else { "nil" })
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
+            .replace("SERVER_ADDRESSES", &self.server_addresses())
             .replace(
                 "HAS_HAPTICS",
                 if self.enabled_plugins().iter().any(|plugin| plugin.key == "haptics") { "true" } else { "false" },
@@ -6442,16 +6478,7 @@ dependencies {{
             .filter_map(|plugin| Some((plugin.guard?, self.platforms_of(plugin))))
             .collect();
         source.push_str(&guards_rs(&guarded, &self.network.hosts));
-        let hosts: Vec<String> = std::iter::once(self.server_host())
-            .chain(self.server.allowed_hosts.iter().cloned())
-            .map(|host| format!("{host:?}"))
-            .collect();
-        let origins: Vec<String> = self
-            .native_origins()
-            .iter()
-            .filter_map(|pattern| Url::parse(pattern).ok())
-            .map(|url| format!("{:?}", url.origin().ascii_serialization()))
-            .collect();
+        let hosts: Vec<String> = self.hosts_in_app().iter().map(|host| format!("{host:?}")).collect();
         let commands: String = self
             .open_commands(commands)
             .iter()
@@ -6465,7 +6492,7 @@ dependencies {{
             .collect();
         source.push_str(
             &LINKS_RS
-                .replace("ORIGINS_PLACEHOLDER", &origins.join(", "))
+                .replace("ORIGINS_PLACEHOLDER", &self.server_addresses())
                 .replace("VERSION_PLACEHOLDER", &format!("{:?}", self.app.version))
                 .replace("MADE_BY_PLACEHOLDER", &format!("{:?}", self.made_by))
                 .replace("    PLUGINS_PLACEHOLDER\n", &keys)
@@ -7582,12 +7609,14 @@ const HEADER_TITLES: &str = r"    // The native header or sheet shows the page's
     }
 ";
 
-/// The link routing in `src/plugins.rs`. Hosts come from `server.url` and `server.allowed_hosts`.
+/// The link routing in `src/plugins.rs`. Hosts come from `server.url`, `server.next_url` and
+/// `server.allowed_hosts`.
 const LINKS_RS: &str = r#"
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_lairport);
 
-/// The hosts whose pages open inside the app: `server.url`'s and `server.allowed_hosts`.
+/// The hosts whose pages open inside the app: `server.url`'s, `server.next_url`'s, and
+/// `server.allowed_hosts`.
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
 /// The app picks its server on the phone: every server's pages stay in the app. Only those of a

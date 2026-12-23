@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::plugins::{Os, PHONES};
 use crate::validate::{
-    APP_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK,
-    LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH, MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN,
-    PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN,
-    SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
+    APP_ID_PATTERN, APP_STORE_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN,
+    HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH, MAJOR_MINOR_PATTERN,
+    NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATH_PATTERN,
+    REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -62,20 +62,26 @@ pub struct Config {
     #[serde(default)]
     pub updater: Updater,
     /// The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides
-    /// on others, such as the login page, and while the keyboard is open.
+    /// on others, such as the login page, and while the keyboard is open. A change needs a new
+    /// build. Installed apps keep the tabs they came with, so once you release a tab, keep its
+    /// path: the route must still show the page there. A redirect to a new path hides the tab bar
+    /// in those apps.
     #[serde(default)]
     pub tabs: Vec<Tab>,
     /// The native header: a title bar above each page, with the page's `<Head title>` and a back
     /// button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some
-    /// pages with `header = false` in `[[rules]]`.
+    /// pages with `header = false` in `[[rules]]`. A change to `[header]` needs a new build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<Header>,
-    /// Links in the native header's menu, such as Help or Settings. Needs `[header]`.
+    /// Links in the native header's menu, such as Help or Settings. Needs `[header]`. A change
+    /// needs a new build. Installed apps keep the links they came with, so keep each released path
+    /// working.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuItem>,
     /// Navigation rules, applied in order. A page takes each key from the last matching rule that
     /// sets it, then from the key's default, the way CSS cascades, so a rule that only sets
-    /// `pull_to_refresh = false` keeps the header an earlier rule turned off.
+    /// `pull_to_refresh = false` keeps the header an earlier rule turned off. Apps ask your server
+    /// for the rules, so a deploy changes them in installed apps too.
     #[serde(default)]
     pub rules: Vec<Rule>,
     /// How `lairport build --release` builds for the stores. Secrets never go here.
@@ -149,6 +155,14 @@ pub struct App {
     #[serde(default = "default_version")]
     #[schemars(regex(pattern = SEMVER_PATTERN))]
     pub version: String,
+    /// The oldest version of the app your server still serves, such as `1.2.0`, on routes with the
+    /// `lairport::minimum_version` middleware. Older apps get a page that asks the user to update.
+    /// A deploy changes it. Raise it only when every store offers that version to everyone, staged
+    /// rollouts included. Without it, your server serves every version. For the oldest iOS version,
+    /// use `[ios] minimum_version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = SEMVER_PATTERN), extend("examples" = ["1.2.0"]))]
+    pub minimum_version: Option<String>,
     /// The build number. Raise it for every store upload.
     #[serde(default = "default_build")]
     #[schemars(range(min = 1, max = 2_100_000_000))]
@@ -218,6 +232,13 @@ pub struct Server {
     /// The production URL the app loads. Must use `https`, except `localhost`.
     #[schemars(extend("examples" = ["https://acme.com"]))]
     pub url: String,
+    /// The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages
+    /// stay in the app and may call native code, as `url`'s do. Release a build with it, wait until
+    /// your users have that build, and only then move the site. Leave it out when you aren't
+    /// moving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["https://acme.io"]))]
+    pub next_url: Option<String>,
     /// The first page the app opens, such as `/dashboard`.
     #[serde(default = "default_start_path")]
     pub start_path: String,
@@ -226,7 +247,8 @@ pub struct Server {
     /// and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also
     /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a
     /// form posts to another host, such as a payment page, list that host too, because the browser
-    /// opens the address without what the form sent.
+    /// opens the address without what the form sent. A change needs a new build, so release that
+    /// build before your site uses a new host.
     #[serde(default)]
     #[schemars(inner(regex(pattern = HOST_PATTERN)), extend("examples" = [["auth.acme.com"]]))]
     pub allowed_hosts: Vec<String>,
@@ -296,6 +318,12 @@ pub struct Ios {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = TEAM_ID_PATTERN), extend("examples" = ["ABCDE12345"]))]
     pub team_id: Option<String>,
+    /// The app's Apple ID in App Store Connect, such as `123456789`, under App Information. The
+    /// page that asks users of an old version to update links to the App Store with it. Without
+    /// it, the page has no link on iOS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = APP_STORE_ID_PATTERN), extend("examples" = ["123456789"]))]
+    pub app_store_id: Option<String>,
     /// Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or
     /// `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work.
     /// The app's name, ID, version, and `[permissions]` set their own keys.
@@ -324,6 +352,7 @@ impl Default for Ios {
         Self {
             minimum_version: default_ios_minimum(),
             team_id: None,
+            app_store_id: None,
             info_plist: Default::default(),
             ipad: true,
             entitlements: Default::default(),
@@ -1203,6 +1232,17 @@ pub struct Automation {
     /// The environment whose values the build gets. Defaults to the one named like the profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// The files whose changes start a build, such as `apps/native/**`: `*` matches inside one
+    /// folder, and `**` matches any depth. A push that changes none of them starts nothing.
+    /// Defaults to every push. The trigger URL always builds.
+    // Not a plain list, because `paths = []` clears the dashboard's paths and no key keeps them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "examples" = [["apps/native/**", "lairport.toml"]]))]
+    pub paths: Option<Vec<String>>,
+    /// Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "examples" = [["**/*.md"]]))]
+    pub ignore_paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
