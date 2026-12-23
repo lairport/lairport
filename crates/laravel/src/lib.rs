@@ -15,6 +15,8 @@
 
 mod commands;
 mod idempotency;
+#[cfg(feature = "oauth")]
+pub mod oauth;
 #[cfg(feature = "push")]
 pub mod push;
 mod request;
