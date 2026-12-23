@@ -6992,6 +6992,110 @@ fn init_in_a_nested_workspace_member_and_without_package_json() {
 }
 
 #[test]
+fn commands_find_the_project_from_the_server_crate() {
+    for (shared, dependency) in [
+        ("\n[workspace.dependencies]\nlaravel-rust = \"0.5\"\n", "laravel-rust = { workspace = true }"),
+        ("", "laravel-rust = \"0.5\""),
+    ] {
+        let repository = tempfile::tempdir().unwrap();
+        let root = repository.path().join("acme");
+        let server = root.join("crates/server");
+        std::fs::create_dir_all(server.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("apps/native")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), format!("[workspace]\nmembers = [\"crates/*\"]\n{shared}")).unwrap();
+        std::fs::write(
+            server.join("Cargo.toml"),
+            format!("[package]\nname = \"server\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dependency}\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join("apps/native/Cargo.toml"), "[package]\nname = \"native\"\nversion = \"0.1.0\"\n")
+            .unwrap();
+        let config = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n\n[server]\nurl = \"https://acme.com\"\n";
+        std::fs::write(root.join("lairport.toml"), config).unwrap();
+
+        for dir in ["", "crates/server", "crates/server/src", "apps/native"] {
+            cli(&root.join(dir)).args(["config", "check"]).assert().success();
+        }
+
+        // A lairport.toml above the repository belongs to another project.
+        std::fs::create_dir(server.join(".git")).unwrap();
+        cli(&server)
+            .args(["config", "check"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("project::no_lairport_toml"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hoisted_tauri_cli_is_found() {
+    let app = laravel_app();
+    let repository = tempfile::tempdir().unwrap();
+    let root = repository.path().join("apps/web");
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::fs::rename(app.path(), &root).unwrap();
+    init(&root);
+    fake_program(&repository.path().join("node_modules/.bin/tauri"), "echo 'tauri-cli 2.9.0'\n");
+    std::fs::write(repository.path().join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    let dry_run = || {
+        let output = cli(&root).args(["build", "android", "--debug", "--dry-run"]).output().unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let check = |name: &str| {
+        let output = cli(&root).args(["doctor", "--json"]).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
+    };
+
+    // Outside a Git repository, the folders around the app are not its own.
+    assert!(dry_run().contains(" ../../node_modules/.bin/tauri android"), "{}", dry_run());
+    assert_eq!(check("Tauri CLI").unwrap()["fix"], "npm install");
+
+    std::fs::create_dir(repository.path().join(".git")).unwrap();
+    assert!(dry_run().contains(" ../../../../node_modules/.bin/tauri android"), "{}", dry_run());
+    assert_eq!(check("Tauri CLI").unwrap()["status"], "ok");
+    assert_eq!(check("node_modules"), None);
+
+    std::fs::remove_dir_all(repository.path().join("node_modules")).unwrap();
+    assert_eq!(check("node_modules").unwrap()["fix"], "pnpm install");
+    assert_eq!(check("Tauri CLI").unwrap()["fix"], "pnpm install");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tauri_1_cli_is_refused() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let tauri = root.join("node_modules/.bin/tauri");
+    fake_program(&tauri, "echo 'tauri-cli 1.6.0'\n");
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("tauri::unsupported_version"))
+        .stderr(predicate::str::contains("npm install --save-dev @tauri-apps/cli@^2"));
+
+    let check = || {
+        let output = cli(root).args(["doctor", "--json"]).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "Tauri CLI").unwrap().clone()
+    };
+    assert_eq!(check()["status"], "fail");
+
+    // An older minor version than the app's `tauri` crate only gets a warning.
+    std::fs::write(root.join("Cargo.lock"), "version = 4\n\n[[package]]\nname = \"tauri\"\nversion = \"2.9.3\"\n")
+        .unwrap();
+    fake_program(&tauri, "echo 'tauri-cli 2.8.1'\n");
+    assert_eq!(check()["status"], "warn");
+    assert_eq!(check()["detail"], "tauri-cli 2.8.1, older than the app's tauri 2.9.3");
+    assert_eq!(check()["fix"], "npm install --save-dev @tauri-apps/cli@^2");
+    fake_program(&tauri, "echo 'tauri-cli 2.9.0'\n");
+    assert_eq!(check()["status"], "ok");
+}
+
+#[test]
 fn every_dry_run_lists_its_steps_as_json() {
     let new = laravel_app();
     let app = laravel_app();

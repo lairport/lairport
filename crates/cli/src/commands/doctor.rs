@@ -6,6 +6,7 @@ use std::process::Command;
 
 use lairport_config::Config;
 use miette::Result;
+use semver::Version;
 use serde::Serialize;
 
 use crate::commands::sync;
@@ -186,7 +187,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     }
     checks.extend(vite_check(&project));
     let manager = PackageManager::detect(&project.root);
-    if !project.path("node_modules").exists() {
+    if !tauri::js_roots(&project.root).any(|dir| dir.join("node_modules").exists()) {
         checks.push(Check::warn(G, "node_modules", "not installed").fix(manager.install()));
     }
     checks.push(tauri_check(&project, manager));
@@ -405,12 +406,20 @@ fn dir_size(dir: &Path) -> u64 {
 fn tauri_check(project: &Project, manager: PackageManager) -> Check {
     const G: &str = "Project";
     const NAME: &str = "Tauri CLI";
-    match (tauri::source(project), tauri::probe(project)) {
-        (_, Probe::Version(v))
-            if !(v.contains(" 2.") || v.split_whitespace().last().is_some_and(|v| v.starts_with('2'))) =>
-        {
-            Check::fail(G, NAME, format!("{v}; Tauri v2 is required")).fix(manager.add_dev())
+    let probe = tauri::probe(project);
+    if let Probe::Version(text) = &probe
+        && let Some(cli) = tauri::cli_version(text)
+    {
+        if cli.0 != 2 {
+            return Check::fail(G, NAME, format!("{text}; Tauri v2 is required")).fix(manager.add_dev());
         }
+        let locked =
+            project.native_locked("tauri").into_iter().filter_map(|(version, _)| Version::parse(&version).ok());
+        if let Some(newest) = locked.max().filter(|version| cli < (version.major, version.minor)) {
+            return Check::warn(G, NAME, format!("{text}, older than the app's tauri {newest}")).fix(manager.add_dev());
+        }
+    }
+    match (tauri::source(project), probe) {
         (_, Probe::Failed(detail)) => {
             Check::fail(G, NAME, format!("installed, but `tauri --version` failed: {detail}"))
                 .hint("run it yourself to see the full output, then run doctor again")

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use miette::{Result, miette};
+use semver::Version;
 use serde_json::Value;
 
 use crate::process::Process;
@@ -16,9 +17,21 @@ use crate::project::Project;
 pub const PACKAGE: &str = "@tauri-apps/cli";
 pub const VERSION: &str = "^2";
 
-/// The project's Tauri binary, relative to `apps/native`, where every Tauri command runs.
-const LOCAL_BIN: &str =
-    if cfg!(windows) { "../../node_modules/.bin/tauri.cmd" } else { "../../node_modules/.bin/tauri" };
+/// The Tauri binary in a folder that npm installed into.
+const LOCAL_BIN: &str = if cfg!(windows) { "node_modules/.bin/tauri.cmd" } else { "node_modules/.bin/tauri" };
+
+/// The folders that may hold the project's `node_modules` and lock file, nearest first: the project,
+/// and the folders around it in the same Git repository, where a JavaScript workspace keeps them.
+pub fn js_roots(root: &Path) -> impl Iterator<Item = &Path> {
+    let repository = root.ancestors().position(|dir| dir.join(".git").exists()).unwrap_or(0);
+    root.ancestors().take(repository + 1)
+}
+
+/// The nearest installed Tauri binary, relative to `apps/native`, where every Tauri command runs.
+fn local_bin(project: &Project) -> Option<String> {
+    let above = js_roots(&project.root).position(|dir| dir.join(LOCAL_BIN).exists())?;
+    Some(format!("../../{}{LOCAL_BIN}", "../".repeat(above)))
+}
 
 /// Where the project gets the Tauri CLI from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +43,7 @@ pub enum Source {
 }
 
 pub fn source(project: &Project) -> Source {
-    if declared(project) || project.native_dir().join(LOCAL_BIN).exists() { Source::Package } else { Source::Cargo }
+    if declared(project) || local_bin(project).is_some() { Source::Package } else { Source::Cargo }
 }
 
 /// Whether `package.json` lists `@tauri-apps/cli`.
@@ -57,7 +70,10 @@ pub const BUILD_DIR: &str = "target/mobile-build";
 /// unless `CARGO_BUILD_BUILD_DIR` is already set.
 pub fn process(project: &Project, name: &'static str, args: &[&str]) -> Process {
     let mut process = match source(project) {
-        Source::Package => Process::new(name, LOCAL_BIN, args, project.native_dir_name()),
+        Source::Package => {
+            let program = local_bin(project).unwrap_or_else(|| format!("../../{LOCAL_BIN}"));
+            Process::new(name, &program, args, project.native_dir_name())
+        }
         Source::Cargo => {
             let mut process = Process::new(name, "cargo", &["tauri"], project.native_dir_name());
             process.args.extend(args.iter().map(|arg| (*arg).to_owned()));
@@ -125,15 +141,28 @@ pub fn probe(project: &Project) -> Probe {
     Probe::Failed(if tail.is_empty() { format!("exited with {}", output.status) } else { tail })
 }
 
-/// Fails with the command that installs the Tauri CLI when it is missing, or with what it
-/// printed when it is installed but fails.
+/// The major and minor version in what `tauri --version` prints, such as `tauri-cli 2.13.0`.
+pub fn cli_version(text: &str) -> Option<(u64, u64)> {
+    let version = Version::parse(text.split_whitespace().last()?).ok()?;
+    Some((version.major, version.minor))
+}
+
+/// Fails with the command that installs the Tauri CLI when it is missing or not version 2, or
+/// with what it printed when it is installed but fails.
 pub fn ensure(project: &Project) -> Result<()> {
+    let manager = PackageManager::detect(&project.root);
     let detail = match probe(project) {
+        Probe::Version(text) if cli_version(&text).is_some_and(|(major, _)| major != 2) => {
+            return Err(miette!(
+                code = "tauri::unsupported_version",
+                help = format!("run `{}` in the project's root, then try again", manager.add_dev()),
+                "this project's Tauri CLI is `{text}`, and Lairport needs version 2"
+            ));
+        }
         Probe::Version(_) => return Ok(()),
         Probe::Failed(detail) => detail,
         Probe::Missing => String::new(),
     };
-    let manager = PackageManager::detect(&project.root);
     if !detail.is_empty() {
         return Err(miette!(
             code = "tauri::failed",
@@ -168,16 +197,22 @@ pub enum PackageManager {
 }
 
 impl PackageManager {
+    /// The one whose lock file is nearest in [`js_roots`], or npm without one.
     pub fn detect(root: &Path) -> Self {
-        let has = |file: &str| root.join(file).exists();
+        js_roots(root).find_map(Self::locked_in).unwrap_or(Self::Npm)
+    }
+
+    /// The one whose lock file is in `dir` itself.
+    pub fn locked_in(dir: &Path) -> Option<Self> {
+        let has = |file: &str| dir.join(file).exists();
         if has("bun.lock") || has("bun.lockb") {
-            Self::Bun
+            Some(Self::Bun)
         } else if has("pnpm-lock.yaml") {
-            Self::Pnpm
+            Some(Self::Pnpm)
         } else if has("yarn.lock") {
-            Self::Yarn
+            Some(Self::Yarn)
         } else {
-            Self::Npm
+            has("package-lock.json").then_some(Self::Npm)
         }
     }
 
@@ -324,5 +359,31 @@ mod tests {
         assert_eq!(PackageManager::detect(dir.path()).add_dev(), "pnpm add --save-dev @tauri-apps/cli@^2");
         std::fs::write(dir.path().join("bun.lock"), "").unwrap();
         assert_eq!(PackageManager::detect(dir.path()).install(), "bun install");
+    }
+
+    #[test]
+    fn the_nearest_lockfile_in_the_repository_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("repo/apps/web");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(dir.path().join("bun.lock"), "").unwrap();
+        std::fs::write(dir.path().join("repo/pnpm-lock.yaml"), "").unwrap();
+        assert_eq!(PackageManager::detect(&app), PackageManager::Npm, "without .git, only the project counts");
+        std::fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        assert_eq!(PackageManager::detect(&app), PackageManager::Pnpm);
+        std::fs::write(app.join("package-lock.json"), "{}").unwrap();
+        assert_eq!(PackageManager::detect(&app), PackageManager::Npm, "the project's own comes first");
+        std::fs::remove_file(app.join("package-lock.json")).unwrap();
+        std::fs::remove_file(dir.path().join("repo/pnpm-lock.yaml")).unwrap();
+        assert_eq!(PackageManager::detect(&app), PackageManager::Npm, "nothing outside the repository counts");
+    }
+
+    #[test]
+    fn cli_version_reads_major_and_minor() {
+        assert_eq!(cli_version("tauri-cli 2.13.0"), Some((2, 13)));
+        assert_eq!(cli_version("tauri-cli 1.6.0"), Some((1, 6)));
+        assert_eq!(cli_version("2.0.0-rc.4"), Some((2, 0)));
+        assert_eq!(cli_version("tauri-cli dev"), None);
+        assert_eq!(cli_version(""), None);
     }
 }

@@ -12,6 +12,7 @@ use crate::artifact::{self, BuildRecord};
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
+use crate::tauri::PackageManager;
 use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
@@ -97,7 +98,8 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
-    if crate::tauri::PackageManager::detect(&project.root) == crate::tauri::PackageManager::Npm {
+    // Only the app's own lock file counts: the upload has nothing from the folders around it.
+    if matches!(PackageManager::locked_in(&project.root), None | Some(PackageManager::Npm)) {
         match crate::cloud::missing_from_npm_lock(&project.root) {
             None => {
                 return Err(miette!(

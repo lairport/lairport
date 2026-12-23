@@ -333,27 +333,46 @@ pub struct Project {
 
 impl Project {
     /// Finds the project that contains `cwd`, walking up past other crates such as `apps/native`.
+    /// From the server's crate in a virtual workspace, that is the workspace with `lairport.toml`.
     pub fn find(cwd: &Path) -> Result<Self> {
+        let mut nearest: Option<Self> = None;
         for dir in cwd.ancestors() {
-            let manifest = dir.join("Cargo.toml");
-            let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
-            let Ok(doc) = text.parse::<DocumentMut>() else { continue };
-            if depends_on_laravel(&doc) {
+            if let Some(doc) = manifest_in(dir) {
                 let package_name = doc
                     .get("package")
                     .and_then(|package| package.get("name"))
                     .and_then(|name| name.as_str())
                     .unwrap_or("app")
                     .to_owned();
-                return Ok(Self { root: dir.to_path_buf(), package_name });
+                let project = Self { root: dir.to_path_buf(), package_name };
+                let configured = [FILE_NAME, LEGACY_FILE_NAME].iter().any(|name| dir.join(name).exists());
+                match &nearest {
+                    None if depends_on_laravel(&doc) => {
+                        if configured {
+                            return Ok(project);
+                        }
+                        nearest = Some(project);
+                    }
+                    // A workspace that leaves `laravel-rust` to its server's own Cargo.toml.
+                    None if configured && !project.server_dir().is_empty() => return Ok(project),
+                    Some(server) if configured && project.path(&project.server_dir()) == server.root => {
+                        return Ok(project);
+                    }
+                    _ => {}
+                }
+            }
+            if nearest.is_some() && dir.join(".git").exists() {
+                break;
             }
         }
-        Err(miette!(
-            code = "project::not_found",
-            help = "run this inside a Laravel Rust app, or create one with `laravel new my-app --rust`",
-            "{} is not inside a Laravel Rust project (no Cargo.toml that depends on `laravel-rust`)",
-            cwd.display()
-        ))
+        nearest.ok_or_else(|| {
+            miette!(
+                code = "project::not_found",
+                help = "run this inside a Laravel Rust app, or create one with `laravel new my-app --rust`",
+                "{} is not inside a Laravel Rust project (no Cargo.toml that depends on `laravel-rust`)",
+                cwd.display()
+            )
+        })
     }
 
     /// `relative`, written with `/` as in lairport.toml, inside the project, with this OS's separators.
@@ -672,7 +691,7 @@ impl Project {
 
     /// The `Cargo.toml` in `dir`, relative to the root, such as `""` for the root's own.
     fn manifest(&self, dir: &str) -> Option<DocumentMut> {
-        std::fs::read_to_string(self.root.join(dir).join("Cargo.toml")).ok()?.parse().ok()
+        manifest_in(&self.root.join(dir))
     }
 
     /// The crate that runs the Laravel server, relative to the root: `""` for the root itself, or
@@ -918,6 +937,11 @@ pub fn laravel_rust_upgrade() -> String {
 fn minor_version(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split(['.', ',', ' ']);
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// The `Cargo.toml` in `dir`, when there is one that parses.
+fn manifest_in(dir: &Path) -> Option<DocumentMut> {
+    std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()
 }
 
 fn depends_on_laravel(doc: &DocumentMut) -> bool {
