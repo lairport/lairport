@@ -1,11 +1,12 @@
 //! Rules that the types alone cannot express. Every rule here is documented in the key's
 //! description in `schema.rs` and in the roadmap's schema table.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use semver::Version;
+use serde_json::Value;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
@@ -481,6 +482,14 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
             );
         }
     }
+    check_list(
+        &config.ios.info_plist,
+        "ios.info_plist",
+        "CFBundleURLTypes",
+        "[{ CFBundleURLSchemes = [\"acme\"] }]",
+        &mut invalid,
+    );
+    check_list(&config.ios.info_plist, "ios.info_plist", "UIBackgroundModes", "[\"fetch\"]", &mut invalid);
     validate_entitlements(config, &mut invalid);
     validate_privacy(config, &mut invalid);
     for (index, feature) in config.android.required_features.iter().enumerate() {
@@ -943,7 +952,29 @@ fn check_hosts(hosts: &[String], at: KeyPath, invalid: &mut Report<'_>) {
     }
 }
 
+/// Refuses a single value for `key`, which Apple reads as a list and Lairport adds its own values
+/// to. `example` is a list in TOML.
+fn check_list(entries: &BTreeMap<String, Value>, table: &str, key: &str, example: &str, invalid: &mut Report<'_>) {
+    if entries.get(key).is_none_or(Value::is_array) {
+        return;
+    }
+    let name = if key.contains('.') { format!("\"{key}\"") } else { key.to_owned() };
+    invalid(
+        path(table).key(key),
+        format!("`{key}` must be a list"),
+        "not a list",
+        Some(format!("write it as `{name} = {example}`")),
+    );
+}
+
+const ASSOCIATED_DOMAINS: &str = "com.apple.developer.associated-domains";
+
 fn validate_entitlements(config: &Config, invalid: &mut Report<'_>) {
+    let entitlements = &config.ios.entitlements;
+    check_list(entitlements, "ios.entitlements", ASSOCIATED_DOMAINS, "[\"webcredentials:acme.com\"]", invalid);
+    for (key, values) in PLUGINS.iter().flat_map(|plugin| plugin.entitlements) {
+        check_list(entitlements, "ios.entitlements", key, &format!("{values:?}"), invalid);
+    }
     for (key, value) in &config.ios.entitlements {
         let at = path("ios.entitlements").key(key);
         let owner = match key.as_str() {
@@ -967,13 +998,19 @@ fn validate_entitlements(config: &Config, invalid: &mut Report<'_>) {
                 Some("write the value itself here".into()),
             );
         }
-        if key == "com.apple.developer.associated-domains" {
-            for (index, domain) in value.as_array().into_iter().flatten().enumerate() {
+        if key == ASSOCIATED_DOMAINS {
+            let domains = match value {
+                Value::Array(domains) => {
+                    domains.iter().enumerate().map(|(index, domain)| (at.clone().index(index), domain)).collect()
+                }
+                single => vec![(at.clone(), single)],
+            };
+            for (at, domain) in domains {
                 let Some(domain) = domain.as_str() else { continue };
                 if let Some(host) = domain.strip_prefix("applinks:") {
                     let host = host.split('?').next().unwrap_or(host);
                     invalid(
-                        at.clone().index(index),
+                        at,
                         format!("`{domain}` comes from `deep_links.hosts`"),
                         "set elsewhere in lairport.toml",
                         Some(format!(
@@ -1067,6 +1104,24 @@ fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
             Some("add `tracking = true` under [ios.privacy], or remove the domains".into()),
         );
     }
+    // Apple documents no wildcard here, unlike for the hosts that `check_hosts` takes.
+    let is_domain = |domain: &str| HOST.is_match(domain) && !domain.starts_with("*.");
+    for (index, domain) in privacy.tracking_domains.iter().enumerate() {
+        if is_domain(domain) {
+            continue;
+        }
+        let bare = Url::parse(domain).ok().and_then(|url| url.host_str().map(str::to_owned));
+        let help = match bare.filter(|bare| is_domain(bare)) {
+            Some(bare) => format!("list the domain only, as `{bare}`"),
+            None => "use a domain such as `ads.acme.com`, without a scheme, port, path, or `*`".into(),
+        };
+        invalid(
+            path("ios.privacy.tracking_domains").index(index),
+            format!("`{domain}` is not a domain"),
+            "invalid domain",
+            Some(help),
+        );
+    }
 
     let categories = ACCESSED_APIS.map(|(category, _)| category);
     for (category, reasons) in &privacy.accessed_apis {
@@ -1108,6 +1163,14 @@ fn validate_privacy(config: &Config, invalid: &mut Report<'_>) {
                 format!("`{}` is not a data type Apple knows", data.kind),
                 "unknown data type",
                 Some(closest_or_all(&data.kind, DATA_TYPE_PREFIX, &DATA_TYPES)),
+            );
+        }
+        if data.tracking && !privacy.tracking {
+            invalid(
+                at.clone().key("tracking"),
+                format!("`{}` tracks people, which needs `ios.privacy.tracking = true`", data.kind),
+                "tracking is off",
+                Some("add `tracking = true` under [ios.privacy], or remove it here".into()),
             );
         }
         if data.purposes.is_empty() {

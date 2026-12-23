@@ -5354,11 +5354,9 @@ impl Config {
         };
         entries.insert("UISupportedInterfaceOrientations".into(), json!(orientations));
         if self.picks_server() {
-            // `lairport dev` serves plain http on the local network, so a build that picks its server allows it.
-            entries.insert(
-                "NSAppTransportSecurity".into(),
-                json!({ "NSAllowsArbitraryLoads": true, "NSAllowsLocalNetworking": true }),
-            );
+            // The connect page takes an http address on any host, such as `lairport dev` on the
+            // local network. Next to `NSAllowsLocalNetworking`, iOS would ignore this key.
+            entries.insert("NSAppTransportSecurity".into(), json!({ "NSAllowsArbitraryLoads": true }));
             // iOS asks before the app first reaches this Wi-Fi, such as `lairport dev` on a
             // computer, and shows this reason.
             entries.insert(
@@ -8224,7 +8222,8 @@ fn pretty(value: &Value) -> String {
     text
 }
 
-/// The array under `key`, made when it is missing, or `None` when the app set another kind of value.
+/// The array under `key`, made when it is missing, or `None` when the app set another kind of value,
+/// which `validate` refuses for every key that Lairport adds to.
 fn list_in<'a>(entries: &'a mut BTreeMap<String, Value>, key: &str) -> Option<&'a mut Vec<Value>> {
     entries.entry(key.to_owned()).or_insert_with(|| json!([])).as_array_mut()
 }

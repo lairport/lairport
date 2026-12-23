@@ -1263,8 +1263,12 @@ fn a_build_that_picks_its_server_opens_on_the_connect_page() {
     let page = config.generated_files(&[]).into_iter().find(|file| file.path == "connect/index.html").unwrap().contents;
     assert!(page.contains(r#""servers":["https://mine.acme.dev","http://evil<\/script>"]"#), "{page}");
     assert!(page.contains(r#""startPath":"/dashboard""#), "{page}");
-    // `lairport dev` serves plain http on the local network, in release builds too.
-    assert!(config.info_plist().contains("<key>NSAllowsLocalNetworking</key>"));
+    // The page takes an http address on any host. iOS would ignore this key next to
+    // `NSAllowsLocalNetworking`, and alone it covers `lairport dev` on the local network too.
+    let security = json!({ "NSAllowsArbitraryLoads": true });
+    assert_eq!(config.info_plist_entries()["NSAppTransportSecurity"], security);
+    let dev: serde_json::Value = plist::from_bytes(config.dev_info_plist().as_bytes()).unwrap();
+    assert_eq!(dev["NSAppTransportSecurity"], security);
     // iOS asks before the first request to the local network, and shows why.
     assert!(config.info_plist().contains("<key>NSLocalNetworkUsageDescription</key>"));
     assert!(!plain.info_plist().contains("NSLocalNetworkUsageDescription"));
@@ -4970,14 +4974,75 @@ fn ios_privacy_and_entitlements_are_checked() {
             "`com.apple.security.application-groups` uses a `${...}` variable, which only `android.meta_data` fills in",
             "write the value itself here",
         ),
+        (
+            "[ios.privacy]\ntracking_domains = [\"https://ads.acme.com/x\"]\ntracking = true",
+            "ios.privacy.tracking_domains[0]",
+            "`https://ads.acme.com/x` is not a domain",
+            "list the domain only, as `ads.acme.com`",
+        ),
+        (
+            "[ios.privacy]\ntracking_domains = [\"\"]\ntracking = true",
+            "ios.privacy.tracking_domains[0]",
+            "`` is not a domain",
+            "use a domain such as `ads.acme.com`, without a scheme, port, path, or `*`",
+        ),
+        (
+            "[ios.privacy]\ntracking_domains = [\"*.acme.com\"]\ntracking = true",
+            "ios.privacy.tracking_domains[0]",
+            "`*.acme.com` is not a domain",
+            "use a domain such as `ads.acme.com`, without a scheme, port, path, or `*`",
+        ),
+        (
+            "[[ios.privacy.collected_data]]\ntracking = true\npurposes = [\"Analytics\"]\ntype = \"DeviceID\"",
+            "ios.privacy.collected_data[0].tracking",
+            "`DeviceID` tracks people, which needs `ios.privacy.tracking = true`",
+            "add `tracking = true` under [ios.privacy], or remove it here",
+        ),
+        (
+            "[ios.entitlements]\n\"com.apple.developer.associated-domains\" = \"webcredentials:acme.com\"",
+            "ios.entitlements.com.apple.developer.associated-domains",
+            "`com.apple.developer.associated-domains` must be a list",
+            "write it as `\"com.apple.developer.associated-domains\" = [\"webcredentials:acme.com\"]`",
+        ),
+        (
+            "[ios.entitlements]\n\"com.apple.developer.nfc.readersession.formats\" = \"TAG\"",
+            "ios.entitlements.com.apple.developer.nfc.readersession.formats",
+            "`com.apple.developer.nfc.readersession.formats` must be a list",
+            "write it as `\"com.apple.developer.nfc.readersession.formats\" = [\"TAG\"]`",
+        ),
+        (
+            "[ios.info_plist]\nUIBackgroundModes = \"fetch\"",
+            "ios.info_plist.UIBackgroundModes",
+            "`UIBackgroundModes` must be a list",
+            "write it as `UIBackgroundModes = [\"fetch\"]`",
+        ),
+        (
+            "[ios.info_plist]\nCFBundleURLTypes = { CFBundleURLSchemes = [\"fb123\"] }",
+            "ios.info_plist.CFBundleURLTypes",
+            "`CFBundleURLTypes` must be a list",
+            "write it as `CFBundleURLTypes = [{ CFBundleURLSchemes = [\"acme\"] }]`",
+        ),
     ];
     for (source, path, message, help) in cases {
         let error = errors(&format!("{MINIMAL}{source}\n"));
         let found = summary(&error);
-        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found.len(), 1, "{source}: {found:#?}");
         assert_eq!((&*found[0].0, &*found[0].2, found[0].3.as_deref()), (path, message, Some(help)));
         assert_eq!(found[0].1, Some(8), "{path} points at its own line");
     }
+
+    // A string is refused as `deep_links.hosts` too, not only inside a list.
+    let error = errors(&format!(
+        "{MINIMAL}[ios.entitlements]\n\"com.apple.developer.associated-domains\" = \"applinks:acme.com\"\n"
+    ));
+    let messages: Vec<String> = summary(&error).into_iter().map(|issue| issue.2).collect();
+    assert_eq!(
+        messages,
+        [
+            "`com.apple.developer.associated-domains` must be a list",
+            "`applinks:acme.com` comes from `deep_links.hosts`",
+        ]
+    );
 }
 
 /// An app with every key of `[plugins]` on, and what each needs.
