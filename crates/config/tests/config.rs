@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
-    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Maintainer, PLUGINS, PlayTrack, Presentation,
-    TabIcon, app_id_problem,
+    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, PLUGINS, PlayTrack,
+    Presentation, TabIcon, app_id_problem,
 };
 use serde_json::json;
 
@@ -2430,6 +2430,214 @@ fn profiles_are_checked_like_the_file_and_errors_point_at_the_profile() {
     assert_eq!(error.issues()[0].help_text(), Some("did you mean `staging`?"));
     let error = Config::parse_profile(MINIMAL, "lairport.toml", Some("staging")).unwrap_err();
     assert_eq!(error.issues()[0].help_text(), Some("add `[profiles.staging]` with the keys it changes"));
+}
+
+/// `(path, line)` of each issue.
+fn places(issues: &[Issue]) -> Vec<(String, Option<usize>)> {
+    issues.iter().map(|issue| (issue.path(), issue.line())).collect()
+}
+
+#[test]
+fn every_profile_is_checked_at_once() {
+    let source = format!(
+        "{MINIMAL}\n[profiles.demo]\napp.build = 0\n\n[profiles.staging]\napp.id = \"not an id\"\n\
+         server.url = \"http://staging.acme.com\"\n"
+    );
+    // A build of production does not stop on another profile.
+    assert!(Config::parse(&source, "lairport.toml").is_ok());
+
+    let error = Config::parse_all(&source, "lairport.toml").unwrap_err();
+    assert_eq!(
+        places(error.issues()),
+        [
+            ("profiles.demo.app.build".into(), Some(9)),
+            ("profiles.staging.app.id".into(), Some(12)),
+            ("profiles.staging.server.url".into(), Some(13)),
+        ]
+    );
+    assert_eq!(error.issues()[0].message(), "profile `demo`: `app.build` must be between 1 and 2100000000");
+}
+
+#[test]
+fn parse_all_reports_every_profile() {
+    // A wrong type in one profile doesn't hide a bad value in another.
+    let profiles = "[profiles.demo]\napp.build = \"7\"\ncloud.repo = 1\n\n[profiles.staging]\nserver.url = \"acme\"\n";
+    let error = Config::parse_all(&format!("{MINIMAL}\n{profiles}"), "lairport.toml").unwrap_err();
+    assert_eq!(
+        places(error.issues()),
+        [
+            ("profiles.demo.app.build".into(), Some(9)),
+            ("profiles.demo.cloud".into(), Some(10)),
+            ("profiles.staging.server.url".into(), Some(13)),
+        ]
+    );
+
+    // A problem of the file shows once, and the values of its profiles wait.
+    let source = format!("{}\n[profiles.demo]\napp.build = 0\n", MINIMAL.replace("com.acme.app", "acme"));
+    let error = Config::parse_all(&source, "lairport.toml").unwrap_err();
+    assert_eq!(places(error.issues()), [("app.id".into(), Some(3))]);
+
+    // A profile can break a rule of a key it leaves alone, and the message names the profile.
+    let source = format!("{MINIMAL}\n[dev]\nvite_port = 3000\n\n[profiles.staging]\ndev.port = 3000\n");
+    let error = Config::parse_all(&source, "lairport.toml").unwrap_err();
+    assert_eq!(places(error.issues()), [("dev.vite_port".into(), Some(9))]);
+    assert_eq!(error.issues()[0].message(), "profile `staging`: `dev.port` and `dev.vite_port` must differ");
+
+    // Without a problem, it is the file's own config. The automation may name any of the profiles.
+    let source = format!(
+        "{MINIMAL}\n[cloud]\nrepo = \"acme/notes\"\n\n[[cloud.automations]]\nname = \"QA\"\nbranch = \"main\"\n\
+         profile = \"qa\"\n\n[profiles.qa]\napp.name = \"QA\"\n"
+    );
+    let config = Config::parse_all(&source, "lairport.toml").unwrap();
+    assert_eq!((config.app.name.as_str(), config.profiles.len()), ("Acme", 1));
+    assert_eq!(Config::parse_profile(&source, "lairport.toml", Some("qa")).unwrap().app.name, "QA");
+}
+
+#[test]
+fn a_lenient_parse_drops_unknown_keys_plugins_and_icons() {
+    let source = indoc! {r#"
+        [app]
+        name = "Acme"
+        id = "com.acme.app"
+        future = true
+
+        [server]
+        url = "https://acme.com"
+
+        [ios]
+        minimum_version = "9.0"
+
+        [plugins]
+        teleport = true
+        haptics = "yes"
+        biometric = true
+
+        [release]
+        android_targets = ["aarch64", "riscv64"]
+
+        [[tabs]]
+        title = "Home"
+        path = "/"
+        icon = "home"
+
+        [[tabs]]
+        title = "New"
+        path = "/new"
+        icon = "hologram"
+
+        [[tabs]]
+        title = "Lists"
+        path = "lists"
+        icon = "home"
+
+        [[tabs]]
+        title = "Settings"
+        path = "/settings"
+        icon = "settings"
+        badge = 3
+
+        [[rules]]
+        patterns = ["/edit$"]
+        future = "x"
+    "#};
+    let (config, issues) = Config::parse_lenient(source, "lairport.toml", None).unwrap();
+
+    let mut places = places(&issues);
+    places.sort_by_key(|(_, line)| *line);
+    assert_eq!(
+        places,
+        [
+            ("app.future".into(), Some(4)),
+            ("ios.minimum_version".into(), Some(10)),
+            ("plugins.teleport".into(), Some(13)),
+            ("plugins.haptics".into(), Some(14)),
+            ("plugins.biometric".into(), Some(15)),
+            ("release.android_targets[1]".into(), Some(18)),
+            ("tabs[1].icon".into(), Some(28)),
+            // Its own number and line, though the tab before it is gone.
+            ("tabs[2].path".into(), Some(32)),
+            ("tabs[3].badge".into(), Some(39)),
+            ("rules[0].future".into(), Some(43)),
+        ]
+    );
+    assert!(!config.plugins.haptics && !config.plugins.biometric);
+    assert_eq!(config.ios.minimum_version, "15.0");
+    assert_eq!(config.release.android_targets, [AndroidTarget::Aarch64]);
+    let titles: Vec<&str> = config.tabs.iter().map(|tab| tab.title.as_str()).collect();
+    assert_eq!(titles, ["Home", "Settings"]);
+    assert_eq!(config.rules.len(), 1);
+
+    // A valid file reads as it does everywhere else.
+    let (config, issues) = Config::parse_lenient(FULL, "lairport.toml", None).unwrap();
+    assert!(issues.is_empty(), "{issues:#?}");
+    assert_eq!(config.tauri_config(), Config::parse(FULL, "lairport.toml").unwrap().tauri_config());
+}
+
+#[test]
+fn a_lenient_parse_still_refuses_a_bad_server_url() {
+    let refused = |source: &str, profile: Option<&str>| {
+        let error = Config::parse_lenient(source, "lairport.toml", profile).unwrap_err();
+        error.issues().last().unwrap().path()
+    };
+    assert_eq!(refused(&MINIMAL.replace("https://acme.com", "http://acme.com"), None), "server.url");
+    assert_eq!(refused(&MINIMAL.replace("\"https://acme.com\"", "1"), None), "server.url");
+    assert_eq!(refused(&MINIMAL.replace("name", "nmae"), None), "app.nmae");
+    for (table, path) in [
+        ("[deep_links]\nhosts = [\"https://acme.com\"]", "deep_links.hosts[0]"),
+        ("[deep_links]\nhosts = [1]", "deep_links.hosts[0]"),
+        ("[[rules]]\npatterns = [\"(\"]", "rules[0].patterns[0]"),
+        ("[[rules]]\npatterns = [\"/a\"]\npresentation = \"hologram\"", "rules[0].presentation"),
+        ("[[rules]]\npresentation = \"modal\"", "rules[0].patterns"),
+        ("[ios]\nteam_id = \"acme\"", "ios.team_id"),
+        ("[ios", ""),
+    ] {
+        assert_eq!(refused(&format!("{MINIMAL}\n{table}\n"), None), path, "{table}");
+    }
+
+    // The profile in use is held to the same rule, and the others are not.
+    let source = format!(
+        "{MINIMAL}\n[plugins]\nteleport = true\n\n[profiles.staging]\nserver.url = \"acme\"\n\n\
+         [profiles.demo]\nserver.url = 1\n"
+    );
+    assert_eq!(refused(&source, Some("staging")), "profiles.staging.server.url");
+    assert_eq!(refused(&source, Some("demo")), "profiles.demo.server.url");
+    assert_eq!(refused(&source, Some("qa")), "profiles");
+    let (config, issues) = Config::parse_lenient(&source, "lairport.toml", None).unwrap();
+    assert_eq!(config.server.url, "https://acme.com");
+    assert_eq!(places(&issues), [("plugins.teleport".into(), Some(9)), ("profiles.demo.server.url".into(), Some(15))]);
+}
+
+#[test]
+fn a_lenient_parse_leaves_out_what_a_profile_breaks() {
+    // The profile's bad key goes, and the file's own value stays.
+    let source = format!(
+        "{MINIMAL}\n[splash]\nbackground = \"#112233\"\n\n[profiles.staging]\napp.name = \"Staging\"\n\
+         splash.background = \"blue\"\ncloud.repo = 1\n"
+    );
+    let (config, issues) = Config::parse_lenient(&source, "lairport.toml", Some("staging")).unwrap();
+    assert_eq!((config.app.name.as_str(), config.splash.background.as_str()), ("Staging", "#112233"));
+    assert!(config.profiles.is_empty());
+    assert_eq!(
+        places(&issues),
+        [("profiles.staging.cloud".into(), Some(14)), ("profiles.staging.splash.background".into(), Some(13))]
+    );
+
+    // The broken key can be a default that the file doesn't have, so the table around it goes.
+    for (source, profile) in [
+        (format!("{MINIMAL}\n[dev]\nport = 5173\n"), None),
+        (format!("{MINIMAL}\n[profiles.staging]\ndev.port = 5173\n"), Some("staging")),
+    ] {
+        let (config, issues) = Config::parse_lenient(&source, "lairport.toml", profile).unwrap();
+        assert_eq!((config.dev.port, issues.len()), (None, 1), "{source}");
+    }
+
+    // A required key of a table takes the table with it, and a missing one does too.
+    for cloud in ["repo = \"acme\"", "branch = \"main\""] {
+        let (config, issues) =
+            Config::parse_lenient(&format!("{MINIMAL}\n[cloud]\n{cloud}\n"), "lairport.toml", None).unwrap();
+        assert!(config.cloud.is_none());
+        assert_eq!(places(&issues)[0].0, "cloud.repo");
+    }
 }
 
 #[test]

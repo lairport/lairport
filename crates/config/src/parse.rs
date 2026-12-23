@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use miette::NamedSource;
 use serde_json::Value;
 use toml_edit::{Document, Item, TableLike};
 
-use crate::diagnostic::{ConfigError, Issue, KeyPath, Segment, closest};
+use crate::diagnostic::{ConfigError, Issue, KeyPath, Segment, closest, path};
 use crate::json_schema::resolve;
 use crate::validate::PROFILE_NAME;
 use crate::{Config, validate};
@@ -22,38 +23,17 @@ impl Config {
     /// Every profile's keys and types are checked, whichever one is used. The result has no
     /// profiles left.
     pub fn parse_profile(source: &str, name: &str, profile: Option<&str>) -> Result<Self, ConfigError> {
-        let named = NamedSource::new(name, source.to_owned()).with_language("toml");
-        let fail = |issues: Vec<Issue>, document: Option<&Document<String>>| {
-            let issues = issues
-                .into_iter()
-                .map(|mut issue| {
-                    let span = issue.span.clone().or_else(|| document.and_then(|doc| locate(doc, &issue.path)));
-                    issue.locate(span, &named);
-                    issue
-                })
-                .collect();
-            ConfigError::new(name, issues)
-        };
-
-        let document = match Document::parse(source.to_owned()) {
-            Ok(document) => document,
-            Err(error) => {
-                let mut issue = Issue::new("lairport_toml::syntax", KeyPath::default(), "invalid TOML syntax")
-                    .label(error.message().trim().to_owned());
-                issue.span = error.span();
-                return Err(fail(vec![issue], None));
-            }
-        };
-
+        let file = File::read(source, name)?;
         let schema = crate::json_schema();
-        let mut check = Check { schema: &schema, issues: Vec::new(), dropped: Vec::new() };
-        let readable = check.table(document.as_table(), &schema, &mut KeyPath::default());
-        check_profile_names(&document, &mut check.issues);
+        let (mut check, readable) = file.check(&schema, false);
         if !check.issues.is_empty() {
             if readable {
-                check.issues.extend(value_issues(source, &check.dropped));
+                let table = without(file.table(), &check.dropped);
+                check.issues.extend(
+                    merge(&table, None).map(|config| value_issues(&config, &check.dropped)).unwrap_or_default(),
+                );
             }
-            return Err(fail(check.issues, Some(&document)));
+            return Err(file.error(check.issues));
         }
 
         let config: Config = match toml::from_str(source) {
@@ -62,85 +42,311 @@ impl Config {
                 let message = error.message().trim();
                 let mut issue = Issue::new("lairport_toml::invalid_type", KeyPath::default(), message).label(message);
                 issue.span = error.span();
-                return Err(fail(vec![issue], Some(&document)));
+                return Err(file.error(vec![issue]));
             }
         };
 
         let issues = validate::validate(&config);
         if !issues.is_empty() {
-            return Err(fail(issues, Some(&document)));
+            return Err(file.error(issues));
         }
         let Some(profile) = profile else { return Ok(config) };
-        let Some(overrides) = config.profiles.get(profile) else {
-            let known: Vec<&str> = config.profiles.keys().map(String::as_str).collect();
-            let mut issue = Issue::new(
-                "lairport_toml::unknown_profile",
-                KeyPath::default().key("profiles"),
-                format!("there is no profile named `{profile}`"),
-            )
-            .label("profiles are defined here");
-            issue = match (closest(profile, known.iter().copied()), known.is_empty()) {
-                (Some(suggestion), _) => issue.help(format!("did you mean `{suggestion}`?")),
-                (None, true) => issue.help(format!("add `[profiles.{profile}]` with the keys it changes")),
-                (None, false) => issue.help(format!("this file defines {}", known.join(", "))),
-            };
-            return Err(fail(vec![issue], Some(&document)));
-        };
+        let table = file.table();
+        if !config.profiles.contains_key(profile) {
+            return Err(file.error(vec![unknown_profile(&table, profile)]));
+        }
 
         // The profile's keys over the file's own, then the same checks as the file.
-        let at = KeyPath::default().key("profiles").key(profile);
-        let mut merged: toml::Table = toml::from_str(source).expect("parsed above");
-        merged.remove("profiles");
-        overlay(&mut merged, overrides);
-        let config: Config = match merged.try_into() {
-            Ok(config) => config,
-            Err(error) => {
-                let message = format!("profile `{profile}`: {}", error.message().trim());
-                let issue = Issue::new("lairport_toml::invalid_type", at, message.clone()).label(message);
-                return Err(fail(vec![issue], Some(&document)));
+        let mut config =
+            merge(&table, Some(profile)).map_err(|error| file.error(vec![unreadable(&error, Some(profile))]))?;
+        let issues = validate::validate(&config);
+        if !issues.is_empty() {
+            return Err(file.error(issues.into_iter().map(|issue| in_profile(issue, &table, profile)).collect()));
+        }
+        config.profiles.clear();
+        Ok(config)
+    }
+
+    /// Parses and validates `lairport.toml`, and then the app that each of its profiles makes.
+    ///
+    /// The error lists the problems of every profile. When the file itself has a problem, the values
+    /// of the profiles wait until it is fixed.
+    pub fn parse_all(source: &str, name: &str) -> Result<Self, ConfigError> {
+        let parsed = Self::parse(source, name);
+        let mut issues = parsed.as_ref().err().map(|error| error.issues().to_vec()).unwrap_or_default();
+        if issues.iter().any(|issue| !issue.path.starts_with(&path("profiles"))) {
+            return parsed;
+        }
+
+        let file = File::read(source, name)?;
+        let schema = crate::json_schema();
+        let (check, _) = file.check(&schema, false);
+        let table = without(file.table(), check.dropped.iter().chain(check.unknown_keys()));
+        for profile in table.get("profiles").and_then(toml::Value::as_table).into_iter().flat_map(toml::Table::keys) {
+            let at = path("profiles").key(profile);
+            let dropped: Vec<KeyPath> = check.dropped.iter().filter_map(|key| key.strip_prefix(&at)).collect();
+            match merge(&table, Some(profile)) {
+                Ok(config) => issues.extend(
+                    value_issues(&config, &dropped).into_iter().map(|issue| in_profile(issue, &table, profile)),
+                ),
+                Err(error) => issues.push(unreadable(&error, Some(profile))),
             }
-        };
-        let issues: Vec<Issue> = validate::validate(&config)
-            .into_iter()
-            .map(|mut issue| {
-                // Point at the profile's line when the profile set the value.
-                if sets(overrides, &issue.path) {
-                    issue.path = KeyPath(at.0.iter().chain(&issue.path.0).cloned().collect());
-                    issue.message = format!("profile `{profile}`: {}", issue.message);
-                }
+        }
+        if issues.is_empty() { parsed } else { Err(file.error(issues)) }
+    }
+
+    /// Parses `lairport.toml` for the server, which reads a file that a newer CLI may have written.
+    /// Returns the config and the problems it stepped over.
+    ///
+    /// It leaves out each key it doesn't know or can't use, and the whole entry of a list, such as
+    /// `[[tabs]]`, when the entry needs that key. Invalid TOML still fails, and so does a problem in
+    /// a part the server answers with: `[app]`, `[server]`, `[deep_links]`, `[[rules]]`, and
+    /// `ios.team_id`. A problem in a profile that isn't used never fails.
+    pub fn parse_lenient(source: &str, name: &str, profile: Option<&str>) -> Result<(Self, Vec<Issue>), ConfigError> {
+        let file = File::read(source, name)?;
+        let schema = crate::json_schema();
+        let (check, readable) = file.check(&schema, true);
+        let mut table = file.table();
+        if !readable || check.dropped.iter().any(|key| server_needs(key, profile) && get(&table, key).is_some()) {
+            // The strict error lists every problem.
+            return Self::parse(source, name).map(|config| (config, Vec::new()));
+        }
+        // Paths as the file has them: `table` has fewer list entries as they are left out.
+        let mut dropped: BTreeSet<KeyPath> = check.dropped.iter().chain(check.unknown_keys()).cloned().collect();
+        table = without(table, &dropped);
+        let mut stepped_over = check.issues;
+        if let Some(profile) = profile
+            && get(&table, &path("profiles").key(profile)).is_none()
+        {
+            stepped_over.push(unknown_profile(&table, profile));
+            return Err(file.error(stepped_over));
+        }
+
+        // The file first, as in `parse_profile`, and then the profile over it.
+        for profile in [None, profile] {
+            let in_file = |issue: Issue, table: &toml::Table, dropped: &BTreeSet<KeyPath>| {
+                let mut issue = match profile {
+                    Some(profile) => in_profile(issue, table, profile),
+                    None => issue,
+                };
+                issue.path = before_dropping(&issue.path, dropped);
                 issue
-            })
-            .collect();
-        if issues.is_empty() { Ok(config) } else { Err(fail(issues, Some(&document))) }
+            };
+            loop {
+                let config = match merge(&table, profile) {
+                    Ok(config) => config,
+                    Err(error) => {
+                        stepped_over.push(unreadable(&error, profile));
+                        return Err(file.error(stepped_over));
+                    }
+                };
+                let issues = validate::validate(&config);
+                // One at a time, because leaving out a key can solve or cause another problem.
+                let Some(issue) = issues.first() else { break };
+                let smaller = match issues.iter().any(|issue| server_needs(&issue.path, None)) {
+                    true => None,
+                    false => leave_out(&table, &issue.path, profile),
+                };
+                let Some((smaller, key)) = smaller else {
+                    stepped_over.extend(issues.into_iter().map(|issue| in_file(issue, &table, &dropped)));
+                    return Err(file.error(stepped_over));
+                };
+                stepped_over.push(in_file(issue.clone(), &table, &dropped));
+                dropped.insert(before_dropping(&key, &dropped));
+                table = smaller;
+            }
+        }
+
+        let mut config = merge(&table, profile).map_err(|error| file.error(vec![unreadable(&error, profile)]))?;
+        if profile.is_some() {
+            config.profiles.clear();
+        }
+        Ok((config, file.locate(stepped_over)))
     }
 }
 
-/// The rules that the values break in a file with other problems, read without the `dropped` keys.
-fn value_issues(source: &str, dropped: &[KeyPath]) -> Vec<Issue> {
-    let mut file = toml::Value::Table(toml::from_str(source).expect("parsed above"));
-    for path in dropped {
-        remove(&mut file, path);
+/// `lairport.toml` as it is written, to point each problem at its line.
+struct File {
+    name: String,
+    source: NamedSource<String>,
+    document: Document<String>,
+}
+
+impl File {
+    fn read(source: &str, name: &str) -> Result<Self, ConfigError> {
+        let named = NamedSource::new(name, source.to_owned()).with_language("toml");
+        match Document::parse(source.to_owned()) {
+            Ok(document) => Ok(Self { name: name.to_owned(), source: named, document }),
+            Err(error) => {
+                let mut issue = Issue::new("lairport_toml::syntax", KeyPath::default(), "invalid TOML syntax")
+                    .label(error.message().trim().to_owned());
+                issue.locate(error.span(), &named);
+                Err(ConfigError::new(name, vec![issue]))
+            }
+        }
     }
-    let Ok(config) = file.try_into::<Config>() else { return Vec::new() };
+
+    /// Checks the file's keys and types, and whether the rest can be read without the dropped keys.
+    fn check<'a>(&self, schema: &'a Value, drop_entries: bool) -> (Check<'a>, bool) {
+        let mut check = Check { schema, issues: Vec::new(), dropped: Vec::new(), drop_entries };
+        let readable = check.table(self.document.as_table(), schema, &mut KeyPath::default());
+        check_profile_names(&self.document, &mut check.issues);
+        (check, readable)
+    }
+
+    fn table(&self) -> toml::Table {
+        toml::from_str(self.source.inner()).expect("parsed above")
+    }
+
+    fn locate(&self, issues: Vec<Issue>) -> Vec<Issue> {
+        issues
+            .into_iter()
+            .map(|mut issue| {
+                let span = issue.span.clone().or_else(|| locate(&self.document, &issue.path));
+                issue.locate(span, &self.source);
+                issue
+            })
+            .collect()
+    }
+
+    fn error(&self, issues: Vec<Issue>) -> ConfigError {
+        ConfigError::new(&self.name, self.locate(issues))
+    }
+}
+
+/// The parts of the file that the server answers with, so it can't leave out a key in them.
+const SERVER_PARTS: [&str; 5] = ["app", "server", "deep_links", "rules", "ios.team_id"];
+
+/// Whether the key at `key` is in, or holds, one of [`SERVER_PARTS`] of the file or of `profile`.
+fn server_needs(key: &KeyPath, profile: Option<&str>) -> bool {
+    let key = match key.strip_prefix(&path("profiles")) {
+        Some(_) => match profile.and_then(|profile| key.strip_prefix(&path("profiles").key(profile))) {
+            Some(key) => key,
+            None => return false,
+        },
+        None => key.clone(),
+    };
+    SERVER_PARTS.iter().map(|part| path(part)).any(|part| key.starts_with(&part) || part.starts_with(&key))
+}
+
+/// The config of `file`, with the keys of `profile` over the file's own. It keeps the profiles,
+/// because `[cloud]` names them.
+fn merge(file: &toml::Table, profile: Option<&str>) -> Result<Config, toml::de::Error> {
+    let mut merged = file.clone();
+    if let Some(overrides) = profile.and_then(|profile| overrides(file, profile)) {
+        overlay(&mut merged, overrides);
+    }
+    merged.try_into()
+}
+
+/// Why [`merge`] could not read the file, or the file with `profile` over it.
+fn unreadable(error: &toml::de::Error, profile: Option<&str>) -> Issue {
+    let message = error.message().trim();
+    let (at, message) = match profile {
+        Some(profile) => (path("profiles").key(profile), format!("profile `{profile}`: {message}")),
+        None => (KeyPath::default(), message.to_owned()),
+    };
+    Issue::new("lairport_toml::invalid_type", at, message.clone()).label(message)
+}
+
+fn overrides<'a>(file: &'a toml::Table, profile: &str) -> Option<&'a toml::Table> {
+    file.get("profiles")?.get(profile)?.as_table()
+}
+
+/// Names the profile whose app has the problem, and points at the profile's line when the profile
+/// set the value.
+fn in_profile(mut issue: Issue, file: &toml::Table, profile: &str) -> Issue {
+    if overrides(file, profile).is_some_and(|overrides| sets(overrides, &issue.path)) {
+        issue.path = path("profiles").key(profile).join(&issue.path.0);
+    }
+    issue.message = format!("profile `{profile}`: {}", issue.message);
+    issue
+}
+
+fn unknown_profile(file: &toml::Table, profile: &str) -> Issue {
+    let profiles = file.get("profiles").and_then(toml::Value::as_table);
+    let known: Vec<&str> = profiles.into_iter().flat_map(toml::Table::keys).map(String::as_str).collect();
+    let issue = Issue::new(
+        "lairport_toml::unknown_profile",
+        path("profiles"),
+        format!("there is no profile named `{profile}`"),
+    )
+    .label("profiles are defined here");
+    match (closest(profile, known.iter().copied()), known.is_empty()) {
+        (Some(suggestion), _) => issue.help(format!("did you mean `{suggestion}`?")),
+        (None, true) => issue.help(format!("add `[profiles.{profile}]` with the keys it changes")),
+        (None, false) => issue.help(format!("this file defines {}", known.join(", "))),
+    }
+}
+
+/// The rules that the values break in a file that was read without the `dropped` keys.
+fn value_issues(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
     // A message that names a dropped key comes from dropping it, such as a plugin that needs a
     // permission whose reason is not text.
     let dropped: Vec<String> = dropped.iter().map(KeyPath::to_string).collect();
     let names_dropped = |text: &str| dropped.iter().any(|key| text.contains(key.as_str()));
-    let mut issues = validate::validate(&config);
+    let mut issues = validate::validate(config);
     issues.retain(|issue| !names_dropped(&issue.message) && !issue.help.as_deref().is_some_and(names_dropped));
     issues
 }
 
-/// Removes the key at `path`, when the file has it.
-fn remove(file: &mut toml::Value, path: &KeyPath) {
-    let Some((Segment::Key(key), parents)) = path.0.split_last() else { return };
-    let parent = parents.iter().try_fold(file, |value, segment| match segment {
-        Segment::Key(key) => value.get_mut(key.as_str()),
-        Segment::Index(index) => value.get_mut(*index),
-    });
-    if let Some(table) = parent.and_then(toml::Value::as_table_mut) {
-        table.remove(key);
+fn get<'a>(file: &'a toml::Table, path: &KeyPath) -> Option<&'a toml::Value> {
+    let (Segment::Key(first), rest) = path.0.split_first()? else { return None };
+    rest.iter().try_fold(file.get(first)?, |value, segment| match segment {
+        Segment::Key(key) => value.get(key.as_str()),
+        Segment::Index(index) => value.get(*index),
+    })
+}
+
+/// `file` without the keys and list entries at `paths`, where it has them.
+fn without<'a>(file: toml::Table, paths: impl IntoIterator<Item = &'a KeyPath>) -> toml::Table {
+    let mut file = toml::Value::Table(file);
+    // From the last to the first, so that each index still names its own entry.
+    for path in paths.into_iter().collect::<BTreeSet<_>>().into_iter().rev() {
+        let Some((last, parents)) = path.0.split_last() else { continue };
+        let parent = parents.iter().try_fold(&mut file, |value, segment| match segment {
+            Segment::Key(key) => value.get_mut(key.as_str()),
+            Segment::Index(index) => value.get_mut(*index),
+        });
+        match (parent, last) {
+            (Some(toml::Value::Table(table)), Segment::Key(key)) => {
+                table.remove(key);
+            }
+            (Some(toml::Value::Array(entries)), Segment::Index(index)) if *index < entries.len() => {
+                entries.remove(*index);
+            }
+            _ => {}
+        }
     }
+    match file {
+        toml::Value::Table(file) => file,
+        _ => unreachable!("only keys inside the file are removed"),
+    }
+}
+
+/// `file` without the key at `key`, or without the nearest table or list entry around it that the
+/// file can be read without. Also returns what it left out. `profile` is the one over the file.
+fn leave_out(file: &toml::Table, key: &KeyPath, profile: Option<&str>) -> Option<(toml::Table, KeyPath)> {
+    let profile_at = profile.map(|profile| path("profiles").key(profile));
+    (1..=key.0.len()).rev().find_map(|length| {
+        profile_at.iter().cloned().chain([KeyPath::default()]).find_map(|at| {
+            let at = at.join(&key.0[..length]);
+            get(file, &at)?;
+            let smaller = without(file.clone(), [&at]);
+            merge(&smaller, profile).is_ok().then_some((smaller, at))
+        })
+    })
+}
+
+/// The path in the file of what is at `path` once the `dropped` list entries are gone.
+fn before_dropping(path: &KeyPath, dropped: &BTreeSet<KeyPath>) -> KeyPath {
+    path.0.iter().fold(KeyPath::default(), |at, segment| match segment {
+        Segment::Key(key) => at.key(key),
+        Segment::Index(index) => {
+            let kept = (0..).filter(|entry| !dropped.contains(&at.clone().index(*entry))).nth(*index);
+            at.index(kept.unwrap_or(*index))
+        }
+    })
 }
 
 fn check_profile_names(document: &Document<String>, issues: &mut Vec<Issue>) {
@@ -191,9 +397,15 @@ struct Check<'a> {
     /// Keys to leave out to read the rest of the file: each optional one with a value it can't
     /// take, and each one that is missing because its name is misspelled.
     dropped: Vec<KeyPath>,
+    /// Whether to drop only the entry of a list that can't be read, not the whole list.
+    drop_entries: bool,
 }
 
 impl Check<'_> {
+    fn unknown_keys(&self) -> impl Iterator<Item = &KeyPath> {
+        self.issues.iter().filter(|issue| issue.code == "lairport_toml::unknown_key").map(|issue| &issue.path)
+    }
+
     /// Checks each key of a table. `false` when a required key is missing or can't be read, so the
     /// table can't be read either.
     fn table(&mut self, table: &dyn TableLike, node: &Value, path: &mut KeyPath) -> bool {
@@ -294,7 +506,12 @@ impl Check<'_> {
         let mut readable = true;
         for (index, entry) in entries.iter().enumerate() {
             path.0.push(Segment::Index(index));
-            readable &= self.item(entry, &node["items"], path);
+            if !self.item(entry, &node["items"], path) {
+                match self.drop_entries {
+                    true => self.dropped.push(path.clone()),
+                    false => readable = false,
+                }
+            }
             path.0.pop();
         }
         readable

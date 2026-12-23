@@ -4,14 +4,14 @@ use std::ops::Range;
 use miette::{Diagnostic, LabeledSpan, NamedSource, SourceSpan};
 
 /// One step in a path to a value in `lairport.toml`, such as `tabs`, `[1]`, `icon`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Segment {
     Key(String),
     Index(usize),
 }
 
 /// A path to a value in `lairport.toml`, displayed as `tabs[1].icon`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeyPath(pub Vec<Segment>);
 
 impl KeyPath {
@@ -23,6 +23,19 @@ impl KeyPath {
     pub fn index(mut self, index: usize) -> Self {
         self.0.push(Segment::Index(index));
         self
+    }
+
+    pub fn join(mut self, inner: &[Segment]) -> Self {
+        self.0.extend_from_slice(inner);
+        self
+    }
+
+    pub fn starts_with(&self, outer: &KeyPath) -> bool {
+        self.0.starts_with(&outer.0)
+    }
+
+    pub fn strip_prefix(&self, outer: &KeyPath) -> Option<KeyPath> {
+        self.0.strip_prefix(outer.0.as_slice()).map(|inner| KeyPath(inner.to_vec()))
     }
 }
 
