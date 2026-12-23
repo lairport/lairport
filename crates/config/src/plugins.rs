@@ -711,6 +711,10 @@ impl Plugins {
 /// in the browser, and `os` and `dialog` back `native.os` and `native.dialog`.
 pub const ALWAYS_ON: &[&str] = &["opener", "os", "dialog"];
 
+/// The crates of the plugins that every desktop app also has. They have no key, and pages can't
+/// call them.
+pub const ALWAYS_ON_DESKTOP: &[&str] = &["tauri-plugin-single-instance", "tauri-plugin-window-state"];
+
 impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
     /// `[deep_links]` is set, and those in [`ALWAYS_ON`].

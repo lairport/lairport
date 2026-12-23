@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
-    AndroidOverlay, AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, Os, PHONES,
-    PLUGINS, PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem, unclosed_block,
+    ALWAYS_ON_DESKTOP, AndroidOverlay, AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue,
+    Maintainer, Os, PHONES, PLUGINS, PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem, unclosed_block,
 };
 use serde_json::json;
 
@@ -2314,6 +2314,11 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
         ("platforms = [\"ios\"]", "", "`plugins.custom.hello` does nothing"),
         ("version = \"1\"\ncrate = \"a b\"", ".crate", "`a b` is not a crate name"),
         ("version = \"1\"\ninit = \" \"", ".init", "`plugins.custom.hello.init` is empty"),
+        ("version = \"\"", ".version", "`plugins.custom.hello.version` is empty"),
+        ("path = \" \"", ".path", "`plugins.custom.hello.path` is empty"),
+        ("git = \"\"", ".git", "`plugins.custom.hello.git` is empty"),
+        ("git = \"g\"\nrev = \"\"", ".rev", "`plugins.custom.hello.rev` is empty"),
+        ("git = \"g\"\ntag = \"\"", ".tag", "`plugins.custom.hello.tag` is empty"),
         ("version = \"1\"\nplatforms = []", ".platforms", "`plugins.custom.hello` runs on no system"),
         ("permissions = [\"a:b\", \"hello\"]", ".permissions[1]", "`hello` is not a permission"),
         ("permissions = [\"a:b:c\"]", ".permissions[0]", "`a:b:c` is not a permission"),
@@ -2328,6 +2333,10 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
         assert_eq!((code, path, found.as_str()), (invalid, format!("plugins.custom.hello{at}"), message));
     }
     assert_eq!(problem("hello", "permissions = [\"x\"]").3, "write it as `<plugin>:<name>`, such as `hello:default`");
+    assert_eq!(
+        problem("hello", "git = \"g\"\nrev = \"\"").3,
+        "write it, such as `rev = \"4f2a91c\"`, or remove the line"
+    );
     assert_eq!(problem("Hello", "version = \"1\"").2, "`Hello` is not a plugin name");
 
     // Lairport's own plugins, by name or by crate.
@@ -2354,6 +2363,31 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
             "remove this entry; every desktop app has the plugin",
         ),
         (
+            "window-state",
+            "version = \"2\"\nplatforms = [\"macos\", \"windows\", \"linux\"]",
+            "tauri-plugin-window-state",
+            "remove this entry; every desktop app has the plugin",
+        ),
+        (
+            "places",
+            "version = \"2\"\ncrate = \"tauri-plugin-window-state\"",
+            "tauri-plugin-window-state",
+            "remove this entry; every desktop app has the plugin",
+        ),
+        // The name that a built-in plugin has in Tauri, though the crate is another.
+        (
+            "notifications",
+            "version = \"1\"\ncrate = \"tauri-plugin-my-notifications\"",
+            "notifications",
+            "set `push-notifications = true` under [plugins]",
+        ),
+        (
+            "single-instance",
+            "init = \"one::init()\"",
+            "single-instance",
+            "remove this entry; every desktop app has the plugin",
+        ),
+        (
             "lairport-files",
             "path = \"plugins/files\"",
             "lairport-files",
@@ -2367,7 +2401,8 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
         );
     }
     // More permissions of a built-in plugin are the developer's choice.
-    let more = "[plugins.custom.opener-extras]\npermissions = [\"opener:allow-reveal-item-in-dir\"]\n";
+    let more = "[plugins.custom.opener-extras]\npermissions = [\"opener:allow-reveal-item-in-dir\"]\n\
+                [plugins.custom.notifications]\npermissions = [\"notifications:allow-notify\"]\n";
     assert!(Config::parse(&format!("{MINIMAL}\n{more}"), "lairport.toml").is_ok());
 
     // Types and keys, checked against the schema.
@@ -4743,6 +4778,69 @@ fn a_lenient_parse_leaves_out_what_a_profile_breaks() {
 }
 
 #[test]
+fn a_lenient_parse_leaves_out_a_table_the_profile_does_not_finish() {
+    let staging = |file: &str, profile: &str| {
+        let source = format!("{MINIMAL}\n{file}\n[profiles.staging]\napp.name = \"Staging\"\n{profile}\n");
+        let (config, issues) = Config::parse_lenient(&source, "lairport.toml", Some("staging")).unwrap();
+        assert_eq!(config.app.name, "Staging", "{source}");
+        let paths: Vec<String> = issues.iter().map(Issue::path).collect();
+        let last = issues.last().map(|issue| (issue.message().to_owned(), issue.line()));
+        (config, paths, last)
+    };
+
+    let shell = "[profiles.staging.shell.commands.convert]\nargs = [\"a\"]";
+    let (config, paths, last) = staging("", shell);
+    assert!(config.shell.commands.is_empty());
+    assert_eq!(paths, ["profiles.staging.shell.commands.convert.program"]);
+    let message = "profile `staging`: `shell.commands.convert.program` is missing".to_owned();
+    assert_eq!(last, Some((message, Some(11))));
+
+    // The file can finish the table, and its other commands stay.
+    let file = "[shell.commands.convert]\nprogram = \"ffmpeg\"\n";
+    let (config, paths, _) = staging(file, shell);
+    assert_eq!((config.shell.commands["convert"].args.len(), paths.len()), (1, 0));
+    let (config, paths, _) = staging(file, "shell.commands.other.args = [\"a\"]");
+    assert_eq!(config.shell.commands.keys().collect::<Vec<_>>(), ["convert"]);
+    assert_eq!(paths, ["profiles.staging.shell.commands.other.program"]);
+
+    // One issue for a key that was there and can't be used.
+    for (program, path) in [("program = 3", "program"), ("progam = \"ffmpeg\"", "progam")] {
+        let (_, paths, _) = staging("", &format!("[profiles.staging.shell.commands.convert]\n{program}"));
+        assert_eq!(paths, [format!("profiles.staging.shell.commands.convert.{path}")]);
+    }
+}
+
+#[test]
+fn a_lenient_parse_names_each_mistake_in_a_profiles_list_once() {
+    let source = format!(
+        "{MINIMAL}{}",
+        indoc! {r#"
+            [[tabs]]
+            title = "Home"
+            path = "/"
+            icon = "home"
+
+            [[tabs]]
+            title = "Settings"
+            path = "/settings"
+            icon = "settings"
+
+            [profiles.staging]
+            tabs = [
+                { title = "A", path = "/a", icon = "home" },
+                { title = "B", path = "nope", icon = "home" },
+                { title = "C", path = "/c", icon = "home" },
+            ]
+        "#}
+    );
+    let (config, issues) = Config::parse_lenient(&source, "lairport.toml", Some("staging")).unwrap();
+    let paths: Vec<String> = issues.iter().map(Issue::path).collect();
+    assert_eq!(paths, ["profiles.staging.tabs[1].path"]);
+    let titles: Vec<&str> = config.tabs.iter().map(|tab| tab.title.as_str()).collect();
+    assert_eq!(titles, ["A", "C"]);
+}
+
+#[test]
 fn cloud_settings_name_profiles_and_environments_the_file_defines() {
     let valid = format!(
         "{MINIMAL}{}",
@@ -5188,7 +5286,6 @@ fn every_official_plugin_is_covered() {
         "websocket",
         "window-state",
     ];
-    const IN_EVERY_DESKTOP_APP: [&str; 2] = ["single-instance", "window-state"];
     const SKIPPED: [(&str, &str); 1] =
         [("localhost", "it serves the pages bundled in an app, and a Lairport app bundles none")];
 
@@ -5196,7 +5293,7 @@ fn every_official_plugin_is_covered() {
     for name in OFFICIAL {
         let crate_name = format!("tauri-plugin-{name}");
         let has_key = PLUGINS.iter().any(|plugin| plugin.crate_name == crate_name);
-        let always = IN_EVERY_DESKTOP_APP.contains(&name);
+        let always = ALWAYS_ON_DESKTOP.contains(&crate_name.as_str());
         let skipped = SKIPPED.iter().any(|(skipped, _)| *skipped == name);
         assert_eq!([has_key, always, skipped].iter().filter(|&&is| is).count(), 1, "{name}");
         if !has_key {

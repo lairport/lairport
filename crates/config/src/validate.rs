@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
 use crate::navigation::version_numbers;
-use crate::plugins::{ALWAYS_ON, PLUGINS};
+use crate::plugins::{ALWAYS_ON, ALWAYS_ON_DESKTOP, PLUGINS};
 use crate::{AutomationPlatform, Config, CustomPlugin, Presentation, ShellArg};
 
 fn re(pattern: &str) -> Regex {
@@ -762,7 +762,26 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, dropped: &[KeyPath]
             "keep one of `version`, `path`, and `git`".into(),
         );
     }
+    let keys = [
+        ("version", &plugin.version, "=1.0.0"),
+        ("path", &plugin.path, "plugins/hello"),
+        ("git", &plugin.git, "https://github.com/acme/hello"),
+        ("rev", &plugin.rev, "4f2a91c"),
+        ("tag", &plugin.tag, "v1.0.0"),
+    ];
+    for (key, value, example) in keys {
+        if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
+            invalid(
+                entry.clone().key(key),
+                format!("`{table}.{key}` is empty"),
+                "no value",
+                format!("write it, such as `{key} = \"{example}\"`, or remove the line"),
+            );
+        }
+    }
     match (&plugin.git, &plugin.rev, &plugin.tag) {
+        // An empty address is the problem to fix first.
+        (Some(git), ..) if git.trim().is_empty() => {}
         (Some(_), None, None) if !lost(&entry.clone().key("rev")) && !lost(&entry.clone().key("tag")) => invalid(
             entry.clone().key("git"),
             format!("`{table}` follows a git branch, so builds can change by themselves"),
@@ -838,7 +857,15 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, dropped: &[KeyPath]
 fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue> {
     let package = plugin.package(name);
     let same_crate = |crate_name: &str| package.as_ref().is_some_and(|own| own.replace('_', "-") == crate_name);
-    let known = PLUGINS.iter().find(|known| known.key == name || same_crate(known.crate_name));
+    // Tauri keeps one plugin of each name, and its own crates are named after theirs, such as
+    // `notifications`, which `push-notifications` turns on. Permissions alone replace nothing.
+    let registers = package.is_some() || plugin.init.is_some();
+    let same_name =
+        |crate_name: &str| registers && crate_name.strip_prefix("tauri-plugin-").is_some_and(|own| own == name);
+    let same = |crate_name: &str| same_crate(crate_name) || same_name(crate_name);
+    // The crate when it's the same one, or else the name.
+    let clash = |crate_name: &str| package.clone().filter(|_| same_crate(crate_name)).unwrap_or_else(|| name.into());
+    let known = PLUGINS.iter().find(|known| known.key == name || same(known.crate_name));
     let (what, help) = if let Some(known) = known {
         let help = if package.is_none() && plugin.init.is_none() {
             format!("to only add permissions, give the entry another name, such as `[plugins.custom.{name}-extras]`")
@@ -847,9 +874,9 @@ fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue>
         } else {
             format!("set `{} = true` under [plugins]", known.key)
         };
-        (if known.key == name { name.to_owned() } else { package? }, help)
-    } else if same_crate("tauri-plugin-single-instance") {
-        (package?, "remove this entry; every desktop app has the plugin".into())
+        (if known.key == name { name.to_owned() } else { clash(known.crate_name) }, help)
+    } else if let Some(crate_name) = ALWAYS_ON_DESKTOP.iter().find(|crate_name| same(crate_name)) {
+        (clash(crate_name), "remove this entry; every desktop app has the plugin".into())
     } else if name == "lairport" || name.starts_with("lairport-") {
         (name.to_owned(), "names that start with `lairport` are Lairport's own; choose another".into())
     } else {

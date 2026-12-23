@@ -50,7 +50,9 @@ pub use generate::{
 };
 pub use json_schema::json_schema;
 pub use navigation::PageChrome;
-pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Scope, Stage};
+pub use plugins::{
+    ALWAYS_ON, ALWAYS_ON_DESKTOP, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Scope, Stage,
+};
 pub use properties::parse_properties;
 pub use schema::*;
 pub use screens::{ANDROID_SCREENS_DIR, IOS_SCREENS_DIR};

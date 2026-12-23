@@ -101,8 +101,8 @@ impl Config {
     /// Parses `lairport.toml` for the server, which reads a file that a newer CLI may have written.
     /// Returns the config and the problems it stepped over.
     ///
-    /// It leaves out each key it doesn't know or can't use, and the whole entry of a list, such as
-    /// `[[tabs]]`, when the entry needs that key. Invalid TOML still fails, and so does a problem in
+    /// It leaves out each key it doesn't know or can't use, and the whole table or list entry, such
+    /// as `[[tabs]]`, when that needs the key. Invalid TOML still fails, and so does a problem in
     /// a part the server answers with: `[app]`, `[server]`, `[deep_links]`, `[[rules]]`, and
     /// `ios.team_id`. A problem in a profile that isn't used never fails.
     pub fn parse_lenient(source: &str, name: &str, profile: Option<&str>) -> Result<(Self, Vec<Issue>), ConfigError> {
@@ -139,8 +139,31 @@ impl Config {
                 let config = match merge(&table, profile) {
                     Ok(config) => config,
                     Err(error) => {
-                        stepped_over.push(unreadable(&error, profile));
-                        return Err(file.error(stepped_over));
+                        // Only a table that the profile adds can still miss a key it needs.
+                        let (gaps, left_out) =
+                            profile.map(|profile| incomplete(&table, profile, &schema)).unwrap_or_default();
+                        let smaller = without(table.clone(), &left_out);
+                        let steps_over = !left_out.is_empty()
+                            && !left_out.iter().any(|key| server_needs(key, profile))
+                            && merge(&smaller, profile).is_ok();
+                        if gaps.is_empty() {
+                            stepped_over.push(unreadable(&error, profile));
+                        }
+                        for (mut gap, in_profile) in gaps {
+                            let at = [&gap.path, &in_profile].map(|key| before_dropping(key, &dropped));
+                            // A key that was left out has its own issue.
+                            if !dropped.iter().any(|key| at.iter().any(|at| at.starts_with(key))) {
+                                [_, gap.path] = at;
+                                stepped_over.push(gap);
+                            }
+                        }
+                        if !steps_over {
+                            return Err(file.error(stepped_over));
+                        }
+                        let left_out: Vec<_> = left_out.iter().map(|key| before_dropping(key, &dropped)).collect();
+                        dropped.extend(left_out);
+                        table = smaller;
+                        continue;
                     }
                 };
                 let issues = validate::validate(&config, &[]);
@@ -252,6 +275,26 @@ fn unreadable(error: &toml::de::Error, profile: Option<&str>) -> Issue {
     Issue::new("lairport_toml::invalid_type", at, message.clone()).label(message)
 }
 
+/// The keys that a table needs and doesn't have once `profile` is over the file, each with its path
+/// under the profile, and what to leave out of the profile to read the rest.
+fn incomplete(file: &toml::Table, profile: &str, schema: &Value) -> (Vec<(Issue, KeyPath)>, Vec<KeyPath>) {
+    let mut merged = file.clone();
+    if let Some(overrides) = overrides(file, profile) {
+        overlay(&mut merged, overrides);
+    }
+    // Checked with the file, where none of their keys are required.
+    merged.remove("profiles");
+    let Ok(merged) = File::read(&merged.to_string(), "") else { return Default::default() };
+    let (check, _) = merged.check(schema, true);
+    let under = |key: &KeyPath| path("profiles").key(profile).join(&key.0);
+    let gaps = check.issues.into_iter().map(|mut issue| {
+        issue.message = format!("profile `{profile}`: {}", issue.message);
+        let at = under(&issue.path);
+        (issue, at)
+    });
+    (gaps.collect(), check.dropped.iter().map(under).collect())
+}
+
 fn overrides<'a>(file: &'a toml::Table, profile: &str) -> Option<&'a toml::Table> {
     file.get("profiles")?.get(profile)?.as_table()
 }
@@ -319,10 +362,14 @@ fn without<'a>(file: toml::Table, paths: impl IntoIterator<Item = &'a KeyPath>) 
 /// `file` without the key at `key`, or without the nearest table or list entry around it that the
 /// file can be read without. Also returns what it left out. `profile` is the one over the file.
 fn leave_out(file: &toml::Table, key: &KeyPath, profile: Option<&str>) -> Option<(toml::Table, KeyPath)> {
-    let profile_at = profile.map(|profile| path("profiles").key(profile));
+    let mut places: Vec<KeyPath> = profile.map(|profile| path("profiles").key(profile)).into_iter().collect();
+    // The file's own value is not in use when the profile sets it.
+    if !profile.and_then(|profile| overrides(file, profile)).is_some_and(|overrides| sets(overrides, key)) {
+        places.push(KeyPath::default());
+    }
     (1..=key.0.len()).rev().find_map(|length| {
-        profile_at.iter().cloned().chain([KeyPath::default()]).find_map(|at| {
-            let at = at.join(&key.0[..length]);
+        places.iter().find_map(|at| {
+            let at = at.clone().join(&key.0[..length]);
             get(file, &at)?;
             let smaller = without(file.clone(), [&at]);
             merge(&smaller, profile).is_ok().then_some((smaller, at))
