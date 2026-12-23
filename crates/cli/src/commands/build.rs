@@ -10,7 +10,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project};
+use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
 use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
@@ -67,7 +67,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
             crate::project::laravel_rust_range()
         ));
     }
-    let store = args.release || args.aab;
+    let store = args.release || args.aab || args.submit.is_some();
     let mut profile = args.profile.clone();
     // The profile's server.url, when this machine can tell it; the cloud checks a dashboard profile's.
     let local = |profile: Option<&str>| match profile {
@@ -75,10 +75,10 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         Some(name) => config.profiles.contains_key(name),
     };
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { config.clone() };
-    if built.server.connect.is_none() && is_local(&built) {
-        if store {
+    if built.server.connect.is_none() && local(profile.as_deref()) {
+        if store && local_url(&built.server.url) {
             set_production_url(project, &built, args.platform)?;
-        } else {
+        } else if !store && on_this_machine(&built.server.url) {
             ui::info(format!(
                 "server.url is {}, so this is a development build, which picks its server on the phone.",
                 built.server.url
@@ -89,6 +89,9 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { built };
     refuse_development_for_stores(&built, store)?;
     if built.server.connect.is_none() {
+        if local(profile.as_deref()) {
+            check_local_server(project, &built, args.platform, store)?;
+        }
         check_quick_tunnel(project, &built, store)?;
     }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
@@ -139,53 +142,63 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     )
 }
 
-fn is_local(config: &Config) -> bool {
-    matches!(config.server_host().as_str(), "localhost" | "127.0.0.1")
+/// What makes `url` unfit for an app other people install: only this machine has it, or only its network.
+fn unreachable(url: &str, platform: Platform) -> &'static str {
+    match (on_this_machine(url), platform.is_phone()) {
+        (true, true) => "which a phone cannot reach",
+        (true, false) => "which other computers cannot reach",
+        (false, _) => "which only devices on its own network can reach",
+    }
 }
 
-/// Whether `url` points at this machine or its local network, which a built app can't reach.
-fn local_url(url: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => authority.rsplit_once(':').map_or(authority, |(host, _)| host),
+/// Stops a build that loads this machine's own address, and a store build that loads one only its
+/// network reaches. Any other build may load a company's server on its own network, so that's a
+/// warning.
+fn check_local_server(project: &Project, config: &Config, platform: Platform, store: bool) -> Result<()> {
+    let url = &config.server.url;
+    let here = on_this_machine(url);
+    if !here && !local_url(url) {
+        return Ok(());
     }
-    .to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.is_empty() {
-        return true;
+    let why = unreachable(url, platform);
+    if !here && !store {
+        ui::warn(format!("server.url is {url}, {why}. For the stores, set your production URL."));
+        return Ok(());
     }
-    match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            ip.is_loopback() || ip.is_private() || ip.is_unspecified() || ip.is_link_local()
-        }
-        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified(),
-        Err(_) => false,
-    }
+    let help = if here {
+        local_url_help(project, platform)
+    } else {
+        format!(
+            "set your production URL with `lairport profiles set production --url https://acme.com` (server.url in \
+             {}), or drop --release, --aab, and --submit to build for devices on that network",
+            project.config_file()
+        )
+    };
+    Err(miette!(code = "build::local_server_url", help = help, "server.url is {url}, {why}"))
 }
 
 /// A store build needs the server everyone who installs the app reaches: ask for it in a terminal
 /// and save it as server.url, or say how to set it.
 fn set_production_url(project: &Project, config: &Config, platform: Platform) -> Result<()> {
-    let who = if platform.is_phone() { "a phone" } else { "other computers" };
+    let why = unreachable(&config.server.url, platform);
     let file = project.config_file();
     if !ui::interactive() {
         return Err(miette!(
             code = "build::local_server_url",
             help = "set your production URL with `lairport profiles set production --url https://acme.com`, or \
                     build with a profile that has one, such as `--profile staging`",
-            "server.url in {file} is {}, which {who} cannot reach",
+            "server.url in {file} is {}, {why}",
             config.server.url
         ));
     }
-    ui::warn(format!("server.url in {file} is {}, which {who} cannot reach.", config.server.url));
+    ui::warn(format!("server.url in {file} is {}, {why}.", config.server.url));
     let url: String = cliclack::input("Your production URL")
         .placeholder("https://acme.com")
         .validate(|text: &String| {
             if !text.trim().starts_with("https://") {
                 Err("Use the https address of your server.")
             } else if local_url(text.trim()) {
-                Err("That address is this machine, which phones can't reach. Use your server's public address.")
+                Err("Only this machine or its network reaches that address. Use your server's public address.")
             } else {
                 Ok(())
             }
@@ -203,8 +216,8 @@ fn refuse_development_for_stores(config: &Config, store: bool) -> Result<()> {
     if store && config.server.connect.is_some() {
         return Err(miette!(
             code = "build::development_for_stores",
-            help = "drop --release and --aab to install it yourself, or build for the stores with your production \
-                    server and no --profile",
+            help = "drop --release, --aab, and --submit to install it yourself, or build for the stores with your \
+                    production server and no --profile",
             "a development build picks its server on the phone, so it can't go to the stores"
         ));
     }
@@ -265,22 +278,13 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
     }
 
     refuse_development_for_stores(config, args.release || args.aab)?;
-    let host = config.server_host();
-    if !args.debug && config.server.connect.is_none() && (host == "localhost" || host == "127.0.0.1") {
-        let who = if args.platform.is_phone() { "a phone" } else { "other computers" };
-        return Err(miette!(
-            code = "build::local_server_url",
-            help = local_url_help(project, args.platform),
-            "server.url is {}, which {who} cannot reach",
-            config.server.url
-        ));
-    }
     if !args.debug && config.server.connect.is_none() {
+        check_local_server(project, config, args.platform, args.release || args.aab)?;
         check_quick_tunnel(project, config, args.release || args.aab)?;
     }
 
-    let device_build = args.platform == Platform::Ios && !args.simulator;
-    if device_build && config.ios.team_id.is_none() && std::env::var_os("APPLE_DEVELOPMENT_TEAM").is_none() {
+    let signed_for_devices = args.platform == Platform::Ios && !args.simulator && !passes(args, "--no-sign");
+    if signed_for_devices && config.ios.team_id.is_none() && std::env::var_os("APPLE_DEVELOPMENT_TEAM").is_none() {
         return Err(miette!(
             code = "build::no_team_id",
             help = format!(
@@ -304,7 +308,9 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
         let target = if cfg!(target_arch = "x86_64") { "x86_64" } else { "aarch64-sim" };
         tauri.extend(["--target".into(), target.into()]);
     }
-    if args.apk {
+    // Without either flag Tauri also makes an AAB, which a development build has no use for.
+    let development = args.platform == Platform::Android && config.server.connect.is_some();
+    if args.apk || (development && !args.aab && !passes(args, "--apk") && !passes(args, "--aab")) {
         tauri.push("--apk".into());
     }
     if args.aab || (args.release && args.platform == Platform::Android) {
@@ -351,6 +357,11 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
     Ok(process)
 }
 
+/// Whether `flag` is among the arguments passed on to Tauri, after `--`.
+fn passes(args: &BuildArgs, flag: &str) -> bool {
+    args.tauri_args.iter().any(|arg| arg == flag)
+}
+
 /// The variables Tauri notarizes the macOS app with.
 const NOTARIZATION_ENV: [&str; 6] =
     ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID", "APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"];
@@ -360,7 +371,7 @@ const NOTARIZATION_ENV: [&str; 6] =
 fn signs_ad_hoc(args: &BuildArgs) -> bool {
     cfg!(target_os = "macos")
         && args.platform == Platform::Desktop
-        && !args.tauri_args.iter().any(|arg| arg == "--no-sign")
+        && !passes(args, "--no-sign")
         && ["APPLE_SIGNING_IDENTITY", "APPLE_CERTIFICATE"]
             .iter()
             .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
@@ -456,7 +467,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
     }
     if args.platform == Platform::Android
-        && args.apk
+        && (args.apk || config.server.connect.is_some())
         && outputs.iter().any(|output| {
             output.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.ends_with("-unsigned.apk"))
         })
@@ -618,28 +629,4 @@ fn local_url_help(project: &Project, platform: Platform) -> String {
     }
     help.push('.');
     help
-}
-
-#[cfg(test)]
-mod tests {
-    use super::local_url;
-
-    #[test]
-    fn local_urls_are_the_ones_a_built_app_cannot_reach() {
-        for url in [
-            "https://localhost",
-            "https://localhost:8443/",
-            "http://127.0.0.1:8000",
-            "https://192.168.1.20",
-            "https://10.0.0.5:8000/app",
-            "https://[::1]:8000",
-            "https://acme.local",
-            "https://0.0.0.0",
-        ] {
-            assert!(local_url(url), "{url}");
-        }
-        for url in ["https://acme.com", "https://staging.acme.com:8443", "https://dev.acme.com/", "https://8.8.8.8"] {
-            assert!(!local_url(url), "{url}");
-        }
-    }
 }

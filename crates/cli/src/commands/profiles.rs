@@ -8,7 +8,7 @@ use miette::{IntoDiagnostic, Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
-use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project};
+use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project, local_url, refuse_credentials};
 use crate::{ProfilesCommand, ui};
 
 /// Built in: its server deploys `lairport/staging`, where agent runs push every step they applied.
@@ -172,12 +172,10 @@ fn save_dev_url(cloud: &Cloud, config: &Config, url: &str) -> Result<()> {
 
 /// A server's address as an https origin, such as `https://staging.acme.com`.
 fn origin(text: &str) -> Result<String> {
+    refuse_credentials(text, "--url")?;
     let url = text.trim().trim_end_matches('/');
     let host = url.strip_prefix("https://").unwrap_or_default();
-    if host.is_empty()
-        || host.contains(['/', '?', '#', ' '])
-        || ["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or_default())
-    {
+    if host.is_empty() || host.contains(['/', '?', '#', ' ']) || local_url(url) {
         return Err(miette!(
             code = "profiles::bad_url",
             help = "use the https address of a server a phone can reach, without a path, such as `https://staging.acme.com`",
@@ -190,7 +188,7 @@ fn origin(text: &str) -> Result<String> {
 fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, environments: &Value) -> Result<u8> {
     let mut rows: Vec<(String, &str, Vec<String>)> =
         vec![(PRODUCTION.to_owned(), "lairport.toml", vec![format!("server.url = {:?}", config.server.url)])];
-    let tunnel = match project.development_urls(config).as_slice() {
+    let tunnel = match project.development_urls(config)?.as_slice() {
         [] => "picks its server on the phone".to_owned(),
         urls => format!("picks its server on the phone, offering {} first", urls.join(" and ")),
     };

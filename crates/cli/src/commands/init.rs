@@ -11,7 +11,7 @@ use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::sync;
-use crate::project::{NATIVE_DIR, Project, SHARED_DIR};
+use crate::project::{NATIVE_DIR, Project, SHARED_DIR, local_url};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
 
@@ -325,11 +325,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
         None => {}
     }
-    if config.server_host() == "localhost" || config.server_host() == "127.0.0.1" {
+    if local_url(&config.server.url) {
         ui::warn(format!(
-            "server.url is {}, which phones can't reach. `lairport dev` uses this machine either way. Before a store \
-             build, set your production URL with `lairport profiles set production --url https://acme.com`. A build \
-             with `--profile development` picks its server on the phone instead.",
+            "server.url is {}, which your users' phones can't reach. `lairport dev` uses this machine either way. \
+             Before a store build, set your production URL with `lairport profiles set production --url \
+             https://acme.com`. A build with `--profile development` picks its server on the phone instead.",
             config.server.url
         ));
     }
@@ -420,9 +420,10 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
 
     if ui::interactive() && !args.yes {
         cliclack::intro("lairport init").into_diagnostic()?;
-        // A localhost APP_URL is this machine, which phones can't reach, so ask for the production
-        // URL before offering the rest. Enter keeps it, and the warning below says what to do later.
-        let asked_url = args.url.is_none() && is_local(&answers.url);
+        // An APP_URL on this machine or its network is no use to other people's phones, so ask for the
+        // production URL before offering the rest. Enter keeps it, and the warning below says what to
+        // do later.
+        let asked_url = args.url.is_none() && local_url(&answers.url);
         if asked_url {
             let current = answers.clone();
             let url: String = cliclack::input("Production URL the app loads")
@@ -560,8 +561,7 @@ fn title_case(package: &str) -> String {
 fn suggested_id(url: &str, package: &str) -> String {
     let host = host(url);
     let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty() && *label != "www").collect();
-    let local = labels.last().is_none_or(|tld| ["localhost", "test", "local", "internal"].contains(tld))
-        || labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit()));
+    let local = local_url(url) || labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit()));
     let shared = ["laravel.cloud", "onamp.dev", "workers.dev", "herokuapp.com", "vercel.app", "ngrok-free.app"]
         .iter()
         .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")));
@@ -576,11 +576,6 @@ fn suggested_id(url: &str, package: &str) -> String {
 /// The host of `url`, such as `acme.com` for `https://acme.com:8443/home`.
 fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?', '#']).next().unwrap_or("")
-}
-
-/// Whether `url` is this machine, which phones can't reach.
-fn is_local(url: &str) -> bool {
-    matches!(host(url), "localhost" | "127.0.0.1")
 }
 
 /// `my-app` → `my_app`, a valid app ID segment.

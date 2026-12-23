@@ -8,7 +8,7 @@ use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
-use crate::play::{Play, ServiceAccount};
+use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
 use crate::project::Project;
 use crate::{Platform, SubmitArgs, ui};
@@ -45,7 +45,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ));
         }
         let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
-        return crate::cloud::submit_build(&config, number, &to, &release);
+        return crate::cloud::submit_build(&config, number, &to, &release, args.dry_run);
     }
     let (extension, outputs) = match args.platform {
         Platform::Android => ("aab", "gen/android/app/build/outputs/bundle"),
@@ -85,12 +85,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             if args.dry_run {
                 ui::heading("lairport submit android would:");
                 eprintln!("  upload {shown} to the {track} track of {} on Google Play", config.app.id);
-                if let Some(percent) = release.rollout {
-                    eprintln!("  roll it out to {percent}% of users first");
-                }
-                if let Some(notes) = &release.notes {
-                    eprintln!("  with the release notes \"{notes}\"");
-                }
+                print_release(&release);
                 eprintln!("  signed in as {} from {}", account.client_email, key.display());
                 return Ok(0);
             }
@@ -203,6 +198,16 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             Ok(0)
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
+    }
+}
+
+/// The rollout and release notes a dry run would send.
+pub(crate) fn print_release(release: &Release) {
+    if let Some(percent) = release.rollout {
+        eprintln!("  roll it out to {percent}% of users first");
+    }
+    if let Some(notes) = &release.notes {
+        eprintln!("  with the release notes \"{notes}\"");
     }
 }
 

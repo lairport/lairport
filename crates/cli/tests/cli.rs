@@ -928,6 +928,126 @@ fn build_explains_flags_and_settings_that_cannot_work() {
 }
 
 #[test]
+fn a_development_build_makes_only_an_apk() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "android", "--profile", "development"]).args(args);
+        command
+    };
+
+    build(&["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(tauri("android build --apk --ci")))
+        .stderr(predicate::str::contains("--aab").not());
+    // Flags you pass on yourself are not repeated, which Tauri would refuse.
+    build(&["--dry-run", "--", "--apk"]).assert().success().stderr(predicate::str::contains("--apk").count(1));
+    // Other builds still make both.
+    cli(root)
+        .args(["build", "android", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(tauri("android build --ci")));
+
+    // --submit sends the build to Google Play, so it is a store build like --aab.
+    build(&["--cloud", "--submit"]).assert().code(1).stderr(predicate::str::contains("build::development_for_stores"));
+}
+
+#[test]
+fn a_store_build_refuses_a_private_server() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let build = |url: &str, args: &[&str]| {
+        std::fs::write(&path, config.replace("https://acme.com", url)).unwrap();
+        let mut command = cli(root);
+        command.args(["build", "android"]).args(args);
+        command
+    };
+
+    for url in ["https://192.168.1.20", "http://[::1]:8000", "https://acme.test"] {
+        for store in [&["--release", "--dry-run"][..], &["--aab", "--dry-run"], &["--cloud", "--submit"]] {
+            build(url, store)
+                .assert()
+                .code(1)
+                .stderr(predicate::str::contains("build::local_server_url"))
+                .stderr(predicate::str::contains("lairport profiles set production --url"));
+        }
+    }
+    // A company's server on its own network works for the people on it, so other builds go on.
+    build("https://192.168.1.20", &["--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("which only devices on its own network can reach"));
+    build("http://[::1]:8000", &["--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::local_server_url"));
+    build("http://[::1]:8000", &["--debug", "--dry-run"]).assert().success();
+
+    // A profile from the dashboard may have its own server.url, which the cloud checks.
+    build("http://localhost:8000", &["--cloud", "--submit", "--profile", "qa"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::local_server_url").not())
+        .stderr(predicate::str::contains("development build").not());
+}
+
+#[test]
+fn build_ios_no_sign_needs_no_team_id() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root)
+        .args(["build", "ios", "--release", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::no_team_id"));
+    cli(root)
+        .args(["build", "ios", "--release", "--dry-run", "--", "--no-sign"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(tauri("ios build --export-method app-store-connect --ci --no-sign")));
+}
+
+#[test]
+fn a_server_url_with_a_password_is_refused() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let env = std::fs::read_to_string(root.join(".env")).unwrap();
+    let url = "https://taylor:hunter2@dev.acme.com";
+    let refused = |args: &[&str], from: &str| {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("project::url_credentials"))
+            .stderr(predicate::str::contains(format!("{from} cannot hold a user name or password")))
+            .stderr(predicate::str::contains("hunter2").not())
+            .stdout(predicate::str::contains("hunter2").not());
+    };
+
+    refused(&["profiles", "set", "production", "--url", url], "--url");
+    refused(&["profiles", "set", "development", "--url", url], "--url");
+    refused(&["dev", "--dry-run", "--url", url], "--url");
+    assert_eq!(std::fs::read_to_string(root.join(".env")).unwrap(), env);
+
+    std::fs::write(root.join(".env"), format!("{env}LAIRPORT_DEV_URL={url}\n")).unwrap();
+    refused(&["dev", "--dry-run"], "LAIRPORT_DEV_URL");
+    refused(&["dev", "--dry-run", "--host", "192.168.1.20"], "LAIRPORT_DEV_URL");
+    refused(&["build", "android", "--dry-run", "--profile", "development"], "LAIRPORT_DEV_URL");
+    // The command that sets the address still runs, to replace it.
+    cli(root).args(["profiles", "set", "development", "--url", "https://dev.acme.com"]).assert().success();
+    cli(root).args(["dev", "--dry-run"]).assert().success();
+}
+
+#[test]
 fn release_builds_target_the_stores() {
     let app = laravel_app();
     let root = app.path();
@@ -1990,6 +2110,8 @@ fn doctor_release_checks_what_the_stores_need() {
     let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     std::fs::write(root.join("lairport.toml"), toml.replace("https://acme.com", "http://localhost:8000")).unwrap();
     assert_eq!(release("server.url").unwrap()["status"], "fail");
+    std::fs::write(root.join("lairport.toml"), toml.replace("https://acme.com", "https://192.168.1.20")).unwrap();
+    assert_eq!(release("server.url").unwrap()["status"], "fail");
 }
 
 #[cfg(unix)]
@@ -2771,6 +2893,50 @@ fn submit_android_build_sends_that_cloud_build_to_a_destination_without_download
             "Sent Acme version code 8 to QA testers, the alpha track on Google Play, rolling out to 12.5% of users.",
         ));
     submit.assert();
+}
+
+#[test]
+fn submit_android_build_dry_run_sends_nothing() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::Any)
+        .with_body(
+            r#"[{"id":"b8","number":8,"build_number":42,"git":{"sha":"0a1b2c3d"},"settings":{"profile":"staging"}},
+                {"id":"b7","number":7,"build_number":null,"git":null,"settings":{"profile":null}}]"#,
+        )
+        .create();
+    let sent = server.mock("POST", mockito::Matcher::Any).expect(0).create();
+    let submit = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(["submit", "android", "--dry-run", "--build"])
+            .args(args)
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test");
+        command
+    };
+
+    submit(&["8", "--to", "QA testers", "--rollout", "12.5%", "--notes", "Faster sync."])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lairport submit android would:"))
+        .stderr(predicate::str::contains("send cloud build 8 of com.acme.app to QA testers on Google Play"))
+        .stderr(predicate::str::contains("version code 42"))
+        .stderr(predicate::str::contains("profile staging"))
+        .stderr(predicate::str::contains("commit 0a1b2c3d"))
+        .stderr(predicate::str::contains("roll it out to 12.5% of users first"))
+        .stderr(predicate::str::contains("with the release notes \"Faster sync.\""));
+    submit(&["7"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("to internal on Google Play"))
+        .stderr(predicate::str::contains("profile production"));
+    submit(&["6"]).assert().code(1).stderr(predicate::str::contains("cloud::no_such_build"));
+    sent.assert();
 }
 
 #[test]

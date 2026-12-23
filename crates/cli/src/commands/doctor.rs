@@ -8,7 +8,7 @@ use lairport_config::Config;
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 
-use crate::project::{Project, SHARED_DIR};
+use crate::project::{Project, SHARED_DIR, local_url};
 use crate::tauri::{self, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
 
@@ -805,8 +805,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     };
     let mut checks = Vec::new();
 
-    let host = config.server_host();
-    if config.server.url.starts_with("http://") || ["localhost", "127.0.0.1"].contains(&host.as_str()) {
+    if config.server.url.starts_with("http://") || local_url(&config.server.url) {
         checks.push(Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url)).hint(
             format!("release builds load server.url, so set it to your app's https URL in {}", project.config_file()),
         ));

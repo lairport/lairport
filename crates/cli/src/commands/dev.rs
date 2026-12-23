@@ -17,7 +17,7 @@ use serde_json::json;
 use crate::android::{self, Device};
 use crate::commands::sync;
 use crate::process::{Process, shell_quote};
-use crate::project::{DevMarker, DevState, KEY_GENERATE, Project};
+use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
 use crate::{DevArgs, Platform, ui};
 
@@ -537,7 +537,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let mut args = args;
     // Your own tunnel's lasting address, unless --tunnel asks for a quick one this time or --host
     // names the address to serve on: a flag for this run beats a saved setting.
-    let saved = project.development_url(&config);
+    let saved = project.development_url(&config)?;
     let own = match (&args.url, saved) {
         _ if args.tunnel.is_some() => None,
         (Some(url), _) => Some(own_tunnel(url, "--url")?),
@@ -758,12 +758,9 @@ fn named(device: &Device) -> String {
 
 /// `--url`: your own tunnel's public https origin, such as `https://dev.acme.com`.
 fn own_tunnel(text: &str, from: &str) -> Result<String> {
+    refuse_credentials(text, from)?;
     let host = text.strip_prefix("https://").map(|rest| rest.trim_end_matches('/'));
-    let url = host.filter(|host| {
-        !host.is_empty()
-            && !host.contains(['/', '?', '#', ' '])
-            && !["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or_default())
-    });
+    let url = host.filter(|host| !host.is_empty() && !host.contains(['/', '?', '#', ' ']) && !local_url(text));
     match url {
         Some(host) => Ok(format!("https://{host}")),
         None => Err(miette!(

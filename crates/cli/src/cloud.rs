@@ -273,7 +273,9 @@ pub fn build(
                     // The development profile's address, when this machine knows it: yours before the team's.
                     "development_url": profile
                         .filter(|name| *name == crate::project::DEVELOPMENT && !config.profiles.contains_key(*name))
-                        .and_then(|_| project.development_url(config))
+                        .map(|_| project.development_url(config))
+                        .transpose()?
+                        .flatten()
                         .map(|(url, _)| url),
                 })),
             )?;
@@ -446,8 +448,8 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
 }
 
 /// `submit android --build <number>`: has Lairport Cloud send a build it already made, without
-/// downloading it, then waits for Google Play's answer.
-pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Release) -> Result<u8> {
+/// downloading it, then waits for Google Play's answer. A dry run only looks the build up.
+pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Release, dry_run: bool) -> Result<u8> {
     let cloud = Cloud::connect()?;
     let builds = cloud.call("GET", &format!("/v1/builds?project={}&platform=android&limit=50", config.app.id), None)?;
     let build = builds.as_array().into_iter().flatten().find(|build| build["number"] == number).ok_or_else(|| {
@@ -458,6 +460,19 @@ pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Rel
             config.app.id
         )
     })?;
+    if dry_run {
+        ui::heading("lairport submit android would:");
+        eprintln!("  send cloud build {number} of {} to {to} on Google Play", config.app.id);
+        if let Some(code) = build["build_number"].as_u64() {
+            eprintln!("  version code {code}");
+        }
+        eprintln!("  profile {}", build["settings"]["profile"].as_str().unwrap_or(crate::project::PRODUCTION));
+        if let Some(sha) = build["git"]["sha"].as_str() {
+            eprintln!("  commit {sha}");
+        }
+        crate::commands::submit::print_release(release);
+        return Ok(0);
+    }
     let id = build["id"].as_str().unwrap_or_default().to_owned();
     cloud.call(
         "POST",

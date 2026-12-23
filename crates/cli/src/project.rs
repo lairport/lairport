@@ -1,11 +1,13 @@
 //! Finding the Laravel Rust project and reading its files.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
 use miette::{IntoDiagnostic, Result, miette};
 use toml_edit::DocumentMut;
+use url::Url;
 
 /// The directory of the Tauri shell, relative to the project root.
 pub const NATIVE_DIR: &str = "apps/native";
@@ -50,6 +52,50 @@ pub enum DevState {
     Running(u32),
     /// `dev` died, but these process groups it started still run.
     Orphaned(Vec<u32>),
+}
+
+/// The host of `url` in lowercase, such as `acme.com`, and its IP address when it is one. An
+/// IPv4 address written as IPv6 counts as the IPv4 address.
+fn host(url: &str) -> Option<(String, Option<IpAddr>)> {
+    let url = if url.contains("://") { Url::parse(url) } else { Url::parse(&format!("http://{url}")) }.ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
+    let address = host.parse::<IpAddr>().ok().map(|address| address.to_canonical());
+    Some((host, address))
+}
+
+/// Whether `url` names this machine: localhost, a `.localhost` name, or a loopback address.
+pub fn on_this_machine(url: &str) -> bool {
+    host(url).is_some_and(|(host, address)| {
+        host == "localhost" || host.ends_with(".localhost") || address.is_some_and(|address| address.is_loopback())
+    })
+}
+
+/// Whether `url` points at this machine or its own network, so the people who install the app
+/// can't reach it. An address without a host counts too.
+pub fn local_url(url: &str) -> bool {
+    let Some((host, address)) = host(url) else { return true };
+    match address {
+        Some(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_unspecified() || ip.is_link_local(),
+        Some(IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+        None => ["localhost", "local", "test", "internal"].contains(&host.rsplit('.').next().unwrap_or_default()),
+    }
+}
+
+/// Refuses a server's address with a user name or password in it, without repeating it. `from` is
+/// where it was set, such as `--url`. An origin has no other use for an `@`.
+pub fn refuse_credentials(url: &str, from: &str) -> Result<()> {
+    if url.contains('@') {
+        return Err(miette!(
+            code = "project::url_credentials",
+            help = format!(
+                "set {from} to the bare origin, such as `https://dev.acme.com`; the address ships inside the app"
+            ),
+            "{from} cannot hold a user name or password"
+        ));
+    }
+    Ok(())
 }
 
 /// Whether a process (a positive ID) or a process group (a negative one) exists.
@@ -169,7 +215,7 @@ impl Project {
         // The built-in development profile picks its server on the phone, unless its table names one.
         let names_server = |table: &toml::Table| table.get("server").and_then(|server| server.get("url")).is_some();
         if profile == Some(DEVELOPMENT) && !base.profiles.get(DEVELOPMENT).is_some_and(names_server) {
-            config.server.connect = Some(self.development_urls(&base));
+            config.server.connect = Some(self.development_urls(&base)?);
             // The connect page scans the code `lairport dev` prints.
             config.plugins.barcode_scanner = true;
             config.permissions.camera.get_or_insert_with(|| "Scans the code `lairport dev` shows.".to_owned());
@@ -182,24 +228,27 @@ impl Project {
 
     /// Your own tunnel's lasting address, and where it came from: `LAIRPORT_DEV_URL` in the
     /// environment or `.env`, which is yours alone, else `url` under `[dev]`, which the team shares.
-    pub fn development_url(&self, config: &Config) -> Option<(String, &'static str)> {
+    pub fn development_url(&self, config: &Config) -> Result<Option<(String, &'static str)>> {
         let personal = std::env::var(DEV_URL_VAR).ok().or_else(|| self.env().get(DEV_URL_VAR).cloned());
-        match personal.filter(|url| !url.trim().is_empty()) {
-            Some(url) => Some((url.trim().trim_end_matches('/').to_owned(), DEV_URL_VAR)),
+        Ok(match personal.filter(|url| !url.trim().is_empty()) {
+            Some(url) => {
+                refuse_credentials(&url, DEV_URL_VAR)?;
+                Some((url.trim().trim_end_matches('/').to_owned(), DEV_URL_VAR))
+            }
             None => config.dev.url.as_ref().map(|url| (url.trim_end_matches('/').to_owned(), "[dev] url")),
-        }
+        })
     }
 
     /// The servers a development build offers first on the phone: yours, from `LAIRPORT_DEV_URL`,
     /// then the team's, from `url` under `[dev]`.
-    pub fn development_urls(&self, config: &Config) -> Vec<String> {
-        let mut urls: Vec<String> = self.development_url(config).map(|(url, _)| url).into_iter().collect();
+    pub fn development_urls(&self, config: &Config) -> Result<Vec<String>> {
+        let mut urls: Vec<String> = self.development_url(config)?.map(|(url, _)| url).into_iter().collect();
         if let Some(team) = config.dev.url.as_ref().map(|url| url.trim_end_matches('/').to_owned())
             && !urls.contains(&team)
         {
             urls.push(team);
         }
-        urls
+        Ok(urls)
     }
 
     /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is.
@@ -532,6 +581,64 @@ fn depends_on_laravel(doc: &DocumentMut) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_urls_are_the_ones_a_built_app_cannot_reach() {
+        for url in [
+            "https://localhost",
+            "https://localhost:8443/",
+            "https://LOCALHOST.",
+            "https://acme.localhost",
+            "http://127.0.0.1:8000",
+            "http://127.1:8000",
+            "https://192.168.1.20",
+            "https://10.0.0.5:8000/app",
+            "https://172.16.4.1",
+            "https://169.254.1.1",
+            "https://0.0.0.0",
+            "https://[::1]:8000",
+            "https://[::]",
+            "https://[fc00::1]",
+            "https://[fd12:3456:789a::1]:8443",
+            "https://[fe80::1]",
+            "https://[febf::1]",
+            "https://[::ffff:192.168.1.20]",
+            "https://[::ffff:127.0.0.1]:8000",
+            "https://acme.local",
+            "https://acme.test",
+            "https://api.acme.internal:8443",
+            "https://me@localhost",
+            "localhost:8000",
+            "",
+        ] {
+            assert!(local_url(url), "{url}");
+        }
+        for url in [
+            "https://acme.com",
+            "https://staging.acme.com:8443",
+            "https://dev.acme.com/",
+            "https://8.8.8.8",
+            "https://172.32.0.1",
+            "https://[2606:4700::1111]",
+            "https://[fec0::1]",
+            "https://[::ffff:8.8.8.8]",
+            "https://localhost.acme.com",
+            "https://test.acme.com",
+            "https://acmelocal.com",
+        ] {
+            assert!(!local_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn only_loopback_addresses_are_this_machine() {
+        for url in ["http://localhost:8000", "http://api.localhost", "http://127.0.0.2", "http://[::1]:8000"] {
+            assert!(on_this_machine(url), "{url}");
+        }
+        for url in ["https://192.168.1.20", "https://acme.test", "https://localhost@acme.com", "https://acme.com", ""] {
+            assert!(!on_this_machine(url), "{url}");
+        }
+    }
 
     #[test]
     fn the_supported_laravel_rust_matches_lairport_laravels_requirement() {
