@@ -307,10 +307,22 @@
           "markdownDescription": "Denies the share command without any pre-configured scope."
         },
         {
-          "description": "Open the system share sheet.\n#### This default permission set includes:\n\n- `allow-share`",
+          "description": "Enables the write command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-write",
+          "markdownDescription": "Enables the write command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the write command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-write",
+          "markdownDescription": "Denies the write command without any pre-configured scope."
+        },
+        {
+          "description": "Open the system share sheet, and write the files to share.\n#### This default permission set includes:\n\n- `allow-share`\n- `allow-write`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Open the system share sheet.\n#### This default permission set includes:\n\n- `allow-share`"
+          "markdownDescription": "Open the system share sheet, and write the files to share.\n#### This default permission set includes:\n\n- `allow-share`\n- `allow-write`"
         }
       ]
     }

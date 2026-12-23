@@ -65,6 +65,44 @@ await step('cancel two files', async () => {
     return [shared === false, String(shared)];
 });
 
+// The new files of the share command, which native.share does not send yet.
+const share = (share) => native.invoke('plugin:share|share', { share });
+
+/** The code the command is refused with, or `none` when it is not refused. */
+async function refusal(call) {
+    try {
+        await call;
+        return 'none';
+    } catch (error) {
+        return (error?.cause ?? error)?.code ?? String(error?.message ?? error);
+    }
+}
+
+await step('refuse nothing to share', async () => {
+    const code = await refusal(share({ title: 'Receipt 42', text: '' }));
+    return [code === 'nothingToShare', code];
+});
+
+await step('refuse a file outside the app folders', async () => {
+    const code = await refusal(share({ files: [{ path: '/data/data/app.lairport.sharecheck/shared_prefs/check.xml' }] }));
+    return [code === 'notAllowed', code];
+});
+
+await step('cancel a file written in pieces', async () => {
+    const file = { id: 'notes-1', name: 'Notes.txt' };
+    for (const text of ['one ', 'two']) {
+        await native.invoke('plugin:share|write', { ...file, data: btoa(text) });
+    }
+    const { shared } = await share({ files: [file] });
+    return [shared === false, String(shared)];
+});
+
+// check-android puts the file there before the app starts.
+await step('cancel a large file by its path', async () => {
+    const { shared } = await share({ files: [{ path: '/data/data/app.lairport.sharecheck/cache/lairport-files/Tour.mp4' }] });
+    return [shared === false, String(shared)];
+});
+
 document.getElementById('step').textContent = 'Done';
 await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);
 </script>

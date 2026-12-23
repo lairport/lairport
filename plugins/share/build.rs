@@ -1,4 +1,4 @@
-const COMMANDS: &[&str] = &["share"];
+const COMMANDS: &[&str] = &["share", "write"];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS).android_path("android").ios_path("ios").build();

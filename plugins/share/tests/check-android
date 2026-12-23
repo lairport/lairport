@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the share check page on a running Android emulator or phone: cancels a link's share sheet,
 # shares a PDF to Messages (or, on a phone without it, Drive or Bluetooth, backing out before
-# anything is sent), and cancels a sheet with two files. SHARE_TARGETS="Drive Gmail" picks other
-# apps to try. Takes a screenshot of each sheet into out/, and exits non-zero unless every check
+# anything is sent), and cancels a sheet with two files, one with a file the page wrote in pieces,
+# and one with a 50 MB file by its path, whose copies must be gone a minute later.
+# SHARE_TARGETS="Drive Gmail" picks other apps to try. Takes a screenshot of each sheet into out/, and exits non-zero unless every check
 # passes. With tests/visual in the tree,
 # `results.mjs` then compares done.png with its reference for the public screenshot runs.
 #
@@ -43,6 +44,8 @@ for _ in $(seq 1 100); do
 done
 adb reverse tcp:8000 tcp:8000
 adb install -r "$apk" > /dev/null
+# A video to share by its path, as large as the page could hardly send, and a file it may not share.
+adb shell "run-as $app sh -c 'mkdir -p cache/lairport-files shared_prefs && echo secret > shared_prefs/check.xml && dd if=/dev/zero of=cache/lairport-files/Tour.mp4 bs=1048576 count=50'" > /dev/null 2>&1
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 
 screenshot() {
@@ -134,10 +137,39 @@ wait_for_sheet
 screenshot sheet-two-files
 adb shell input keyevent KEYCODE_BACK
 
+# The copies the share sheet has of the file named $1.
+copies() {
+    adb shell "run-as $app find cache/lairport-share -name '$1'"
+}
+
+wait_for_step 'cancel a file written in pieces'
+wait_for_sheet
+screenshot sheet-pieces
+pieces="$(copies Notes.txt)"
+adb shell input keyevent KEYCODE_BACK
+
+wait_for_step 'cancel a large file by its path'
+wait_for_sheet
+screenshot sheet-path
+tour="$(copies Tour.mp4)"
+adb shell input keyevent KEYCODE_BACK
+
 for _ in $(seq 1 60); do
     grep -q '^PASS done' "$log" && break
     sleep 1
 done
 screenshot done
+
+# Checks that the sheet had a copy of the file named $1, given in $2, and that it is gone.
+check_deleted() {
+    if [[ -n "$2" && -z "$(copies "$1")" ]]; then
+        echo "PASS delete the copy of $1" >> "$log"
+    else
+        echo "FAIL delete the copy of $1: \"$2\" while the sheet was open, \"$(copies "$1")\" a minute after" >> "$log"
+    fi
+}
+sleep 65
+check_deleted Notes.txt "$pieces"
+check_deleted Tour.mp4 "$tour"
 cat "$log"
 grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

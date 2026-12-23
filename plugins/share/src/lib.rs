@@ -1,12 +1,21 @@
 //! The system share sheet for Lairport apps: text, links, and files such as a photo or a PDF.
 //!
-//! Pages call it through `native.share` in `@lairport/core`. Files arrive from the page as
-//! base64, as Android's WebView can't send raw bytes, and are written to the app's cache under
-//! their own names, so the app they're shared to sees `receipt.pdf`, not a random name. The native
-//! code under `android/` and `ios/` opens the sheet and says whether the user shared.
+//! Pages call it through `native.share` in `@lairport/core`. A file the page holds arrives as base64
+//! pieces, as Android's WebView can't send raw bytes, and one on the phone by its path. Each is copied
+//! to the app's cache under its own name, so the app it's shared to sees `receipt.pdf`, not a random
+//! name. The native code under `android/` and `ios/` opens the sheet and says whether the user shared.
 
+#[cfg(any(mobile, test))]
+use serde::{Deserialize, Serialize};
+#[cfg(any(mobile, test))]
+use serde_json::{json, Value};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
+
+#[cfg(any(mobile, test))]
+mod files;
+#[cfg(any(mobile, test))]
+mod folders;
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_share);
@@ -17,7 +26,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     let builder = Builder::new("share");
 
     #[cfg(mobile)]
-    let builder = builder.invoke_handler(tauri::generate_handler![phone::share]).setup(|app, api| {
+    let builder = builder.invoke_handler(tauri::generate_handler![phone::share, phone::write]).setup(|app, api| {
         use tauri::Manager;
 
         #[cfg(target_os = "android")]
@@ -26,9 +35,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         let native = api.register_ios_plugin(init_plugin_share)?;
         app.manage(phone::Native(native));
 
-        // Files shared at an earlier launch. The app they went to has read them by now.
         if let Ok(cache) = app.path().app_cache_dir() {
-            let _ = std::fs::remove_dir_all(cache.join(phone::FOLDER));
+            std::thread::spawn(move || files::sweep(&cache.join(phone::FOLDER)));
         }
         Ok(())
     });
@@ -36,86 +44,103 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     builder.build()
 }
 
-/// `name` as a file name the receiving app can show: its last path component, without
-/// characters file systems refuse, and never empty.
-#[cfg_attr(not(mobile), allow(dead_code))]
-fn file_name(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String = last.chars().map(|c| if c.is_control() || ":*?\"<>|".contains(c) { '_' } else { c }).collect();
-    match clean.trim().trim_start_matches('.') {
-        "" => "file".to_owned(),
-        trimmed => trimmed.to_owned(),
+/// What a refused call rejects with: a message to show, and a code for the page to match, which the
+/// guest package lists as `ShareErrorCode`.
+#[cfg(any(mobile, test))]
+fn refusal(code: &str, message: impl Into<String>) -> Value {
+    json!({ "message": message.into(), "code": code })
+}
+
+/// The native code's refusal, with its code. One it didn't foresee has none, and counts as
+/// unavailable. Tauri has codes of its own for a screen that is already open, and for one that is gone.
+#[cfg(any(mobile, test))]
+fn refused(code: Option<&str>, message: Option<String>) -> Value {
+    match code {
+        Some("RESULT_PENDING") => refusal(
+            "busy",
+            "Another screen is already open over the app, such as the photo picker. Try again once your user closes it.",
+        ),
+        Some("ORIGIN_UNAVAILABLE") => refusal("closed", "The app's screen closed while the share sheet was open."),
+        _ => refusal(code.unwrap_or("unavailable"), message.unwrap_or_else(|| "The share sheet failed.".to_owned())),
     }
 }
 
-/// Why the sheet did not open, for the page to show. Tauri has codes of its own for a screen that is
-/// already open, and for one that is gone.
-#[cfg_attr(not(mobile), allow(dead_code))]
-fn refused(code: Option<&str>, message: Option<String>) -> String {
-    match code {
-        Some("RESULT_PENDING") => {
-            "Another screen is already open over the app, such as the photo picker. Try again once your user closes it."
-                .to_owned()
+/// The words to share, as the page gives them and as the native code takes them.
+#[cfg(any(mobile, test))]
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+struct Words {
+    title: Option<String>,
+    text: Option<String>,
+    url: Option<String>,
+}
+
+#[cfg(any(mobile, test))]
+impl Words {
+    /// The words that aren't empty. A title only names what is shared, so without text, a url, or
+    /// files the call is refused.
+    fn given(self, files: usize) -> Result<Self, Value> {
+        let filled = |word: Option<String>| word.filter(|word| !word.is_empty());
+        let words = Self { title: filled(self.title), text: filled(self.text), url: filled(self.url) };
+
+        if words.text.is_none() && words.url.is_none() && files == 0 {
+            return Err(refusal("nothingToShare", "Pass text, a url, or files to share."));
         }
-        Some("ORIGIN_UNAVAILABLE") => "The app's screen closed while the share sheet was open.".to_owned(),
-        _ => message.unwrap_or_else(|| "The share sheet failed.".to_owned()),
+        Ok(words)
     }
 }
 
 #[cfg(mobile)]
 mod phone {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::path::PathBuf;
+    use std::time::Duration;
 
-    use base64::Engine;
     use serde::{Deserialize, Serialize};
+    use serde_json::Value;
     use tauri::plugin::mobile::PluginInvokeError;
     use tauri::plugin::PluginHandle;
-    use tauri::{Manager, Runtime, Webview};
+    use tauri::{AppHandle, Manager, Runtime, Webview};
 
-    /// The folder in the app's cache that shared files are written to.
+    use super::files::{self, NativeFile, Places, SharedFile};
+    use super::{refusal, Words};
+
+    /// The folder in the app's cache that shared files are copied to.
     pub const FOLDER: &str = "lairport-share";
+
+    /// How long the copies stay when the user seems not to have shared. Android may say which app the
+    /// user chose only after the sheet's result, and iOS can give a result with the sheet still open,
+    /// when the user backs out of one app to choose another.
+    const LATE: Duration = Duration::from_secs(60);
 
     pub struct Native<R: Runtime>(pub PluginHandle<R>);
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
     #[derive(Deserialize)]
     pub struct Share {
-        title: Option<String>,
-        text: Option<String>,
-        url: Option<String>,
+        #[serde(flatten)]
+        words: Words,
         #[serde(default)]
         files: Vec<SharedFile>,
     }
 
-    #[derive(Deserialize)]
-    pub struct SharedFile {
-        name: String,
-        #[serde(rename = "type")]
-        mime_type: String,
-        /// The file's bytes, in base64.
-        data: String,
-    }
-
     #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
     struct NativeShare {
-        title: Option<String>,
-        text: Option<String>,
-        url: Option<String>,
+        #[serde(flatten)]
+        words: Words,
         files: Vec<NativeFile>,
-    }
-
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct NativeFile {
-        path: String,
-        mime_type: String,
     }
 
     #[derive(Deserialize, Serialize)]
     pub struct Shared {
         shared: bool,
+    }
+
+    /// Adds a base64 piece to the file the page calls `id`, for `share` to share by that id. The page
+    /// sends a large file this way, so it is never in memory whole.
+    #[tauri::command]
+    pub async fn write<R: Runtime>(app: AppHandle<R>, id: String, name: String, data: String) -> Result<(), Value> {
+        let copies = app.path().app_cache_dir().map_err(unavailable)?.join(FOLDER);
+        tauri::async_runtime::spawn_blocking(move || files::write(&copies, &id, &name, &data))
+            .await
+            .map_err(unavailable)?
     }
 
     /// Opens the share sheet, resolving whether the user shared.
@@ -125,82 +150,80 @@ mod phone {
     ///
     /// Upstream: https://github.com/tauri-apps/tauri/issues/16122. Remove when Tauri 3 has only contextual calls.
     #[tauri::command]
-    pub async fn share<R: Runtime>(webview: Webview<R>, share: Share) -> Result<Shared, String> {
-        let folder = webview
-            .path()
-            .app_cache_dir()
-            .map_err(|error| error.to_string())?
-            .join(FOLDER)
-            .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
-
-        let files = share.files;
-        let written = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<NativeFile>, String> {
-            files
-                .into_iter()
-                .map(|file| {
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(&file.data)
-                        .map_err(|error| format!("The file \"{}\" could not be read: {error}", file.name))?;
-                    // Each file in its own folder, so two files with the same name both arrive.
-                    let path = folder
-                        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string())
-                        .join(super::file_name(&file.name));
-                    std::fs::create_dir_all(path.parent().expect("a folder")).map_err(|error| error.to_string())?;
-                    std::fs::write(&path, bytes)
-                        .map_err(|error| format!("The file \"{}\" could not be saved: {error}", file.name))?;
-                    Ok(NativeFile { path: path.to_string_lossy().into_owned(), mime_type: file.mime_type })
-                })
-                .collect()
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+    pub async fn share<R: Runtime>(webview: Webview<R>, share: Share) -> Result<Shared, Value> {
+        let words = share.words.given(share.files.len())?;
+        let places = places(webview.app_handle())?;
+        let (folder, files) = tauri::async_runtime::spawn_blocking(move || files::gather(&places, share.files))
+            .await
+            .map_err(unavailable)??;
 
         let native = webview.state::<Native<R>>();
-        native
-            .0
-            .run_mobile_plugin_with_webview_async(
-                &webview,
-                "share",
-                NativeShare { title: share.title, text: share.text, url: share.url, files: written },
-            )
-            .await
-            .map_err(|error| match error {
-                PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
-                other => other.to_string(),
-            })
+        let answer: Result<Shared, _> =
+            native.0.run_mobile_plugin_with_webview_async(&webview, "share", NativeShare { words, files }).await;
+
+        // The app that got the files may still be reading them. The next launch after a day deletes those.
+        if !matches!(answer, Ok(Shared { shared: true })) {
+            std::thread::spawn(move || {
+                std::thread::sleep(LATE);
+                let _ = std::fs::remove_dir_all(folder);
+            });
+        }
+        answer.map_err(|error| match error {
+            PluginInvokeError::InvokeRejected(error) => super::refused(error.code.as_deref(), error.message),
+            other => unavailable(other),
+        })
+    }
+
+    /// The folders whose files a page may share are the documents folder, `lairport-files` in the
+    /// data and cache folders, and the microphone plugin's recordings.
+    fn places<R: Runtime>(app: &AppHandle<R>) -> Result<Places, Value> {
+        let path = app.path();
+        let cache = path.app_cache_dir().map_err(unavailable)?;
+        let recordings = if cfg!(target_os = "ios") { path.temp_dir().ok() } else { Some(cache.clone()) };
+        let others: Vec<PathBuf> = [
+            path.app_data_dir().ok().map(|data| data.join("lairport-files")),
+            Some(cache.join("lairport-files")),
+            recordings.map(|folder| folder.join("lairport-microphone")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+
+        Ok(Places { copies: cache.join(FOLDER), documents: path.document_dir().unwrap_or_default(), others })
+    }
+
+    fn unavailable(error: impl std::fmt::Display) -> Value {
+        refusal("unavailable", format!("The share sheet failed: {error}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, refused};
+    use serde_json::json;
+
+    use super::{refused, Words};
 
     #[test]
-    fn says_in_plain_words_why_tauri_refused() {
+    fn gives_each_refusal_a_code_the_page_knows() {
         let busy = refused(Some("RESULT_PENDING"), Some("another request is pending".to_owned()));
-        assert!(busy.starts_with("Another screen is already open"), "{busy}");
-        assert!(refused(Some("ORIGIN_UNAVAILABLE"), None).contains("closed"));
-        assert_eq!(refused(Some("unavailable"), Some("No.".to_owned())), "No.");
+        assert_eq!(busy["code"], "busy");
+        assert!(busy["message"].as_str().unwrap().starts_with("Another screen is already open"), "{busy}");
+        assert_eq!(refused(Some("ORIGIN_UNAVAILABLE"), None)["code"], "closed");
+        assert_eq!(refused(Some("busy"), Some("No.".to_owned())), json!({ "message": "No.", "code": "busy" }));
+        assert_eq!(refused(None, None)["code"], "unavailable");
     }
 
     #[test]
-    fn keeps_the_name_the_receiving_app_shows() {
-        assert_eq!(file_name("Receipt 42.pdf"), "Receipt 42.pdf");
-        assert_eq!(file_name("café ✓.jpg"), "café ✓.jpg");
-    }
+    fn refuses_a_share_with_nothing_in_it() {
+        let words = |words| serde_json::from_value::<Words>(words).unwrap();
+        let nothing = json!({ "message": "Pass text, a url, or files to share.", "code": "nothingToShare" });
 
-    #[test]
-    fn never_writes_outside_its_folder() {
-        assert_eq!(file_name("../../shared_prefs/secrets.xml"), "secrets.xml");
-        assert_eq!(file_name("C:\\Users\\ada\\photo.png"), "photo.png");
-        assert_eq!(file_name(".."), "file");
-        assert_eq!(file_name(".hidden"), "hidden");
-        assert_eq!(file_name(""), "file");
-    }
-
-    #[test]
-    fn replaces_characters_file_systems_refuse() {
-        assert_eq!(file_name("a:b?c*.txt"), "a_b_c_.txt");
-        assert_eq!(file_name("line\nbreak.txt"), "line_break.txt");
+        for empty in [json!({}), json!({ "title": "Receipt" }), json!({ "title": "Receipt", "text": "", "url": "" })] {
+            assert_eq!(words(empty).given(0), Err(nothing.clone()));
+        }
+        // An empty string counts as missing.
+        assert_eq!(words(json!({ "title": "", "text": "", "url": "" })).given(1), Ok(Words::default()));
+        assert_eq!(words(json!({ "text": "Hi", "url": "" })).given(0), Ok(words(json!({ "text": "Hi" }))));
+        assert!(words(json!({ "url": "https://acme.com" })).given(0).is_ok());
     }
 }

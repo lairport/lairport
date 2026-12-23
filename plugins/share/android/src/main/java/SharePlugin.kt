@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -90,7 +91,7 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
             startActivityForResult(invoke, Intent.createChooser(intent, args.title, callback.intentSender), "closed")
         } catch (error: Exception) {
             finish()
-            invoke.reject("The share sheet could not open: ${error.message}")
+            invoke.reject("The share sheet could not open: ${error.message}", code = "unavailable")
         }
     }
 
@@ -117,12 +118,17 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
 
     // One type for every file, or the part they share, such as image/any for a JPEG and a PNG.
     private fun mimeType(args: ShareArgs): String {
-        val types = args.files.map { it.mimeType.ifEmpty { "application/octet-stream" } }.distinct()
+        val types = args.files.map { it.mimeType.ifEmpty { typeByName(it.path) } }.distinct()
         return when {
             types.isEmpty() -> "text/plain"
             types.size == 1 -> types[0]
             types.map { it.substringBefore('/') }.distinct().size == 1 -> types[0].substringBefore('/') + "/*"
             else -> "*/*"
         }
+    }
+
+    private fun typeByName(path: String): String {
+        val extension = File(path).extension.lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
     }
 }

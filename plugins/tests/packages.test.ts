@@ -246,29 +246,95 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(core.invoke).toHaveBeenCalledWith('plugin:review|request');
     });
 
-    it('shares files as base64 under their own names', async () => {
-        core.invoke.mockResolvedValue({ shared: true });
-
-        const shared = await share.share({ title: 'Receipt', files: [new File(['hi'], 'receipt.pdf', { type: 'application/pdf' })] });
-
-        expect(shared).toBe(true);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:share|share', {
-            share: { title: 'Receipt', text: undefined, url: undefined, files: [{ name: 'receipt.pdf', type: 'application/pdf', data: 'aGk=' }] },
+    it('sends a file to share in pieces, in order and one at a time', async () => {
+        const pieces: { id: string; name: string; data: string }[] = [];
+        let writing = 0;
+        core.invoke.mockImplementation(async (command: string, args: (typeof pieces)[number]) => {
+            if (command === 'plugin:share|write') {
+                expect(++writing).toBe(1);
+                await new Promise((resolve) => setTimeout(resolve));
+                writing--;
+                pieces.push(args);
+                return null;
+            }
+            return { shared: true };
         });
+        const mebibyte = 1024 * 1024;
+        const bytes = new Uint8Array(2 * mebibyte + 2).map((_, at) => at / mebibyte + 1);
+        const tour = new File([bytes], 'tour.mp4', { type: 'video/mp4' });
+
+        expect(await share.share({ title: 'Tour', files: [tour, new File([], 'empty.txt')] })).toBe(true);
+
+        expect(pieces.map(({ name, data }) => [name, atob(data).length, data && atob(data).charCodeAt(0)])).toEqual([
+            ['tour.mp4', mebibyte, 1],
+            ['tour.mp4', mebibyte, 2],
+            ['tour.mp4', 2, 3],
+            ['empty.txt', 0, ''],
+        ]);
+        const [tourId, , , emptyId] = pieces.map((piece) => piece.id);
+        expect(new Set(pieces.map((piece) => piece.id)).size).toBe(2);
+        expect(tourId).toMatch(/^[a-z0-9-]{1,64}$/);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:share|share', {
+            share: {
+                title: 'Tour',
+                text: undefined,
+                url: undefined,
+                files: [
+                    { id: tourId, name: 'tour.mp4', type: 'video/mp4' },
+                    { id: emptyId, name: 'empty.txt', type: '' },
+                ],
+            },
+        });
+    });
+
+    it('shares a file on the phone by its path, without reading it', async () => {
+        core.invoke.mockResolvedValue({ shared: false });
+        const kept: camera.MediaFile = { path: '/data/cache/lairport-files/camera/1-a.mp4', name: 'a.mp4', type: 'video/mp4', size: 9 };
+
+        expect(await share.share({ files: ['report.pdf', kept] })).toBe(false);
+
+        expect(core.invoke).toHaveBeenCalledExactlyOnceWith('plugin:share|share', {
+            share: { files: [{ path: 'report.pdf' }, { path: kept.path, name: 'a.mp4', type: 'video/mp4' }] },
+        });
+    });
+
+    it('refuses to share more than 100 MB of files before it reads any', async () => {
+        const file = new File(['hi'], 'tour.mp4');
+        Object.defineProperty(file, 'size', { value: 60 * 1024 * 1024 });
+        const read = vi.spyOn(file, 'slice');
+
+        const error = await share.share({ files: [file, file] }).catch((error: unknown) => error);
+
+        expect(error).toBeInstanceOf(share.ShareError);
+        expect(error).toMatchObject({ code: 'notAllowed', message: expect.stringContaining('share its path') });
+        expect(read).not.toHaveBeenCalled();
+        expect(core.invoke).not.toHaveBeenCalled();
+    });
+
+    it("turns the share sheet's refusals into a ShareError with their code", async () => {
+        core.invoke.mockRejectedValue({ message: 'Pass text, a url, or files to share.', code: 'nothingToShare' });
+
+        const error = await share.share({ title: 'Receipt' }).catch((error: unknown) => error);
+
+        expect(error).toBeInstanceOf(share.ShareError);
+        expect(error).toMatchObject({ code: 'nothingToShare', message: 'Pass text, a url, or files to share.' });
+        core.invoke.mockRejectedValue('plugin share not found');
+        await expect(share.share({ text: 'Hi' })).rejects.toBe('plugin share not found');
     });
 });
 
 describe('the error types list the codes the native code gives', () => {
     const sources = import.meta.glob<string>(
-        ['../{browser,camera}/src/*.rs', '../{browser,camera}/ios/Sources/*.swift', '../{browser,camera}/android/src/main/java/*.kt'],
+        ['../{browser,camera,share}/src/*.rs', '../{browser,camera,share}/ios/Sources/*.swift', '../{browser,camera,share}/android/src/main/java/*.kt'],
         { query: '?raw', import: 'default', eager: true },
     );
-    const packages = import.meta.glob<string>('../{browser,camera}/guest-js/index.ts', { query: '?raw', import: 'default', eager: true });
+    const packages = import.meta.glob<string>('../{browser,camera,share}/guest-js/index.ts', { query: '?raw', import: 'default', eager: true });
     const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((match) => match[1]);
 
     it.each([
         ['browser', 'BrowserErrorCode'],
         ['camera', 'CameraErrorCode'],
+        ['share', 'ShareErrorCode'],
     ])('for the %s, both ways round', (plugin, type) => {
         const [, union] = packages[`../${plugin}/guest-js/index.ts`].match(new RegExp(`type ${type} =([^;]+);`)) ?? [];
         const files = Object.entries(sources).filter(([file]) => file.startsWith(`../${plugin}/`));
@@ -293,7 +359,7 @@ describe('the plugins that take a path share one check', () => {
     it('has the same folders.rs in each', () => {
         const copies = import.meta.glob<string>('../*/src/folders.rs', { query: '?raw', import: 'default', eager: true });
 
-        expect(Object.keys(copies)).toEqual(expect.arrayContaining(['../camera/src/folders.rs', '../transfer/src/folders.rs']));
+        expect(Object.keys(copies)).toEqual(expect.arrayContaining(['../camera/src/folders.rs', '../share/src/folders.rs', '../transfer/src/folders.rs']));
         expect(new Set(Object.values(copies)).size).toBe(1);
     });
 });

@@ -26,5 +26,8 @@ tauri = { version = "2.13", default-features = false }
 base64 = "0.22"
 tauri = { version = "2.13", default-features = false, features = ["wry"] }
 
+[dev-dependencies]
+base64 = "0.22"
+
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

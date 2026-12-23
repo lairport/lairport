@@ -28,7 +28,14 @@ class SharePlugin: Plugin {
     let args = try invoke.parseArgs(ShareArgs.self)
     var items: [Any] = []
     if let text = args.text { items.append(text) }
-    if let link = args.url.flatMap(URL.init(string:)) { items.append(link) }
+    if let link = args.url {
+      // Text that isn't a whole address, such as one with a space on iOS 16, is shared as it is.
+      if let url = URL(string: link), url.scheme != nil {
+        items.append(url)
+      } else {
+        items.append(link)
+      }
+    }
     items += (args.files ?? []).map { URL(fileURLWithPath: $0.path) }
 
     DispatchQueue.main.async {

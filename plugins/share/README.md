@@ -42,6 +42,28 @@ import { share } from '@lairport/plugin-share';
 await share({ title: 'Receipt 42', files: [receipt] });
 ```
 
+`share` resolves `true` once your user shares, and `false` when they cancel. The `File`s of one share may hold 100 MB together.
+
+Share a file that is already on the phone by its path, however large it is. Pass its full path, or its name in the documents folder:
+
+```js
+await share({ files: ['report.pdf', { path: video.path, name: 'Tour.mp4' }] });
+```
+
+The file must be in one of the app's own folders: the documents folder, `lairport-files` in the app's data or cache folder, or the recordings of `lairport-microphone`.
+
+The other app gets a copy from your app's cache. The copy goes a minute after your user cancels. Otherwise it stays for at least a day, and goes the next time the app starts.
+
+When the plugin refuses, `share` throws a `ShareError` whose `code` says why:
+
+| Code | Why |
+| --- | --- |
+| `busy` | The share sheet, or another plugin's screen, is already open. |
+| `closed` | The app's screen closed while the sheet was open. |
+| `nothingToShare` | There is no text, url, or file. |
+| `notAllowed` | A file is too large, doesn't exist, or is outside the app's own folders. |
+| `unavailable` | The share sheet can't open, or a file can't be copied. |
+
 The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. If your frontend also runs elsewhere, check `isTauri()` from `@tauri-apps/api/core` and your platform first. A Lairport app calls it through `@lairport/core` instead, where the web gets its own version: `native.share()` uses the browser's share sheet.
 
 ## License
