@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { native, UnsupportedError } from '../src/index';
 import { globals, inApp, notInApp } from './helpers';
@@ -384,6 +384,49 @@ describe('native.websocket.connect', () => {
         });
         await socket.close();
         expect(invoke).not.toHaveBeenCalled();
+    });
+
+    describe('when the server does not answer close()', () => {
+        beforeEach(() => void vi.useFakeTimers());
+        afterEach(() => void vi.useRealTimers());
+
+        it.each([
+            ['takes the frame', undefined],
+            ['has already dropped the socket', () => Promise.reject('connection not found for the given id: 42')],
+            ['can not get the frame out', () => new Promise(() => {})],
+        ])('closes with 1006 when the app %s', async (_, sent) => {
+            const { receive, end } = socketApp((command) => (command === 'plugin:websocket|send' ? sent?.() : undefined));
+            const socket = await native.websocket.connect(address);
+            const closed = vi.fn();
+            const heard = vi.fn();
+            socket.onClose(closed);
+            socket.onMessage(heard);
+
+            const closing = socket.close();
+            await vi.advanceTimersByTimeAsync(2999);
+            expect(closed).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            await closing;
+            expect(closed).toHaveBeenCalledExactlyOnceWith({ code: 1006, reason: '' });
+
+            receive(words('late'));
+            receive({ type: 'Close', data: null });
+            end();
+            expect(heard).not.toHaveBeenCalled();
+            expect(closed).toHaveBeenCalledOnce();
+        });
+
+        it("tells the server's own code when its Close message follows a failed close()", async () => {
+            const { receive } = socketApp((command) => (command === 'plugin:websocket|send' ? Promise.reject('connection not found for the given id: 42') : undefined));
+            const socket = await native.websocket.connect(address);
+            const closed = vi.fn();
+            socket.onClose(closed);
+
+            await socket.close();
+            receive({ type: 'Close', data: { code: 1001, reason: 'Restarting' } });
+            expect(vi.getTimerCount()).toBe(0);
+            expect(closed).toHaveBeenCalledExactlyOnceWith({ code: 1001, reason: 'Restarting' });
+        });
     });
 
     it('goes on when a callback throws', async () => {

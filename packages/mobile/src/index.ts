@@ -6596,7 +6596,8 @@ export interface NativeWebSocket {
     onMessage(callback: (message: string | Uint8Array) => void): () => void;
     /**
      * Calls `callback` when the socket closes, by either side or because the connection broke.
-     * Connect again there. Returns a function that stops it.
+     * After `close()` it waits 3 seconds at most for the server's answer, then says `1006`. Connect
+     * again there. Returns a function that stops it.
      */
     onClose(callback: (closed: SocketClosed) => void): () => void;
     /** Closes the socket. Does nothing once it is closed. */
@@ -6666,6 +6667,9 @@ function orderedChannel(hear: (message: unknown) => void, ended: () => void): { 
     return { argument: `__CHANNEL__:${id}`, forget };
 }
 
+/** How long `close()` waits for the server's answer. The plugin itself waits for as long as the connection lives. */
+const SOCKET_CLOSE_MS = 3000;
+
 /** What the websocket plugin sends the page: a message, or text that says what broke the connection. */
 type SocketMessage =
     | string
@@ -6703,15 +6707,22 @@ const websocket = {
         const closes = audience<SocketClosed>();
         let closing = false;
         let closed = false;
+        let deadline: ReturnType<typeof setTimeout> | undefined;
 
         const close = (how: SocketClosed) => {
             if (!closed) {
                 closed = true;
+                clearTimeout(deadline);
                 closes.tell(how);
             }
         };
         const hear = (raw: unknown) => {
             const message = raw as SocketMessage;
+
+            // The connection may outlive a close() that the server didn't answer.
+            if (closed) {
+                return;
+            }
 
             if (typeof message === 'string') {
                 close({ code: 1006, reason: message });
@@ -6759,9 +6770,20 @@ const websocket = {
                 }
 
                 closing = true;
-                await call('plugin:websocket|send', {
-                    id,
-                    message: { type: 'Close', data: { code: 1000, reason: 'Disconnected by client' } },
+                await new Promise<void>((resolve) => {
+                    deadline = setTimeout(() => {
+                        close({ code: 1006, reason: '' });
+                        resolve();
+                    }, SOCKET_CLOSE_MS);
+
+                    // Fails when the connection is already gone, which is what the page wants.
+                    call('plugin:websocket|send', {
+                        id,
+                        message: { type: 'Close', data: { code: 1000, reason: 'Disconnected by client' } },
+                    }).then(
+                        () => resolve(),
+                        () => resolve(),
+                    );
                 });
             },
         };
