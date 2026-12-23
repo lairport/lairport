@@ -8,7 +8,7 @@ use miette::{Result, miette};
 use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::commands::sync;
-use crate::project::{Project, cannot_write};
+use crate::project::{Project, cannot_write, laravel_rust_upgrade, minor_version};
 use crate::tauri;
 
 /// A starter kit `init` can add.
@@ -39,10 +39,15 @@ const NATIVE_PAGES: &[(&[&str], bool)] =
 const APP_ATTRIBUTE: &str =
     r#"{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %}"#;
 
+/// The oldest `laravel-rust` the kits are written for: their login limit groups IPv6 addresses by
+/// network from this version on.
+const OLDEST_LARAVEL_RUST: (u64, u64) = (0, 5);
+
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
+/// `@ui-sdk` is exact while it is in beta: raise it by hand, once the visual checks pass.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[
-    ("dependencies", "@ui-sdk/core", "^0.1.0-beta.24"),
-    ("dependencies", "@ui-sdk/react", "^0.1.0-beta.24"),
+    ("dependencies", "@ui-sdk/core", "0.1.0-beta.26"),
+    ("dependencies", "@ui-sdk/react", "0.1.0-beta.26"),
     ("dependencies", "class-variance-authority", "^0.7.1"),
     ("dependencies", "cn", "^0.5.2"),
     ("dependencies", "lucide-react", "^0.475.0"),
@@ -118,7 +123,8 @@ impl StarterKit {
         self.files().into_iter().map(|(path, _)| path).collect()
     }
 
-    /// Refuses unless the app is a new `laravel new --rust` app, whose pages the kit replaces.
+    /// Refuses unless the app is a new `laravel new --rust` app, whose pages the kit replaces, on a
+    /// `laravel-rust` the kits are written for.
     pub fn check(self, project: &Project) -> Result<()> {
         let routes = std::fs::read_to_string(project.path("src/routes/web.rs")).unwrap_or_default();
         let pages: Vec<String> = std::fs::read_dir(project.path("resources/js/pages"))
@@ -131,6 +137,17 @@ impl StarterKit {
                 code = "init::not_a_new_app",
                 help = "run `lairport init` without --starter-kit to add the app to this one, or start from `laravel new my-app --rust`",
                 "the {} starter kit only goes on a new app, and this one already has its own pages",
+                self.name()
+            ));
+        }
+        if let Some(version) = project.laravel_rust_version()
+            && minor_version(&version).is_some_and(|version| version < OLDEST_LARAVEL_RUST)
+        {
+            let (major, minor) = OLDEST_LARAVEL_RUST;
+            return Err(miette!(
+                code = "init::kit_needs_newer_laravel_rust",
+                help = laravel_rust_upgrade(),
+                "this app uses laravel-rust {version}, and the {} starter kit needs {major}.{minor} or newer",
                 self.name()
             ));
         }

@@ -7094,6 +7094,88 @@ fn logout_signs_out_when_the_cloud_cannot_revoke_the_token() {
     }
 }
 
+/// The `src/app.rs` of a `laravel new --rust` app, without the parts `init` doesn't read.
+const SKELETON_APP: &str = "pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_migrations(migrations())
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(inertia::middleware(HandleInertiaRequests));
+            });
+        })
+}
+";
+
+#[test]
+fn init_trusts_the_local_proxy_so_forms_work_through_a_tunnel() {
+    for kit in [None, Some("--starter-kit=hybrid")] {
+        let app = laravel_app();
+        let root = app.path();
+        std::fs::write(root.join("src/app.rs"), SKELETON_APP).unwrap();
+        let init =
+            |more: &[&str]| cli(root).args(["init", "--yes", "--no-install"]).args(kit).args(more).assert().success();
+
+        init(&["--dry-run"])
+            .stderr(predicate::str::contains("update src/app.rs: add NativeServiceProvider"))
+            .stderr(predicate::str::contains("update src/app.rs: trust this machine's proxies in local"));
+        assert_eq!(std::fs::read_to_string(root.join("src/app.rs")).unwrap(), SKELETON_APP);
+
+        let output = init(&[]).stderr(predicate::str::contains("Trusted this machine's proxies in src/app.rs"));
+        let app_rs = std::fs::read_to_string(root.join("src/app.rs")).unwrap();
+        assert!(app_rs.contains("providers.add(lairport::NativeServiceProvider);"), "{app_rs}");
+        assert!(app_rs.contains(".with_middleware(|middleware, config| {"), "{app_rs}");
+        assert!(app_rs.contains(r#"middleware.trust_proxies(["127.0.0.1", "::1"]);"#), "{app_rs}");
+
+        // Only a kit sends emails with links, so only a kit's next steps name the hosts.
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+        assert_eq!(stderr.contains("[deep_links] hosts"), kit.is_some(), "{stderr}");
+
+        // New apps start at the oldest iOS that Tailwind CSS 4 runs on.
+        let mobile = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+        assert!(mobile.contains("minimum_version = \"16.4\""), "{mobile}");
+        let conf = std::fs::read_to_string(root.join("apps/native/tauri.conf.json")).unwrap();
+        assert!(conf.contains("\"minimumSystemVersion\": \"16.4\""), "{conf}");
+
+        // Again with --force, it finds its own lines and changes nothing.
+        cli(root).args(["init", "--yes", "--no-install", "--force"]).assert().success();
+        assert_eq!(std::fs::read_to_string(root.join("src/app.rs")).unwrap(), app_rs);
+    }
+
+    // An app.rs of another shape stays as it is, and init prints what to add.
+    let app = laravel_app();
+    let own =
+        "pub fn configure() -> ApplicationBuilder {\n    Application::configure().with_middleware(middleware)\n}\n";
+    std::fs::write(app.path().join("src/app.rs"), own).unwrap();
+    cli(app.path()).args(["init", "--yes", "--no-install"]).assert().success().stderr(predicate::str::contains(
+        r#"Add `if config.app.env.is_local() { middleware.trust_proxies(["127.0.0.1", "::1"]); }` to your `.with_middleware(|middleware, config| ...)`"#,
+    ));
+    assert!(!std::fs::read_to_string(app.path().join("src/app.rs")).unwrap().contains("trust_proxies"));
+}
+
+#[test]
+fn init_starter_kit_needs_laravel_rust_0_5() {
+    let app = laravel_app();
+    let root = app.path();
+    let lock = |version: &str| {
+        let lock = format!("version = 4\n\n[[package]]\nname = \"laravel-rust\"\nversion = \"{version}\"\n");
+        std::fs::write(root.join("Cargo.lock"), lock).unwrap();
+    };
+    lock("0.4.0");
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--starter-kit=hybrid"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("init::kit_needs_newer_laravel_rust"))
+        .stderr(predicate::str::contains("this app uses laravel-rust 0.4.0"))
+        .stderr(predicate::str::contains("cargo update -p laravel-rust"));
+    assert!(!root.join("lairport.toml").exists() && !root.join("src/routes/web.rs").exists());
+
+    // Without the kit, the same app is fine, and so is the kit on 0.5.
+    cli(root).args(["init", "--yes", "--no-install", "--dry-run"]).assert().success();
+    lock("0.5.0");
+    cli(root).args(["init", "--yes", "--dry-run", "--starter-kit=hybrid"]).assert().success();
+}
+
 #[test]
 fn init_starter_kit_goes_on_a_new_app_only() {
     let app = laravel_app();
@@ -7113,7 +7195,10 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
-    assert_eq!(package["dependencies"]["@ui-sdk/react"], "^0.1.0-beta.24");
+    // Exact, as a beta may change the interface between two installs.
+    for name in ["@ui-sdk/core", "@ui-sdk/react"] {
+        assert_eq!(package["dependencies"][name], "0.1.0-beta.26", "{name}");
+    }
     assert_eq!(
         package["dependencies"]["@lairport/core"],
         concat!("^", env!("CARGO_PKG_VERSION")),
@@ -7147,11 +7232,11 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     assert!(mobile.contains(signed_in), "{mobile}");
     // The iOS app compiles the screens with their host; the hybrid app above has neither.
     let host = std::fs::read_to_string(native.path().join("apps/native/ios/LairportScreens.swift")).unwrap();
-    assert!(host.contains("final class LairportScreens: ScreenHost"), "{host}");
+    assert!(host.contains("final class LairportScreens: LairportScreenHost"), "{host}");
     let plugin = std::fs::read_to_string(native.path().join("apps/native/ios/LairportPlugin.swift")).unwrap();
-    assert!(plugin.contains("private let screens: ScreenHost? = LairportScreens()"));
+    assert!(plugin.contains("private let screens: LairportScreenHost? = LairportScreens()"));
     let hybrid = std::fs::read_to_string(root.join("apps/native/ios/LairportPlugin.swift")).unwrap();
-    assert!(hybrid.contains("private let screens: ScreenHost? = nil"));
+    assert!(hybrid.contains("private let screens: LairportScreenHost? = nil"));
     cli(native.path()).args(["sync", "--check"]).assert().success();
 
     // An app with pages of its own keeps them, and gets nothing.

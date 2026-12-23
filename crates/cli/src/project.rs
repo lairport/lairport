@@ -934,7 +934,7 @@ pub fn laravel_rust_upgrade() -> String {
 }
 
 /// The major and minor parts of a version such as `0.1.4` or `0.2`.
-fn minor_version(version: &str) -> Option<(u64, u64)> {
+pub fn minor_version(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split(['.', ',', ' ']);
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }

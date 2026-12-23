@@ -189,9 +189,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         None => tauri::add_to_package_json("{\n  \"private\": true\n}\n")?,
     };
     let manager = PackageManager::detect(&project.root);
-    // The Laravel package: its provider in src/app.rs and the `native` prop on every page.
+    // The Laravel package: its provider in src/app.rs and the `native` prop on every page. The same
+    // file gets the lines that make forms work through the dev tunnel.
     let app_rs = std::fs::read_to_string(project.path(&app_path)).unwrap_or_default();
-    let new_app_rs = register_provider(&app_rs);
+    let with_provider = register_provider(&app_rs);
+    let with_proxies = trust_local_proxies(with_provider.as_deref().unwrap_or(&app_rs));
     let inertia_rs = std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default();
     let new_inertia_rs = share_native_prop(&inertia_rs);
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
@@ -223,8 +225,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         if server_cargo.is_some() {
             steps.push(format!("update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace"));
         }
-        if new_app_rs.is_some() {
+        if with_provider.is_some() {
             steps.push(format!("update {app_path}: add NativeServiceProvider"));
+        }
+        if with_proxies.is_some() {
+            steps.push(format!("update {app_path}: trust this machine's proxies in local"));
         }
         if new_inertia_rs.is_some() {
             steps.push(format!("update {inertia_path}: share the native prop"));
@@ -275,7 +280,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if let Some(server_cargo) = &server_cargo {
         std::fs::write(&server_cargo_path, server_cargo).map_err(cannot_write(&server_cargo_path))?;
     }
-    if let Some(app_rs) = &new_app_rs {
+    if let Some(app_rs) = with_proxies.as_ref().or(with_provider.as_ref()) {
         project.write(&app_path, app_rs)?;
     }
     if let Some(inertia_rs) = &new_inertia_rs {
@@ -306,13 +311,23 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ui::success(msg);
     }
     ui::success(format!("Generated {} native files from {FILE_NAME}.", plan.writes.len()));
-    match new_app_rs {
+    match with_provider {
         Some(_) => ui::success(format!("Registered NativeServiceProvider in {app_path}.")),
         None if !app_rs.contains("NativeServiceProvider") && !app_rs.contains("MobileServiceProvider") => {
             ui::warn(format!(
                 "Add `.with_providers(|providers| {{ {PROVIDER} }})` to your Application::configure() chain; {app_path} did not match the skeleton's."
             ))
         }
+        None => {}
+    }
+    match with_proxies {
+        Some(_) => ui::success(format!(
+            "Trusted this machine's proxies in {app_path}, so forms work through `lairport dev --tunnel`."
+        )),
+        None if !trusts_proxies(&app_rs) => ui::warn(format!(
+            "Add `{}` to your `.with_middleware(|middleware, config| ...)`, so forms work through `lairport dev --tunnel`; {app_path} did not match the skeleton's.",
+            trust_proxies_line("middleware", "config")
+        )),
         None => {}
     }
     match new_inertia_rs {
@@ -370,6 +385,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
     if !features.contains(&Feature::Tabs) {
         steps.push(("lairport install tabs".to_owned(), "add a native tab bar when you're ready"));
+    }
+    // The kit sends verification and password reset links.
+    if starter_kit.is_some() {
+        steps.push((
+            "[deep_links] hosts".to_owned(),
+            "set it in lairport.toml to your server's host, so links in emails open in the app",
+        ));
     }
     if let Some(shell) = std::env::var("SHELL").ok().and_then(|shell| shell.rsplit('/').next().map(str::to_owned))
         && ["bash", "zsh", "fish"].contains(&shell.as_str())
@@ -745,6 +767,48 @@ fn register_provider(app: &str) -> Option<String> {
     Some(format!("{}.with_providers(|providers| {{ {PROVIDER} }}){}", &app[..after], &app[after..]))
 }
 
+/// Trusts this machine's proxies while the app runs locally, in the skeleton's `src/app.rs`.
+/// `lairport dev --tunnel` forwards https from this machine, and Laravel Rust drops that from a
+/// proxy it doesn't trust, so forms and logins fail. `None` when the app already trusts proxies, or
+/// when the file doesn't look like the skeleton's, so `init` says what to add instead.
+fn trust_local_proxies(app: &str) -> Option<String> {
+    if trusts_proxies(app) {
+        return None;
+    }
+    let code = crate::source::without_comments(app, b"\"");
+    let call = ".with_middleware(|";
+    let at = code.find(call)?;
+    let arguments = at + call.len();
+    let (names, _) = code[arguments..].split_once("| {")?;
+    let (middleware, config) = names.split_once(", ")?;
+    let named = |name: &str| name != "_" && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !named(middleware) || !(config == "_" || named(config)) {
+        return None;
+    }
+    let block = arguments + names.len() + "| {".len();
+    let config = if config == "_" { "config" } else { config };
+    let opening = format!("{}{middleware}, {config}| {{", &app[..arguments]);
+    let line = trust_proxies_line(middleware, config);
+    if !app[block..].lines().next().unwrap_or_default().trim().is_empty() {
+        return Some(format!("{opening} {line}{}", &app[block..]));
+    }
+    // On lines of its own, as rustfmt writes it.
+    let indent = indent_of(app, at) + "    ";
+    let lines = line.replace("{ ", &format!("{{\n{indent}    ")).replace(" }", &format!("\n{indent}}}"));
+    Some(format!(
+        "{opening}\n{indent}// `lairport dev --tunnel` forwards https from this machine.\n{indent}{lines}{}",
+        &app[block..]
+    ))
+}
+
+fn trusts_proxies(app: &str) -> bool {
+    crate::source::without_comments(app, b"\"").contains("trust_proxies")
+}
+
+fn trust_proxies_line(middleware: &str, config: &str) -> String {
+    format!(r#"if {config}.app.env.is_local() {{ {middleware}.trust_proxies(["127.0.0.1", "::1"]); }}"#)
+}
+
 /// Shares the `native` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
 fn share_native_prop(middleware: &str) -> Option<String> {
@@ -877,5 +941,53 @@ mod tests {
         assert!(
             register_provider("// TODO: NativeServiceProvider\nApplication::configure()\n    .create()\n").is_some()
         );
+    }
+
+    #[test]
+    fn the_skeleton_trusts_this_machines_proxies_once() {
+        let skeleton = |arguments: &str, lines: &str| {
+            format!(
+                "    Application::configure()\n        .with_auth(|auth, _| {{\n            auth.session();\n        }})\n        .with_middleware(|{arguments}| {{\n{lines}            middleware.web(|web| {{}});\n        }})\n"
+            )
+        };
+        let lines = |config: &str| {
+            format!(
+                "            // `lairport dev --tunnel` forwards https from this machine.\n            if {config}.app.env.is_local() {{\n                middleware.trust_proxies([\"127.0.0.1\", \"::1\"]);\n            }}\n"
+            )
+        };
+        let trusted = skeleton("middleware, config", &lines("config"));
+        assert_eq!(trust_local_proxies(&skeleton("middleware, _", "")).unwrap(), trusted);
+        assert_eq!(trust_local_proxies(&skeleton("middleware, config", "")).unwrap(), trusted);
+        assert_eq!(trust_local_proxies(&trusted), None);
+        // The developer's own name for the config stays, as their code may use it.
+        assert_eq!(
+            trust_local_proxies(&skeleton("middleware, settings", "")).unwrap(),
+            skeleton("middleware, settings", &lines("settings"))
+        );
+
+        // It goes on the text that has just got the provider.
+        let registered = register_provider(&skeleton("middleware, _", "")).unwrap();
+        let both = trust_local_proxies(&registered).unwrap();
+        assert!(both.contains(PROVIDER) && both.contains(&lines("config")), "{both}");
+
+        // On one line, the edit stays on that line.
+        assert_eq!(
+            trust_local_proxies("app.with_middleware(|m, _| { m.web(|web| {}); })\n").unwrap(),
+            "app.with_middleware(|m, config| { if config.app.env.is_local() { m.trust_proxies([\"127.0.0.1\", \"::1\"]); } m.web(|web| {}); })\n"
+        );
+
+        // A call in a comment trusts nothing.
+        assert!(trust_local_proxies(&skeleton("middleware, _", "            // trust_proxies\n")).is_some());
+
+        // Any other shape is left to the developer.
+        for unknown in [
+            "",
+            "Application::configure().create()\n",
+            "Application::configure().with_middleware(web_middleware)\n",
+            "Application::configure().with_middleware(|middleware, _| middleware.web(|web| {}))\n",
+            "Application::configure().with_middleware(|_, _| {})\n",
+        ] {
+            assert_eq!(trust_local_proxies(unknown), None, "{unknown}");
+        }
     }
 }
