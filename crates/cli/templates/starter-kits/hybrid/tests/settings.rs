@@ -7,7 +7,7 @@ async fn users_can_update_their_profile(app: Application) -> laravel::Result<()>
 
     app.patch("/settings/profile")
         .acting_as(&user)
-        .form([("name", "Taylor Otwell"), ("email", "taylor@laravel.com")])
+        .form([("name", "Taylor Otwell"), ("email", "Taylor@Laravel.com")])
         .await
         .assert_redirect_to("/settings/profile");
 

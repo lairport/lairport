@@ -2,8 +2,7 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
-use laravel::validation::ValidRequest;
+use laravel::rate_limit::Limit;
 
 use crate::http::handlers::dashboard;
 use crate::models::User;
@@ -11,6 +10,7 @@ use crate::models::User;
 #[laravel::input]
 #[validate(anyone)]
 pub struct Login {
+    #[transform(lowercase)]
     #[validate(required, email)]
     email: String,
     #[validate(required)]
@@ -24,22 +24,11 @@ pub async fn create() -> Page {
     inertia::render("auth/Login", ())
 }
 
-pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
-    let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip());
-
-    rate_limit::check(&key, limit).await??;
-
-    if let Err(error) = auth
-        .attempt(&login.email, &login.password)
-        .remember(login.remember)
-        .await
-    {
-        rate_limit::hit(&key, limit).await?;
-        return Err(error);
-    }
-
-    rate_limit::clear(&key).await?;
+pub async fn store(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
+    auth.attempt(&form.email, &form.password)
+        .remember(form.remember)
+        .throttle(Limit::per_minute(5))
+        .await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }

@@ -2,7 +2,10 @@ use app::models::User;
 use laravel::auth::{ResetPasswordEmail, VerificationEmail};
 use laravel::mail;
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
+
+const APP: &str = "Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android)";
 
 #[laravel::test]
 async fn guests_are_redirected_from_the_dashboard_to_login(app: Application) {
@@ -70,6 +73,63 @@ async fn users_cannot_register_with_an_email_that_is_taken(app: Application) -> 
 }
 
 #[laravel::test]
+async fn an_email_matches_in_any_case(app: Application) -> laravel::Result<()> {
+    let register = |email| {
+        app.post("/register").form([
+            ("name", "Taylor Otwell"),
+            ("email", email),
+            ("password", "password123"),
+            ("password_confirmation", "password123"),
+        ])
+    };
+
+    register("Taylor@Laravel.com").await.assert_authenticated();
+    register("TAYLOR@laravel.com").await.assert_invalid(&["email"]);
+
+    for email in ["taylor@laravel.com", "Taylor@Laravel.com"] {
+        app.post("/login")
+            .form([("email", email), ("password", "password123")])
+            .await
+            .assert_authenticated();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_app_remembers_new_users(app: Application) {
+    let register = |email| {
+        app.post("/register").form([
+            ("name", "Taylor Otwell"),
+            ("email", email),
+            ("password", "password123"),
+            ("password_confirmation", "password123"),
+        ])
+    };
+
+    register("app@laravel.com")
+        .header("user-agent", APP)
+        .await
+        .assert_authenticated()
+        .assert_cookie_present("remember_web");
+    register("browser@laravel.com")
+        .await
+        .assert_authenticated()
+        .assert_cookie_missing("remember_web");
+}
+
+#[laravel::test]
+async fn the_login_page_knows_when_it_is_in_the_app(app: Application) {
+    app.get("/login")
+        .header("user-agent", APP)
+        .await
+        .assert_inertia()
+        .component("auth/Login")
+        .equals("native.is_app", true);
+    app.get("/login").await.assert_inertia().equals("native.is_app", false);
+}
+
+#[laravel::test]
 async fn users_can_log_in(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { password: "password" }).await?;
 
@@ -109,8 +169,34 @@ async fn login_attempts_are_throttled_after_five_failures(app: Application) -> l
     app.post("/login")
         .form([("email", user.email.as_str()), ("password", "password")])
         .await
-        .assert_too_many_requests()
+        .assert_invalid_messages(&[("email", "Too many login attempts.")])
         .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn login_attempts_sent_at_once_are_throttled_too(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "password" }).await?;
+
+    let answers = task::map(0..10, 10, async |_| {
+        let response = app
+            .post("/login")
+            .json(json!({ "email": user.email, "password": "wrong-password" }))
+            .await;
+        Ok::<_, laravel::Error>(response.text())
+    })
+    .await?;
+
+    let checked = answers
+        .iter()
+        .filter(|answer| answer.contains("These credentials do not match our records."))
+        .count();
+    let throttled = answers
+        .iter()
+        .filter(|answer| answer.contains("Too many login attempts."))
+        .count();
+    assert_eq!((checked, throttled), (5, 5));
 
     Ok(())
 }
@@ -134,7 +220,7 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
     let user = User::factory().create().await?;
 
     app.post("/forgot-password")
-        .form([("email", user.email.as_str())])
+        .form([("email", user.email.to_uppercase())])
         .await
         .assert_redirect();
 
@@ -151,7 +237,7 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
     app.post("/reset-password")
         .form([
             ("token", token.as_str()),
-            ("email", user.email.as_str()),
+            ("email", user.email.to_uppercase().as_str()),
             ("password", "new-password"),
             ("password_confirmation", "new-password"),
         ])

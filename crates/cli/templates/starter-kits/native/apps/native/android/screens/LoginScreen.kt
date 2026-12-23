@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonObject
 fun LoginScreen(props: JsonObject, navigator: NativeNavigator) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var remember by rememberSaveable { mutableStateOf(false) }
+    var remember by rememberSaveable { mutableStateOf(true) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

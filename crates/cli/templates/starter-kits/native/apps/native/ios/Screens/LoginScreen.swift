@@ -8,7 +8,7 @@ struct LoginScreen: View {
 
     @State private var email = ""
     @State private var password = ""
-    @State private var remember = false
+    @State private var remember = true
 
     var body: some View {
         Form {

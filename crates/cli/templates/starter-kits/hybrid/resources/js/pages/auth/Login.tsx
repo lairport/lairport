@@ -1,4 +1,4 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, usePage } from '@inertiajs/react';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import TextLink from '@/components/text-link';
@@ -13,6 +13,8 @@ type Props = {
 };
 
 export default function Login({ status }: Props) {
+    const app = usePage().props.native?.is_app ?? false;
+
     return (
         <>
             <Head title="Log in" />
@@ -64,6 +66,7 @@ export default function Login({ status }: Props) {
                                     id="remember"
                                     name="remember"
                                     tabIndex={3}
+                                    defaultChecked={app}
                                 />
                                 <Label htmlFor="remember">Remember me</Label>
                             </div>

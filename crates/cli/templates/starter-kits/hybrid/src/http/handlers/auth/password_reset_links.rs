@@ -7,6 +7,7 @@ use crate::models::User;
 #[laravel::input]
 #[validate(anyone)]
 pub struct ForgotPassword {
+    #[transform(lowercase)]
     #[validate(required, email)]
     email: String,
 }
