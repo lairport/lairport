@@ -1521,7 +1521,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private func takeRememberedPage() {
         let saved = UserDefaults.standard
-        let page = saved.string(forKey: "lairport.page").flatMap { URL(string: $0) }
+        let page = saved.string(forKey: "lairport.page").flatMap { resolve($0) }
         let left = saved.object(forKey: "lairport.pageLeft") as? Date ?? .distantPast
         if page != nil { guest = saved.bool(forKey: "lairport.pageGuest") }
         forgetPage()
@@ -1532,8 +1532,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // secret, such as a link from an email.
     private func canReopen(_ page: URL) -> Bool {
         guard origin(page) != nil, !page.path.hasPrefix("/.well-known/lairport/") else { return false }
-        let query = URLComponents(url: page, resolvingAgainstBaseURL: true)?.queryItems ?? []
-        return !query.contains { ["token", "code", "state", "signature"].contains($0.name) }
+        // Read from the text, because iOS 15 and 16 can't read some queries that WebKit does.
+        let query = page.absoluteString.prefix { $0 != "#" }.drop { $0 != "?" }.dropFirst()
+        return !query.split(separator: "&").contains { value in
+            let name = String(value.prefix { $0 != "=" })
+            return ["token", "code", "state", "signature"].contains(name.removingPercentEncoding ?? name)
+        }
     }
 
     // Opens the last page over the first one, so Back has somewhere to go. It must be on the same
@@ -2420,11 +2424,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Inertia changes the address before it draws the page, so until then the old page's picture
-    // covers the WebView. A redirect to the same path is no step, nor is one to another page than Back
-    // asked for.
+    // covers the WebView. The same path is no step, on Back too, nor is another page than Back asked for.
     private func coverOldPage(_ url: URL, wentBack: Bool) {
         guard let turn = turn, !turn.swiped, cover == nil, turn.page != url else { return }
-        let step = turn.back.map { $0 == url } ?? (!wentBack && turn.page.path != url.path)
+        let step = turn.page.path != url.path && (turn.back.map { $0 == url } ?? !wentBack)
         guard step else { return endMotion() }
         cover = turn.picture
         placeCoverOver()
@@ -3118,8 +3121,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             dropUnsafeBridge(webView)
             askForWebViewUpdate()
             // Tauri's client has no answer for a renderer Android stopped, so Android would end the
-            // whole app. This one forwards everything else to Tauri's.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) webView.webViewClient = Survivor(webView.webViewClient)
+            // whole app. This one forwards everything else to Tauri's. Android 7 can't name the
+            // client itself, but its WebView can.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
+                webView.webViewClient = Survivor(WebViewCompat.getWebViewClient(webView))
+            }
             val parent = webView.parent as? ViewGroup ?: return@post
             val index = parent.indexOfChild(webView)
             val params = webView.layoutParams
@@ -3272,7 +3278,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     // Whether a deep link or a tapped notification, the app's own or Firebase's, started the app.
-    // Its page wins over the last one.
+    // Its page wins over the last one. MainActivity drops one that Android only gives again.
     private fun opensAPage(intent: Intent?): Boolean =
         intent != null && (intent.data != null || intent.hasExtra("NotificationId") || intent.hasExtra("google.message_id"))
 
@@ -3288,9 +3294,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private val RESTORE_CRASHED = "restoreCrashed"
     private var pageCrashed = false
 
-    private fun renderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+    // Tauri reads the types of every method here, and Android 7 has no `RenderProcessGoneDetail`.
+    private fun renderProcessGone(view: WebView, crashed: Boolean): Boolean {
         val page = view.url.orEmpty()
-        val crashed = detail.didCrash()
         android.util.Log.e("Lairport", "The page ${Uri.parse(page).path} stopped working. didCrash() is $crashed.")
         val crashes = if (crashed) countCrash() else 0
         when {
@@ -3379,7 +3385,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (url.substringBefore('#') == loading) loading = null
         }
 
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view, detail)
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =
+            renderProcessGone(view, detail.didCrash())
         override fun onPageFinished(view: WebView, url: String) {
             arrived(url)
             val page = url.substringBefore('#')
@@ -3768,13 +3775,13 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // A new page moves a short way in with a fade, and on Back the page before it comes from the other
     // side. There is no picture of the old page, because drawing one is slow on cheaper phones. The
-    // delay gives Inertia time to draw the page, whose address comes first. A redirect to the same
-    // path is no step, nor is one to another page than Back asked for.
+    // delay gives Inertia time to draw the page, whose address comes first. The same path is no step,
+    // on Back too, nor is another page than Back asked for.
     private fun movePageIn(page: String, wentBack: Boolean) {
         val turn = turn ?: return
         if (page == turn.page) return
         this.turn = null
-        val step = if (turn.back != null) page == turn.back else !wentBack && Uri.parse(page).path != Uri.parse(turn.page).path
+        val step = Uri.parse(page).path != Uri.parse(turn.page).path && (if (turn.back != null) page == turn.back else !wentBack)
         val frame = frame ?: return
         if (!step || !animates()) return
         val rightToLeft = frame.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -4535,6 +4542,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // history did nothing once a tab's visit had added entries without a tap in the page. Back on
     // the connect page leaves the app, so the server's pages under it are never reached again.
     private fun changeServer(webView: WebView) {
+        restorePage = null
         webView.copyBackForwardList().getItemAtIndex(0)?.url?.let { webView.loadUrl(it) }
     }
 
@@ -4544,6 +4552,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         (appOrigin ?: pickedAddresses.firstOrNull() ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }
 
     private fun open(webView: WebView, tab: Tab) {
+        restorePage = null
         val target = address(webView, tab.path) ?: return
         val fromTab = tabs.contains(tab)
         val landedHere = fromTab && webView.url == tabLanding && tabs.indexOf(tab) == currentTab
@@ -4579,8 +4588,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state
-    // stay, as with a `<Link>`; a full load otherwise.
+    // stay, as with a `<Link>`; a full load otherwise. A tap on the bars before the first page has
+    // loaded wins over the last page.
     private fun visit(webView: WebView, url: String, fromTab: Boolean, options: String = "undefined") {
+        restorePage = null
         tabTapped = fromTab
         backTo = null
         keepsState = false
@@ -6673,6 +6684,13 @@ dependencies {{
             "  }",
             "  override fun onLowMemory() {}",
             "})",
+            "// Android keeps the link or notification that first opened the app, and gives it again after it",
+            "// closed the app for memory. Plugins read it as they load, so it goes, and a new one takes its place.",
+            "val fromRecents = (intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0",
+            "if (savedInstanceState != null || fromRecents) {",
+            "  setIntent(android.content.Intent(android.content.Intent.ACTION_MAIN))",
+            "}",
+            "addOnNewIntentListener { setIntent(it) }",
             GRADLE_BLOCK_END,
         ];
         let mut out: Vec<String> = lines[..=index].iter().map(|line| (*line).to_owned()).collect();

@@ -1280,7 +1280,7 @@ fn native_files_carry_the_config() {
     // must still serve the app's pages and report each visit, which the tabs and rules follow.
     let android = config.android_plugin();
     assert!(android.contains(
-        "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view, detail)"
+        "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =\n            renderProcessGone(view, detail.didCrash())"
     ));
     for call in [
         "tauri.shouldInterceptRequest(view, request)",
@@ -3256,6 +3256,9 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
     ));
     assert!(patched.contains("WindowInsetsCompat.Type.ime()"), "the keyboard must not cover inputs");
     assert!(patched.ends_with("    // end lairport\n  }\n}\n"), "{patched}");
+    // The link that opened the app comes again after Android closed it, and only a new one may count.
+    assert!(patched.contains("    if (savedInstanceState != null || fromRecents) {\n      setIntent(android.content.Intent(android.content.Intent.ACTION_MAIN))\n    }\n    addOnNewIntentListener { setIntent(it) }\n"), "{patched}");
+    assert!(patched.contains("(intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0"));
     assert_eq!(config.patch_android_activity(&patched), patched, "patching again changes nothing");
     // The WebView marks every request, from the first page on, as coming from the app.
     assert!(
@@ -3956,6 +3959,10 @@ fn a_new_page_moves_in_unless_the_phone_reduces_motion() {
     assert!(visiting.contains("if (args.animate && page != null && sheet == null && !rule(path).modal)"), "{visiting}");
     let moves = between(&android, "    private fun movePageIn(", "\n    }\n");
     assert!(moves.contains("if (!step || !animates()) return"), "{moves}");
+    // A page with the same path, such as another filter, moves neither way.
+    assert!(moves.contains("val step = Uri.parse(page).path != Uri.parse(turn.page).path && ("), "{moves}");
+    let cover = between(&ios, "    private func coverOldPage(", "\n    }\n");
+    assert!(cover.contains("let step = turn.page.path != url.path && ("), "{cover}");
     assert!(moves.contains("frame.animate().alpha(1f).translationX(0f)"), "{moves}");
     assert!(!moves.contains("Bitmap"), "drawing the page is slow on cheap phones: {moves}");
     assert!(android.contains("Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f"), "{android}");
@@ -4270,7 +4277,10 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     let allowed = between(&ios, "    private func canReopen(", "\n    }\n");
     // The connect and offline pages have no origin.
     assert!(allowed.contains(r#"origin(page) != nil, !page.path.hasPrefix("/.well-known/lairport/")"#), "{allowed}");
-    assert!(allowed.contains(r#"["token", "code", "state", "signature"].contains($0.name)"#), "{allowed}");
+    assert!(allowed.contains(r#"["token", "code", "state", "signature"].contains(name."#), "{allowed}");
+    // iOS 15 and 16 can't parse a query such as `filter[team]=3`, which must not hide its token.
+    assert!(!allowed.contains("URLComponents") && allowed.contains("page.absoluteString"), "{allowed}");
+    assert!(take.contains(r#"forKey: "lairport.page").flatMap { resolve($0) }"#), "{take}");
     let reopen = between(&ios, "    private func reopenPage() {", "\n    }\n");
     assert!(reopen.contains("if sameServer(origin(first), origin(page)) {"), "{reopen}");
     // A page that opens meanwhile, such as a tapped notification's, wins.
@@ -4305,6 +4315,17 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     }
     assert!(between(&android, "    override fun onNewIntent(", "\n    }\n").contains("restorePage = null"));
     assert!(between(&android, "    fun visiting(", "\n    }\n").contains("restorePage = null"));
+    // So does a tap on a tab, the menu or Back before the page's scripts have run.
+    for function in ["visit(", "open(", "changeServer("] {
+        let body = between(&android, &format!("    private fun {function}webView: WebView"), "\n    }\n");
+        assert!(body.contains("restorePage = null"), "{body}");
+    }
+    // On Android 7 too, which has neither `WebView.getWebViewClient` nor `RenderProcessGoneDetail`.
+    // Tauri reads the types of the plugin's own methods as it loads, so none may name that class.
+    assert!(android.contains("webView.webViewClient = Survivor(WebViewCompat.getWebViewClient(webView))"), "{android}");
+    assert!(!android.contains("Survivor(webView.webViewClient)"), "{android}");
+    let mut own = android.lines().filter(|line| line.starts_with("    ") && !line.starts_with("     "));
+    assert!(!own.any(|line| line.contains("RenderProcessGoneDetail)")), "{android}");
     assert!(between(&android, "    private fun forgetNavigation() {", "\n    }\n").contains("forgetPage()"));
     let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
     let forgets = page.find("if (args.signedOut && !guest) forgetPage()").unwrap();
