@@ -104,8 +104,32 @@ pub fn plan(project: &Project, config: &Config, platform: Option<Platform>) -> R
     plan_from(project, config, platform, project.recorded_version()?)
 }
 
-/// The plan for an app whose files come from the `recorded` version.
+/// The plan for an app whose files come from the `recorded` version. Some files name the version
+/// that made them. Without another change, a patch release leaves them as they are.
 fn plan_from(
+    project: &Project,
+    config: &Config,
+    platform: Option<Platform>,
+    recorded: Option<Version>,
+) -> Result<Plan> {
+    if let Some(made_by) = recorded.as_ref().filter(|made_by| **made_by != cli_version() && same_minor(made_by)) {
+        let config = Config { made_by: made_by.to_string(), ..config.clone() };
+        let plan = plan_files(project, &config, platform, recorded.clone())?;
+        if plan.writes.is_empty() {
+            return Ok(plan);
+        }
+    }
+    plan_files(project, config, platform, recorded)
+}
+
+/// Whether `made_by` has the same minor version as this CLI.
+fn same_minor(made_by: &Version) -> bool {
+    let version = cli_version();
+    (made_by.major, made_by.minor) == (version.major, version.minor)
+}
+
+/// The plan that makes every file with `config`, and names its `made_by` version in them.
+fn plan_files(
     project: &Project,
     config: &Config,
     platform: Option<Platform>,
@@ -299,8 +323,7 @@ fn plan_from(
     // A patch release that changes no file leaves the record alone, so teammates on the patch
     // before it can go on.
     let version = cli_version();
-    let same_minor =
-        recorded.as_ref().is_some_and(|made_by| (made_by.major, made_by.minor) == (version.major, version.minor));
+    let same_minor = recorded.as_ref().is_some_and(same_minor);
     let mut moved_from = None;
     if !skips_version_check() && recorded.as_ref() != Some(&version) && !(same_minor && writes.is_empty()) {
         writes.push((project.path(VERSION_FILE), format!("{version}\n").into_bytes()));

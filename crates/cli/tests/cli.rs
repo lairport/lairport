@@ -513,9 +513,18 @@ fn a_newer_patch_with_no_changes_writes_nothing() {
     let older = older_patch();
     std::fs::write(root.join(VERSION_FILE), format!("{older}\n")).unwrap();
     // A file that names the version that made it names the older one.
-    for file in ["apps/native/tauri.conf.json", "apps/native/src/plugins.rs"] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        std::fs::write(root.join(file), text.replace(env!("CARGO_PKG_VERSION"), &older)).unwrap();
+    for file in [
+        "src/plugins.rs",
+        "ios/LairportPlugin.swift",
+        "tauri.ios.conf.json",
+        "tauri.macos.conf.json",
+        "tauri.windows.conf.json",
+        "tauri.linux.conf.json",
+    ] {
+        let file = format!("apps/native/{file}");
+        let text = std::fs::read_to_string(root.join(&file)).unwrap();
+        assert!(text.contains(env!("CARGO_PKG_VERSION")), "{file} names no version");
+        std::fs::write(root.join(&file), text.replace(env!("CARGO_PKG_VERSION"), &older)).unwrap();
     }
     let before = snapshot(root, &["apps"]);
     cli(root).args(["sync", "--check"]).assert().success();
@@ -4604,7 +4613,7 @@ fn an_apps_own_offline_page_replaces_the_generated_one() {
     let root = app.path();
     init(root);
     let generated = std::fs::read_to_string(root.join("apps/native/offline.html")).unwrap();
-    assert!(generated.contains("can't reach its server"));
+    assert!(generated.contains("will continue when you're connected again"));
 
     // [splash]'s colors reach the app's own page as CSS variables, before its own styles.
     let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
