@@ -40,6 +40,8 @@ pub(crate) const PLUGIN_NAME_PATTERN: &str = r"^[a-z0-9]+(-[a-z0-9]+)*$";
 pub(crate) const CRATE_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9_-]*$";
 /// A permission in a Tauri capability. Only Tauri's own have three parts.
 pub(crate) const PERMISSION_PATTERN: &str = r"^(core:)?[A-Za-z0-9-]+:[A-Za-z0-9-]+$";
+/// A feature in Android's `<uses-feature>`, such as `android.hardware.camera.any`.
+pub(crate) const FEATURE_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$";
 pub(crate) const VARIABLE_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$";
 
 static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_ID_PATTERN));
@@ -53,6 +55,7 @@ static HOST: LazyLock<Regex> = LazyLock::new(|| re(HOST_PATTERN));
 static NETWORK_HOST: LazyLock<Regex> = LazyLock::new(|| re(NETWORK_HOST_PATTERN));
 static CLI_ARG: LazyLock<Regex> = LazyLock::new(|| re(CLI_ARG_PATTERN));
 static CLI_SHORT: LazyLock<Regex> = LazyLock::new(|| re(CLI_SHORT_PATTERN));
+static FEATURE: LazyLock<Regex> = LazyLock::new(|| re(FEATURE_PATTERN));
 static SPDX_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| re(SPDX_EXPRESSION_PATTERN));
 /// A `${NAME}` variable in an `android.meta_data` value, filled in from the environment or `.env`.
 pub(crate) static ENV_VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"));
@@ -173,8 +176,9 @@ pub fn app_id_problem(id: &str) -> Option<String> {
 impl Config {
     /// What works but needs attention, with the key it is about. Each message is a full sentence
     /// that ends with the fix. The app still builds, so these are no errors. They have no line,
-    /// because the config doesn't keep the file.
-    pub fn warnings(&self) -> Vec<Issue> {
+    /// because the config doesn't keep the file. `commands` are the app's own, which may use what no
+    /// plugin does.
+    pub fn warnings(&self, commands: &[String]) -> Vec<Issue> {
         let mut warnings = Vec::new();
         if self.server.preview {
             warnings.push(Issue::new(
@@ -191,6 +195,13 @@ impl Config {
                 let at = path("server.allowed_hosts").index(index);
                 warnings.push(Issue::new("lairport_toml::google_sign_in", at, message));
             }
+        }
+        if self.permissions.contacts.is_some() && commands.is_empty() && self.plugins.custom.is_empty() {
+            warnings.push(Issue::new(
+                "lairport_toml::unused_contacts",
+                path("permissions.contacts"),
+                "`permissions.contacts` asks for the user's contacts, but the app has no command or custom plugin that could read them. Remove it, because Google Play may ask why the app needs them.",
+            ));
         }
         warnings.extend(self.navigation_issues());
         warnings.extend(self.native_screen_issues());
@@ -479,6 +490,16 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     }
     validate_entitlements(config, &mut invalid);
     validate_privacy(config, &mut invalid);
+    for (index, feature) in config.android.required_features.iter().enumerate() {
+        if !FEATURE.is_match(feature) {
+            invalid(
+                path("android.required_features").index(index),
+                format!("`{feature}` is not the name of an Android feature"),
+                "invalid feature",
+                Some("use the full name, such as `android.hardware.camera`".into()),
+            );
+        }
+    }
     for (name, value) in &config.android.meta_data {
         if value.matches("${").count() != ENV_VARIABLE.find_iter(value).count() {
             invalid(

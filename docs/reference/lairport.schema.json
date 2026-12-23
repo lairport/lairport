@@ -618,6 +618,19 @@
           "minimum": 36,
           "description": "The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's\nAndroid libraries need. Without it, the app uses Tauri's."
         },
+        "required_features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$"
+          },
+          "description": "What a device must have to run the app, such as `android.hardware.camera`. Google Play hides\nthe app from devices without it. Empty by default: Google Play then offers the app to\ndevices without a camera, microphone, or GPS too, even when `[permissions]` asks for them.",
+          "examples": [
+            [
+              "android.hardware.camera"
+            ]
+          ]
+        },
         "meta_data": {
           "type": "object",
           "additionalProperties": {
@@ -840,7 +853,7 @@
             "string",
             "null"
           ],
-          "description": "Why the app reads contacts.",
+          "description": "Why the app reads contacts. No built-in plugin does, so set it only for a command or a\ncustom plugin of your own.",
           "examples": [
             "Share expenses with people you know."
           ]

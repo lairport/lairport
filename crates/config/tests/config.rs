@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
-    AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, Os, PHONES, PLUGINS,
-    PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem,
+    AndroidOverlay, AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue, Maintainer, Os, PHONES,
+    PLUGINS, PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem, unclosed_block,
 };
 use serde_json::json;
 
@@ -612,7 +612,7 @@ fn navigation_warnings_name_tabs_that_overlap() {
 
 /// `(code, path, message)` of each of the config's warnings.
 fn warnings(source: &str) -> Vec<(&'static str, String, String)> {
-    let warnings = Config::parse(source, "lairport.toml").unwrap().warnings();
+    let warnings = Config::parse(source, "lairport.toml").unwrap().warnings(&[]);
     warnings.iter().map(|issue| (issue.code(), issue.path(), issue.message().to_owned())).collect()
 }
 
@@ -1236,8 +1236,10 @@ fn native_files_carry_the_config() {
     assert!(android.contains("onConnectPage(webView) -> leave()"), "{android}");
     // Android 17 blocks the local network, where `lairport dev` runs, until the user allows it.
     let local = r#"<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />"#;
-    assert!(preview.android_permissions().contains(&local));
-    assert!(!Config::parse(MINIMAL, "lairport.toml").unwrap().android_permissions().contains(&local));
+    assert!(preview.android_permissions().iter().any(|element| element == local));
+    assert!(
+        !Config::parse(MINIMAL, "lairport.toml").unwrap().android_permissions().iter().any(|element| element == local)
+    );
     // Preview opens on the connect page, which offers its own server, the demo, first.
     let page = preview.connect_page().unwrap();
     assert!(page.contains(&format!("{{\"servers\":[\"{}\"]", preview.server.url)), "{page}");
@@ -1601,9 +1603,13 @@ fn the_schema_refuses_unknown_keys_and_bad_values() {
     ] {
         assert!(defs[table]["properties"][key]["pattern"].is_string(), "{table}.{key}");
     }
-    for (table, key) in
-        [("Server", "allowed_hosts"), ("DeepLinks", "hosts"), ("DeepLinks", "schemes"), ("Network", "hosts")]
-    {
+    for (table, key) in [
+        ("Server", "allowed_hosts"),
+        ("DeepLinks", "hosts"),
+        ("DeepLinks", "schemes"),
+        ("Network", "hosts"),
+        ("Android", "required_features"),
+    ] {
         assert!(defs[table]["properties"][key]["items"]["pattern"].is_string(), "{table}.{key}");
     }
     assert_eq!(defs["Android"]["properties"]["min_sdk"]["minimum"], 24);
@@ -3066,6 +3072,168 @@ fn the_android_activity_keeps_pages_clear_of_the_system_bars() {
 
     let unknown = "class MainActivity : TauriActivity()\n";
     assert_eq!(config.patch_android_activity(unknown), unknown, "an unrecognized activity is left alone");
+
+    // `sync` can say which places it didn't find.
+    let path = config.android_activity_path();
+    let (on_create, class) = ("super.onCreate(savedInstanceState)", "class MainActivity : TauriActivity() {");
+    assert_eq!(config.missing_anchors(&path, unknown), [on_create, class]);
+    assert_eq!(config.missing_anchors(&path, &template.replace(on_create, "super.onCreate(state)")), [on_create]);
+    assert!(config.missing_anchors(&path, template).is_empty());
+    assert!(config.missing_anchors(&path, &patched).is_empty());
+}
+
+#[test]
+fn missing_anchors_name_what_a_patch_did_not_find() {
+    use lairport_config::{ANDROID_GRADLE, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE, ANDROID_STRINGS};
+    let mut config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+
+    let manifest = include_str!("AndroidManifest.xml");
+    assert!(config.missing_anchors(ANDROID_MANIFEST, manifest).is_empty());
+    assert_eq!(
+        config.missing_anchors(ANDROID_MANIFEST, "<manifest>\n</manifest>\n"),
+        ["<application", "android:configChanges=\""]
+    );
+    // What the app adds itself doesn't stand in for Tauri's own.
+    config.android_overlay.application = "        <activity android:configChanges=\"uiMode\" />".into();
+    let changed = config.patch_android_manifest(&manifest.replace("android:configChanges", "android:changes"));
+    assert!(changed.contains("android:configChanges"));
+    assert_eq!(config.missing_anchors(ANDROID_MANIFEST, &changed), ["android:configChanges=\""]);
+
+    let strings = "<string name=\"app_name\">Acme</string>\n";
+    assert_eq!(config.missing_anchors(ANDROID_STRINGS, strings), ["<string name=\"main_activity_title\">"]);
+    assert!(config.missing_anchors(ANDROID_GRADLE, "").is_empty(), "its block goes at the end of any file");
+
+    // Firebase and Compose count only in an app that uses them.
+    assert!(config.missing_anchors(ANDROID_ROOT_GRADLE, "").is_empty());
+    config.plugins.push_notifications = true;
+    assert_eq!(config.missing_anchors(ANDROID_ROOT_GRADLE, ""), ["classpath(\"com.android.tools.build:gradle"]);
+    config.native_screens.android = true;
+    assert_eq!(
+        config.missing_anchors(ANDROID_ROOT_GRADLE, ""),
+        ["classpath(\"com.android.tools.build:gradle", "classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:"]
+    );
+    let root = "classpath(\"com.android.tools.build:gradle:9.5.2\")\nclasspath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10\")\n";
+    assert!(config.missing_anchors(ANDROID_ROOT_GRADLE, root).is_empty());
+}
+
+#[test]
+fn a_block_without_its_end_is_found() {
+    let mut config = Config::parse(FULL, "lairport.toml").unwrap();
+    config.android_overlay.application = "        <service android:name=\".Sync\" />".into();
+    let activity = "class MainActivity : TauriActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n  }\n}\n";
+    for (template, patched, end) in [
+        (
+            include_str!("AndroidManifest.xml"),
+            config.patch_android_manifest(include_str!("AndroidManifest.xml")),
+            "<!-- end lairport -->",
+        ),
+        ("android {\n}\n", config.patch_android_gradle("android {\n}\n"), "// end lairport"),
+        (activity, config.patch_android_activity(activity), "// end lairport"),
+    ] {
+        assert!(!unclosed_block(template));
+        assert!(!unclosed_block(&patched), "{patched}");
+        assert!(!unclosed_block(&patched.replace('\n', "\r\n")));
+        // Each block needs its own: the next one's end would take the lines between them along.
+        for (at, _) in patched.match_indices(end) {
+            let broken = format!("{}{}", &patched[..at], &patched[at + end.len()..]);
+            assert!(unclosed_block(&broken), "{broken}");
+        }
+    }
+}
+
+#[test]
+fn the_apps_own_android_entries_come_and_go_with_its_files() {
+    let manifest = include_str!("AndroidManifest.xml");
+    let gradle = "import java.util.Properties\nandroid {\n}\n";
+    let none = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let mut config = none.clone();
+    config.android_overlay = AndroidOverlay {
+        manifest: "\n    <uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />\n".into(),
+        application:
+            "        <service\n            android:name=\".Sync\"\n            android:exported=\"false\" />\n".into(),
+        gradle: "dependencies {\n    implementation(\"com.acme:sdk:1.0.0\")\n}\n".into(),
+    };
+
+    let patched = config.patch_android_manifest(manifest);
+    let at = |text: &str| patched.find(text).unwrap_or_else(|| panic!("{text}:\n{patched}"));
+    assert!(at("BLUETOOTH_CONNECT") < at("<application"));
+    assert!(at("<application") < at("<service") && at("<service") < at("<activity"));
+    assert!(patched.contains("        <service\n            android:name=\".Sync\"\n"), "{patched}");
+    assert_eq!(config.patch_android_manifest(&patched), patched, "patching again changes nothing");
+    assert_eq!(none.patch_android_manifest(&patched), none.patch_android_manifest(manifest));
+
+    let built = config.patch_android_gradle(gradle);
+    assert!(built.ends_with("    implementation(\"com.acme:sdk:1.0.0\")\n}\n// end lairport\n"), "{built}");
+    assert_eq!(config.patch_android_gradle(&built), built, "patching again changes nothing");
+    assert_eq!(none.patch_android_gradle(&built), none.patch_android_gradle(gradle));
+}
+
+#[test]
+fn android_features_are_optional_unless_the_app_requires_them() {
+    let feature = |name: &str, required: bool| {
+        format!(
+            r#"<uses-feature xmlns:tools="http://schemas.android.com/tools" android:name="{name}" android:required="{required}" tools:replace="android:required" tools:ignore_warning="true" />"#
+        )
+    };
+    let with = |android: &str| {
+        let source = format!(
+            "{MINIMAL}{android}\n[permissions]\ncamera = \"Scan.\"\nmicrophone = \"Talk.\"\nlocation = \"Find.\"\n"
+        );
+        Config::parse(&source, "lairport.toml").unwrap()
+    };
+    let features = |config: &Config| {
+        let elements = config.android_permissions().into_iter();
+        elements.filter(|element| element.starts_with("<uses-feature")).collect::<Vec<_>>()
+    };
+    let names = [
+        "android.hardware.camera",
+        "android.hardware.camera.autofocus",
+        "android.hardware.camera.any",
+        "android.hardware.microphone",
+        "android.hardware.location",
+        "android.hardware.location.gps",
+        "android.hardware.location.network",
+    ];
+    assert_eq!(features(&with("")), names.map(|name| feature(name, false)));
+    assert!(features(&Config::parse(MINIMAL, "lairport.toml").unwrap()).is_empty());
+
+    // A required one may have no permission.
+    let required = with("[android]\nrequired_features = [\"android.hardware.camera\", \"android.hardware.nfc\"]\n");
+    let mut expected: Vec<String> =
+        names.iter().map(|name| feature(name, *name == "android.hardware.camera")).collect();
+    expected.push(feature("android.hardware.nfc", true));
+    assert_eq!(features(&required), expected);
+    let patched = required.patch_android_manifest(include_str!("AndroidManifest.xml"));
+    assert_eq!(required.patch_android_manifest(&patched), patched, "patching again changes nothing");
+
+    // Gradle refuses a feature that the manifest names twice, so the app's own entry stands alone,
+    let mut own = with("");
+    own.android_overlay.manifest = "    <uses-feature android:name=\"android.hardware.camera\" />".into();
+    assert_eq!(own.patch_android_manifest(&patched).matches("\"android.hardware.camera\"").count(), 1);
+    own.android_overlay.manifest = "    <!-- <uses-feature android:name=\"android.hardware.camera\" /> -->".into();
+    assert!(own.patch_android_manifest(&patched).contains(&feature("android.hardware.camera", false)));
+    // and Tauri's entry for TVs changes in place.
+    let tv = with("[android]\nrequired_features = [\"android.software.leanback\"]\n");
+    let on_tv = tv.patch_android_manifest(&patched);
+    assert_eq!(on_tv.matches("android.software.leanback").count(), 1, "{on_tv}");
+    assert!(on_tv.contains(r#"<uses-feature android:name="android.software.leanback" android:required="true" />"#));
+    assert_eq!(required.patch_android_manifest(&on_tv), patched);
+
+    let error = errors(&format!("{MINIMAL}[android]\nrequired_features = [\"camera\"]\n"));
+    assert_eq!(summary(&error)[0].2, "`camera` is not the name of an Android feature");
+}
+
+#[test]
+fn contacts_warn_when_nothing_in_the_app_reads_them() {
+    let source = format!("{MINIMAL}[permissions]\ncontacts = \"Share with people you know.\"\n");
+    let config = Config::parse(&source, "lairport.toml").unwrap();
+    let warnings = config.warnings(&[]);
+    let [warning] = warnings.as_slice() else { panic!("{warnings:?}") };
+    assert_eq!((warning.code(), warning.path()), ("lairport_toml::unused_contacts", "permissions.contacts".into()));
+
+    assert!(config.warnings(&["find_friend".to_owned()]).is_empty(), "a command may read them");
+    let custom = format!("{source}\n[plugins.custom.contacts]\nversion = \"1\"\n");
+    assert!(Config::parse(&custom, "lairport.toml").unwrap().warnings(&[]).is_empty(), "so may a custom plugin");
 }
 
 #[test]
@@ -3250,11 +3418,25 @@ fn sdk_levels_override_tauris_and_must_not_fall_below_min_sdk() {
     let template = "android {\n    compileSdk = 34\n    defaultConfig {\n        targetSdk = 34\n    }\n}\n";
     let gradle = config.patch_android_gradle(template);
     let block = &gradle[gradle.find("lairport").unwrap()..];
-    assert!(block.contains("android {\n    compileSdk = 37\n    defaultConfig { targetSdk = 36 }\n}\n"), "{gradle}");
+    assert!(
+        block.contains("android {\n    compileSdk = 37\n    defaultConfig { minSdk = 24 }\n    defaultConfig { targetSdk = 36 }\n}\n"),
+        "{gradle}"
+    );
     assert_eq!(config.patch_android_gradle(&gradle), gradle, "patching again changes nothing");
     // Without them, Tauri's values stand.
     let tauri = Config::parse(MINIMAL, "lairport.toml").unwrap().patch_android_gradle(template);
-    assert!(!tauri[tauri.find("lairport").unwrap()..].contains("Sdk ="), "{tauri}");
+    let block = &tauri[tauri.find("lairport").unwrap()..];
+    assert!(block.contains("android {\n    defaultConfig { minSdk = 24 }\n}\n"), "{tauri}");
+    assert!(!block.contains("targetSdk") && !block.contains("compileSdk"), "{tauri}");
+
+    // Tauri writes `minSdk` only when it makes the project, so each change goes in the block.
+    let mut changed = gradle;
+    for min_sdk in [26, 28] {
+        let config = Config::parse(&format!("{MINIMAL}[android]\nmin_sdk = {min_sdk}\n"), "lairport.toml").unwrap();
+        changed = config.patch_android_gradle(&changed);
+        assert!(changed.contains(&format!("defaultConfig {{ minSdk = {min_sdk} }}")), "{changed}");
+        assert_eq!(changed.matches("minSdk = ").count(), 1, "{changed}");
+    }
 
     let error = errors(&format!("{MINIMAL}[android]\nmin_sdk = 28\ntarget_sdk = 26\ncompile_sdk = 25\n"));
     assert_eq!(

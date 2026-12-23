@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::plugins::{Os, PHONES};
 use crate::validate::{
     APP_ID_PATTERN, APP_STORE_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN,
-    HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH, MAJOR_MINOR_PATTERN,
-    NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATH_PATTERN,
-    REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
+    FEATURE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH,
+    MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN,
+    REPO_PATH_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
+    VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -106,6 +107,11 @@ pub struct Config {
     #[serde(skip)]
     #[schemars(skip)]
     pub native_screens: NativeScreens,
+    /// The app's own additions to the Android project. They are the files in
+    /// `resources/native/android`, not a key in lairport.toml.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub android_overlay: AndroidOverlay,
     /// The Lairport version the generated files name, which the app reports to its pages and
     /// server. It is this crate's own, not a key in lairport.toml.
     #[serde(skip, default = "this_version")]
@@ -129,6 +135,18 @@ fn this_version() -> String {
 pub struct NativeScreens {
     pub ios: bool,
     pub android: bool,
+}
+
+/// What the app adds to the Android project itself, as text that goes in as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AndroidOverlay {
+    /// Elements for `<manifest>`, before `<application>`. Each declares the XML namespaces it uses,
+    /// other than `android`.
+    pub manifest: String,
+    /// Elements for `<application>`, as in `manifest`.
+    pub application: String,
+    /// Kotlin for the end of `app/build.gradle.kts`, where `import` lines can't go.
+    pub gradle: String,
 }
 
 fn profiles_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -422,6 +440,12 @@ pub struct Android {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = LOWEST_COMPILE_SDK))]
     pub compile_sdk: Option<u32>,
+    /// What a device must have to run the app, such as `android.hardware.camera`. Google Play hides
+    /// the app from devices without it. Empty by default: Google Play then offers the app to
+    /// devices without a camera, microphone, or GPS too, even when `[permissions]` asks for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = FEATURE_PATTERN)), extend("examples" = [["android.hardware.camera"]]))]
+    pub required_features: Vec<String>,
     /// `<meta-data>` entries for the app's manifest, such as
     /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
     /// environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,
@@ -432,7 +456,13 @@ pub struct Android {
 
 impl Default for Android {
     fn default() -> Self {
-        Self { min_sdk: default_min_sdk(), target_sdk: None, compile_sdk: None, meta_data: Default::default() }
+        Self {
+            min_sdk: default_min_sdk(),
+            target_sdk: None,
+            compile_sdk: None,
+            required_features: Vec::new(),
+            meta_data: Default::default(),
+        }
     }
 }
 
@@ -577,7 +607,8 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["Fill in where you spent."]))]
     pub location: Option<String>,
-    /// Why the app reads contacts.
+    /// Why the app reads contacts. No built-in plugin does, so set it only for a command or a
+    /// custom plugin of your own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["Share expenses with people you know."]))]
     pub contacts: Option<String>,

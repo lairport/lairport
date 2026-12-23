@@ -12,7 +12,7 @@ pub const IOS_SCREENS_DIR: &str = "ios/Screens";
 
 /// The Compose compiler matches the project's Kotlin version, which Tauri's template sets in the
 /// top-level `build.gradle.kts`.
-const KOTLIN_PLUGIN: &str = "classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:";
+pub(crate) const KOTLIN_PLUGIN: &str = "classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:";
 const CLASSPATH_MARKER: &str = " // lairport: native screens";
 
 /// The Kotlin version a line of the top-level `build.gradle.kts` sets, when it sets one.

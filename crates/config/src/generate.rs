@@ -2,11 +2,14 @@
 //! pure, so `sync --check` can compare its output with the files on disk.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::plugins::cfg_attribute;
+use crate::screens::KOTLIN_PLUGIN;
 use crate::validate::{
     ACCESSED_API_PREFIX, DATA_TYPE_PREFIX, DEEP_LINK_ARGUMENT, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH,
     PURPOSE_PREFIX, whole_argument,
@@ -65,6 +68,54 @@ const GRADLE_BLOCK_END: &str = "// end lairport";
 const GRADLE_IMPORT: &str = "import java.util.Properties";
 const ACTIVITY_BLOCK_START: &str =
     "// lairport: keep pages clear of the system bars and keyboard. Written by `lairport sync`; do not edit.";
+
+/// Where `sync` patches the files that `cargo tauri android init` wrote.
+const APPLICATION_TAG: &str = "<application";
+const CONFIG_CHANGES: &str = "android:configChanges=\"";
+const ACTIVITY_ON_CREATE: &str = "super.onCreate(savedInstanceState)";
+const ACTIVITY_CLASS: &str = "class MainActivity : TauriActivity() {";
+const STRING_KEYS: [&str; 2] = ["<string name=\"app_name\">", "<string name=\"main_activity_title\">"];
+const ANDROID_PLUGIN_CLASSPATH: &str = "classpath(\"com.android.tools.build:gradle";
+
+/// The feature that Tauri's manifest names itself, for Android TV.
+const TV_FEATURE: &str = "android.software.leanback";
+
+/// Whether a block that `sync` wrote in `contents`, an Android manifest, Gradle file or activity,
+/// has lost its end line. Patching such a file would remove everything after the block's start.
+pub fn unclosed_block(contents: &str) -> bool {
+    let mut open = false;
+    for line in contents.lines().map(str::trim) {
+        if line == ANDROID_BLOCK_START || line.starts_with("// lairport:") {
+            if open {
+                return true;
+            }
+            open = true;
+        } else if line == ANDROID_BLOCK_END || line == GRADLE_BLOCK_END {
+            open = false;
+        }
+    }
+    open
+}
+
+/// The lines of `manifest` outside the blocks that `sync` wrote.
+fn outside_android_blocks(manifest: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut in_block = false;
+    for line in manifest.lines() {
+        match line.trim() {
+            ANDROID_BLOCK_START => in_block = true,
+            ANDROID_BLOCK_END => in_block = false,
+            _ if !in_block => lines.push(line),
+            _ => {}
+        }
+    }
+    lines
+}
+
+/// The line of `MainActivity.kt` that opens the class.
+fn opens_activity(line: &str) -> bool {
+    line.contains("class MainActivity") && line.trim_end().ends_with('{')
+}
 
 /// The Android string resources `cargo tauri android init` wrote, inside `apps/native`.
 pub const ANDROID_STRINGS: &str = "gen/android/app/src/main/res/values/strings.xml";
@@ -5603,13 +5654,14 @@ impl Config {
         })
     }
 
-    /// The `<uses-permission>` and `<queries>` elements for `[permissions]`, in the order of that table.
-    pub fn android_permissions(&self) -> Vec<&'static str> {
+    /// The `<uses-permission>` and `<queries>` elements for `[permissions]`, in the order of that
+    /// table, then the `<uses-feature>` elements of [`Self::android_features`].
+    pub fn android_permissions(&self) -> Vec<String> {
         let p = &self.permissions;
-        let mut permissions = Vec::new();
+        let mut permissions: Vec<String> = Vec::new();
         let mut add = |enabled: bool, elements: &[&'static str]| {
             if enabled {
-                permissions.extend_from_slice(elements);
+                permissions.extend(elements.iter().map(|element| (*element).to_owned()));
             }
         };
         add(
@@ -5650,12 +5702,47 @@ impl Config {
         // An app that picks its server on the phone opens servers on the local network, which
         // Android 17 blocks until the user allows it.
         add(self.picks_server(), &[r#"<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />"#]);
+        permissions.extend(self.android_features());
         permissions
     }
 
-    /// `manifest`, the `AndroidManifest.xml` that `cargo tauri android init` generated, with the
-    /// permissions from `[permissions]` in a marked block before `<application`. Replaces the
-    /// block from an earlier sync, so running it again changes nothing.
+    /// The hardware that Google Play thinks an app with these permissions can't do without, and
+    /// `android.required_features`. Only those are required. `tools:replace` lets that win over a
+    /// plugin's manifest: the barcode scanner's requires a camera. `tools:ignore_warning` keeps
+    /// Gradle quiet when no plugin names the feature.
+    fn android_features(&self) -> Vec<String> {
+        let p = &self.permissions;
+        let required: Vec<&str> = self.android.required_features.iter().map(String::as_str).collect();
+        let mut features: Vec<&str> = Vec::new();
+        for (enabled, names) in [
+            (
+                p.camera.is_some(),
+                &["android.hardware.camera", "android.hardware.camera.autofocus", "android.hardware.camera.any"][..],
+            ),
+            (p.microphone.is_some(), &["android.hardware.microphone"]),
+            (
+                p.location.is_some(),
+                &["android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network"],
+            ),
+            (true, &required),
+        ] {
+            for name in names.iter().filter(|_| enabled) {
+                if !features.contains(name) {
+                    features.push(name);
+                }
+            }
+        }
+        features
+            .into_iter()
+            .map(|name| {
+                format!(
+                    r#"<uses-feature xmlns:tools="http://schemas.android.com/tools" android:name="{name}" android:required="{}" tools:replace="android:required" tools:ignore_warning="true" />"#,
+                    required.contains(&name)
+                )
+            })
+            .collect()
+    }
+
     /// Fills in each `${NAME}` in `android.meta_data` with `env(NAME)`, and returns the names `env`
     /// doesn't have. The values only reach the Android project under `gen/`, which isn't committed.
     pub fn fill_env(&mut self, env: impl Fn(&str) -> Option<String>) -> Vec<String> {
@@ -5675,17 +5762,14 @@ impl Config {
         missing
     }
 
+    /// `manifest`, the `AndroidManifest.xml` that `cargo tauri android init` generated, with the
+    /// permissions from `[permissions]` in a marked block before `<application`, and
+    /// `android.meta_data` in one inside it. Each block ends with the app's own elements, from
+    /// `android_overlay`. Replaces the blocks from an earlier sync, so running it again changes
+    /// nothing.
     pub fn patch_android_manifest(&self, manifest: &str) -> String {
-        let mut lines: Vec<&str> = Vec::new();
-        let mut in_block = false;
-        for line in manifest.lines() {
-            match line.trim() {
-                ANDROID_BLOCK_START => in_block = true,
-                ANDROID_BLOCK_END => in_block = false,
-                _ if !in_block => lines.push(line),
-                _ => {}
-            }
-        }
+        let lines = outside_android_blocks(manifest);
+        let outside = lines.join("\n");
 
         // Changing the system font, bold text, or display size would otherwise recreate the
         // activity and lose the page, anything typed into it (catalog EDGE-06), and the header,
@@ -5694,15 +5778,13 @@ impl Config {
             .iter()
             .filter(|line| !APPLICATION_ATTRIBUTES.contains(&line.trim()))
             .map(|line| {
-                with_orientation(
-                    &with_config_changes(line, &["fontScale", "density", "fontWeightAdjustment"]),
-                    self.app.orientation,
-                )
+                let line = with_config_changes(line, &["fontScale", "density", "fontWeightAdjustment"]);
+                self.with_tv_feature(&with_orientation(&line, self.app.orientation))
             })
             .collect();
         // Point the application at the backup rules from `android_backup_rules`, and mirror its
         // native views in right to left languages.
-        if let Some(index) = handled.iter().position(|line| line.trim_start().starts_with("<application")) {
+        if let Some(index) = handled.iter().position(|line| line.trim_start().starts_with(APPLICATION_TAG)) {
             let tag = handled[index].trim_end();
             if tag.ends_with('>') {
                 // The whole tag on one line, such as `<application android:label="Acme">`: the
@@ -5730,8 +5812,9 @@ impl Config {
 
         // `android.meta_data` goes inside `<application>`, after its opening tag, in its own block.
         let meta_data = self.android_meta_data();
-        if !meta_data.is_empty()
-            && let Some(start) = handled.iter().position(|line| line.trim_start().starts_with("<application"))
+        let own = own_lines(&self.android_overlay.application);
+        if !(meta_data.is_empty() && own.is_empty())
+            && let Some(start) = handled.iter().position(|line| line.trim_start().starts_with(APPLICATION_TAG))
             && let Some(close) = (start..handled.len()).find(|&at| {
                 let line = handled[at].trim_end();
                 line.ends_with('>') && !line.ends_with("/>")
@@ -5748,17 +5831,24 @@ impl Config {
                     xml_escape(value)
                 )
             }));
+            block.extend(own);
             block.push(format!("{inner}{ANDROID_BLOCK_END}"));
             handled.splice(close + 1..close + 1, block);
         }
         let lines: Vec<&str> = handled.iter().map(String::as_str).collect();
 
-        let permissions = self.android_permissions();
-        let application = lines.iter().position(|line| line.trim_start().starts_with("<application"));
-        if let (false, Some(index)) = (permissions.is_empty(), application) {
+        // Gradle refuses a manifest that names a feature twice, so the app's own entry, or the one
+        // for TVs in Tauri's template, stands alone.
+        let own = own_lines(&self.android_overlay.manifest);
+        let taken = [features_in(&self.android_overlay.manifest), features_in(&outside)].concat();
+        let mut permissions = self.android_permissions();
+        permissions.retain(|element| !features_in(element).iter().any(|feature| taken.contains(feature)));
+        let application = lines.iter().position(|line| line.trim_start().starts_with(APPLICATION_TAG));
+        if let (false, Some(index)) = (permissions.is_empty() && own.is_empty(), application) {
             let indent: String = lines[index].chars().take_while(|c| c.is_whitespace()).collect();
             let mut block = vec![format!("{indent}{ANDROID_BLOCK_START}")];
             block.extend(permissions.iter().map(|element| format!("{indent}{element}")));
+            block.extend(own);
             block.push(format!("{indent}{ANDROID_BLOCK_END}"));
             let mut out: Vec<String> = lines[..index].iter().map(|line| (*line).to_owned()).collect();
             out.extend(block);
@@ -5766,6 +5856,55 @@ impl Config {
             return out.join("\n") + "\n";
         }
         lines.join("\n") + "\n"
+    }
+
+    /// The manifest's `line`, with whether the app requires a TV when it is Tauri's entry for them.
+    fn with_tv_feature(&self, line: &str) -> String {
+        if !(line.contains("<uses-feature ") && line.contains(TV_FEATURE)) {
+            return line.to_owned();
+        }
+        let required = |value: bool| format!("android:required=\"{value}\"");
+        let wanted = self.android.required_features.iter().any(|feature| feature == TV_FEATURE);
+        line.replace(&required(!wanted), &required(wanted))
+    }
+
+    /// Where a patch adds to `file`, the path of an Android project file inside `apps/native`, but
+    /// `contents` has no such place, because Tauri's template changed. The places for Firebase and
+    /// Compose count only in an app that uses them.
+    pub fn missing_anchors(&self, file: &str, contents: &str) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        let mut need = |anchor: &'static str, found: bool| {
+            if !found {
+                missing.push(anchor);
+            }
+        };
+        match file {
+            ANDROID_MANIFEST => {
+                let lines = outside_android_blocks(contents);
+                need(APPLICATION_TAG, lines.iter().any(|line| line.trim_start().starts_with(APPLICATION_TAG)));
+                need(CONFIG_CHANGES, lines.iter().any(|line| line.contains(CONFIG_CHANGES)));
+            }
+            ANDROID_STRINGS => {
+                for key in STRING_KEYS {
+                    need(key, contents.contains(key));
+                }
+            }
+            ANDROID_ROOT_GRADLE => {
+                if self.push_notifications() {
+                    let found = |line: &str| line.trim_start().starts_with(ANDROID_PLUGIN_CLASSPATH);
+                    need(ANDROID_PLUGIN_CLASSPATH, contents.lines().any(found));
+                }
+                if self.native_screens.android {
+                    need(KOTLIN_PLUGIN, Self::finds_kotlin_plugin(contents));
+                }
+            }
+            _ if file == self.android_activity_path() => {
+                need(ACTIVITY_ON_CREATE, contents.contains(ACTIVITY_ON_CREATE));
+                need(ACTIVITY_CLASS, contents.lines().any(opens_activity));
+            }
+            _ => {}
+        }
+        missing
     }
 
     /// Backup rules that keep the WebView's cookies and storage, which hold the login session,
@@ -5840,9 +5979,8 @@ impl Config {
         let lines: Vec<String> = strings
             .lines()
             .map(|line| {
-                for key in ["app_name", "main_activity_title"] {
-                    let open = format!("<string name=\"{key}\">");
-                    if let Some(start) = line.find(&open) {
+                for open in STRING_KEYS {
+                    if let Some(start) = line.find(open) {
                         return format!("{}{open}{name}</string>", &line[..start]);
                     }
                 }
@@ -5861,7 +5999,8 @@ impl Config {
     /// `gradle`, the `app/build.gradle.kts` that `cargo tauri android init` generated, with a
     /// marked block at the end that signs release builds with the upload key from the
     /// environment or [`Self::android_key_file`]. The native project is regenerated (D3), so
-    /// signing lives here rather than in a hand edit. Patching again changes nothing.
+    /// signing lives here rather than in a hand edit. The block ends with the app's own
+    /// `android_overlay`. Patching again changes nothing.
     pub fn patch_android_gradle(&self, gradle: &str) -> String {
         let kept = match gradle.find(GRADLE_BLOCK_START) {
             Some(start) => {
@@ -5922,11 +6061,12 @@ dependencies {{
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.webkit:webkit:1.14.0")
 }}
-{GRADLE_BLOCK_END}
+{own}{GRADLE_BLOCK_END}
 "#,
             kept = kept.trim_end_matches('\n'),
             key_file = self.android_key_file(),
             sdk = self.android_sdk_levels(),
+            own = own_lines(&self.android_overlay.gradle).iter().map(|line| format!("{line}\n")).collect::<String>(),
             screens = self.android_screens_gradle(),
             cleartext = if self.picks_server() {
                 "// A development build reaches `lairport dev` over plain http on the local network.\n\
@@ -5977,8 +6117,6 @@ dependencies {{
         meta_data
     }
 
-    /// `gradle`, the Android project's top-level `build.gradle.kts`, with the Google Services
-    /// classpath when push notifications are on, and without it when they are off.
     /// `gen/android/gradle.properties`, with the settings that quiet Gradle's warnings about
     /// Tauri's template. Other settings stay as they are.
     pub fn patch_gradle_properties(&self, properties: &str) -> String {
@@ -5992,13 +6130,13 @@ dependencies {{
         lines.join("\n") + "\n"
     }
 
+    /// `gradle`, the Android project's top-level `build.gradle.kts`, with the Google Services
+    /// classpath when push notifications are on, and without it when they are off.
     pub fn patch_android_root_gradle(&self, gradle: &str) -> String {
         let mut lines: Vec<String> =
             gradle.lines().filter(|line| *line != GOOGLE_SERVICES_CLASSPATH).map(str::to_owned).collect();
         if self.push_notifications()
-            && let Some(at) = lines
-                .iter()
-                .position(|line| line.trim_start().starts_with("classpath(\"com.android.tools.build:gradle"))
+            && let Some(at) = lines.iter().position(|line| line.trim_start().starts_with(ANDROID_PLUGIN_CLASSPATH))
         {
             lines.insert(at + 1, GOOGLE_SERVICES_CLASSPATH.to_owned());
         }
@@ -6056,17 +6194,17 @@ dependencies {{
         }
     }
 
-    /// `android.compile_sdk` and `android.target_sdk` for the Gradle block, which override the
-    /// values in Tauri's template because they come after them.
+    /// The levels in `[android]` for the Gradle block, which override the values in Tauri's
+    /// template because they come after them. Tauri writes `min_sdk` only when it makes the project.
     fn android_sdk_levels(&self) -> String {
         let android = &self.android;
-        if android.compile_sdk.is_none() && android.target_sdk.is_none() {
-            return String::new();
-        }
         let compile = android.compile_sdk.map(|sdk| format!("    compileSdk = {sdk}\n")).unwrap_or_default();
         let target =
             android.target_sdk.map(|sdk| format!("    defaultConfig {{ targetSdk = {sdk} }}\n")).unwrap_or_default();
-        format!("// SDK levels, from [android] in lairport.toml.\nandroid {{\n{compile}{target}}}\n")
+        format!(
+            "// SDK levels, from [android] in lairport.toml.\nandroid {{\n{compile}    defaultConfig {{ minSdk = {} }}\n{target}}}\n",
+            android.min_sdk
+        )
     }
 
     /// The `MainActivity.kt` that `cargo tauri android init` generated, inside `apps/native`.
@@ -6397,7 +6535,7 @@ dependencies {{
                 _ => {}
             }
         }
-        let Some(index) = lines.iter().position(|line| line.contains("super.onCreate(savedInstanceState)")) else {
+        let Some(index) = lines.iter().position(|line| line.contains(ACTIVITY_ON_CREATE)) else {
             return activity.to_owned();
         };
         let indent: String = lines[index].chars().take_while(|c| c.is_whitespace()).collect();
@@ -6431,9 +6569,7 @@ dependencies {{
 
         // Every request from the app says so in its user agent, before the first page loads, so
         // the server can tell the app from a browser. The login cookie is saved on pause.
-        if let Some(class) =
-            out.iter().position(|line| line.contains("class MainActivity") && line.trim_end().ends_with('{'))
-        {
+        if let Some(class) = out.iter().position(|line| opens_activity(line)) {
             let indent: String = match out.get(class + 1) {
                 Some(next) => next.chars().take_while(|c| c.is_whitespace()).collect(),
                 None => "    ".to_owned(),
@@ -8018,10 +8154,26 @@ fn text_on(background: &str) -> &'static str {
     if luminance > 0.5 { "#18181B" } else { "#FAFAFA" }
 }
 
+/// The lines of a part of `android_overlay`, without the blank ones around them.
+fn own_lines(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let filled = |line: &&str| !line.trim().is_empty();
+    let Some(start) = lines.iter().position(filled) else { return Vec::new() };
+    let end = lines.iter().rposition(filled).unwrap_or(start);
+    lines[start..=end].iter().map(|line| (*line).to_owned()).collect()
+}
+
+/// The names in the `<uses-feature>` elements of `xml`, without those in comments.
+fn features_in(xml: &str) -> Vec<&str> {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)<!--.*?-->|<uses-feature\s[^>]*?\bandroid:name\s*=\s*["']([^"']+)"#).expect("a valid pattern")
+    });
+    NAME.captures_iter(xml).filter_map(|found| found.get(1)).map(|name| name.as_str()).collect()
+}
+
 /// `line` with `changes` added to the `android:configChanges` it sets, if it sets one.
 fn with_config_changes(line: &str, changes: &[&str]) -> String {
-    const ATTRIBUTE: &str = "android:configChanges=\"";
-    let Some(start) = line.find(ATTRIBUTE).map(|at| at + ATTRIBUTE.len()) else { return line.to_owned() };
+    let Some(start) = line.find(CONFIG_CHANGES).map(|at| at + CONFIG_CHANGES.len()) else { return line.to_owned() };
     let Some(end) = line[start..].find('"').map(|at| start + at) else { return line.to_owned() };
     let mut values: Vec<&str> = line[start..end].split('|').filter(|value| !value.is_empty()).collect();
     for change in changes {
@@ -8047,7 +8199,7 @@ fn with_orientation(line: &str, orientation: crate::Orientation) -> String {
         crate::Orientation::Landscape => "sensorLandscape",
         crate::Orientation::Any => return line,
     };
-    let Some(start) = line.find("android:configChanges=\"").map(|at| at + "android:configChanges=\"".len()) else {
+    let Some(start) = line.find(CONFIG_CHANGES).map(|at| at + CONFIG_CHANGES.len()) else {
         return line;
     };
     let Some(end) = line[start..].find('"').map(|at| start + at + 1) else { return line };
