@@ -4,8 +4,15 @@
 #
 # It runs when a release tag reaches this repo: publish-public pushes v<version> with stable, and a
 # release candidate's tag is pushed by hand at its public dev commit. The tag must match the CLI's
-# version, and a final version must be on main. Release candidates publish like any other version;
-# Cargo never picks a pre-release unless it is asked for by version.
+# version, a final version must be on main, and a release candidate on main or dev. Release
+# candidates publish like any other version; Cargo never picks a pre-release unless it is asked for
+# by version.
+#
+# Three jobs: `checks` waits until the commit has passed Tests, Starter kits and Plugins, `build`
+# compiles and tests it, and `publish` uploads it. Only `publish` can ask for the token, and it
+# compiles nothing, so no dependency's build script runs with it. If GitHub can't run the workflows,
+# a `Skip-Checks: <reason>` line in the tag's message goes on without them, and so does the
+# `skip_checks` field of a run by hand.
 #
 # lairport-config, lairport-laravel, lairport, and lairport-cli carry the release's version. The free
 # plugins under plugins/ keep their own versions and publish whenever theirs is new. Versions already
@@ -20,30 +27,64 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      skip_checks:
+        description: Why to publish without waiting for the commit's workflows, such as an outage
+        type: string
+        default: ''
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: publish-crates
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # The commit must have passed its workflows on GitHub, so a tag pushed by hand can't get around them.
+  checks:
     # Only the public repo publishes; forks and copies with the same tags don't.
     if: github.repository == 'lairport/lairport'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Wait for the commit's workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_CHECKS: ${{ inputs.skip_checks }}
+        run: |
+          reason="$SKIP_CHECKS"
+          tag="$GITHUB_REF_NAME"
+          # Checkout keeps a light copy of the tag, without its message.
+          if [ -z "$reason" ] && git fetch --quiet --force --depth 1 origin "refs/tags/$tag:refs/tags/$tag"; then
+            reason="$(git tag --list "$tag" --format='%(if:equals=tag)%(objecttype)%(then)%(contents)%(end)' \
+              | sed -n 's/^Skip-Checks:[[:space:]]*//p' | head -1)"
+          fi
+          if [ -n "${reason//[[:space:]]/}" ]; then
+            echo "::warning::Publishing without waiting for Tests, Starter kits and Plugins. Reason: $reason"
+            printf '> [!WARNING]\n> Publishing without waiting for Tests, Starter kits and Plugins. Reason: %s\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
+          else
+            tests/release/wait-for-checks "$GITHUB_SHA" ci.yml starter-kits.yml plugins.yml
+          fi
+
+  build:
+    if: github.repository == 'lairport/lairport'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # The plugins build Tauri, which needs the system WebView's headers on Linux.
       - name: Install Tauri's Linux libraries
@@ -71,25 +112,48 @@ jobs:
               exit 1
             fi
           done < "$RUNNER_TEMP/release-crates"
+          git fetch --quiet origin main dev
+          if git merge-base --is-ancestor HEAD origin/main; then
+            exit 0
+          fi
           case "$version" in
-            *-*) ;;
-            *)
-              git fetch --quiet origin main
-              if ! git merge-base --is-ancestor HEAD origin/main; then
-                echo "::error::$tag isn't on main. Final versions publish from main; push the release with publish-public."
+            *-*)
+              if ! git merge-base --is-ancestor HEAD origin/dev; then
+                echo "::error::$tag isn't on main or dev. Tag a release candidate at a commit of public dev."
                 exit 1
               fi
               ;;
+            *)
+              echo "::error::$tag isn't on main. Final versions publish from main; push the release with publish-public."
+              exit 1
+              ;;
           esac
 
-      # Building first keeps the 30-minute token for the uploads: `cargo publish` reuses these
-      # builds when it checks each crate.
+      # The `publish` job uploads without compiling, so this is where a crate that doesn't build stops.
       - name: Build
         run: |
           cargo build --workspace --locked
           cargo build --workspace --locked --manifest-path plugins/Cargo.toml
 
-      - uses: rust-lang/crates-io-auth-action@v1
+      - name: Test the plugins
+        run: cargo test --workspace --locked --manifest-path plugins/Cargo.toml
+
+  publish:
+    needs: [checks, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
 
       # In dependency order. `cargo publish` waits until each crate is on crates.io, so the next
@@ -110,7 +174,7 @@ jobs:
             elif [ "$crate" = 404 ]; then
               echo "::warning::$name isn't on crates.io yet, so it was skipped. Publish its first version by hand, then add this workflow as its trusted publisher."
             elif [ "$release" = 404 ]; then
-              cargo publish --locked --manifest-path "$manifest"
+              cargo publish --locked --no-verify --manifest-path "$manifest"
               echo "::notice::Published $name $version."
             else
               echo "::error::crates.io answered $release when asked for $name $version."

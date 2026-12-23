@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Checks that only the last job of the publish workflows can publish, and that it runs no code but
+# ours and the pinned actions: a package's build script or a moved tag must never reach crates.io
+# or npm as Lairport.
+#
+#   tests/release/check-publish-workflows
+#   tests/release/check-publish-workflows <workflow>...    # other files, such as a changed copy
+set -euo pipefail
+
+workflows=("$@")
+if ((${#workflows[@]} == 0)); then
+    folder="$(cd "$(dirname "$0")/../.." && pwd)/.github/workflows"
+    workflows=("$folder/publish-crates.yml" "$folder/publish-npm.yml")
+fi
+failures=0
+
+for workflow in "${workflows[@]}"; do
+    wrong() {
+        echo "$(basename "$workflow"): $1" >&2
+        failures=$((failures + 1))
+    }
+    code="$(sed -E 's/^[[:space:]]*#.*//' "$workflow")"
+    # From `publish:` to the next job.
+    publish="$(awk '/^  [^ ]/ { inside = /^  publish:/ } inside' <<< "$code")"
+
+    [[ -n "$publish" ]] || wrong "it has no \`publish\` job."
+    [[ "$(grep -c 'id-token' <<< "$code")" == 1 ]] && grep -qE '^      id-token: write$' <<< "$publish" \
+        || wrong "\`id-token: write\` must appear once, in the permissions of the \`publish\` job."
+    ! grep -q 'write-all' <<< "$code" || wrong "\`write-all\` lets every job publish. Name the permissions."
+    grep -qE '^    environment: release$' <<< "$publish" || wrong "the \`publish\` job needs \`environment: release\`."
+    grep -qE '^    needs: \[checks, build\]$' <<< "$publish" || wrong "the \`publish\` job needs \`needs: [checks, build]\`."
+
+    while read -r line; do
+        wrong "the \`publish\` job must not build, test or install: $line. Move it to the \`build\` job."
+    done < <(grep -E 'cargo (build|check|clippy|install|run|test)|npm (ci|i|install|pack|run|test)\b|npx ' <<< "$publish" || true)
+    while read -r line; do
+        wrong "cargo publish compiles the crate without \`--no-verify\`: $line"
+    done < <(grep 'cargo publish' <<< "$publish" | grep -v -- '--no-verify' || true)
+    while read -r line; do
+        wrong "npm publish runs the package's scripts without \`--ignore-scripts\`: $line"
+    done < <(grep 'npm publish' <<< "$publish" | grep -v -- '--ignore-scripts' || true)
+    while read -r line; do
+        wrong "pin the action to a 40-character commit, with its version in a comment: $line"
+    done < <(grep -E '^[[:space:]]*(- )?uses:' <<< "$code" | grep -vE 'uses: [^ @]+@[0-9a-f]{40} # [^ ]+' || true)
+done
+
+((failures == 0)) || exit 1
+echo "Only the publish jobs can publish, and every action is pinned."

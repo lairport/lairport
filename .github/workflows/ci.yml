@@ -96,6 +96,10 @@ jobs:
           cache: npm
           cache-dependency-path: packages/mobile/package-lock.json
 
+      - name: Check who can publish
+        working-directory: .
+        run: tests/release/check-publish-workflows
+
       - run: npm ci
       - run: npm test
       - run: npm run types:check
