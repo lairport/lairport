@@ -13,6 +13,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.UUID
 
 /**
  * The player, in a foreground service so it keeps playing with the app in the background. Media3
@@ -37,7 +38,10 @@ class MediaPlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
             .build()
-        val builder = MediaSession.Builder(this, player).setCallback(Callback)
+        val builder = MediaSession.Builder(this, player)
+            .setCallback(Callback)
+            // Part of the address in the notification's intents, so no other app can guess it.
+            .setId(UUID.randomUUID().toString())
         // Tapping the notification opens the app.
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(
@@ -50,11 +54,21 @@ class MediaPlaybackService : MediaSessionService() {
     /**
      * Any app can bind to the service, which is exported for the system's controls. Media3 knows
      * System UI only by the package name a caller gives, and lets it in without asking `Callback`,
-     * so other apps are refused here too. A negative user ID is Media3 asking on the system's behalf,
-     * such as for a headphone button.
+     * so other apps are refused here too.
      */
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        session.takeIf { controllerInfo.uid < 0 || mayControl(controllerInfo) }
+        session.takeIf { mayControl(controllerInfo) }
+
+    /**
+     * Any app can start the service too, and Media3 runs a media button from it without knowing who
+     * sent it. The notification's buttons carry the session's ID, so one without it is ignored.
+     * Headphones and the lock screen reach the session through the system, not through here.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val id = session?.id
+        val ours = intent?.action != Intent.ACTION_MEDIA_BUTTON || intent.data?.pathSegments?.contains(id) == true
+        return super.onStartCommand(intent.takeIf { ours }, flags, startId)
+    }
 
     /** Swiping the app away keeps the audio playing, as podcast apps do, and ends a paused player. */
     override fun onTaskRemoved(rootIntent: Intent?) {

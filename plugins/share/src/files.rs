@@ -151,7 +151,7 @@ fn copy(places: &Places, folder: &Path, file: SharedFile) -> Result<NativeFile, 
             if name.is_empty() {
                 name = path;
             }
-            let copy = create(&name)?;
+            let copy = create(&with_extension(&name, &source))?;
             fs::copy(source, &copy).map_err(|error| not_saved(&name, error))?;
             copy
         }
@@ -221,6 +221,20 @@ fn file_name(name: &str) -> String {
     match clean.trim().trim_start_matches('.') {
         "" => "file".to_owned(),
         trimmed => trimmed.to_owned(),
+    }
+}
+
+/// `name` with the extension of `source` when it has none, as the phone finds the file's type by it.
+/// The end of "Receipt No. 42" or "Tour 1.2" isn't one.
+fn with_extension(name: &str, source: &Path) -> String {
+    let name = file_name(name);
+    let is_one = |end: &str| end.chars().all(char::is_alphanumeric) && end.chars().any(char::is_alphabetic);
+    let extension =
+        |path: &Path| path.extension().and_then(|end| end.to_str()).filter(|end| is_one(end)).map(str::to_owned);
+
+    match extension(source) {
+        Some(end) if extension(Path::new(&name)).is_none() => format!("{}.{end}", name.trim_end_matches('.')),
+        _ => name,
     }
 }
 
@@ -297,6 +311,29 @@ mod tests {
 
         assert_eq!(copies, [named("report.pdf", "report"), named("report.pdf", "report"), named("Beach.jpg", "photo")]);
         assert!(Path::new(&report).exists() && Path::new(&photo).exists());
+    }
+
+    #[test]
+    fn keeps_the_extension_of_a_file_given_a_name_without_one() {
+        let phone = Phone::new();
+        let video = phone.file("cache/lairport-files/1-a.mp4", "video");
+        phone.file("documents/LICENSE", "text");
+        let named_as = |path: &str, name: &str| {
+            let (_, copies) = phone.share(json!([{ "path": path, "name": name }])).unwrap();
+            copies[0].0.clone()
+        };
+
+        for (name, copy) in [
+            ("Tour", "Tour.mp4"),
+            ("Tour.", "Tour.mp4"),
+            ("Tour No. 42", "Tour No. 42.mp4"),
+            ("Tour 1.2", "Tour 1.2.mp4"),
+            ("Tour.MP4", "Tour.MP4"),
+            ("Tour.mov", "Tour.mov"),
+        ] {
+            assert_eq!(named_as(&video, name), copy);
+        }
+        assert_eq!(named_as("LICENSE", "Terms"), "Terms");
     }
 
     #[test]

@@ -65,8 +65,7 @@ mod phone {
     #[tauri::command]
     pub async fn play<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, item: Item) -> Result<(), Value> {
         let page = webview.url().ok();
-        let folders = own_folders(&app)
-            .map_err(|error| json!({ "message": format!("The app's folders could not be found: {error}") }))?;
+        let folders = own_folders(&app);
         let refused = |message: String| json!({ "message": message, "code": "notAllowed" });
         let url = super::address::check(&item.url, page.as_ref(), &folders).map_err(refused)?;
         let artwork = match &item.artwork {
@@ -87,17 +86,18 @@ mod phone {
         Ok(())
     }
 
-    /// The app's own folders that pages may play from.
-    fn own_folders<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<std::path::PathBuf>> {
+    /// The app's folders, without those the phone can't give, such as the documents folder while
+    /// its storage isn't mounted.
+    fn own_folders<R: Runtime>(app: &AppHandle<R>) -> super::address::Folders {
         let path = app.path();
-        let cache = path.app_cache_dir()?;
+        let cache = path.app_cache_dir().ok();
         // The microphone plugin records in the cache folder on Android, and the temporary one on iOS.
         #[cfg(target_os = "ios")]
-        let recordings = path.temp_dir()?;
+        let recordings = path.temp_dir().ok();
         #[cfg(not(target_os = "ios"))]
         let recordings = cache.clone();
 
-        Ok(super::address::folders(path.document_dir()?, &path.app_data_dir()?, &cache, &recordings))
+        super::address::Folders::new(path.document_dir().ok(), path.app_data_dir().ok(), cache, recordings)
     }
 }
 
@@ -109,26 +109,62 @@ mod address {
 
     use crate::folders::within;
 
-    /// The folders a page may play a file from: the documents folder, `lairport-files` in the data
-    /// and cache folders, and the microphone's recordings. The rest of the data and cache folders
-    /// holds cookies, preferences, and databases, so it is left out.
-    pub fn folders(documents: PathBuf, data: &Path, cache: &Path, recordings: &Path) -> Vec<PathBuf> {
-        vec![
-            documents,
-            data.join("lairport-files"),
-            cache.join("lairport-files"),
-            recordings.join("lairport-microphone"),
-        ]
+    /// The app's folders on the phone.
+    #[derive(Default)]
+    pub struct Folders {
+        /// Those a page may play a file from.
+        playable: Vec<PathBuf>,
+        /// Those that hold only the app's own files, which its server has no address for.
+        private: Vec<PathBuf>,
+    }
+
+    impl Folders {
+        /// A page may play from the documents folder, `lairport-files` in the data and cache folders,
+        /// and the microphone's recordings. The rest of the data and cache folders holds cookies,
+        /// preferences, and databases, so it is left out. So is a folder the phone doesn't have.
+        pub fn new(
+            documents: Option<PathBuf>,
+            data: Option<PathBuf>,
+            cache: Option<PathBuf>,
+            recordings: Option<PathBuf>,
+        ) -> Self {
+            let inside = |folder: &Option<PathBuf>, name| folder.as_ref().map(|folder| folder.join(name));
+            let playable = [
+                documents.clone(),
+                inside(&data, "lairport-files"),
+                inside(&cache, "lairport-files"),
+                inside(&recordings, "lairport-microphone"),
+            ];
+
+            Self {
+                playable: playable.into_iter().flatten().collect(),
+                private: [documents, data, cache, recordings].into_iter().flatten().collect(),
+            }
+        }
+
+        /// Whether `path` is on the phone, and not an address on the page's server: a file that is
+        /// there, or one in the app's folders that may be gone.
+        fn has(&self, path: &Path) -> bool {
+            path.is_file()
+                || self.private.iter().any(|folder| {
+                    path.starts_with(folder) || folder.canonicalize().is_ok_and(|folder| path.starts_with(folder))
+                })
+        }
     }
 
     /// The URL to play `address` from, or why it may not be played. An address may be https://,
     /// http:// on localhost or the page's own server (such as `lairport dev` on the network), or a
-    /// file in one of `folders`, by its path or a file:// URL. Any other path is relative to
-    /// `page`, such as `/storage/episodes/1.mp3`.
-    pub fn check(address: &str, page: Option<&Url>, folders: &[PathBuf]) -> Result<Url, String> {
+    /// file in one of the playable `folders`, by its path or a file:// URL. A path that isn't on the
+    /// phone is relative to `page`, such as `/storage/episodes/1.mp3`.
+    pub fn check(address: &str, page: Option<&Url>, folders: &Folders) -> Result<Url, String> {
         if address.starts_with('/') {
-            if let Some(file) = within(Path::new(address), folders) {
+            let path = Path::new(address);
+            if let Some(file) = within(path, &folders.playable) {
                 return Url::from_file_path(file).map_err(|_| not_playable(address));
+            }
+            // The server must not be asked for it, as that tells it where the phone keeps its files.
+            if folders.has(path) {
+                return Err(not_own(address));
             }
         }
 
@@ -146,19 +182,21 @@ mod address {
             "file" => url
                 .to_file_path()
                 .ok()
-                .and_then(|path| within(&path, folders))
+                .and_then(|path| within(&path, &folders.playable))
                 .and_then(|file| Url::from_file_path(file).ok())
-                .ok_or_else(|| {
-                    format!(
-                        "\"{address}\" isn't a file in the app's own folders. Play a file the app saved, such as a recording or a download."
-                    )
-                }),
+                .ok_or_else(|| not_own(address)),
             _ => Err(not_playable(address)),
         }
     }
 
     fn not_playable(address: &str) -> String {
         format!("\"{address}\" can't be played. Play an https:// address, or a file the app saved.")
+    }
+
+    fn not_own(address: &str) -> String {
+        format!(
+            "\"{address}\" isn't a file in the app's own folders. Play a file the app saved, such as a recording or a download."
+        )
     }
 
     fn is_local(url: &Url) -> bool {
@@ -180,7 +218,7 @@ mod address {
         #[test]
         fn https_and_local_http_play_as_they_are() {
             for address in ["https://cdn.acme.com/1.mp3", "http://localhost:8000/1.mp3", "http://127.0.0.1/1.mp3"] {
-                assert_eq!(check(address, None, &[]).unwrap().as_str(), address);
+                assert_eq!(check(address, None, &Folders::default()).unwrap().as_str(), address);
             }
         }
 
@@ -188,12 +226,14 @@ mod address {
         fn relative_urls_and_http_play_from_the_page_server_only() {
             let page = page();
             assert_eq!(
-                check("/storage/1.mp3", Some(&page), &[]).unwrap().as_str(),
+                check("/storage/1.mp3", Some(&page), &Folders::default()).unwrap().as_str(),
                 "http://192.168.1.20:8000/storage/1.mp3"
             );
-            assert!(check("http://192.168.1.20:8000/2.mp3", Some(&page), &[]).is_ok());
-            assert!(check("http://cdn.acme.com/1.mp3", Some(&page), &[]).unwrap_err().contains("https://"));
-            assert!(check("ftp://acme.com/1.mp3", Some(&page), &[]).is_err());
+            assert!(check("http://192.168.1.20:8000/2.mp3", Some(&page), &Folders::default()).is_ok());
+            assert!(check("http://cdn.acme.com/1.mp3", Some(&page), &Folders::default())
+                .unwrap_err()
+                .contains("https://"));
+            assert!(check("ftp://acme.com/1.mp3", Some(&page), &Folders::default()).is_err());
         }
 
         #[test]
@@ -205,7 +245,7 @@ mod address {
             std::fs::create_dir_all(&other).unwrap();
             std::fs::write(own.join("a.m4a"), b"a").unwrap();
             std::fs::write(other.join("b.m4a"), b"b").unwrap();
-            let folders = [own.clone()];
+            let folders = Folders { playable: vec![own.clone()], private: vec![] };
 
             let inside = own.join("a.m4a").canonicalize().unwrap();
             let played = check(inside.to_str().unwrap(), None, &folders).unwrap();
@@ -229,7 +269,16 @@ mod address {
                 std::fs::write(&file, b"a").unwrap();
                 file
             };
-            let folders = folders(root.join("documents"), &root.join("data"), &root.join("cache"), &root.join("cache"));
+            let folder = |name| Some(root.join(name));
+            let folders = Folders::new(folder("documents"), folder("data"), folder("cache"), folder("cache"));
+            // An app always has a page, whose server must not get the path of a refused file.
+            let page = page();
+            let refused = |address: &str| {
+                for page in [None, Some(&page)] {
+                    let message = check(address, page, &folders).unwrap_err();
+                    assert!(message.contains("the app's own folders"), "{message}");
+                }
+            };
 
             for path in [
                 "documents/1.mp3",
@@ -244,9 +293,28 @@ mod address {
             }
             for path in ["data/shared_prefs/app.xml", "data/lairport.json", "cache/1.mp3", "cache/WebView/Cookies"] {
                 let file = save(path);
-                assert!(check(file.to_str().unwrap(), None, &folders).is_err(), "{path}");
-                assert!(check(Url::from_file_path(&file).unwrap().as_str(), None, &folders).is_err(), "{path}");
+                refused(file.to_str().unwrap());
+                refused(Url::from_file_path(&file).unwrap().as_str());
             }
+            // Files that are gone, and one outside the app.
+            refused(root.join("cache/lairport-files/gone.mp3").to_str().unwrap());
+            refused(root.join("data/gone.mp3").to_str().unwrap());
+            refused(save("other/1.mp3").to_str().unwrap());
+
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn a_folder_the_phone_does_not_have_is_left_out() {
+            let root = std::env::temp_dir().join(format!("lairport-media-missing-{}", std::process::id()));
+            let file = root.join("lairport-files/1.mp3");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, b"a").unwrap();
+            let folders = Folders::new(None, Some(root.clone()), None, None);
+
+            assert!(check("https://cdn.acme.com/1.mp3", None, &folders).is_ok());
+            assert!(check("/storage/1.mp3", Some(&page()), &folders).is_ok());
+            assert!(check(file.to_str().unwrap(), None, &folders).is_ok());
 
             std::fs::remove_dir_all(root).unwrap();
         }

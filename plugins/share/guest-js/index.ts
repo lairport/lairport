@@ -36,7 +36,7 @@ export class ShareError extends Error {
 export interface FileOnPhone {
     /** Its full path in the app's own folders, or its name in the documents folder. */
     path: string;
-    /** The name the other app sees. The file's own by default. */
+    /** The name the other app sees. The file's own by default, and its extension is added to a name without one. */
     name?: string;
     /** Its MIME type. Found from the name by default. */
     type?: string;

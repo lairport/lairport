@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.widget.TextView
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -15,8 +17,9 @@ private const val PLAYER = "app.lairport.mediacheck"
 
 /**
  * Asks the check app's player for control under three names: this app's own, the check app's, and
- * System UI's. A caller chooses the name it gives. Logs each answer under `OtherApp`, where
- * check-android reads it.
+ * System UI's. A caller chooses the name it gives. First it starts the player's service with a stop
+ * button, which has no answer, so check-android looks whether the audio plays on. Logs each step
+ * under `OtherApp`, where check-android reads it.
  */
 class MainActivity : Activity() {
     private lateinit var answers: TextView
@@ -25,7 +28,20 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         answers = TextView(this).apply { setPadding(48, 160, 48, 48) }
         setContentView(answers)
+        pressStop()
         for (name in listOf(packageName, PLAYER, "com.android.systemui")) ask(name)
+    }
+
+    private fun pressStop() {
+        val button = Intent(Intent.ACTION_MEDIA_BUTTON)
+            .setComponent(ComponentName(PLAYER, "app.lairport.media.MediaPlaybackService"))
+            .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP))
+        log(if (startService(button) == null) "stop button not sent" else "stop button sent")
+    }
+
+    private fun log(line: String) {
+        Log.i("OtherApp", line)
+        answers.append("$line\n")
     }
 
     private fun ask(name: String) {
@@ -40,8 +56,7 @@ class MainActivity : Activity() {
                 // Media3 gives this when the player turns a controller away.
                 if (error.cause is SecurityException) "refused" else "failed: ${error.cause}"
             }
-            Log.i("OtherApp", "$name $answer")
-            answers.append("$name $answer\n")
+            log("$name $answer")
         }, { runOnUiThread(it) })
     }
 

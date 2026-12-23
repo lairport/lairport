@@ -87,7 +87,7 @@ is_silent() { ! is_playing "$1"; }
 is_asleep() { ! adb shell dumpsys power | grep 'mWakefulness=Awake' > /dev/null; }
 keeps_the_address() { grep -q "package=$app" "$out/$1.txt" && ! grep -qE 'only-for-this-app|first\.m4a' "$out/$1.txt"; }
 refuses_the_other_app() {
-    [[ "$(grep -c ' refused$' "$out/other-app.txt")" == 3 && "$(wc -l < "$out/other-app.txt")" == 3 ]]
+    [[ "$(grep -c ' refused$' "$out/other-app.txt")" == 3 && "$(wc -l < "$out/other-app.txt")" == 4 ]]
 }
 
 adb uninstall "$app" > /dev/null 2>&1 || true
@@ -102,17 +102,18 @@ launch
 wait_for '^PASS playing now'
 screenshot playing
 
-# Another app asks for control. It opens over the check app, which plays on.
+# Another app sends a stop button and asks for control. It opens over the check app, which plays on.
 adb shell am start -n "$other/.MainActivity" > /dev/null
 for _ in $(seq 1 20); do
     adb logcat -d -s OtherApp:I | tr -d '\r' | sed -n 's/.*OtherApp *: *//p' > "$out/other-app.txt"
-    [[ "$(wc -l < "$out/other-app.txt")" -ge 3 ]] && break
+    [[ "$(wc -l < "$out/other-app.txt")" -ge 4 ]] && break
     sleep 1
 done
 cat "$out/other-app.txt"
 screenshot other-app
 check 'the player refuses another app, under each name it gives' refuses_the_other_app
 session other-app-session
+check 'the other app sent a stop button' grep -qx 'stop button sent' "$out/other-app.txt"
 check 'it plays on behind another app' is_playing other-app-session
 check 'the system does not get the address' keeps_the_address other-app-session
 launch
