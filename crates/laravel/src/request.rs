@@ -1,9 +1,12 @@
+use std::str::FromStr;
+
 use laravel::http::Request;
 use serde::{Deserialize, Serialize};
 
 /// The platform an app request came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Platform {
     Ios,
     Android,
@@ -19,6 +22,24 @@ impl Platform {
     }
 }
 
+/// Reads the name the app and `native.push.register()` use, such as `"android"`.
+impl FromStr for Platform {
+    type Err = laravel::Error;
+
+    fn from_str(name: &str) -> laravel::Result<Self> {
+        match name {
+            "ios" => Ok(Self::Ios),
+            "android" => Ok(Self::Android),
+            "macos" => Ok(Self::Macos),
+            "windows" => Ok(Self::Windows),
+            "linux" => Ok(Self::Linux),
+            _ => Err(laravel::Error::msg(format!(
+                "`{name}` is not a platform; use `ios`, `android`, `macos`, `windows` or `linux`"
+            ))),
+        }
+    }
+}
+
 /// What a request says about the app that sent it, read from the `Lairport/<version>
 /// (<platform>)` marker the app adds to its user agent. Share it with every page as a prop:
 ///
@@ -31,6 +52,7 @@ impl Platform {
 /// The app says which version it is, but not which plugins it has. A page asks for a plugin with
 /// `native.supports('camera')` from `@lairport/core` before it uses it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Native {
     /// Whether the request came from the app rather than a browser.
     pub is_app: bool,
@@ -49,6 +71,7 @@ pub struct Native {
 /// The chrome the installed app draws natively, from `[header]` and `[[tabs]]` in the
 /// `lairport.toml` it was built with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Chrome {
     /// A native header with the page's title and a back button.
     pub header: bool,
@@ -66,14 +89,7 @@ impl Native {
         let (version, rest) = marker.split_once(' ').unwrap_or((marker, ""));
         let inside = rest.trim().trim_start_matches('(').split(')').next().unwrap_or_default();
         let parts: Vec<&str> = inside.split(';').map(str::trim).collect();
-        let platform = match parts.first() {
-            Some(&"ios") => Some(Platform::Ios),
-            Some(&"android") => Some(Platform::Android),
-            Some(&"macos") => Some(Platform::Macos),
-            Some(&"windows") => Some(Platform::Windows),
-            Some(&"linux") => Some(Platform::Linux),
-            _ => None,
-        };
+        let platform = parts.first().and_then(|name| name.parse().ok());
         let (header, tabs) = (parts.contains(&"header"), parts.contains(&"tabs"));
         let chrome = (header || tabs || parts.contains(&"none")).then_some(Chrome { header, tabs });
         let lairport_version = parts.iter().find_map(|part| part.strip_prefix("lairport/")).map(str::to_owned);

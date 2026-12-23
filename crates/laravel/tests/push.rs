@@ -64,7 +64,7 @@ const IPHONE: &str = "6f3a9c1e2b4d5f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5
 const OLD_IPHONE: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
 fn phone(token: &str, platform: Platform) -> Device {
-    Device { token: token.into(), platform }
+    Device::new(token, platform)
 }
 
 fn fake_providers() -> client::HttpFake {
@@ -674,6 +674,160 @@ async fn a_message_without_a_title_fails_before_anything_is_sent() {
             http.assert_nothing_sent();
         })
         .await;
+}
+
+/// The error of a message that `check` refuses, after making sure no request was sent.
+async fn refused(message: PushMessage) -> String {
+    credentials()
+        .scope(async || {
+            let http = fake_providers();
+            let devices = vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)];
+
+            let error = notification::to(&User { devices }).send(Prepared(message)).await.unwrap_err();
+
+            http.assert_nothing_sent();
+            error.to_string()
+        })
+        .await
+}
+
+/// A notification that sends the message it holds.
+struct Prepared(PushMessage);
+
+#[notification]
+impl Prepared {
+    #[via(Push)]
+    fn push(&self, _user: &User) -> PushMessage {
+        self.0.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_reserved_data_key_fails_before_anything_is_sent() {
+    for key in ["aps", "from", "message_type", "google.sent_time", "gcm.message_id"] {
+        let error = refused(PushMessage::new("Hello").data(key, "1")).await;
+        assert!(error.contains(&format!("data key `{key}` is reserved")), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_payload_over_4096_bytes_fails() {
+    // Each payload is over the limit by what is added around the text.
+    let error = refused(PushMessage::new("Hello").body("a".repeat(4050))).await;
+    assert!(error.contains("for Apple is 41") && error.contains("at most 4096"), "{error}");
+
+    let error = refused(PushMessage::new("Hello").apns(json!({ "extra": "a".repeat(4096) }))).await;
+    assert!(error.contains("for Apple"), "{error}");
+    let error = refused(PushMessage::new("Hello").fcm(json!({ "data": { "extra": "a".repeat(4096) } }))).await;
+    assert!(error.contains("for Firebase"), "{error}");
+}
+
+#[tokio::test]
+async fn a_collapse_key_over_64_bytes_fails() {
+    let key = "k".repeat(65);
+    let error = refused(PushMessage::new("Hello").collapse(&key)).await;
+    assert!(error.contains(&key) && error.contains("is 65 bytes; Apple accepts at most 64"), "{error}");
+}
+
+#[tokio::test]
+async fn provider_changes_must_be_objects() {
+    let error = refused(PushMessage::new("Hello").apns(json!("loud"))).await;
+    assert!(error.contains("`apns` value must be a JSON object"), "{error}");
+    let error = refused(PushMessage::new("Hello").fcm(json!([1]))).await;
+    assert!(error.contains("`fcm` value must be a JSON object"), "{error}");
+}
+
+fn seconds_now() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()
+}
+
+#[tokio::test]
+async fn delivery_options_reach_both_providers() {
+    credentials()
+        .scope(async || {
+            let http = fake_providers();
+            let devices = vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)];
+            let message = PushMessage::new("Goal!")
+                .badge(1)
+                .ttl(Duration::from_secs(600))
+                .collapse("k".repeat(64))
+                .channel("scores")
+                .sound("goal.wav")
+                .apns(json!({ "aps": { "interruption-level": "time-sensitive", "badge": 2 } }))
+                .fcm(json!({ "token": "another-phone", "android": { "priority": "high" } }));
+            // As the queue does.
+            let message = serde_json::from_str(&serde_json::to_string(&message).unwrap()).unwrap();
+            let before = seconds_now();
+
+            Push::send(devices, message).await.unwrap();
+
+            let sent = http.sent();
+            let firebase = sent.iter().find(|request| request.url().contains("fcm.googleapis.com")).unwrap();
+            assert_eq!(
+                firebase.json::<Value>().unwrap(),
+                json!({ "message": {
+                    "token": "fcm-token",
+                    "notification": { "title": "Goal!" },
+                    "data": {},
+                    "android": {
+                        "ttl": "600s",
+                        "collapse_key": "k".repeat(64),
+                        "priority": "high",
+                        "notification": { "notification_count": 1, "channel_id": "scores", "sound": "goal.wav" },
+                    },
+                } })
+            );
+
+            let apple = sent.iter().find(|request| request.url().contains("push.apple.com")).unwrap();
+            let expires: u64 = apple.header("apns-expiration").unwrap().parse().unwrap();
+            assert!((before + 600..=seconds_now() + 600).contains(&expires), "{expires}");
+            assert_eq!(apple.header("apns-collapse-id"), Some("k".repeat(64).as_str()));
+            assert_eq!(
+                apple.json::<Value>().unwrap(),
+                json!({ "aps": {
+                    "alert": { "title": "Goal!" },
+                    "sound": "goal.wav",
+                    "badge": 2,
+                    "interruption-level": "time-sensitive",
+                } })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_ttl_of_zero_tries_once() {
+    credentials()
+        .scope(async || {
+            let http = fake_providers();
+            let devices = vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)];
+
+            Push::send(devices, PushMessage::new("Ring").ttl(Duration::ZERO)).await.unwrap();
+
+            let sent = http.sent();
+            let firebase = sent.iter().find(|request| request.url().contains("fcm.googleapis.com")).unwrap();
+            assert_eq!(firebase.json::<Value>().unwrap()["message"]["android"]["ttl"], "0s");
+            let apple = sent.iter().find(|request| request.url().contains("push.apple.com")).unwrap();
+            assert_eq!(apple.header("apns-expiration"), Some("0"));
+        })
+        .await;
+}
+
+#[test]
+fn a_queued_message_from_0_13_still_loads() {
+    let queued = json!({
+        "title": "Receipt approved",
+        "body": "Lunch",
+        "url": "/receipts/42",
+        "data": { "receipt": "42" },
+        "badge": 3,
+    });
+
+    let message: PushMessage = serde_json::from_value(queued).unwrap();
+
+    let same = PushMessage::new("Receipt approved").body("Lunch").url("/receipts/42").data("receipt", "42").badge(3);
+    assert_eq!(message, same);
+    assert_ne!(message, same.collapse("receipt-42"));
 }
 
 fn base64_url(segment: &str) -> Vec<u8> {

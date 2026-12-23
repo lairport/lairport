@@ -1,4 +1,4 @@
-use lairport::{Chrome, Native, NativeRequest as _, NativeServiceProvider, Platform};
+use lairport::{Native, NativeRequest as _, NativeServiceProvider, Platform};
 use laravel::Application;
 use laravel::http::Request;
 use laravel::testing::prelude::*;
@@ -30,29 +30,50 @@ fn acme() -> Application {
     app(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app"))
 }
 
+/// Whether the app draws a header, and tabs.
+fn chrome(native: &Native) -> Option<(bool, bool)> {
+    native.chrome.map(|chrome| (chrome.header, chrome.tabs))
+}
+
+#[test]
+fn platforms_parse_from_the_names_the_app_uses() {
+    for (name, platform) in [
+        ("ios", Platform::Ios),
+        ("android", Platform::Android),
+        ("macos", Platform::Macos),
+        ("windows", Platform::Windows),
+        ("linux", Platform::Linux),
+    ] {
+        assert_eq!(name.parse::<Platform>().unwrap(), platform);
+        assert_eq!(serde_json::to_value(platform).unwrap(), name, "it is the name in JSON too");
+    }
+    let error = "Android".parse::<Platform>().unwrap_err().to_string();
+    assert_eq!(error, "`Android` is not a platform; use `ios`, `android`, `macos`, `windows` or `linux`");
+}
+
 #[test]
 fn the_user_agent_marker_names_the_app() {
-    assert_eq!(
-        Native::from_user_agent(ANDROID),
-        Native { is_app: true, platform: Some(Platform::Android), version: Some("1.2.0".into()), ..Native::default() },
-        "apps from before the chrome was reported leave it to the page"
-    );
+    let android = Native::from_user_agent(ANDROID);
+    assert!(android.is_app);
+    assert_eq!(android.platform, Some(Platform::Android));
+    assert_eq!(android.version.as_deref(), Some("1.2.0"));
+    assert_eq!(chrome(&android), None, "apps from before the chrome was reported leave it to the page");
     let ios = Native::from_user_agent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Lairport/2.0.1 (ios; tabs)");
     assert_eq!(ios.platform, Some(Platform::Ios));
     assert_eq!(ios.version.as_deref(), Some("2.0.1"));
-    assert_eq!(ios.chrome, Some(Chrome { header: false, tabs: true }));
+    assert_eq!(chrome(&ios), Some((false, true)));
     let both = Native::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; header; tabs)");
-    assert_eq!(both.chrome, Some(Chrome { header: true, tabs: true }));
+    assert_eq!(chrome(&both), Some((true, true)));
     let plain = Native::from_user_agent("Mozilla/5.0 Chrome/131.0 Lairport/1.0.0 (android; none)");
     assert_eq!(plain.platform, Some(Platform::Android));
-    assert_eq!(plain.chrome, Some(Chrome::default()));
+    assert_eq!(chrome(&plain), Some((false, false)));
     let desktop = Native::from_user_agent(
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Lairport/1.0.0 (macos; none)",
     );
     assert!(desktop.is_app, "the desktop app is the app too");
     assert_eq!(desktop.platform, Some(Platform::Macos));
     assert!(desktop.platform.unwrap().is_desktop() && !Platform::Ios.is_desktop());
-    assert_eq!(desktop.chrome, Some(Chrome::default()), "the desktop app draws no tabs, so pages keep their own");
+    assert_eq!(chrome(&desktop), Some((false, false)), "the desktop app draws no tabs, so pages keep their own");
     assert_eq!(Native::from_user_agent(BROWSER), Native::default());
     assert_eq!(serde_json::to_value(Native::from_user_agent(ANDROID)).unwrap()["platform"], "android");
 }
@@ -63,14 +84,14 @@ fn the_marker_names_the_lairport_version() {
     assert_eq!(native.platform, Some(Platform::Android));
     assert_eq!(native.version.as_deref(), Some("1.2.0"), "the lower-case part is not the marker");
     assert_eq!(native.lairport_version.as_deref(), Some("0.14.0"));
-    assert_eq!(native.chrome, Some(Chrome { header: true, tabs: true }));
+    assert_eq!(chrome(&native), Some((true, true)));
 
     let plain = Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; none; lairport/0.14.0; later/1)");
     assert_eq!(plain.lairport_version.as_deref(), Some("0.14.0"));
-    assert_eq!(plain.chrome, Some(Chrome::default()), "unknown parts are ignored");
+    assert_eq!(chrome(&plain), Some((false, false)), "unknown parts are ignored");
 
     let unreported = Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; lairport/0.14.0)");
-    assert_eq!(unreported.chrome, None, "the Lairport version says nothing about the chrome");
+    assert_eq!(chrome(&unreported), None, "the Lairport version says nothing about the chrome");
 
     assert_eq!(Native::from_user_agent(ANDROID).lairport_version, None);
     assert_eq!(Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; tabs)").lairport_version, None);

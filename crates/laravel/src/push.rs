@@ -1,15 +1,24 @@
 //! Push notifications, sent as a notification channel.
 //!
-//! The app registers for push with `native.push.register()` and posts the [`Device`] it returns
-//! to your server. A user receives push on the devices you stored for them:
+//! The app registers for push with `native.push.register()` and posts the token and platform it
+//! returns to your server. Store them in a `devices` table with a unique `token`, then tell Laravel
+//! which phones a user has by mapping your rows to [`Device`]:
 //!
-//! ```ignore
-//! use laravel::notification::{self, Receives};
-//! use lairport::push::{Device, Push, PushMessage};
+//! ```no_run
+//! use lairport::push::{self, Push, PushMessage};
+//! use laravel::notification;
+//! use laravel::notification::Receives;
 //!
+//! # struct Device { token: String, platform: String }
+//! # struct User { devices: Vec<Device> }
+//! # struct ReceiptApproved { id: u64, merchant: String }
 //! impl Receives<Push> for User {
-//!     fn route(&self) -> Option<Vec<Device>> {
-//!         Some(self.devices.clone())
+//!     fn route(&self) -> Option<Vec<push::Device>> {
+//!         let devices = self.devices.iter().filter_map(|device| {
+//!             let platform = device.platform.parse().ok()?;
+//!             Some(push::Device::new(&device.token, platform))
+//!         });
+//!         Some(devices.collect())
 //!     }
 //! }
 //!
@@ -24,8 +33,12 @@
 //! }
 //! ```
 //!
+//! The handler that stores a phone deletes any row with its token before the insert. A session can
+//! end without a logout, so the row may still belong to the last person who used the phone, and
+//! their notifications would go to the next one.
+//!
 //! When Firebase or Apple says a device is gone, the channel skips it and dispatches
-//! [`DeviceGone`], so a listener can delete it.
+//! [`DeviceGone`]. Its example is a listener that deletes the row.
 //!
 //! Send from the queue with `notification::to(&user).queue(ReceiptApproved { .. })`, so that a
 //! failed push is tried again. The default cache store remembers for an hour which phones a message
@@ -67,6 +80,9 @@ pub use crate::request::Platform;
 /// The most an Apple or Firebase push payload may hold.
 const PAYLOAD_LIMIT: usize = 4096;
 
+/// The most bytes Apple accepts in a collapse key.
+const COLLAPSE_KEY_LIMIT: usize = 64;
+
 /// How many phones are sent to at the same time.
 const SENDS_AT_ONCE: usize = 8;
 
@@ -87,10 +103,17 @@ pub struct Push;
 
 /// A phone that registered for push, as `native.push.register()` returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Device {
     /// The token Firebase or Apple gave the app.
     pub token: String,
     pub platform: Platform,
+}
+
+impl Device {
+    pub fn new(token: impl Into<String>, platform: Platform) -> Self {
+        Self { token: token.into(), platform }
+    }
 }
 
 /// Dispatched when Firebase or Apple says a device no longer exists: the app was uninstalled, or
@@ -104,6 +127,7 @@ pub struct Device {
 /// }
 /// ```
 #[derive(Debug, Clone, laravel::event::Event)]
+#[non_exhaustive]
 pub struct DeviceGone {
     pub device: Device,
 }
@@ -113,6 +137,7 @@ pub struct DeviceGone {
 /// Each message from [`new`](Self::new) is a push of its own, and a phone gets it once: sending the
 /// same message, or a clone of it, again within an hour skips the phones it reached.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PushMessage {
     pub title: String,
     pub body: Option<String>,
@@ -123,6 +148,24 @@ pub struct PushMessage {
     /// The number on the app's icon, such as unread messages. `0` clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<u32>,
+    /// How long Firebase and Apple keep the push for a phone they can't reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<Duration>,
+    /// The key of the pushes that replace each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<String>,
+    /// The Android notification channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The sound to play, in place of the phone's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    /// What to change in the payload for Apple.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apns: Option<Value>,
+    /// What to change in the message for Firebase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fcm: Option<Value>,
     /// Stays the same on each try of a queued send, to skip the phones that were served. Empty for
     /// a message that an older version queued, which is sent to every phone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -132,12 +175,18 @@ pub struct PushMessage {
 /// Messages are equal when they say the same, whichever push they belong to.
 impl PartialEq for PushMessage {
     fn eq(&self, other: &Self) -> bool {
-        let Self { title, body, url, data, badge, id: _ } = self;
+        let Self { title, body, url, data, badge, ttl, collapse, channel, sound, apns, fcm, id: _ } = self;
         *title == other.title
             && *body == other.body
             && *url == other.url
             && *data == other.data
             && *badge == other.badge
+            && *ttl == other.ttl
+            && *collapse == other.collapse
+            && *channel == other.channel
+            && *sound == other.sound
+            && *apns == other.apns
+            && *fcm == other.fcm
     }
 }
 
@@ -168,9 +217,61 @@ impl PushMessage {
         self
     }
 
+    /// Adds a value the app receives with the notification. Apple and Firebase keep `aps`, `from`,
+    /// `message_type` and keys that start with `google.` or `gcm.` for themselves, so a message
+    /// with one of them isn't sent.
     #[must_use]
     pub fn data(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.data.insert(key.into(), value.into());
+        self
+    }
+
+    /// Drops the push when a phone can't be reached for this long, such as a phone that is off.
+    /// `Duration::ZERO` tries once. Firebase accepts at most 28 days.
+    #[must_use]
+    pub fn ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = Some(ttl);
+        self
+    }
+
+    /// Replaces an earlier push with the same key, such as `score-42`, so a phone that was off gets
+    /// only the last one. An iPhone also replaces a notification it already shows. The key holds at
+    /// most 64 bytes.
+    #[must_use]
+    pub fn collapse(mut self, key: impl Into<String>) -> Self {
+        self.collapse = Some(key.into());
+        self
+    }
+
+    /// Sets the Android notification channel. The app must have created a channel with this ID.
+    /// iPhones have no channels and ignore it.
+    #[must_use]
+    pub fn channel(mut self, id: impl Into<String>) -> Self {
+        self.channel = Some(id.into());
+        self
+    }
+
+    /// Plays a sound file that is part of the app. From Android 8 on, the notification's channel
+    /// picks the sound instead.
+    #[must_use]
+    pub fn sound(mut self, name: impl Into<String>) -> Self {
+        self.sound = Some(name.into());
+        self
+    }
+
+    /// Merges a JSON object over the payload for Apple, for a setting that has no method here, such
+    /// as `json!({ "aps": { "interruption-level": "time-sensitive" } })`.
+    #[must_use]
+    pub fn apns(mut self, payload: Value) -> Self {
+        self.apns = Some(payload);
+        self
+    }
+
+    /// Merges a JSON object over Firebase's `message`, for a setting that has no method here, such
+    /// as `json!({ "android": { "priority": "high" } })`.
+    #[must_use]
+    pub fn fcm(mut self, message: Value) -> Self {
+        self.fcm = Some(message);
         self
     }
 
@@ -198,6 +299,7 @@ impl From<String> for PushMessage {
 
 /// The push credentials, read from `.env`.
 #[derive(Clone, Section)]
+#[non_exhaustive]
 pub struct PushSettings {
     /// The Firebase service account's JSON key: a path, or the JSON itself.
     #[env("FIREBASE_CREDENTIALS")]
@@ -297,15 +399,97 @@ impl Push {
         if message.title.trim().is_empty() {
             return Err(laravel::Error::msg("a push notification needs a title"));
         }
-        // The phone never gets the message's ID.
-        let payload = PushMessage { id: String::new(), ..message.clone() };
-        let size = serde_json::to_vec(&payload).map_or(0, |payload| payload.len());
-        if size > PAYLOAD_LIMIT {
+        if let Some(key) = message.data.keys().find(|key| is_reserved(key)) {
             return Err(laravel::Error::msg(format!(
-                "the push notification is {size} bytes; phones accept at most {PAYLOAD_LIMIT}"
+                "the push notification's data key `{key}` is reserved by Apple or Firebase; use another name"
             )));
         }
+        if let Some(key) = message.collapse.as_ref().filter(|key| key.len() > COLLAPSE_KEY_LIMIT) {
+            return Err(laravel::Error::msg(format!(
+                "the push notification's collapse key `{key}` is {} bytes; Apple accepts at most {COLLAPSE_KEY_LIMIT}",
+                key.len()
+            )));
+        }
+        for (method, changes) in [("apns", &message.apns), ("fcm", &message.fcm)] {
+            if changes.as_ref().is_some_and(|changes| !changes.is_object()) {
+                return Err(laravel::Error::msg(format!(
+                    "the push notification's `{method}` value must be a JSON object, such as `json!({{ .. }})`"
+                )));
+            }
+        }
+        for (provider, payload) in [("Apple", apns_payload(message)), ("Firebase", fcm_message(message))] {
+            let size = payload.to_string().len();
+            if size > PAYLOAD_LIMIT {
+                return Err(laravel::Error::msg(format!(
+                    "the push notification for {provider} is {size} bytes; phones accept at most {PAYLOAD_LIMIT}"
+                )));
+            }
+        }
         Ok(())
+    }
+}
+
+/// Whether Apple or Firebase keeps this data key for itself.
+fn is_reserved(key: &str) -> bool {
+    matches!(key, "aps" | "from" | "message_type") || key.starts_with("google.") || key.starts_with("gcm.")
+}
+
+/// The body of a push for Apple.
+fn apns_payload(message: &PushMessage) -> Value {
+    let mut alert = json!({ "title": message.title });
+    if let Some(body) = &message.body {
+        alert["body"] = json!(body);
+    }
+    let sound = message.sound.as_deref().unwrap_or("default");
+    let mut payload = json!({ "aps": { "alert": alert, "sound": sound } });
+    if let Some(count) = message.badge {
+        payload["aps"]["badge"] = json!(count);
+    }
+    for (key, value) in message.values() {
+        payload[key] = json!(value);
+    }
+    if let Some(changes) = &message.apns {
+        merge(&mut payload, changes);
+    }
+    payload
+}
+
+/// Firebase's `message`, without the token of the phone it goes to.
+fn fcm_message(message: &PushMessage) -> Value {
+    let mut fcm = json!({ "notification": { "title": message.title }, "data": message.values() });
+    if let Some(body) = &message.body {
+        fcm["notification"]["body"] = json!(body);
+    }
+    if let Some(count) = message.badge {
+        fcm["android"]["notification"]["notification_count"] = json!(count);
+    }
+    if let Some(ttl) = message.ttl {
+        fcm["android"]["ttl"] = json!(format!("{}s", ttl.as_secs()));
+    }
+    if let Some(key) = &message.collapse {
+        fcm["android"]["collapse_key"] = json!(key);
+    }
+    if let Some(id) = &message.channel {
+        fcm["android"]["notification"]["channel_id"] = json!(id);
+    }
+    if let Some(name) = &message.sound {
+        fcm["android"]["notification"]["sound"] = json!(name);
+    }
+    if let Some(changes) = &message.fcm {
+        merge(&mut fcm, changes);
+    }
+    fcm
+}
+
+/// Writes `changes` over `payload`, object by object.
+fn merge(payload: &mut Value, changes: &Value) {
+    match (payload, changes) {
+        (Value::Object(payload), Value::Object(changes)) => {
+            for (key, change) in changes {
+                merge(payload.entry(key).or_insert(Value::Null), change);
+            }
+        }
+        (payload, change) => *payload = change.clone(),
     }
 }
 
@@ -488,14 +672,8 @@ impl Firebase {
     }
 
     async fn send(&self, token: &str, message: &PushMessage) -> Result<(), SendError> {
-        let mut notification = json!({ "title": message.title });
-        if let Some(body) = &message.body {
-            notification["body"] = json!(body);
-        }
-        let mut fcm = json!({ "token": token, "notification": notification, "data": message.values() });
-        if let Some(count) = message.badge {
-            fcm["android"] = json!({ "notification": { "notification_count": count } });
-        }
+        let mut fcm = fcm_message(message);
+        fcm["token"] = json!(token);
         CLIENT
             .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", self.project_id))
             .token(&self.bearer)
@@ -608,25 +786,23 @@ impl Apple {
 
     /// The push to one device, for one of Apple's hosts.
     fn request(&self, host: &str, token: &str, message: &PushMessage) -> PendingRequest {
-        let mut alert = json!({ "title": message.title });
-        if let Some(body) = &message.body {
-            alert["body"] = json!(body);
-        }
-        let mut payload = json!({ "aps": { "alert": alert, "sound": "default" } });
-        if let Some(count) = message.badge {
-            payload["aps"]["badge"] = json!(count);
-        }
-        for (key, value) in message.values() {
-            payload[key] = json!(value);
-        }
-        CLIENT
+        let mut request = CLIENT
             .post(format!("{host}/3/device/{token}"))
             .header("authorization", format!("bearer {}", self.bearer))
             .header("apns-topic", &self.topic)
             .header("apns-push-type", "alert")
-            .json(payload)
+            .json(apns_payload(message))
             .timeout(TIME_LIMIT)
-            .ensure_successful()
+            .ensure_successful();
+        if let Some(ttl) = message.ttl {
+            // Apple reads 0 as "try once", and any other number as the second the push expires.
+            let expires = if ttl.is_zero() { 0 } else { now().saturating_add(ttl.as_secs()) };
+            request = request.header("apns-expiration", expires.to_string());
+        }
+        if let Some(key) = &message.collapse {
+            request = request.header("apns-collapse-id", key);
+        }
+        request
     }
 }
 
