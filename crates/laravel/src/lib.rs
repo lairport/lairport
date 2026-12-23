@@ -15,6 +15,7 @@
 //! on a phone.
 
 mod commands;
+mod csp;
 mod idempotency;
 #[cfg(feature = "oauth")]
 pub mod oauth;
@@ -31,6 +32,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{Json, Next, Request, Response, middleware};
 use serde_json::Value;
 
+pub use csp::content_security_policy;
 pub use idempotency::idempotent;
 pub use request::{Chrome, Native, NativeRequest, Platform};
 
