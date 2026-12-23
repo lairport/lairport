@@ -20,7 +20,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::play::Release;
 use crate::project::{Project, cannot_read, cannot_write};
-use crate::{DesktopTarget, ui};
+use crate::{DesktopTarget, Platform, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
 const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
@@ -166,6 +166,28 @@ impl Cloud {
         }
     }
 
+    /// The app's latest cloud builds, newest first: 50 at most, which is what the API gives at once.
+    pub(crate) fn builds(&self, app_id: &str, platform: Option<Platform>) -> Result<Value> {
+        let platform = platform.map(|platform| format!("&platform={}", platform.tauri())).unwrap_or_default();
+        self.call("GET", &format!("/v1/builds?project={app_id}{platform}&limit=50"), None)
+    }
+
+    /// The app's cloud build with this number, as the list of builds has it.
+    fn find_build(&self, app_id: &str, number: u32, platform: Option<Platform>) -> Result<Value> {
+        let builds = self.builds(app_id, platform)?;
+        builds.as_array().into_iter().flatten().find(|build| build["number"] == number).cloned().ok_or_else(|| {
+            miette!(
+                code = "cloud::no_such_build",
+                help = format!(
+                    "run `lairport builds` to list them, or see older ones at {}",
+                    self.app_url(app_id, "/builds")
+                ),
+                "{app_id} has no {} #{number} among its latest 50",
+                build_name(platform)
+            )
+        })
+    }
+
     /// The error for a build that failed or was canceled.
     fn unsuccessful_build(&self, id: &str, state: &str, build: &Value) -> miette::Report {
         let refund = match build["refunded"].as_u64() {
@@ -175,10 +197,8 @@ impl Cloud {
         };
         miette!(
             code = "cloud::build_failed",
-            help = format!(
-                "fix what the build's log shows, then run the same command again; the build is at {}",
-                self.build_url(id)
-            ),
+            help =
+                format!("fix what the build's log shows, then build it again; the build is at {}", self.build_url(id)),
             "the cloud build {state}: {}.{refund}",
             build["error"].as_str().unwrap_or("see its log").trim_end_matches('.')
         )
@@ -417,27 +437,102 @@ pub fn build(
     let _ = std::fs::remove_file(&pending_file);
     let _ = std::fs::remove_file(&tarball);
     cloud.report_build(&id, started.as_ref().unwrap_or(&Value::Null));
-    match started {
+    match &started {
         Some(build) => {
             // The cloud ends a build it couldn't queue, which a retried start finds out here.
             if let Some(state) = build["state"].as_str().filter(|state| unsuccessful(state)) {
-                return Err(cloud.unsuccessful_build(&id, state, &build));
+                return Err(cloud.unsuccessful_build(&id, state, build));
             }
-            ui::success(format!("Queued the cloud build{}.", charge(&build)));
+            ui::success(format!("Queued the cloud build{}.", charge(build)));
         }
         None => ui::info("An earlier run already started this cloud build, so nothing was uploaded or charged again."),
     }
     suggest_link(&cloud, config, root);
     if !wait {
         ui::info(format!("It runs without you. Follow it and download it at {}.", cloud.build_url(&id)));
+        if let Some(number) = started.as_ref().and_then(|build| build["number"].as_u64()) {
+            ui::next_steps(&[(&format!("lairport builds follow {number}"), "follow its log, then download it")]);
+        }
         return Ok(0);
     }
     ui::info(format!("Its page is {}.", cloud.build_url(&id)));
-    ui::step("Following its log...");
-    let code = follow(&cloud, project, &id, &kind, submit.is_some())?;
+    let finished = follow_log(&cloud, &id)?;
+    save(&cloud, project, &id, &finished, format, submit.is_some())?;
     match submit {
         Some(_) => follow_submission(&cloud, config, &id),
-        None => Ok(code),
+        None => Ok(0),
+    }
+}
+
+/// `builds follow <number>`: shows the build's log to its end, downloads what it made, then waits
+/// for its submission when it has one.
+pub(crate) fn follow_build(project: &Project, config: &Config, number: u32, platform: Option<Platform>) -> Result<u8> {
+    let cloud = Cloud::connect()?;
+    let found = cloud.find_build(&config.app.id, number, platform)?;
+    if found["state"] == "created" {
+        return Err(not_started(number));
+    }
+    let id = found["id"].as_str().unwrap_or_default();
+    ui::info(format!("Its page is {}.", cloud.build_url(id)));
+    let build = follow_log(&cloud, id)?;
+    let submitted = has_submission(&build);
+    save(&cloud, project, id, &build, format_of(&build), submitted)?;
+    if submitted { follow_submission(&cloud, config, id) } else { Ok(0) }
+}
+
+/// `builds download <number>`: downloads what a finished build made, again or for the first time.
+pub(crate) fn download_build(
+    project: &Project,
+    config: &Config,
+    number: u32,
+    platform: Option<Platform>,
+) -> Result<u8> {
+    let cloud = Cloud::connect()?;
+    let found = cloud.find_build(&config.app.id, number, platform)?;
+    let id = found["id"].as_str().unwrap_or_default();
+    match found["state"].as_str().unwrap_or_default() {
+        "succeeded" => {}
+        "created" => return Err(not_started(number)),
+        state if unsuccessful(state) => return Err(cloud.unsuccessful_build(id, state, &found)),
+        state => {
+            return Err(miette!(
+                code = "cloud::not_finished",
+                help = format!("run `lairport builds follow {number}` to wait for it and download it"),
+                "cloud build #{number} is still {state}"
+            ));
+        }
+    }
+    let build = cloud.get_retrying(&format!("/v1/builds/{id}"))?;
+    cloud.report_build(id, &build);
+    save(&cloud, project, id, &build, format_of(&build), has_submission(&build))?;
+    Ok(0)
+}
+
+fn not_started(number: u32) -> miette::Report {
+    miette!(
+        code = "cloud::not_started",
+        help = "run the `lairport build` command that made it again, to finish its upload and start it",
+        "cloud build #{number} hasn't started, because its upload hasn't finished"
+    )
+}
+
+/// The format a build was made in: `apk`, `aab`, `simulator`, or a desktop build's systems.
+fn format_of(build: &Value) -> &str {
+    build["format"].as_str().unwrap_or("aab")
+}
+
+/// Whether the build was sent to Google Play, or is sent there once it's signed.
+fn has_submission(build: &Value) -> bool {
+    !build["settings"]["destination"].is_null() || !build["submissions"][0].is_null()
+}
+
+/// What messages call the app's cloud builds, such as `Android cloud build`.
+pub(crate) fn build_name(platform: Option<Platform>) -> &'static str {
+    match platform {
+        None => "cloud build",
+        Some(Platform::Android) => "Android cloud build",
+        Some(Platform::Ios) => "iOS cloud build",
+        Some(Platform::Desktop) => "desktop cloud build",
     }
 }
 
@@ -600,15 +695,7 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
 /// downloading it, then waits for Google Play's answer. A dry run only looks the build up.
 pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Release, dry_run: bool) -> Result<u8> {
     let cloud = Cloud::connect()?;
-    let builds = cloud.call("GET", &format!("/v1/builds?project={}&platform=android&limit=50", config.app.id), None)?;
-    let build = builds.as_array().into_iter().flatten().find(|build| build["number"] == number).ok_or_else(|| {
-        miette!(
-            code = "cloud::no_such_build",
-            help = format!("see the app's builds at {}", cloud.app_url(&config.app.id, "/builds")),
-            "{} has no Android cloud build #{number} among its latest 50",
-            config.app.id
-        )
-    })?;
+    let build = cloud.find_build(&config.app.id, number, Some(Platform::Android))?;
     if dry_run {
         let mut steps = vec![format!("send cloud build {number} of {} to {to} on Google Play", config.app.id)];
         steps.extend(build["build_number"].as_u64().map(|code| format!("version code {code}")));
@@ -656,6 +743,9 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
             ui::warn(format!(
                 "Google Play hasn't answered after 20 minutes. The submission goes on without you; see how it went at {page}."
             ));
+            if let Some(number) = build["number"].as_u64() {
+                ui::next_steps(&[(&format!("lairport builds follow {number}"), "wait for its answer again")]);
+            }
             return Ok(3);
         }
         std::thread::sleep(seconds(5));
@@ -921,8 +1011,10 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
     Err(miette!(code = "cloud::upload_failed", "part {part} of the upload failed: {last}"))
 }
 
-/// Streams the build's log until it finishes, then downloads what it made.
-fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: bool) -> Result<u8> {
+/// Streams the build's log until it finishes, then returns the build. One that didn't succeed is an
+/// error.
+fn follow_log(cloud: &Cloud, id: &str) -> Result<Value> {
+    ui::step("Following its log...");
     let mut offset = 0u64;
     // With --json, stdout is the JSON document alone, so the log goes to stderr.
     let mut log: Box<dyn Write> = if ui::json() { Box::new(std::io::stderr()) } else { Box::new(std::io::stdout()) };
@@ -986,18 +1078,30 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
     if state != "succeeded" {
         return Err(cloud.unsuccessful_build(id, &state, &build));
     }
+    Ok(build)
+}
 
+/// Downloads what a finished build made to target/mobile-cloud, and says what to do with it.
+fn save(cloud: &Cloud, project: &Project, id: &str, build: &Value, format: &str, submitting: bool) -> Result<()> {
     let number = build["number"].as_u64().map_or_else(|| id.chars().take(8).collect(), |n| n.to_string());
     let dir = project.root.join(OUTPUT_DIR);
-    let format = match kind {
-        Kind::Android(format) => *format,
-        Kind::Desktop(_) => {
-            return download_installers(cloud, project, id, &build, &dir.join(format!("build-{number}")));
+    std::fs::create_dir_all(&dir).map_err(cannot_write(&dir))?;
+    let artifact = format!("/v1/builds/{id}/artifact");
+    match format {
+        "apk" | "aab" => {}
+        "simulator" => {
+            let path = dir.join(format!("build-{number}-simulator.zip"));
+            download(cloud, id, build, &artifact, &path)?;
+            let shown = ui::relative(&path, &project.root);
+            ui::data("artifacts", [&shown]);
+            ui::success(format!("Built {shown}, the app for the iOS simulator."));
+            return Ok(());
         }
-    };
+        _ => return download_installers(cloud, project, id, build, &dir.join(format!("build-{number}"))),
+    }
     let signed = build["signed"].as_bool().unwrap_or(false);
     let path = dir.join(format!("build-{number}{}.{format}", if signed { "" } else { "-unsigned" }));
-    download(cloud, id, &format!("/v1/builds/{id}/artifact"), &path, &format.to_uppercase())?;
+    download(cloud, id, build, &artifact, &path)?;
 
     let shown = ui::relative(&path, &project.root);
     ui::data("artifacts", [&shown]);
@@ -1011,7 +1115,7 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
             project_id(build.get("app_id"), project)
         ));
         ui::next_steps(&set_up_key);
-        return Ok(0);
+        return Ok(());
     }
     let test_key = build["signing"] == "test_key";
     if test_key {
@@ -1028,11 +1132,11 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
     if test_key {
         ui::info("Once the app has an upload key, uninstall test builds from phones before installing the next build.");
         ui::next_steps(&set_up_key);
-        return Ok(0);
+        return Ok(());
     }
     // Lairport Cloud uploads it next, so uploading it by hand would only spend a version code.
     if submitting {
-        return Ok(0);
+        return Ok(());
     }
     let next = if format == "apk" {
         (format!("adb install {shown}"), "install it on a phone connected by USB")
@@ -1040,48 +1144,96 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
         (format!("lairport submit android --path {shown}"), "upload it to Google Play")
     };
     ui::next_steps(&[(next.0.as_str(), next.1)]);
-    Ok(0)
-}
-
-/// Downloads one of the build's files from `path` on the API to `to`.
-fn download(cloud: &Cloud, id: &str, path: &str, to: &Path, what: &str) -> Result<()> {
-    let mut response = cloud
-        .agent
-        .get(format!("{}{path}", cloud.url))
-        .header("Authorization", &cloud.auth())
-        .call()
-        .map_err(|error| cloud.unreachable(error))?;
-    if !response.status().is_success() {
-        return Err(miette!(
-            code = "cloud::download_failed",
-            help = format!("download it from {}", cloud.build_url(id)),
-            "the build finished, but its {what} couldn't be downloaded ({})",
-            response.status()
-        ));
-    }
-    let mut file = std::fs::File::create(to).map_err(cannot_write(to))?;
-    std::io::copy(&mut response.body_mut().with_config().limit(8_000_000_000).reader(), &mut file).map_err(
-        |error| {
-            miette!(
-                code = "cloud::download_failed",
-                help = format!("download it from {}", cloud.build_url(id)),
-                "the build finished, but its {what} couldn't be saved to {}: {error}",
-                to.display()
-            )
-        },
-    )?;
     Ok(())
 }
 
+/// Downloads one of the build's files from `path` on the API to `to`, trying up to three times. It
+/// is `<name>.part` until all of it is there, so a broken download never looks like a build.
+fn download(cloud: &Cloud, id: &str, build: &Value, path: &str, to: &Path) -> Result<()> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let part = to.with_file_name(format!("{name}.part"));
+    ui::step(format!("Downloading {name}..."));
+    let mut failures = 0;
+    let result = loop {
+        match download_part(cloud, path, &part) {
+            Ok(None) => break std::fs::rename(&part, to).map_err(cannot_write(to)),
+            Ok(Some(_)) if failures < 2 => {
+                failures += 1;
+                pause(failures);
+            }
+            Ok(Some(reason)) => {
+                break Err(miette!(
+                    code = "cloud::download_failed",
+                    help = match build["number"].as_u64() {
+                        Some(number) => format!("run `lairport builds download {number}`"),
+                        None => format!("download it from {}", cloud.build_url(id)),
+                    },
+                    "couldn't download {name}: {reason}"
+                ));
+            }
+            Err(error) => break Err(error),
+        }
+    };
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// Downloads `path` on the API to `part` once. Returns why another try may help, or `None` when all
+/// of the file is there.
+fn download_part(cloud: &Cloud, path: &str, part: &Path) -> Result<Option<String>> {
+    let url = format!("{}{path}", cloud.url);
+    let mut response = match cloud.agent.get(url).header("Authorization", &cloud.auth()).call() {
+        Ok(response) => response,
+        Err(error) => return Ok(Some(error.to_string())),
+    };
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+        return if transient(status) {
+            Ok(Some(format!("Lairport Cloud answered {status}")))
+        } else {
+            Err(cloud.refusal(status, &value))
+        };
+    }
+    let size = response.body().content_length();
+    // Lairport Cloud has no hash for older builds.
+    let hash = response.headers().get("x-sha256").and_then(|value| value.to_str().ok()).map(str::to_owned);
+
+    let mut file = std::fs::File::create(part).map_err(cannot_write(part))?;
+    let mut reader = response.body_mut().with_config().limit(8_000_000_000).reader();
+    let mut buffer = vec![0; 1 << 16];
+    let mut saved = 0;
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) => return Ok(Some(error.to_string())),
+        };
+        file.write_all(&buffer[..read]).map_err(cannot_write(part))?;
+        saved += read as u64;
+    }
+    if let Some(size) = size.filter(|size| *size != saved) {
+        return Ok(Some(format!("{saved} of its {size} bytes arrived")));
+    }
+    match hash {
+        Some(hash) if !sha256(part).map_err(cannot_read(part))?.eq_ignore_ascii_case(&hash) => {
+            Ok(Some("its SHA-256 isn't the one Lairport Cloud has for it".to_owned()))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// A desktop build's installers, each listed in the build's `artifacts`, into `dir`.
-fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value, dir: &Path) -> Result<u8> {
+fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value, dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(cannot_write(dir))?;
     let mut shown = Vec::new();
     let mut unsigned_windows = false;
     for artifact in build["artifacts"].as_array().into_iter().flatten() {
         let Some(name) = artifact["name"].as_str().filter(|name| safe_file_name(name)) else { continue };
         let path = dir.join(name);
-        download(cloud, id, &format!("/v1/builds/{id}/artifacts/{name}"), &path, name)?;
+        download(cloud, id, build, &format!("/v1/builds/{id}/artifacts/{name}"), &path)?;
         shown.push(ui::relative(&path, &project.root));
         unsigned_windows |= (name.ends_with(".exe") || name.ends_with(".msi")) && artifact["signed"].is_null();
     }
@@ -1104,7 +1256,7 @@ fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value
             cloud.app_url(build["app_id"].as_str().unwrap_or_default(), "/signing")
         ));
     }
-    Ok(0)
+    Ok(())
 }
 
 /// A name the cloud gave a file, safe to write into the download folder.

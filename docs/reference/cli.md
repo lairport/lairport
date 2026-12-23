@@ -34,6 +34,9 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport credentials android setup`↴](#lairport-credentials-android-setup)
 * [`lairport credentials ios`↴](#lairport-credentials-ios)
 * [`lairport credentials ios check`↴](#lairport-credentials-ios-check)
+* [`lairport builds`↴](#lairport-builds)
+* [`lairport builds follow`↴](#lairport-builds-follow)
+* [`lairport builds download`↴](#lairport-builds-download)
 * [`lairport profiles`↴](#lairport-profiles)
 * [`lairport profiles set`↴](#lairport-profiles-set)
 * [`lairport profiles unset`↴](#lairport-profiles-unset)
@@ -99,6 +102,7 @@ Documentation: https://docs.lairport.app
 * `docs` — Read the docs for this app's version of Lairport
 * `auth` — Check your Lairport account on this machine
 * `credentials` — Create and check the keys the app stores need, on this machine
+* `builds` — List your app's cloud builds, follow one, or download it again
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
 * `destinations` — List and change your app's destinations in Lairport Cloud
@@ -766,6 +770,58 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
 **Usage:** `lairport credentials ios check`
+
+
+
+## `lairport builds`
+
+List your app's cloud builds, follow one, or download it again.
+
+With no subcommand, lists the latest 50 with their number, platform, state, commit, and age. `follow` and `download` take that number. Downloads go to target/mobile-cloud. Needs `lairport login`.
+
+**Usage:** `lairport builds [OPTIONS] [COMMAND]`
+
+###### **Subcommands:**
+
+* `follow` — Show a build's log until it finishes, then download what it made
+* `download` — Download a finished build again
+
+###### **Options:**
+
+* `--platform <PLATFORM>` — Look only at this platform's builds
+
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
+
+
+
+
+## `lairport builds follow`
+
+Show a build's log until it finishes, then download what it made.
+
+When the build goes to Google Play, also waits for Google Play's answer, and exits with 3 when there is none after 20 minutes.
+
+**Usage:** `lairport builds follow <NUMBER>`
+
+###### **Arguments:**
+
+* `<NUMBER>` — The build's number, such as 12
+
+
+
+## `lairport builds download`
+
+Download a finished build again
+
+**Usage:** `lairport builds download <NUMBER>`
+
+###### **Arguments:**
+
+* `<NUMBER>` — The build's number, such as 12
 
 
 

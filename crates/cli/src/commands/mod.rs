@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod auth;
 pub mod build;
+pub mod builds;
 pub mod completions;
 pub mod config;
 pub mod credentials;

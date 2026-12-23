@@ -4865,10 +4865,13 @@ fn a_start_is_sent_again_only_while_the_build_waits_for_it() {
     let lost = server.mock("POST", "/v1/builds/b1/start").with_status(502).expect(1).create();
     let again = server
         .mock("POST", "/v1/builds/b1/start")
-        .with_body(r#"{"state":"queued","charged":[{"bucket":"pack","credits":1}]}"#)
+        .with_body(r#"{"number":7,"state":"queued","charged":[{"bucket":"pack","credits":1}]}"#)
         .expect(1)
         .create();
-    build(&server).success().stderr(predicate::str::contains("Queued the cloud build, using 1 credit."));
+    build(&server)
+        .success()
+        .stderr(predicate::str::contains("Queued the cloud build, using 1 credit."))
+        .stderr(predicate::str::contains("lairport builds follow 7"));
     lost.assert();
     again.assert();
 
@@ -5027,7 +5030,7 @@ fn a_submission_still_pending_exits_with_3() {
     let mut submit = cloud_submission(root, &mut server);
     server
         .mock("GET", "/v1/builds/b8")
-        .with_body(r#"{"submissions":[{"state":"uploading","track":"internal"}]}"#)
+        .with_body(r#"{"number":8,"submissions":[{"state":"uploading","track":"internal"}]}"#)
         .create();
     let output = submit
         .arg("--json")
@@ -5040,6 +5043,222 @@ fn a_submission_still_pending_exits_with_3() {
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(report["ok"], false);
     assert_eq!(report["submission"]["state"], "uploading");
+    assert_eq!(report["next_steps"][0]["command"], "lairport builds follow 8");
+}
+
+/// `lairport builds <args>` against `server`, where a second of waiting takes a millisecond.
+fn builds(root: &Path, server: &mockito::ServerGuard, args: &[&str]) -> assert_cmd::assert::Assert {
+    cli(root)
+        .arg("builds")
+        .args(args)
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .env("LAIRPORT_CLOUD_SECOND_MS", "1")
+        .assert()
+}
+
+/// A cloud with the finished Android build b7, number 7.
+fn cloud_with_build_7() -> mockito::ServerGuard {
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"[{"id":"b7","number":7,"platform":"android","state":"succeeded"}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/b7")
+        .with_body(r#"{"id":"b7","number":7,"platform":"android","format":"aab","signed":true,"signing":"upload_key"}"#)
+        .create();
+    server
+}
+
+/// The names of the files in the app's folder of cloud downloads.
+fn cloud_downloads(root: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(root.join("target/mobile-cloud")).unwrap();
+    let mut names: Vec<String> = files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn builds_download_leaves_no_partial_file() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = cloud_with_build_7();
+    let cut = server.mock("GET", "/v1/builds/b7/artifact").with_chunked_body(cut_short).expect(3).create();
+    builds(root, &server, &["download", "7"])
+        .code(1)
+        .stderr(predicate::str::contains("cloud::download_failed"))
+        .stderr(predicate::str::contains("couldn't download build-7.aab"))
+        .stderr(predicate::str::contains("run `lairport builds download 7`"));
+    cut.assert();
+    assert!(cloud_downloads(root).is_empty(), "{:?}", cloud_downloads(root));
+    cut.remove();
+
+    // A busy server and one broken download are tried again.
+    let busy = server.mock("GET", "/v1/builds/b7/artifact").with_status(503).expect(1).create();
+    let cut = server.mock("GET", "/v1/builds/b7/artifact").with_chunked_body(cut_short).expect(1).create();
+    server.mock("GET", "/v1/builds/b7/artifact").with_body("AAB BYTES").create();
+    builds(root, &server, &["download", "7"]).success();
+    busy.assert();
+    cut.assert();
+    assert_eq!(cloud_downloads(root), ["build-7.aab"]);
+    assert_eq!(std::fs::read_to_string(root.join("target/mobile-cloud/build-7.aab")).unwrap(), "AAB BYTES");
+
+    // A later download that fails leaves the finished one alone, and a refusal isn't tried again.
+    let mut server = cloud_with_build_7();
+    let gone = server
+        .mock("GET", "/v1/builds/b7/artifact")
+        .with_status(404)
+        .with_body(r#"{"error":"no_artifact","message":"The build has no artifact yet."}"#)
+        .expect(1)
+        .create();
+    builds(root, &server, &["download", "7"])
+        .code(1)
+        .stderr(predicate::str::contains("The build has no artifact yet."));
+    gone.assert();
+    assert_eq!(cloud_downloads(root), ["build-7.aab"]);
+}
+
+#[test]
+fn a_wrong_hash_is_refused() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = cloud_with_build_7();
+    let wrong = server
+        .mock("GET", "/v1/builds/b7/artifact")
+        .with_header("x-sha256", &"0".repeat(64))
+        .with_body("abc")
+        .expect(3)
+        .create();
+    builds(root, &server, &["download", "7"])
+        .code(1)
+        .stderr(predicate::str::contains("cloud::download_failed"))
+        .stderr(predicate::str::contains("SHA-256"));
+    wrong.assert();
+    assert!(cloud_downloads(root).is_empty(), "{:?}", cloud_downloads(root));
+
+    wrong.remove();
+    server
+        .mock("GET", "/v1/builds/b7/artifact")
+        .with_header("x-sha256", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        .with_body("abc")
+        .create();
+    builds(root, &server, &["download", "7"]).success();
+    assert_eq!(cloud_downloads(root), ["build-7.aab"]);
+}
+
+#[test]
+fn builds_lists_follows_and_downloads_by_number() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = mockito::Server::new();
+    let of = |platform: Option<&str>| {
+        let mut query = vec![mockito::Matcher::UrlEncoded("project".into(), "com.acme.app".into())];
+        query.extend(platform.map(|name| mockito::Matcher::UrlEncoded("platform".into(), name.into())));
+        mockito::Matcher::AllOf(query)
+    };
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(of(None))
+        .with_body(
+            r#"[{"id":"b9","number":9,"platform":"android","state":"building","git_sha":"0a1b2c3d4e5f","created_at":1000},
+                {"id":"b8","number":8,"platform":"android","state":"succeeded","git_sha":null,"created_at":900},
+                {"id":"d7","number":7,"platform":"desktop","state":"succeeded","git_sha":null,"created_at":800},
+                {"id":"b6","number":6,"platform":"android","state":"failed","error":"Out of memory.","refunded":1,"created_at":700},
+                {"id":"b5","number":5,"platform":"android","state":"created","created_at":600},
+                {"id":"i4","number":4,"platform":"ios","state":"succeeded","created_at":500}]"#,
+        )
+        .create();
+    let empty = server.mock("GET", "/v1/builds").match_query(of(Some("desktop"))).with_body("[]").expect(1).create();
+
+    // The list, and the same as JSON.
+    builds(root, &server, &[])
+        .success()
+        .stdout(predicate::str::contains("  #9    android  building   0a1b2c3"))
+        .stdout(predicate::str::contains("  #7    desktop  succeeded  -"));
+    let output = builds(root, &server, &["--json"]).success().get_output().stdout.clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["builds"][1]["number"], 8);
+    builds(root, &server, &["--platform", "desktop"])
+        .success()
+        .stderr(predicate::str::contains("com.acme.app has no desktop cloud builds yet."));
+    empty.assert();
+    empty.remove();
+
+    // Follow shows the log, downloads the bundle, and waits for its submission.
+    server
+        .mock("GET", "/v1/builds/b9/logs?from=0")
+        .with_header("x-build-state", "succeeded")
+        .with_header("x-next-offset", "5")
+        .with_body("Done\n")
+        .create();
+    server
+        .mock("GET", "/v1/builds/b9")
+        .with_body(
+            r#"{"number":9,"format":"aab","signed":true,"signing":"upload_key","settings":{"destination":"QA testers"},
+                "submissions":[{"state":"succeeded","track":"alpha","destination":"QA testers","version_code":9}]}"#,
+        )
+        .create();
+    server.mock("GET", "/v1/builds/b9/artifact").with_body("AAB").create();
+    let output = builds(root, &server, &["follow", "9", "--json"])
+        .success()
+        .stderr(predicate::str::contains("Done\n"))
+        .stderr(predicate::str::contains("Sent Acme version code 9 to QA testers"))
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["artifacts"][0], "target/mobile-cloud/build-9.aab");
+    assert_eq!(report["submission"]["state"], "succeeded");
+
+    // Download fetches a finished build again, without its log.
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(r#"{"number":8,"format":"apk","signed":true,"signing":"upload_key","settings":{"destination":null},"submissions":[]}"#)
+        .create();
+    server.mock("GET", "/v1/builds/b8/artifact").with_body("APK").create();
+    server.mock("GET", "/v1/builds/b8/install").with_status(404).create();
+    builds(root, &server, &["download", "8"])
+        .success()
+        .stderr(predicate::str::contains("adb install target/mobile-cloud/build-8.apk"));
+
+    // New Windows builds have no .msi, but an older one still downloads.
+    server
+        .mock("GET", "/v1/builds/d7")
+        .with_body(
+            r#"{"number":7,"app_id":"com.acme.app","format":"linux,windows","settings":{"destination":null},"submissions":[],
+                "artifacts":[{"name":"Acme_1.0.0_amd64.deb"},{"name":"Acme_1.0.0_x64_en-US.msi"}]}"#,
+        )
+        .create();
+    server.mock("GET", "/v1/builds/d7/artifacts/Acme_1.0.0_amd64.deb").with_body("DEB").create();
+    server.mock("GET", "/v1/builds/d7/artifacts/Acme_1.0.0_x64_en-US.msi").with_body("MSI").create();
+    builds(root, &server, &["download", "7"]).success();
+    let msi = root.join("target/mobile-cloud/build-7/Acme_1.0.0_x64_en-US.msi");
+    assert_eq!(std::fs::read_to_string(msi).unwrap(), "MSI");
+
+    // An iOS simulator build is a zipped .app, which needs no signing.
+    server.mock("GET", "/v1/builds/i4").with_body(r#"{"number":4,"format":"simulator","signed":false}"#).create();
+    server.mock("GET", "/v1/builds/i4/artifact").with_body("ZIP").create();
+    builds(root, &server, &["download", "4"]).success().stderr(predicate::str::contains("upload key").not());
+    assert_eq!(cloud_downloads(root), ["build-4-simulator.zip", "build-7", "build-8.apk", "build-9.aab"]);
+
+    // Builds with nothing to download say why.
+    for (args, code, text) in [
+        (["download", "9"], "cloud::not_finished", "run `lairport builds follow 9`"),
+        (["download", "6"], "cloud::build_failed", "Out of memory. Its 1 credit was refunded."),
+        (["download", "5"], "cloud::not_started", "cloud build #5 hasn't started"),
+        (["follow", "5"], "cloud::not_started", "cloud build #5 hasn't started"),
+        (["follow", "3"], "cloud::no_such_build", "com.acme.app has no cloud build #3 among its latest 50"),
+    ] {
+        builds(root, &server, &args)
+            .code(1)
+            .stderr(predicate::str::contains(code))
+            .stderr(predicate::str::contains(text));
+    }
 }
 
 #[test]

@@ -205,6 +205,13 @@ pub enum Command {
     #[command(subcommand)]
     Credentials(CredentialsCommand),
 
+    /// List your app's cloud builds, follow one, or download it again.
+    ///
+    /// With no subcommand, lists the latest 50 with their number, platform, state, commit, and age.
+    /// `follow` and `download` take that number. Downloads go to target/mobile-cloud. Needs
+    /// `lairport login`.
+    Builds(BuildsArgs),
+
     /// List and change your app's build profiles in Lairport Cloud.
     ///
     /// With no subcommand, lists production (lairport.toml itself), development (your tunnel), the
@@ -332,6 +339,34 @@ pub enum AgentCommand {
         /// Show the changes without writing anything.
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct BuildsArgs {
+    /// Look only at this platform's builds.
+    #[arg(long, value_enum)]
+    pub platform: Option<Platform>,
+
+    #[command(subcommand)]
+    pub command: Option<BuildsCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BuildsCommand {
+    /// Show a build's log until it finishes, then download what it made.
+    ///
+    /// When the build goes to Google Play, also waits for Google Play's answer, and exits with 3
+    /// when there is none after 20 minutes.
+    Follow {
+        /// The build's number, such as 12.
+        number: u32,
+    },
+
+    /// Download a finished build again.
+    Download {
+        /// The build's number, such as 12.
+        number: u32,
     },
 }
 
@@ -1181,6 +1216,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Docs(args) => commands::docs::run(&cwd, args),
         Command::Auth(AuthCommand::Status) => commands::auth::status(),
         Command::Agent(AgentCommand::Pull { run, force, dry_run }) => commands::agent::pull(&cwd, &run, force, dry_run),
+        Command::Builds(args) => commands::builds::run(&cwd, args),
         Command::Profiles(args) => commands::profiles::run(&cwd, args.command),
         Command::Environments(args) => commands::environments::run(&cwd, args.command),
         Command::Destinations(args) => commands::destinations::run(&cwd, args.command),
