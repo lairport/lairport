@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/api/core', () => core);
 
 import * as browser from '../browser/guest-js';
 import * as camera from '../camera/guest-js';
+import * as device from '../device/guest-js';
 import * as keyboard from '../keyboard/guest-js';
 import * as media from '../media/guest-js';
 import * as microphone from '../microphone/guest-js';
@@ -337,6 +338,45 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(error).toMatchObject({ code: 'nothingToShare', message: 'Pass text, a url, or files to share.' });
         core.invoke.mockRejectedValue('plugin share not found');
         await expect(share.share({ text: 'Hi' })).rejects.toBe('plugin share not found');
+    });
+});
+
+describe('the device package', () => {
+    it('gives the install ID on its own', async () => {
+        core.invoke.mockResolvedValue({ id: '2f1c6a52-0d1e-4c1b-9a55-6f0c5a8f3b21' });
+
+        expect(await device.installId()).toBe('2f1c6a52-0d1e-4c1b-9a55-6f0c5a8f3b21');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:device|install_id');
+    });
+
+    it("reads the phone's maker and model", async () => {
+        const pixel: device.DeviceModel = { manufacturer: 'Google', model: 'Pixel 8', simulator: false };
+        core.invoke.mockResolvedValue(pixel);
+
+        expect(await device.model()).toEqual(pixel);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:device|model');
+    });
+
+    it('reads the battery, whose level the simulator leaves out', async () => {
+        const simulator: device.BatteryState = { level: null, charging: false };
+        core.invoke.mockResolvedValue(simulator);
+
+        expect(await device.battery()).toEqual(simulator);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:device|battery');
+    });
+
+    it('turns the flashlight on and off, and says whether there is one', async () => {
+        core.invoke.mockResolvedValueOnce({ available: true }).mockResolvedValueOnce({ available: false });
+
+        expect(await device.flashlight(true)).toBe(true);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:device|flashlight', { on: true });
+        expect(await device.flashlight(false)).toBe(false);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:device|flashlight', { on: false });
+    });
+
+    it("opens the app's page in Settings", async () => {
+        await device.openSettings();
+        expect(core.invoke).toHaveBeenCalledWith('plugin:device|open_settings');
     });
 });
 

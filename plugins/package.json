@@ -5,6 +5,7 @@
     "workspaces": [
         "browser",
         "camera",
+        "device",
         "keyboard",
         "media",
         "microphone",
