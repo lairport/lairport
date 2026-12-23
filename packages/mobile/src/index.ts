@@ -323,6 +323,8 @@ const METHODS: Record<string, Method> = {
     'nfc.available': { plugin: 'nfc' },
     'nfc.scan': { plugin: 'nfc' },
     'nfc.write': { plugin: 'nfc' },
+    'http.fetch': { plugin: 'http' },
+    'websocket.connect': { plugin: 'websocket' },
     'autostart.enable': { plugin: 'autostart' },
     'autostart.disable': { plugin: 'autostart' },
     'autostart.enabled': { plugin: 'autostart' },
@@ -6137,6 +6139,381 @@ const nfc = {
     },
 };
 
+/*
+ * `httpBody`, `httpResponse`, and `http.fetch` come from the guest code of tauri-plugin-http
+ * 2.10.0, with changes. The MIT text is in this package's LICENSE.
+ *
+ * Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
+ */
+
+/** What the app says of an answer, before its body. */
+interface HttpAnswer {
+    status: number;
+    statusText: string;
+    /** The address that answered, after any redirects. */
+    url: string;
+    headers: [string, string][];
+    /** The app's number for the body. */
+    rid: number;
+}
+
+/** Ends the connection behind each body that the page dropped without reading it to the end. */
+const unreadBodies =
+    typeof FinalizationRegistry !== 'undefined' && typeof WeakRef !== 'undefined'
+        ? new FinalizationRegistry<() => Promise<void>>((drop) => void drop())
+        : undefined;
+
+/** Why `signal` was aborted. Safari before 15.4 doesn't say. */
+function abortReason(signal: AbortSignal): unknown {
+    return signal.reason ?? new DOMException('The request was aborted.', 'AbortError');
+}
+
+/** The body the app holds as `rid`, read a part at a time as the page asks for it. */
+function httpBody(rid: number, signal?: AbortSignal): ReadableStream<Uint8Array<ArrayBuffer>> {
+    // Held weakly, or a signal that lives on would keep a body the page dropped.
+    let body: { deref(): ReadableStreamDefaultController | undefined } | undefined;
+    let ended = false;
+    const token = {};
+
+    const end = () => {
+        ended = true;
+        unreadBodies?.unregister(token);
+        signal?.removeEventListener('abort', abort);
+    };
+    const drop = async () => {
+        if (!ended) {
+            end();
+            await call('plugin:http|fetch_cancel_body', { rid }).catch(() => {});
+        }
+    };
+    const abort = () => {
+        body?.deref()?.error(abortReason(signal as AbortSignal));
+        void drop();
+    };
+
+    const source: UnderlyingDefaultSource<Uint8Array<ArrayBuffer>> = {
+        start(controller) {
+            body = unreadBodies ? new WeakRef(controller) : { deref: () => controller };
+            signal?.addEventListener('abort', abort, { once: true });
+        },
+        async pull(controller) {
+            try {
+                const part = new Uint8Array((await call<ArrayBuffer | number[]>('plugin:http|fetch_read_body', { rid })) as ArrayBuffer);
+
+                if (ended) {
+                    return;
+                }
+
+                // The last byte says whether this is the end, which has no bytes of its own.
+                if (part[part.length - 1] === 1) {
+                    end();
+                    controller.close();
+                } else {
+                    controller.enqueue(part.slice(0, -1));
+                }
+            } catch (error) {
+                if (!ended) {
+                    controller.error(error);
+                    void drop();
+                }
+            }
+        },
+        cancel: drop,
+    };
+
+    unreadBodies?.register(source, drop, token);
+
+    return new ReadableStream(source);
+}
+
+/** `response` with what its constructor can't set: the address, and every header the server sent. */
+function httpResponse(response: Response, url: string, headers: [string, string][]): Response {
+    return Object.defineProperties(response, {
+        url: { value: url },
+        headers: { value: new Headers(headers) },
+        clone: {
+            value(this: Response) {
+                return httpResponse(Response.prototype.clone.call(this), url, headers);
+            },
+        },
+    });
+}
+
+/**
+ * Requests that the app sends itself, so a server needs no CORS headers to answer your page. The
+ * app reaches your own server and the `hosts` under [network] in lairport.toml, and no other.
+ * Every script on your pages can reach them too.
+ *
+ * ```ts
+ * const response = await native.http.fetch('https://api.acme.com/reports', { signal });
+ * const reports = await response.json();
+ * ```
+ *
+ * Needs `http = true` under [plugins]. In a browser it is `window.fetch`, where CORS applies.
+ */
+const http = {
+    /**
+     * Works as `window.fetch` does, and resolves a `Response` whose body arrives as the server
+     * sends it. An abort through `signal` rejects with the signal's reason.
+     *
+     * The app has its own cookies, so a request to your server is not signed in as the page is. Use
+     * `fetch` or Inertia for your own routes. It follows redirects to allowed hosts, whatever
+     * `init.redirect` says.
+     */
+    async fetch(url: string | URL, init?: RequestInit): Promise<Response> {
+        if (!internals()) {
+            return fetch(url, init);
+        }
+
+        const signal = init?.signal ?? undefined;
+        const request = new Request(url, init);
+        const headers = new Headers(init?.headers);
+        // What the page adds by itself, such as the content type of a form.
+        request.headers.forEach((value, name) => {
+            if (!headers.has(name)) {
+                headers.set(name, value);
+            }
+        });
+        const body = new Uint8Array(await request.arrayBuffer());
+
+        if (signal?.aborted) {
+            throw abortReason(signal);
+        }
+
+        // Nothing else of `init`. The app refuses `proxy` and `danger`, which could leave the allowed hosts.
+        const config = { method: request.method, url: request.url, headers: [...headers.entries()] };
+        const rid = (await call<number>('plugin:http|fetch', body, {
+            'client-config': encodeURIComponent(JSON.stringify(config)),
+        })) as number;
+        const cancel = () => void call('plugin:http|fetch_cancel', { rid }).catch(() => {});
+
+        if (signal?.aborted) {
+            cancel();
+            throw abortReason(signal);
+        }
+
+        signal?.addEventListener('abort', cancel, { once: true });
+        let answer: HttpAnswer;
+
+        try {
+            answer = (await call<HttpAnswer>('plugin:http|fetch_send', { rid })) as HttpAnswer;
+        } catch (error) {
+            throw signal?.aborted ? abortReason(signal) : error;
+        } finally {
+            signal?.removeEventListener('abort', cancel);
+        }
+
+        // Aborted just as the answer came, and cancelled by the listener.
+        if (signal?.aborted) {
+            throw abortReason(signal);
+        }
+
+        const { status, statusText } = answer;
+        const empty = request.method === 'HEAD' || [204, 205, 304].includes(status);
+
+        return httpResponse(new Response(empty ? null : httpBody(answer.rid, signal), { status, statusText }), answer.url, answer.headers);
+    },
+};
+
+/** How a `NativeWebSocket` closed, with the codes of a browser's `CloseEvent`. */
+export interface SocketClosed {
+    /** The server's code, such as `1000`, `1005` when it gave none, or `1006` when the connection broke. */
+    code: number;
+    /** The server's reason, or what broke the connection. Often empty. */
+    reason: string;
+}
+
+/** A connection that `native.websocket.connect` opened. */
+export interface NativeWebSocket {
+    /** Sends text, or bytes. Rejects once the socket is closed. */
+    send(message: string | Uint8Array): Promise<void>;
+    /**
+     * Calls `callback` with each message, text or bytes, and returns a function that stops it.
+     * Messages that arrive before the first callback wait for it.
+     */
+    onMessage(callback: (message: string | Uint8Array) => void): () => void;
+    /**
+     * Calls `callback` when the socket closes, by either side or because the connection broke.
+     * Connect again there. Returns a function that stops it.
+     */
+    onClose(callback: (closed: SocketClosed) => void): () => void;
+    /** Closes the socket. Does nothing once it is closed. */
+    close(): Promise<void>;
+}
+
+/** Callbacks of the page, and what to tell them. What comes before the first callback waits for it. */
+function audience<T>(): { tell(value: T): void; listen(callback: (value: T) => void): () => void } {
+    const callbacks = new Set<(value: T) => void>();
+    let early: T[] | undefined = [];
+
+    const tell = (value: T) => {
+        if (early) {
+            early.push(value);
+
+            return;
+        }
+
+        for (const callback of [...callbacks]) {
+            try {
+                callback(value);
+            } catch (error) {
+                console.error(error);
+            }
+        }
+    };
+
+    return {
+        tell,
+        listen(callback) {
+            // Its own function, so a callback added twice is called twice, and stops one at a time.
+            const hear = (value: T) => callback(value);
+            callbacks.add(hear);
+            // Later, so the page has the function that stops it before the first call.
+            queueMicrotask(() => {
+                const waiting = early ?? [];
+                early = undefined;
+                waiting.forEach(tell);
+            });
+
+            return () => void callbacks.delete(hear);
+        },
+    };
+}
+
+/**
+ * A channel that keeps the order in which the app sent its messages. Tauri sends a long one another
+ * way, so a short one may overtake it. Calls `ended` when the app sends no more.
+ */
+function orderedChannel(hear: (message: unknown) => void, ended: () => void): { argument: string; forget(): void } {
+    const tauri = internals() as TauriInternals & { transformCallback(callback: (raw: unknown) => void): number };
+    const waiting = new Map<number, ChannelMessage>();
+    let next = 0;
+
+    const id = tauri.transformCallback((raw) => {
+        const arrived = raw as ChannelMessage & { index: number };
+        waiting.set(arrived.index, arrived);
+
+        for (let message = waiting.get(next); message; message = waiting.get(next)) {
+            waiting.delete(next);
+            next += 1;
+
+            if (message.end) {
+                forget();
+                ended();
+            } else {
+                hear(message.message);
+            }
+        }
+    });
+    const forget = () => tauri.unregisterCallback?.(id);
+
+    return { argument: `__CHANNEL__:${id}`, forget };
+}
+
+/** What the websocket plugin sends the page: a message, or text that says what broke the connection. */
+type SocketMessage =
+    | string
+    | { type: 'Text'; data: string }
+    | { type: 'Binary' | 'Ping' | 'Pong'; data: number[] }
+    | { type: 'Close'; data: SocketClosed | null };
+
+/**
+ * WebSockets that the app opens itself, for a server that needs headers a browser can't send. The
+ * app reaches your own server and the `hosts` under [network] in lairport.toml, and no other.
+ * Every script on your pages can reach them too.
+ *
+ * ```ts
+ * const socket = await native.websocket.connect('wss://ws.acme.com', { headers: { Authorization: `Bearer ${token}` } });
+ *
+ * socket.onMessage((message) => console.log(message));
+ * await socket.send('Hello');
+ * ```
+ *
+ * Needs `websocket = true` under [plugins]. In a browser it throws an `UnsupportedError`: use
+ * `new WebSocket(url)` there.
+ */
+const websocket = {
+    /** Opens a connection to `url`, and resolves once the server accepts it. Close it when your page is done with it. */
+    async connect(url: string | URL, options: { headers?: HeadersInit } = {}): Promise<NativeWebSocket> {
+        if (!internals()) {
+            throw new UnsupportedError(
+                '`native.websocket.connect` needs the app. In a browser, use `new WebSocket(url)`.',
+                'websocket',
+                'websocket',
+            );
+        }
+
+        const messages = audience<string | Uint8Array>();
+        const closes = audience<SocketClosed>();
+        let closing = false;
+        let closed = false;
+
+        const close = (how: SocketClosed) => {
+            if (!closed) {
+                closed = true;
+                closes.tell(how);
+            }
+        };
+        const hear = (raw: unknown) => {
+            const message = raw as SocketMessage;
+
+            if (typeof message === 'string') {
+                close({ code: 1006, reason: message });
+            } else if (message.type === 'Text') {
+                messages.tell(message.data);
+            } else if (message.type === 'Binary') {
+                messages.tell(new Uint8Array(message.data));
+            } else if (message.type === 'Close') {
+                close(message.data ?? { code: 1005, reason: '' });
+            }
+        };
+        const channel = orderedChannel(hear, () => close({ code: 1006, reason: '' }));
+        let id: number;
+
+        try {
+            id = (await call<number>('plugin:websocket|connect', {
+                url: String(url),
+                onMessage: channel.argument,
+                ...(options.headers && { config: { headers: [...new Headers(options.headers).entries()] } }),
+            })) as number;
+        } catch (error) {
+            channel.forget();
+
+            throw error;
+        }
+
+        return {
+            async send(message) {
+                if (closing || closed) {
+                    throw new NativeError('This socket is closed. Open a new one with `native.websocket.connect`.', 'closed', 'websocket');
+                }
+
+                await call('plugin:websocket|send', {
+                    id,
+                    message: typeof message === 'string' ? { type: 'Text', data: message } : { type: 'Binary', data: Array.from(message) },
+                });
+            },
+
+            onMessage: messages.listen,
+            onClose: closes.listen,
+
+            async close() {
+                if (closing || closed) {
+                    return;
+                }
+
+                closing = true;
+                await call('plugin:websocket|send', {
+                    id,
+                    message: { type: 'Close', data: { code: 1000, reason: 'Disconnected by client' } },
+                });
+            },
+        };
+    },
+};
+
 /** Calls a plugin that only the desktop app has, for `native.<method>`. */
 async function callDesktop<T>(method: string, plugin: string, command: string, args?: Record<string, unknown>): Promise<T> {
     if (!native.isDesktop()) {
@@ -6534,6 +6911,8 @@ export const native = {
     updates,
     log,
     nfc,
+    http,
+    websocket,
     autostart,
     process: appProcess,
     window: appWindow,

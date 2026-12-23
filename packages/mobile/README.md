@@ -92,6 +92,8 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.nfc.available()` | Whether this phone can read NFC tags now. Needs `nfc = true` and `permissions.nfc`. | `false` |
 | `native.nfc.scan(options?)` | Waits for a tag, and answers `{ id, kind, records }`. Each record has `text` or `url`, and its `bytes`. `options.message` is what the sheet on iOS says. Android shows nothing, so your page has to ask for the tag. Throws on the desktop. Needs `nfc = true` and `permissions.nfc`. | Throws. |
 | `native.nfc.write(records)` | Waits for a tag, and writes records such as `{ text: 'Pump 7' }` and `{ url: 'https://acme.com/pumps/7' }` in place of what it had. Throws on the desktop. Needs `nfc = true` and `permissions.nfc`. | Throws. |
+| `native.http.fetch(url, init?)` | `fetch` through the app, without CORS, to your own server and the `hosts` under `[network]`. It takes what `window.fetch` takes, and streams the answer. It has its own cookies, so it isn't signed in as the page is. Every script on your pages can use it. Needs `http = true`. | `window.fetch`, with CORS. |
+| `native.websocket.connect(url, options?)` | A WebSocket through the app, to your own server and the `hosts` under `[network]`, with `.send(message)`, `.onMessage(callback)`, `.onClose(callback)`, and `.close()`. Messages are text or a `Uint8Array`. `options.headers` are sent as it connects. Needs `websocket = true`. | Throws. Use `WebSocket`. |
 | `native.autostart.enable()`, `.disable()`, `.enabled()` | Opens the desktop app when the user logs in to the computer. Throws on phones. Needs `autostart = true`. | Throws. |
 | `native.process.exit()`, `.restart()` | Quits or restarts the desktop app. Throws on phones. Needs `process = true`. | Throws. |
 | `native.window.moveTo(position)` | Moves the desktop app's window to `'top-left'`, `'top-center'`, `'top-right'`, `'left-center'`, `'center'`, `'right-center'`, `'bottom-left'`, `'bottom-center'`, or `'bottom-right'`. Throws on phones. Needs `positioner = true`. | Throws. |
@@ -105,4 +107,4 @@ The [JavaScript Adapter](https://docs.lairport.app/js-adapter/) guide gives each
 
 ## License
 
-This package is open source under the MIT license. See [LICENSE](./LICENSE). Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
+This package is open source under the MIT license. See [LICENSE](./LICENSE). `native.http.fetch` has code from Tauri's HTTP plugin, copyright 2019-2023 Tauri Programme within The Commons Conservancy, under the same license. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.

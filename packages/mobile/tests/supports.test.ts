@@ -127,6 +127,7 @@ describe('the table behind supports()', () => {
         'db.transaction': [[]],
         'db.migrate': [{}],
         'nfc.write': [[{ text: 'Hi' }]],
+        'http.fetch': ['https://a.test'],
         'window.moveTo': ['center'],
     };
 
