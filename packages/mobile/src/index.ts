@@ -4397,10 +4397,51 @@ type FormValue = string | number | boolean | null | FormValue[] | { [key: string
 /** How a native screen sends its form, as its route takes it, such as `patch` for an update. */
 type FormMethod = 'post' | 'put' | 'patch' | 'delete';
 
+/** A file in a native screen's form, with its contents in base64. */
+interface FormFile {
+    field: string;
+    name: string;
+    type: string;
+    data: string;
+}
+
+/** The most that the files of one native form may hold: 10 MB. Larger ones would stall the page. */
+const LARGEST_FORM_FILES = 10 * 1024 * 1024;
+
+/** The options native screens use for a visit. Inertia 3 has them all, and Inertia 2 ignores those it lacks. */
+interface InertiaVisitOptions {
+    method?: FormMethod;
+    data?: Record<string, FormValue | File>;
+    replace?: boolean;
+    preserveState?: boolean;
+    preserveScroll?: boolean;
+    preserveUrl?: boolean;
+    preserveErrors?: boolean;
+    only?: string[];
+    reset?: string[];
+    headers?: Record<string, string>;
+    forceFormData?: boolean;
+    onStart?: () => void;
+    onProgress?: (progress?: { percentage?: number }) => void;
+    onSuccess?: () => void;
+    onError?: () => void;
+    onFinish?: () => void;
+    /** For each answer of 400 or more, also an Inertia page. `false` leaves the page as it is. */
+    onHttpException?: (response: InertiaResponse) => false | void;
+    /** When no answer came. `false` stops Inertia's own `networkError` event. */
+    onNetworkError?: (error: Error) => false | void;
+}
+
+/** The parts of a failed response the app reads. Inertia gives header names in lower case. */
+interface InertiaResponse {
+    status: number;
+    headers: Record<string, string>;
+}
+
 /** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
 interface InertiaRouter {
-    visit(url: string, options?: { method?: FormMethod; data?: Record<string, FormValue> }): unknown;
-    reload(): unknown;
+    visit(url: string, options?: InertiaVisitOptions): unknown;
+    reload(options?: InertiaVisitOptions): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
     on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
@@ -4412,6 +4453,7 @@ interface InertiaRouter {
 interface InertiaPage {
     url: string;
     props: Record<string, unknown>;
+    scrollProps?: Record<string, { pageName: string; nextPage: string | number | null }>;
 }
 
 /** The parts of an Inertia visit the app reads. */
@@ -4422,10 +4464,174 @@ interface InertiaVisit {
 }
 
 interface RouterWindow {
-    __lairportVisit?: (url: string) => void;
-    __lairportPost?: (url: string, data: Record<string, FormValue>) => void;
-    __lairportReload?: () => void;
+    __lairportVisit?: (url: string, options?: Pick<InertiaVisitOptions, 'replace' | 'preserveState' | 'preserveScroll'>) => void;
+    /** Returns `true` when the form starts, and `false` when another one runs or its files are too large. */
+    __lairportPost?: (url: string, data: Record<string, FormValue>, files?: FormFile[]) => boolean;
+    __lairportReload?: (only?: string[]) => void;
+    __lairportMore?: (prop: string) => void;
     __lairportPage?: unknown;
+}
+
+/** Whether a native screen covers the page, which then can't show an error of its own. */
+function screenShown(): boolean {
+    return typeof document !== 'undefined' && document.documentElement?.dataset?.lairportScreen !== undefined;
+}
+
+/** Tells the app that a visit of a native screen started or ended, so the screen can show it. */
+function tellProgress(kind: 'page' | 'form' | 'more', running: boolean, percent?: number): void {
+    tellApp('plugin:lairport|visit_progress', { kind, running, ...(percent !== undefined && { percent }) });
+}
+
+/** Has the app say that a visit of a native screen failed. A `status` of 0 means that no answer came. */
+function tellFailure(visit: string, status: number, reason?: 'expired'): void {
+    if (status > 0) {
+        console.error(`${visit} failed with status ${status}.${status >= 500 ? " The server's log has the error." : ''}`);
+    }
+
+    tellApp('plugin:lairport|visit_failed', { status, ...(reason && { reason }) });
+}
+
+/** Keeps the native screen, and what was typed into it, when `visit` fails. */
+function keepScreen(visit: string): Pick<InertiaVisitOptions, 'onHttpException' | 'onNetworkError'> {
+    return {
+        onHttpException: ({ status }) => {
+            if (screenShown()) {
+                tellFailure(visit, status);
+
+                return false;
+            }
+        },
+        onNetworkError: (error) => {
+            if (screenShown()) {
+                // Inertia also ends here when the next page's own code fails to load.
+                console.error(`${visit} got no answer.`, error);
+                tellFailure(visit, 0);
+
+                return false;
+            }
+        },
+    };
+}
+
+/** Whether the server refused a form's CSRF token. Laravel Rust sends a 403 with a header, and before 0.3 a 419. */
+function isExpired({ status, headers }: InertiaResponse): boolean {
+    return status === 419 || (status === 403 && headers['x-csrf-error'] !== undefined);
+}
+
+/** Decodes a form's file. Not with `fetch('data:')`, which a Content Security Policy can refuse. */
+function formFile({ name, type, data }: FormFile): File {
+    const text = atob(data);
+    const bytes = new Uint8Array(text.length);
+
+    for (let index = 0; index < text.length; index++) {
+        bytes[index] = text.charCodeAt(index);
+    }
+
+    return new File([bytes], name, { type });
+}
+
+/** Sends the forms of native screens, one at a time. */
+function formSender(router: InertiaRouter): NonNullable<RouterWindow['__lairportPost']> {
+    let running = false;
+    // The last form until a page arrives. Sent again after a lost connection, it keeps its key, so
+    // `lairport::idempotent` can tell that it's the same one.
+    let unanswered: { form: string; key: string } | undefined;
+    const answered = () => {
+        unanswered = undefined;
+    };
+    router.on('navigate', answered);
+
+    return (url, { _method, ...data }, files = []) => {
+        if (running) {
+            return false;
+        }
+
+        const visit = `The form for ${url}`;
+        const uploads = files.map((file) => [file.field, formFile(file)] as const);
+
+        if (uploads.reduce((size, [, file]) => size + file.size, 0) > LARGEST_FORM_FILES) {
+            console.error(`${visit} has more than 10 MB of files. Upload larger ones from a web page with \`native.files.upload()\`.`);
+            tellApp('plugin:lairport|visit_failed', { status: 413 });
+
+            return false;
+        }
+
+        // `_method` in a screen's form picks its method, such as `patch`, as in a Laravel form.
+        const method = typeof _method === 'string' ? (_method.toLowerCase() as FormMethod) : 'post';
+        const form = JSON.stringify([url, method, data, files]);
+        const key = unanswered?.form === form ? unanswered.key : requestId();
+        unanswered = { form, key };
+
+        const kept = keepScreen(visit);
+        let expired: number | undefined;
+        let sent: number | undefined;
+        const finish = () => {
+            running = false;
+            tellProgress('form', false);
+        };
+
+        router.visit(url, {
+            // The server reads files only from a POST, and looks for `_method` in its first field.
+            ...(uploads.length > 0
+                ? { method: 'post', data: { ...(method !== 'post' && { _method: method }), ...data, ...Object.fromEntries(uploads) }, forceFormData: true }
+                : { method, data }),
+            headers: { 'Idempotency-Key': key },
+            ...kept,
+            onStart: () => {
+                running = true;
+                tellProgress('form', true);
+            },
+            onProgress: (progress) => {
+                const percent = progress?.percentage;
+
+                if (percent !== undefined && percent !== sent) {
+                    sent = percent;
+                    tellProgress('form', true, percent);
+                }
+            },
+            onSuccess: answered,
+            onError: answered,
+            onHttpException: (response) => {
+                if (screenShown() && isExpired(response)) {
+                    expired = response.status;
+
+                    return false;
+                }
+
+                return kept.onHttpException?.(response);
+            },
+            onFinish: () => {
+                if (expired === undefined) {
+                    return finish();
+                }
+
+                // The page's props bring a new token, so the form waits for them before the user tries again.
+                const status = expired;
+                expired = undefined;
+                let reloading = false;
+                const refreshed = () => {
+                    finish();
+                    tellFailure(visit, status, 'expired');
+                };
+                router.reload({
+                    onStart: () => {
+                        reloading = true;
+                    },
+                    onHttpException: () => false,
+                    onNetworkError: () => false,
+                    onFinish: refreshed,
+                });
+
+                // A `before` listener of the page can stop the reload.
+                if (!reloading) {
+                    refreshed();
+                }
+            },
+        });
+
+        // Inertia starts a visit at once, unless a `before` listener of the page stops it.
+        return running;
+    };
 }
 
 /**
@@ -4443,14 +4649,68 @@ export function connectRouter(router: InertiaRouter): void {
 
     routerConnected = true;
     const shell = window as unknown as RouterWindow;
-    shell.__lairportVisit = (url) => router.visit(url);
-    // `_method` in a screen's form picks its method, such as `patch`, as in a Laravel form.
-    shell.__lairportPost = (url, { _method, ...data }) => {
-        const method = typeof _method === 'string' ? (_method.toLowerCase() as FormMethod) : 'post';
-        router.visit(url, { method, data });
+    // Native screens and the tab bar of a web page both visit through here. A web page has Inertia's
+    // own progress bar and error dialog, so the app hears only about the visits of a screen.
+    shell.__lairportVisit = (url, options = {}) => {
+        let told = false;
+        router.visit(url, {
+            ...options,
+            onStart: () => {
+                told = screenShown();
+                if (told) {
+                    tellProgress('page', true);
+                }
+            },
+            onFinish: () => {
+                if (told) {
+                    tellProgress('page', false);
+                }
+            },
+            // Your app's own error page shows as any page does. Without a connection, the app's
+            // script opens the offline page.
+            onHttpException: ({ status, headers }) => {
+                if (screenShown() && headers['x-inertia'] === undefined) {
+                    tellFailure(`The visit to ${url}`, status);
+
+                    return false;
+                }
+            },
+        });
     };
-    // A native screen's pull to refresh asks for the page's props again, keeping its state.
-    shell.__lairportReload = () => router.reload();
+    shell.__lairportPost = formSender(router);
+    // A native screen's pull to refresh asks for the page's props again, keeping its state. A list
+    // starts again from its first page, which Inertia would otherwise add to the rows it has.
+    shell.__lairportReload = (only = []) => {
+        const { scrollProps = {} } = (shell.__lairportPage ?? {}) as Partial<InertiaPage>;
+        const reset = only.filter((prop) => prop in scrollProps);
+        router.reload({ ...(only.length > 0 && { only }), ...(reset.length > 0 && { reset }), ...keepScreen('The reload of the page') });
+    };
+    // Adds the next page of a list to its rows, as Inertia's `<InfiniteScroll>` does.
+    let loadingMore = false;
+    shell.__lairportMore = (prop) => {
+        const scroll = (shell.__lairportPage as InertiaPage | undefined)?.scrollProps?.[prop];
+
+        if (loadingMore || !scroll || scroll.nextPage === null) {
+            return;
+        }
+
+        router.reload({
+            data: { [scroll.pageName]: scroll.nextPage },
+            only: [prop],
+            preserveUrl: true,
+            preserveErrors: true,
+            headers: { 'X-Inertia-Infinite-Scroll-Merge-Intent': 'append' },
+            ...keepScreen(`Loading more of ${prop}`),
+            onStart: () => {
+                loadingMore = true;
+                tellProgress('more', true);
+            },
+            onFinish: () => {
+                loadingMore = false;
+                tellProgress('more', false);
+            },
+        });
+    };
     router.on('before', (event) => {
         tellApp('plugin:lairport|visiting', { url: event.detail.visit.url.href });
     });

@@ -1796,7 +1796,7 @@ describe('the Inertia router', () => {
             };
 
             shell.__lairportVisit('http://localhost/receipts?page=2');
-            expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2');
+            expect(visit).toHaveBeenCalledWith('http://localhost/receipts?page=2', expect.any(Object));
 
             listeners.before({ detail: { visit: { url: new URL('http://localhost/receipts/new') } } });
             expect(invoke).toHaveBeenCalledWith('plugin:lairport|visiting', { url: 'http://localhost/receipts/new' });
@@ -1805,9 +1805,9 @@ describe('the Inertia router', () => {
             // such as a profile's PATCH, and the page that comes back, even to the same URL with errors,
             // is kept for the screen.
             shell.__lairportPost('/login', { email: 'a@b.c' });
-            expect(visit).toHaveBeenCalledWith('/login', { method: 'post', data: { email: 'a@b.c' } });
+            expect(visit).toHaveBeenCalledWith('/login', expect.objectContaining({ method: 'post', data: { email: 'a@b.c' } }));
             shell.__lairportPost('/settings/profile', { _method: 'PATCH', name: 'Ada' });
-            expect(visit).toHaveBeenCalledWith('/settings/profile', { method: 'patch', data: { name: 'Ada' } });
+            expect(visit).toHaveBeenCalledWith('/settings/profile', expect.objectContaining({ method: 'patch', data: { name: 'Ada' } }));
             const page = { component: 'auth/Login', url: '/login', props: { status: 'Welcome', errors: {} } };
             listeners.navigate({ detail: { page } });
             expect(shell.__lairportPage).toBe(page);
