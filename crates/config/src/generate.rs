@@ -242,11 +242,14 @@ const COMMANDS: &[&str] = &[
     "keep_awake",
     "header_actions",
     "open_server",
+    "server_opened",
 ];
 
+/// The commands of the connect page alone, which `capabilities/connect.json` gives it.
+const FOR_CONNECT_PAGE: &[&str] = &["open_server", "server_opened"];
+
 fn main() {
-    // Only the connect page may open a server, with `capabilities/connect.json`.
-    let for_pages = COMMANDS.iter().filter(|command| **command != "open_server");
+    let for_pages = COMMANDS.iter().filter(|command| !FOR_CONNECT_PAGE.contains(command));
     let for_pages = for_pages.map(|command| format!("allow-{}", command.replace('_', "-")));
     let for_pages = tauri_build::DefaultPermissionRule::Allow(for_pages.collect());
     let lairport = tauri_build::InlinedPlugin::new();
@@ -619,6 +622,10 @@ class LairportHeaderActionsArgs: Decodable {
     let menu: [LairportHeaderItem]
 }
 
+class LairportServerOpenedArgs: Decodable {
+    let addresses: [String]
+}
+
 // Xcode 16's SDK marks the handler with the main actor, and WebKit finds the method only when its
 // type is the SDK's.
 #if compiler(>=6.0)
@@ -784,12 +791,19 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // stack again.
     private var currentTab: Int?
     private var stacks: [Int: [URL]] = [:]
+    // The tab of the last page in the history. While a full load is on its way, `currentTab` is the
+    // new page's already.
+    private var lastTab: Int?
     // The last page shown and its place in the WebView's history, which tell a page that replaced
     // it from one that came after it.
     private var lastPage: (index: Int, url: URL)?
     // The app's own server, which its tabs and menu open on: `server.url`, this machine under
     // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
     private var appOrigin: URL?
+    // The addresses of the server picked on the connect page, the one the user picked first. Its
+    // first page can be another host's, such as a login provider's that it sends guests to.
+    private var pickedAddresses: [String] = []
+    private var pickedServer: URL? { pickedAddresses.first.flatMap { URL(string: $0) } }
     // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
     private var routeValues: [String: String] = [:]
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
@@ -1060,7 +1074,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         return LairportRule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation }, saveOffline: last { $0.saveOffline })
     }
 
-    // From the first page's server: its /.well-known/lairport/path-configuration.json, which
+    // The rule of a page in the history, or nil on another host, whose pages have none: they aren't
+    // the app's, so they open as any page does, with the header.
+    private func rule(of url: URL) -> LairportRule? {
+        onServer(url) ? rule(for: url.path) : nil
+    }
+
+    // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
     // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
@@ -1075,6 +1095,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var rulesFetched: Date?
     private func fetchRules(_ page: URL) {
         guard let current = origin(page) else { return }
+        // Only the app's own server has its rules, not another allowed host.
+        if let own = appOrigin ?? pickedServer, !sameServer(current, own) { return }
         let server = sameServer(current, rulesServer) ? rulesServer! : current
         if server != rulesServer {
             guard rulesServer == nil || picksServer else { return }
@@ -1165,10 +1187,21 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Whether two addresses are one server's. A site that moves has two, and sends its pages from
-    // the old one to the new one.
+    // the old one to the new one. A server the user picked can add https or `www.` to its address.
     private func sameServer(_ a: URL?, _ b: URL?) -> Bool {
         guard let a = a, let b = b else { return false }
-        return a == b || (serverAddresses.contains(a.absoluteString) && serverAddresses.contains(b.absoluteString))
+        return a == b || [serverAddresses, pickedAddresses].contains {
+            $0.contains(a.absoluteString) && $0.contains(b.absoluteString)
+        }
+    }
+
+    // `server_opened`: the connect page is about to go to the server at these addresses.
+    @objc public func serverOpened(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(LairportServerOpenedArgs.self)
+        DispatchQueue.main.async {
+            self.pickedAddresses = args.addresses
+            invoke.resolve()
+        }
     }
 
     private func follow() {
@@ -1186,6 +1219,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 restore(webview)
             }
             currentTab = nil
+            lastTab = nil
             stacks.removeAll()
             tabLanding = nil
             appOrigin = nil
@@ -1201,6 +1235,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             return
         }
         if url.scheme == "lairport" { return followOfflinePage(webview) }
+        if appOrigin == nil { appOrigin = pickedServer }
         if appOrigin == nil || sameServer(origin(url), appOrigin) { appOrigin = origin(url) }
         let elsewhere = origin(url) != appOrigin
         // A full load gives its address before the page is in the history.
@@ -1211,7 +1246,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if !arriving { lastPage = (history.backList.count, url) }
         let path = url.path
         let page = path.isEmpty ? "/" : path
-        let rule = rule(for: page)
+        let rule = rule(of: url)
         // Tauri turns bouncing off, and without it a pull down never reaches the refresh control.
         let pulls = rule?.pullToRefresh ?? true
         webview.scrollView.refreshControl = pulls ? refresh : nil
@@ -1243,10 +1278,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 tabTapped = false
             }
         }
-        if let replaced = replaced, let tab = currentTab, stacks[tab]?.last == replaced {
+        if let replaced = replaced, let tab = lastTab, stacks[tab]?.last == replaced {
             stacks[tab]?.removeLast()
         }
         currentTab = current
+        if !arriving { lastTab = current }
         if let current = current, !arriving {
             let root = segments(page).count == segments(tabs[current].path).count || url == tabLanding
             stacks[current] = stacked(url, on: stacks[current] ?? [], root: root, replaced: replaced != nil)
@@ -2232,7 +2268,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // Goes back past every page the sheet showed, to the last one before it that isn't a sheet's.
     private func closeToPage(_ webview: WKWebView) {
         let pages = webview.backForwardList.backList.map { $0.url }
-        let under = pages.lastIndex { $0.scheme != "lairport" && !(rule(for: $0.path)?.modal ?? false) }
+        let under = pages.lastIndex { $0.scheme != "lairport" && !(rule(of: $0)?.modal ?? false) }
         if let under = under, origin(pages[under]) != nil {
             webview.evaluateJavaScript("history.go(\(under - pages.count))")
         } else {
@@ -2601,7 +2637,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // it when it is already open. When no page of the server has shown yet, that is the server the
     // offline page waits for.
     private func open(_ path: String, fromTab: Bool = false) {
-        guard let webview = webview, let url = webview.url, let server = appOrigin ?? offlinePage(),
+        guard let webview = webview, let url = webview.url, let server = appOrigin ?? pickedServer ?? offlinePage(),
             let target = URL(string: path, relativeTo: server)?.absoluteURL else { return }
         let landedHere = fromTab && url == tabLanding && tabs.firstIndex { $0.path == path } == currentTab
         if (origin(target) == origin(url) && target.path == url.path && url.query == nil) || landedHere {
@@ -2803,6 +2839,11 @@ class ConnectBarsArgs {
 }
 
 @InvokeArg
+class ServerOpenedArgs {
+    var addresses: List<String> = listOf()
+}
+
+@InvokeArg
 class VisitArgs {
     var url: String = ""
     var animate: Boolean = false
@@ -2959,6 +3000,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The tab the page is under, and each tab's stack of pages. Tapping a tab opens the top of
     // its stack again.
     private var currentTab: Int? = null
+    // The tab of the last page in the history. While a page the app loads is on its way,
+    // `currentTab` is the new page's already.
+    private var lastTab: Int? = null
     // Route parameters such as `household` in /{household}/lists, from the pages seen so far.
     private val routeValues = mutableMapOf<String, String>()
     private val stacks = mutableMapOf<Int, List<String>>()
@@ -2968,6 +3012,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The app's own server, which its tabs and menu open on: `server.url`, this machine under
     // `dev`, or the one picked on the connect page. A page of another allowed host is not under a tab.
     private var appOrigin: String? = null
+    // The addresses of the server picked on the connect page, the one the user picked first. Its
+    // first page can be another host's, such as a login provider's that it sends guests to.
+    private var pickedAddresses = listOf<String>()
     private var header: MaterialToolbar? = null
     // The drawing of each built-in icon, for the page's own buttons.
     private val icons = mapOf<String, Int>(
@@ -3504,7 +3551,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         )
     }
 
-    // From the first page's server: its /.well-known/lairport/path-configuration.json, which
+    // The rule of a page in the history. Another host's pages have none: they aren't the app's, so
+    // they open as any page does, with the header.
+    private fun ruleOf(url: String): PageRule =
+        if (onServer(url)) rule(Uri.parse(url).path ?: "/") else PageRule(true, true, "push", false)
+
+    // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
     // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
@@ -3520,6 +3572,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var rulesFetched: Long? = null
     private fun fetchRules(webView: WebView, url: String) {
         val current = origin(url) ?: return
+        // Only the app's own server has its rules, not another allowed host.
+        val own = appOrigin ?: pickedAddresses.firstOrNull()
+        if (own != null && !sameServer(current, own)) return
         val server = rulesServer?.takeIf { sameServer(current, it) } ?: current
         if (server != rulesServer) {
             if (rulesServer != null && !picksServer) return
@@ -3607,9 +3662,19 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun onServer(url: String?): Boolean = url != null && sameServer(origin(url), appOrigin)
 
     // Whether two addresses are one server's. A site that moves has two, and sends its pages from
-    // the old one to the new one.
+    // the old one to the new one. A server the user picked can add https or `www.` to its address.
     private fun sameServer(a: String?, b: String?): Boolean =
-        a != null && b != null && (a == b || (a in serverAddresses && b in serverAddresses))
+        a != null && b != null && (a == b || listOf(serverAddresses, pickedAddresses).any { a in it && b in it })
+
+    // `server_opened`: the connect page is about to go to the server at these addresses.
+    @Command
+    fun serverOpened(invoke: Invoke) {
+        val args = invoke.parseArgs(ServerOpenedArgs::class.java)
+        activity.runOnUiThread {
+            pickedAddresses = args.addresses
+            invoke.resolve()
+        }
+    }
 
     // `java.net.URI` refuses characters that Chromium leaves in an address, such as `|`.
     private fun resolve(base: String?, url: String): String? = runCatching { java.net.URL(java.net.URL(base), url).toString() }.getOrNull()
@@ -3634,6 +3699,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             closeSheet()
             turn = null
             currentTab = null
+            lastTab = null
             stacks.clear()
             tabLanding = null
             appOrigin = null
@@ -3647,6 +3713,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             paint(activity.resources.configuration)
         }
         if (Uri.parse(page).host == "lairport.localhost") return followOfflinePage(webView, page)
+        if (appOrigin == null) appOrigin = pickedAddresses.firstOrNull()
         if (appOrigin == null || sameServer(origin(page), appOrigin)) appOrigin = origin(page)
         val elsewhere = origin(page) != appOrigin
         // A page the app loads gives its address before it is in the history.
@@ -3656,7 +3723,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val wentBack = lastPage?.let { history.currentIndex < it.first } ?: false
         if (!arriving) lastPage = history.currentIndex to page
         val path = Uri.parse(page).path ?: "/"
-        val rule = rule(path)
+        val rule = ruleOf(page)
         refresh?.isRefreshing = false
         refresh?.isEnabled = rule.pullToRefresh
         if (!arriving) arrive(page, history)
@@ -3678,11 +3745,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             tabLanding = webView.url
             tabTapped = false
         }
-        val left = currentTab
+        val left = lastTab
         if (replaced != null && left != null && stacks[left]?.lastOrNull() == replaced) {
             stacks[left] = stacks[left].orEmpty().dropLast(1)
         }
         currentTab = current
+        if (!arriving) lastTab = current
         if (current != null && !arriving) {
             val root = segments(path).size == segments(tabs[current].path).size || page == tabLanding
             stacks[current] = stacked(page, stacks[current].orEmpty(), root, replaced != null)
@@ -4327,8 +4395,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val history = webView.copyBackForwardList()
         val pages = (0 until history.currentIndex).map { history.getItemAtIndex(it).url }
         val under = pages.indexOfLast { url ->
-            val page = Uri.parse(url)
-            page.host != "lairport.localhost" && !rule(page.path ?: "/").modal
+            Uri.parse(url).host != "lairport.localhost" && !ruleOf(url).modal
         }
         if (under >= 0 && origin(pages[under]) != null) {
             webView.evaluateJavascript("history.go(${under - history.currentIndex})", null)
@@ -4471,7 +4538,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Where a tab or menu link opens: on the app's own server, whatever page shows. When no page of
     // the server has shown yet, that is the server the offline page waits for.
     private fun address(webView: WebView, path: String): String? =
-        (appOrigin ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }
+        (appOrigin ?: pickedAddresses.firstOrNull() ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }
 
     private fun open(webView: WebView, tab: Tab) {
         val target = address(webView, tab.path) ?: return
@@ -5268,7 +5335,7 @@ impl Config {
                 "identifier": "connect",
                 "description": "Generated by lairport from lairport.toml. Do not edit.",
                 "windows": [MAIN_WINDOW],
-                "permissions": ["lairport:allow-open-server"],
+                "permissions": ["lairport:allow-open-server", "lairport:allow-server-opened"],
             });
             files.push(("connect".to_owned(), connect));
         }
@@ -8269,17 +8336,19 @@ mod servers {
         open.iter().any(|server| server.origin() == url.origin())
     }
 
-    /// Gives the pages of the server at `url` what `capabilities` gives the app's own server. Only
-    /// the connect page may call it, as `capabilities/connect.json` says.
+    /// Gives the pages of the server at `url` what `capabilities` gives the app's own server, and
+    /// returns the server's addresses, the one at `url` first. Only the connect page may call it, as
+    /// `capabilities/connect.json` says.
     #[tauri::command]
-    pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<(), String> {
+    pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<Vec<String>, String> {
         let url = Url::parse(url).map_err(|error| format!("{url} isn't an address: {error}."))?;
         let servers = opened_with(&url)?;
+        let addresses = servers.iter().map(|url| url.origin().ascii_serialization()).collect();
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         let new = |server: &&Url| !open.iter().any(|open| open.origin() == server.origin());
         let servers: Vec<Url> = servers.iter().filter(new).cloned().collect();
         if servers.is_empty() {
-            return Ok(());
+            return Ok(addresses);
         }
         let pages: Vec<String> = servers.iter().map(pages_of).collect();
         for capability in CAPABILITIES {
@@ -8301,7 +8370,7 @@ mod servers {
             app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
         }
         open.extend(servers);
-        Ok(())
+        Ok(addresses)
     }
 SERVER_RULES
 }

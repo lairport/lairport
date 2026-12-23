@@ -211,7 +211,10 @@
     // may ask for it, so a website that a server links to gets nothing.
     async function allow(url) {
         try {
-            await tauri?.invoke('plugin:lairport|open_server', { url: url.href });
+            const addresses = await tauri?.invoke('plugin:lairport|open_server', { url: url.href });
+            // The phone's tabs and rules are this server's, also when it sends guests to another
+            // host to log in. The desktop app has no such command.
+            await tauri?.invoke('plugin:lairport|server_opened', { addresses }).catch(() => {});
             return true;
         } catch (error) {
             fail(`The app can\u2019t open ${url.host}. ${error?.message ?? error}`);

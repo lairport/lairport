@@ -607,6 +607,7 @@ fn rule_patterns_use_syntax_phones_share() {
         r"^/(?<id>\d+)$",
         r"\A/a\z",
         r"\x{2F}a",
+        r"caf\u00e9\U000000e9",
         "[a-z&&[^b]]",
         "[a-z--b]",
         "(?i)/a",
@@ -634,6 +635,8 @@ fn rule_patterns_use_syntax_phones_share() {
         ("(?U)a+(?i)[a~~b](?U:b+)", "Write it without the flag `U` and `~~`."),
         (r"\<new\b{end}", r"Write `\bnew\b`."),
         ("/a}", r"Write `/a\}`."),
+        (r"^/caf\u{e9}$", r"Write `^/caf\x{e9}$`."),
+        (r"\U{1F600}[\u{41}\u{61}-\U{7a}]", r"Write `\x{1f600}[\x{41}\x{61}-\x{7a}]`."),
         (r"\pL[\PN]", r"Write `\p{L}[\P{N}]`."),
     ] {
         assert_eq!(warnings(pattern), [format!("`{pattern}` is not a pattern every phone can read. {fix}")]);
@@ -903,10 +906,12 @@ fn macos_has_a_go_menu() {
 fn windows_signing() {
     let config =
         |keys: &str| Config::parse(&format!("{MINIMAL}\n[desktop.windows]\n{keys}\n"), "lairport.toml").unwrap();
-    let certificate = config("certificate_thumbprint = \"A1B2\"\ntimestamp_url = \"http://timestamp.digicert.com\"");
+    let certificate = config(
+        "certificate_thumbprint = \"A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2\"\ntimestamp_url = \"http://timestamp.digicert.com\"",
+    );
     assert_eq!(
         certificate.tauri_config()["bundle"]["windows"],
-        json!({ "certificateThumbprint": "A1B2", "timestampUrl": "http://timestamp.digicert.com" })
+        json!({ "certificateThumbprint": "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2", "timestampUrl": "http://timestamp.digicert.com" })
     );
     let command = config(r#"sign_command = ["trusted-signing-cli", "-d", "Acme Notes", "%1"]"#);
     assert_eq!(
@@ -921,7 +926,9 @@ fn windows_signing() {
     assert_eq!(unsigned.tauri_config()["bundle"].get("windows"), None);
 
     assert_eq!(
-        only_problem("[desktop.windows]\ncertificate_thumbprint = \"A1B2\"\nsign_command = [\"sign\", \"%1\"]"),
+        only_problem(
+            "[desktop.windows]\ncertificate_thumbprint = \"A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2\"\nsign_command = [\"sign\", \"%1\"]"
+        ),
         (
             "desktop.windows.sign_command".into(),
             10,
@@ -929,6 +936,37 @@ fn windows_signing() {
             "keep one of them".into()
         )
     );
+    // `signtool` would refuse these after the whole build.
+    for thumbprint in ["", "A1B2", "A1 B2 C3 D4 E5 F6 A1 B2 C3 D4 E5 F6 A1 B2", &"G".repeat(40)] {
+        assert_eq!(
+            only_problem(&format!("[desktop.windows]\ncertificate_thumbprint = \"{thumbprint}\"")),
+            (
+                "desktop.windows.certificate_thumbprint".into(),
+                9,
+                format!("`{thumbprint}` is not a certificate's SHA-1 thumbprint"),
+                "use the 40 hexadecimal digits in the certificate's details, without spaces".into()
+            )
+        );
+    }
+    // Tauri uses it only with a certificate.
+    for (command, line, help) in [
+        ("", 9, "add `certificate_thumbprint`, or remove `timestamp_url`"),
+        (
+            "sign_command = [\"sign\", \"%1\"]\n",
+            10,
+            "remove it, and name the timestamp server in the arguments of `sign_command`",
+        ),
+    ] {
+        assert_eq!(
+            only_problem(&format!("[desktop.windows]\n{command}timestamp_url = \"http://timestamp.acme.com\"")),
+            (
+                "desktop.windows.timestamp_url".into(),
+                line,
+                "`desktop.windows.timestamp_url` needs `certificate_thumbprint`".into(),
+                help.into()
+            )
+        );
+    }
     // Tauri fills in only an argument that is `%1` and nothing else.
     for command in [r#"["sign"]"#, "[]", r#"["%1"]"#, r#"["sign", "--in=%1"]"#] {
         assert_eq!(
@@ -1350,7 +1388,7 @@ fn only_a_server_the_user_opens_gets_native_access() {
             assert!(!file.contents.contains("://*:*/*"), "{} opens native code to any server", file.path);
         }
         let connect: serde_json::Value = serde_json::from_str(contents("capabilities/connect.json")).unwrap();
-        assert_eq!(connect["permissions"], json!(["lairport:allow-open-server"]));
+        assert_eq!(connect["permissions"], json!(["lairport:allow-open-server", "lairport:allow-server-opened"]));
         assert!(connect.get("remote").is_none(), "{connect}");
 
         let config = config.tauri_config();
@@ -1374,9 +1412,10 @@ fn only_a_server_the_user_opens_gets_native_access() {
         }
     }
 
-    // Pages have every command of the app's own plugin but this one.
+    // Pages have every command of the app's own plugin but the connect page's.
     let build = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
-    assert!(build.contains(r#"COMMANDS.iter().filter(|command| **command != "open_server")"#), "{build}");
+    assert!(build.contains(r#"FOR_CONNECT_PAGE: &[&str] = &["open_server", "server_opened"];"#), "{build}");
+    assert!(build.contains("COMMANDS.iter().filter(|command| !FOR_CONNECT_PAGE.contains(command))"), "{build}");
     assert!(build.contains("lairport.commands(COMMANDS).default_permission(for_pages)"), "{build}");
 }
 
@@ -4053,7 +4092,7 @@ fn the_offline_page_keeps_its_server() {
     assert!(offline.find("currentTab = tab(for: page)").unwrap() > bars, "{offline}");
     assert!(!offline.contains("stacks[") && !offline.contains("tabLanding"), "{offline}");
     let open = between(&ios, "    private func open(", "\n    }\n");
-    assert!(open.contains("let server = appOrigin ?? offlinePage(),"), "{open}");
+    assert!(open.contains("let server = appOrigin ?? pickedServer ?? offlinePage(),"), "{open}");
     assert!(open.contains("URL(string: path, relativeTo: server)"), "{open}");
     // The offline page is in no tab's stack, so Back there goes by history instead.
     let back = between(&ios, "    private func goBack() {", "\n    }\n");
@@ -4070,7 +4109,8 @@ fn the_offline_page_keeps_its_server() {
     }
     assert!(offline.find("currentTab = tabFor(path)").unwrap() > bars, "{offline}");
     assert!(!offline.contains("stacks[") && !offline.contains("tabLanding"), "{offline}");
-    assert!(android.contains("(appOrigin ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }"));
+    let address = between(&android, "    private fun address(", "\n\n");
+    assert!(address.contains("appOrigin ?: pickedAddresses.firstOrNull() ?: offlinePage(webView)"), "{address}");
     let open = between(&android, "    private fun open(", "\n    }\n");
     assert!(open.contains("address(webView, tab.path)"), "{open}");
     // The offline page has no rules of its own to fetch.
@@ -4100,6 +4140,9 @@ fn a_replaced_page_leaves_its_tabs_stack() {
     assert!(noted < follow.find("present(webview, page: page)").unwrap(), "{follow}");
     let dropped = follow.find("stacks[tab]?.removeLast()").unwrap();
     assert!(dropped < follow.find("currentTab = current\n").unwrap(), "the tab it was under: {follow}");
+    // `currentTab` is the new page's while a full load is on its way, before the page is replaced.
+    assert!(follow.contains("let tab = lastTab, stacks[tab]?.last == replaced"), "{follow}");
+    assert!(follow.contains("if !arriving { lastTab = current }"), "{follow}");
     assert!(follow.contains("if let current = current, !arriving {"), "{follow}");
     // A full load goes on the stack once it is in the history.
     assert!(between(&ios, "started: { [weak self] in", "\n        })").contains("self?.follow()"));
@@ -4113,6 +4156,7 @@ fn a_replaced_page_leaves_its_tabs_stack() {
     assert!(noted < follow.find("present(webView, path)").unwrap(), "{follow}");
     let dropped = follow.find("stacks[left] = stacks[left].orEmpty().dropLast(1)").unwrap();
     assert!(dropped < follow.find("currentTab = current\n").unwrap(), "{follow}");
+    assert!(follow.contains("val left = lastTab") && follow.contains("if (!arriving) lastTab = current"), "{follow}");
     // The WebView of a new activity has a history of its own.
     assert!(between(&android, "    fun reattach(", "\n    }\n").contains("lastPage = null"));
 }
@@ -4124,7 +4168,7 @@ fn closing_a_sheet_returns_to_the_page_under_it() {
     let ios = config.ios_plugin();
     assert!(between(&ios, "    private func closed() {", "\n    }\n").contains("closeToPage(webview)"));
     let close = between(&ios, "    private func closeToPage(", "\n    }\n");
-    assert!(close.contains(r#"$0.scheme != "lairport" && !(rule(for: $0.path)?.modal ?? false)"#), "{close}");
+    assert!(close.contains(r#"$0.scheme != "lairport" && !(rule(of: $0)?.modal ?? false)"#), "{close}");
     assert!(close.contains(r"history.go(\(under - pages.count))"), "{close}");
 
     let android = config.android_plugin();
@@ -4132,7 +4176,7 @@ fn closing_a_sheet_returns_to_the_page_under_it() {
     assert!(present.contains("setNavigationOnClickListener { closeToPage() }"), "{present}");
     assert!(present.contains("setOnClickListener { closeToPage() }"), "{present}");
     let close = between(&android, "    private fun closeToPage(", "\n    }\n");
-    assert!(close.contains(r#"page.host != "lairport.localhost" && !rule(page.path ?: "/").modal"#), "{close}");
+    assert!(close.contains(r#"host != "lairport.localhost" && !ruleOf(url).modal"#), "{close}");
     assert!(close.contains("history.go(${under - history.currentIndex})"), "{close}");
     // The phone's Back still goes one page back.
     assert!(android.contains("override fun handleOnBackPressed() = goBack()"));
@@ -4280,6 +4324,59 @@ fn another_hosts_page_is_under_no_tab() {
     assert!(connect.contains("appOrigin = nil"), "{connect}");
     let connect = between(&android, "        if (onConnectPage(webView)) {", "            return\n");
     assert!(connect.contains("appOrigin = null"), "{connect}");
+}
+
+/// A picked server that sent guests to a login host lost its tabs and menu to that host.
+#[test]
+fn the_picked_server_stays_the_apps_own() {
+    let config = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap();
+    let page = config.connect_page().unwrap();
+    let allow = between(&page, "    async function allow(url) {", "\n    }\n");
+    let opened = allow.find("const addresses = await tauri?.invoke('plugin:lairport|open_server'").unwrap();
+    assert!(opened < allow.find("invoke('plugin:lairport|server_opened', { addresses })").unwrap(), "{allow}");
+    assert!(config.plugins_rs().contains("-> Result<Vec<String>, String> {"));
+
+    let ios = config.ios_plugin();
+    assert!(between(&ios, "func serverOpened(", "\n    }\n").contains("self.pickedAddresses = args.addresses"));
+    let follow = between(&ios, "    private func follow() {", "\n    }\n");
+    let picked = follow.find("if appOrigin == nil { appOrigin = pickedServer }").unwrap();
+    assert!(picked < follow.find("appOrigin = origin(url)").unwrap(), "{follow}");
+    let same = between(&ios, "    private func sameServer(", "\n    }\n");
+    assert!(same.contains("[serverAddresses, pickedAddresses].contains"), "{same}");
+    let rules = between(&ios, "    private func fetchRules(", "\n    }\n");
+    let own = rules.find("if let own = appOrigin ?? pickedServer, !sameServer(current, own) { return }").unwrap();
+    assert!(own < rules.find("rulesServer = server").unwrap(), "{rules}");
+
+    let android = config.android_plugin();
+    assert!(between(&android, "fun serverOpened(", "\n    }\n").contains("pickedAddresses = args.addresses"));
+    let follow = between(&android, "    private fun follow(", "\n    }\n");
+    let picked = follow.find("if (appOrigin == null) appOrigin = pickedAddresses.firstOrNull()").unwrap();
+    assert!(picked < follow.find("appOrigin = origin(page)").unwrap(), "{follow}");
+    let same = between(&android, "    private fun sameServer(", "\n\n");
+    assert!(same.contains("listOf(serverAddresses, pickedAddresses).any { a in it && b in it }"), "{same}");
+    let rules = between(&android, "    private fun fetchRules(", "\n    }\n");
+    let own = rules.find("if (own != null && !sameServer(current, own)) return").unwrap();
+    assert!(own < rules.find("rulesServer = server").unwrap(), "{rules}");
+}
+
+/// A rule for the app's `/login` opened a login provider's `/login` in a sheet.
+#[test]
+fn rules_leave_another_hosts_pages_alone() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    assert!(
+        between(&ios, "    private func rule(of ", "\n    }\n").contains("onServer(url) ? rule(for: url.path) : nil")
+    );
+    let follow = between(&ios, "    private func follow() {", "\n    }\n");
+    let own = follow.find("appOrigin = origin(url)").unwrap();
+    assert!(own < follow.find("let rule = rule(of: url)").unwrap(), "{follow}");
+    let android = config.android_plugin();
+    let rule = between(&android, "    private fun ruleOf(", "\n\n");
+    assert!(rule.contains("if (onServer(url)) rule("), "{rule}");
+    assert!(rule.contains(r#"else PageRule(true, true, "push", false)"#), "{rule}");
+    let follow = between(&android, "    private fun follow(", "\n    }\n");
+    let own = follow.find("appOrigin = origin(page)").unwrap();
+    assert!(own < follow.find("val rule = ruleOf(page)").unwrap(), "{follow}");
 }
 
 /// The text of `file` between `start` and the next `end`.

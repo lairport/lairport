@@ -522,7 +522,7 @@ pub(crate) fn validate(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
         }
     }
 
-    validate_desktop(config, &mut invalid);
+    validate_desktop(config, dropped, &mut invalid);
 
     if !config.icon.source.to_lowercase().ends_with(".png") {
         invalid(
@@ -1252,7 +1252,7 @@ fn quoted(names: &[&str]) -> String {
     names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
 }
 
-fn validate_desktop(config: &Config, invalid: &mut Report<'_>) {
+fn validate_desktop(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {
     let desktop = &config.desktop;
     for (key, size, lowest) in
         [("width", desktop.width, LOWEST_WINDOW_WIDTH), ("height", desktop.height, LOWEST_WINDOW_HEIGHT)]
@@ -1267,9 +1267,36 @@ fn validate_desktop(config: &Config, invalid: &mut Report<'_>) {
         }
     }
 
-    let Some(command) = &desktop.windows.sign_command else { return };
+    let windows = &desktop.windows;
+    if let Some(thumbprint) = &windows.certificate_thumbprint
+        && !(thumbprint.len() == 40 && thumbprint.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        invalid(
+            path("desktop.windows.certificate_thumbprint"),
+            format!("`{thumbprint}` is not a certificate's SHA-1 thumbprint"),
+            "invalid thumbprint",
+            Some("use the 40 hexadecimal digits in the certificate's details, without spaces".into()),
+        );
+    }
+    let no_certificate =
+        windows.certificate_thumbprint.is_none() && !lost(dropped, &path("desktop.windows.certificate_thumbprint"));
+    if windows.timestamp_url.is_some() && no_certificate {
+        let help = if windows.sign_command.is_some() {
+            "remove it, and name the timestamp server in the arguments of `sign_command`"
+        } else {
+            "add `certificate_thumbprint`, or remove `timestamp_url`"
+        };
+        invalid(
+            path("desktop.windows.timestamp_url"),
+            "`desktop.windows.timestamp_url` needs `certificate_thumbprint`".into(),
+            "no certificate",
+            Some(help.into()),
+        );
+    }
+
+    let Some(command) = &windows.sign_command else { return };
     let at = path("desktop.windows.sign_command");
-    if desktop.windows.certificate_thumbprint.is_some() {
+    if windows.certificate_thumbprint.is_some() {
         invalid(
             at.clone(),
             "`desktop.windows` has a certificate and a sign command".into(),

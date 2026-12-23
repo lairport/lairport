@@ -217,6 +217,14 @@ impl RustSyntax {
         }
     }
 
+    /// `\u{e9}` and `\U{e9}`, which ICU knows only as `\x{e9}`.
+    fn literal(&mut self, literal: &ast::Literal) {
+        use ast::HexLiteralKind::{UnicodeLong, UnicodeShort};
+        if let ast::LiteralKind::HexBrace(UnicodeShort | UnicodeLong) = literal.kind {
+            self.rewrite(&literal.span, format!("\\x{{{:x}}}", u32::from(literal.c)));
+        }
+    }
+
     fn flags(&mut self, flags: &ast::Flags) {
         for item in &flags.items {
             let name = match item.kind {
@@ -275,6 +283,7 @@ impl ast::Visitor for RustSyntax {
             Ast::Literal(literal) if literal.c == '}' && literal.kind == ast::LiteralKind::Verbatim => {
                 self.rewrite(&literal.span, r"\}");
             }
+            Ast::Literal(literal) => self.literal(literal),
             Ast::ClassUnicode(class) => self.unicode_class(class),
             _ => {}
         }
@@ -282,8 +291,14 @@ impl ast::Visitor for RustSyntax {
     }
 
     fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), Self::Err> {
-        if let ClassSetItem::Unicode(class) = item {
-            self.unicode_class(class);
+        match item {
+            ClassSetItem::Unicode(class) => self.unicode_class(class),
+            ClassSetItem::Literal(literal) => self.literal(literal),
+            ClassSetItem::Range(range) => {
+                self.literal(&range.start);
+                self.literal(&range.end);
+            }
+            _ => {}
         }
         Ok(())
     }
