@@ -72,7 +72,7 @@ class DevicePlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_device")
+@_cdecl("init_plugin_lairport_device")
 func initPlugin() -> Plugin {
   return DevicePlugin()
 }

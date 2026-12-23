@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-keyboard",
-    "version": "0.1.0-alpha.3",
+    "version": "0.1.0-alpha.4",
     "description": "The on-screen keyboard for Tauri apps: when it opens and closes, its height, and hiding it.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

@@ -60,8 +60,8 @@ async function refusal(run) {
 }
 
 // The page's @lairport/core may not have these yet, so call the commands themselves.
-const recordings = () => native.invoke('plugin:microphone|recordings');
-const remove = (path) => native.invoke('plugin:microphone|delete', { path });
+const recordings = () => native.invoke('plugin:lairport-microphone|recordings');
+const remove = (path) => native.invoke('plugin:lairport-microphone|delete', { path });
 
 /** The seconds and the loudest sound of an audio file, as the WebView decodes it. */
 async function listen(file) {
@@ -93,7 +93,7 @@ if (expected.refuse) {
         const found = await recordings();
         const [recording] = found;
         if (!recording) return [false, 'none'];
-        const bytes = await native.invoke('plugin:microphone|read', { path: recording.path });
+        const bytes = await native.invoke('plugin:lairport-microphone|read', { path: recording.path });
         const { seconds, loud } = await listen(new File([new Uint8Array(bytes)], recording.name));
         const answer = JSON.parse(await native.files.upload('http://127.0.0.1:8000/found', recording.path, { method: 'PUT' }));
         const ok =

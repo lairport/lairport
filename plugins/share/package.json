@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-share",
-    "version": "0.1.0-alpha.2",
+    "version": "0.1.0-alpha.3",
     "description": "The system share sheet for Tauri apps, for text, links, and files.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

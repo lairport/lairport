@@ -143,7 +143,7 @@ class KeyboardPlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_keyboard")
+@_cdecl("init_plugin_lairport_keyboard")
 func initPlugin() -> Plugin {
   return KeyboardPlugin()
 }

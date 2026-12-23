@@ -24,12 +24,12 @@ mod kind;
 mod options;
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_camera);
+tauri::ios_plugin_binding!(init_plugin_lairport_camera);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `camera = true`
 /// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("camera");
+    let builder = Builder::new("lairport-camera");
 
     #[cfg(mobile)]
     let builder = builder
@@ -49,7 +49,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             #[cfg(target_os = "android")]
             let native = api.register_android_plugin("app.lairport.camera", "CameraPlugin")?;
             #[cfg(target_os = "ios")]
-            let native = api.register_ios_plugin(init_plugin_camera)?;
+            let native = api.register_ios_plugin(init_plugin_lairport_camera)?;
             app.manage(phone::Native(native));
             app.manage(phone::Waiting::default());
             app.manage(phone::Open::default());

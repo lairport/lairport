@@ -24,7 +24,7 @@ The stores limit how often the prompt shows and never say whether it did, so the
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-review@0.1.0-alpha.1
+cargo add lairport-review@0.1.0-alpha.2
 npm install @lairport/plugin-review
 ```
 
@@ -34,7 +34,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_review::init())
 ```
 
-Then grant `review:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+Then grant `lairport-review:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
 
 ```js
 import { request } from '@lairport/plugin-review';

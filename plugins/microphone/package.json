@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-microphone",
-    "version": "0.1.0-alpha.1",
+    "version": "0.1.0-alpha.2",
     "description": "Microphone recording for Tauri apps: start, pause, resume, and stop, with the sound's level for a meter, as AAC in an .m4a file.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

@@ -21,7 +21,7 @@ beforeEach(() => {
 describe('the plugin packages send the commands the native code takes', () => {
     it('opens a page in the browser', async () => {
         await browser.open('https://acme.com/terms');
-        expect(core.invoke).toHaveBeenCalledWith('plugin:browser|open', { url: 'https://acme.com/terms' });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-browser|open', { url: 'https://acme.com/terms' });
     });
 
     it('opens a page in the browser in your colors, and closes it', async () => {
@@ -29,14 +29,14 @@ describe('the plugin packages send the commands the native code takes', () => {
         const options = { toolbarColor: '#0f172a', colorScheme: 'dark' } as const;
 
         await browser.open('https://acme.com/terms', options);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:browser|open', { url: 'https://acme.com/terms', options });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-browser|open', { url: 'https://acme.com/terms', options });
         expect(await browser.close()).toBe(true);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:browser|close', undefined);
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-browser|close', undefined);
     });
 
     it('reads each photo the camera saved as a File, once', async () => {
         core.invoke.mockImplementation(async (command: string) =>
-            command === 'plugin:camera|pick'
+            command === 'plugin:lairport-camera|pick'
                 ? [
                       { id: '1', name: 'a.jpg', type: 'image/jpeg' },
                       { id: '2', name: 'b.png', type: 'image/png' },
@@ -46,8 +46,8 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         const files = await camera.pick({ limit: 2 });
 
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { limit: 2, multiple: true, failures: true } });
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|read', { id: '2' });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|pick', { options: { limit: 2, multiple: true, failures: true } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|read', { id: '2' });
         expect(files.map((file) => [file.name, file.type, file.size])).toEqual([
             ['a.jpg', 'image/jpeg', 2],
             ['b.png', 'image/png', 2],
@@ -57,7 +57,7 @@ describe('the plugin packages send the commands the native code takes', () => {
     it('gives the photos that were saved, and names the ones that failed', async () => {
         const error = '"b.jpg" could not be saved: the photo could not be decoded.';
         core.invoke.mockImplementation(async (command: string) =>
-            command === 'plugin:camera|pick' ? [{ id: '1', name: 'a.jpg', type: 'image/jpeg' }, { name: 'b.jpg', error }] : [104, 105],
+            command === 'plugin:lairport-camera|pick' ? [{ id: '1', name: 'a.jpg', type: 'image/jpeg' }, { name: 'b.jpg', error }] : [104, 105],
         );
         const onFailed = vi.fn();
 
@@ -65,7 +65,7 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         expect(files.map((file) => file.name)).toEqual(['a.jpg']);
         expect(onFailed).toHaveBeenCalledExactlyOnceWith([{ name: 'b.jpg', message: error }]);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|pick', { options: { keepLocation: true, multiple: true, failures: true } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|pick', { options: { keepLocation: true, multiple: true, failures: true } });
         expect(await camera.pick()).toHaveLength(1);
     });
 
@@ -74,7 +74,7 @@ describe('the plugin packages send the commands the native code takes', () => {
         let most = 0;
         const read: string[] = [];
         core.invoke.mockImplementation(async (command: string, args: { id: string }) => {
-            if (command === 'plugin:camera|pick') {
+            if (command === 'plugin:lairport-camera|pick') {
                 return ['1', '2', '3'].map((id) => ({ id, name: `${id}.jpg`, type: 'image/jpeg' }));
             }
             most = Math.max(most, ++reading);
@@ -92,46 +92,46 @@ describe('the plugin packages send the commands the native code takes', () => {
     it('keeps a photo or video on the phone and gives its path, without reading it', async () => {
         const kept = { path: '/data/cache/lairport-files/camera/1-a.mp4', name: 'a.mp4', type: 'video/mp4', size: 9 };
         core.invoke.mockImplementation(async (command: string) =>
-            command === 'plugin:camera|keep' ? kept : [{ id: '1', name: 'a.mp4', type: 'video/mp4' }],
+            command === 'plugin:lairport-camera|keep' ? kept : [{ id: '1', name: 'a.mp4', type: 'video/mp4' }],
         );
 
         const video: camera.MediaFile | null = await camera.recordVideo({ maxDuration: 60, as: 'path' });
         expect(video).toEqual(kept);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|record_video', { options: { maxDuration: 60, failures: true } });
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|keep', { id: '1' });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|record_video', { options: { maxDuration: 60, failures: true } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|keep', { id: '1' });
 
         expect(await camera.takePhoto({ as: 'path' })).toEqual(kept);
         expect(await camera.pickOne({ as: 'path' })).toEqual(kept);
         expect(await camera.pick({ as: 'path' })).toEqual([kept]);
-        expect(core.invoke).not.toHaveBeenCalledWith('plugin:camera|read', expect.anything());
+        expect(core.invoke).not.toHaveBeenCalledWith('plugin:lairport-camera|read', expect.anything());
     });
 
     it('saves a photo to the library as base64, or a file by its path', async () => {
         core.invoke.mockResolvedValue({ id: 'content://media/external/images/media/7', name: 'a.png' });
 
         await camera.save(new File(['hi'], 'a.png', { type: 'image/png' }));
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|save', { file: { name: 'a.png', type: 'image/png', data: 'aGk=' } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|save', { file: { name: 'a.png', type: 'image/png', data: 'aGk=' } });
 
         await camera.save('/data/files/tour.mp4');
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:camera|save', { file: { path: '/data/files/tour.mp4' } });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-camera|save', { file: { path: '/data/files/tour.mp4' } });
     });
 
     it('resolves null when the user cancels the camera', async () => {
         core.invoke.mockResolvedValue([]);
 
         expect(await camera.takePhoto({ camera: 'front' })).toBeNull();
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|take_photo', { options: { camera: 'front', failures: true } });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|take_photo', { options: { camera: 'front', failures: true } });
     });
 
     it('gives back the photo the camera took while the app was closed', async () => {
         const saved = [[{ id: '1', name: 'photo.jpg', type: 'image/jpeg' }], []];
-        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:camera|restored' ? saved.shift() : [104, 105]));
+        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:lairport-camera|restored' ? saved.shift() : [104, 105]));
 
         const photo = await camera.restored();
 
         expect(photo).toBeInstanceOf(File);
         expect(photo).toMatchObject({ name: 'photo.jpg', size: 2 });
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|read', { id: '1' });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|read', { id: '1' });
         expect(await camera.restored()).toBeNull();
     });
 
@@ -145,18 +145,18 @@ describe('the plugin packages send the commands the native code takes', () => {
         }
 
         // Tauri's own refusals are strings, and stay as they are.
-        core.invoke.mockRejectedValue('camera.take_photo not allowed. Plugin not found');
-        await expect(camera.takePhoto()).rejects.toBe('camera.take_photo not allowed. Plugin not found');
+        core.invoke.mockRejectedValue('lairport-camera.take_photo not allowed. Plugin not found');
+        await expect(camera.takePhoto()).rejects.toBe('lairport-camera.take_photo not allowed. Plugin not found');
     });
 
     it('checks and asks for the camera', async () => {
         core.invoke.mockImplementation(async (command: string) => ({
-            camera: command === 'plugin:camera|request_permissions' ? 'granted' : 'prompt',
+            camera: command === 'plugin:lairport-camera|request_permissions' ? 'granted' : 'prompt',
         }));
 
         expect(await camera.checkPermissions()).toEqual({ camera: 'prompt' });
         expect(await camera.requestPermissions()).toEqual({ camera: 'granted' });
-        expect(core.invoke).toHaveBeenCalledWith('plugin:camera|check_permissions', undefined);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|check_permissions', undefined);
     });
 
     it("turns the in-app browser's refusals into a BrowserError with their code", async () => {
@@ -166,8 +166,8 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         expect(error).toBeInstanceOf(browser.BrowserError);
         expect(error).toMatchObject({ code: 'busy', message: 'The in-app browser is already open.' });
-        core.invoke.mockRejectedValue('plugin browser not found');
-        await expect(browser.open('https://acme.com')).rejects.toBe('plugin browser not found');
+        core.invoke.mockRejectedValue('plugin lairport-browser not found');
+        await expect(browser.open('https://acme.com')).rejects.toBe('plugin lairport-browser not found');
     });
 
     it('hides the keyboard, sets its accessory bar, and listens for changes', async () => {
@@ -178,16 +178,16 @@ describe('the plugin packages send the commands the native code takes', () => {
         await keyboard.hide();
         await keyboard.accessoryBar(false);
         expect(await keyboard.onChange(callback)).toBe(listener);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|hide');
-        expect(core.invoke).toHaveBeenCalledWith('plugin:keyboard|accessory_bar', { visible: false });
-        expect(core.addPluginListener).toHaveBeenCalledWith('keyboard', 'change', callback);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-keyboard|hide');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-keyboard|accessory_bar', { visible: false });
+        expect(core.addPluginListener).toHaveBeenCalledWith('lairport-keyboard', 'change', callback);
     });
 
     it('records, reads the recording it stopped by its path, and listens for its level', async () => {
         core.invoke.mockImplementation(async (command: string) =>
-            command === 'plugin:microphone|stop'
+            command === 'plugin:lairport-microphone|stop'
                 ? { path: '/data/cache/recording-1.m4a', name: 'recording-1.m4a', type: 'audio/mp4', duration: 2.5, size: 3 }
-                : command === 'plugin:microphone|read'
+                : command === 'plugin:lairport-microphone|read'
                   ? [1, 2, 3]
                   : null,
         );
@@ -203,9 +203,9 @@ describe('the plugin packages send the commands the native code takes', () => {
         const file = await recording.file();
 
         expect(levels).toEqual([0.4]);
-        expect(core.addPluginListener).toHaveBeenCalledWith('microphone', 'level', expect.any(Function));
-        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|start', undefined);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:microphone|read', { path: '/data/cache/recording-1.m4a' });
+        expect(core.addPluginListener).toHaveBeenCalledWith('lairport-microphone', 'level', expect.any(Function));
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-microphone|start', undefined);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-microphone|read', { path: '/data/cache/recording-1.m4a' });
         expect(recording.duration).toBe(2.5);
         expect([file.name, file.type, file.size]).toEqual(['recording-1.m4a', 'audio/mp4', 3]);
     });
@@ -214,7 +214,7 @@ describe('the plugin packages send the commands the native code takes', () => {
         const path = '/data/lairport-files/recordings/1766400000000-a.m4a';
         const saved = { path, name: 'recording-20261222-101112.m4a', type: 'audio/mp4', duration: 5, size: 3 };
         core.invoke.mockImplementation(async (command: string) =>
-            command === 'plugin:microphone|recordings' ? [saved] : command === 'plugin:microphone|read' ? [1, 2, 3] : null,
+            command === 'plugin:lairport-microphone|recordings' ? [saved] : command === 'plugin:lairport-microphone|read' ? [1, 2, 3] : null,
         );
 
         const [recording, ...others] = await microphone.recordings();
@@ -222,9 +222,9 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(others).toEqual([]);
         expect(recording).toMatchObject(saved);
         expect(await recording.file()).toMatchObject({ name: saved.name, type: 'audio/mp4', size: 3 });
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:microphone|read', { path });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-microphone|read', { path });
         await microphone.remove(recording.path);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:microphone|delete', { path });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-microphone|delete', { path });
     });
 
     it("turns the microphone's refusals into a MicrophoneError with their code", async () => {
@@ -238,7 +238,7 @@ describe('the plugin packages send the commands the native code takes', () => {
 
     it('plays, seeks, and reads the player, turning its refusals into a MediaError', async () => {
         const playing = { playing: true, position: 12, duration: 1800, url: 'https://cdn.acme.com/1.mp3' };
-        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:media|state' ? playing : null));
+        core.invoke.mockImplementation(async (command: string) => (command === 'plugin:lairport-media|state' ? playing : null));
         const listener = { unregister: vi.fn() };
         core.addPluginListener.mockResolvedValue(listener);
         const callback = vi.fn();
@@ -247,11 +247,11 @@ describe('the plugin packages send the commands the native code takes', () => {
         await media.play({ url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' });
         await media.seek(90);
         expect(await media.state()).toEqual(playing);
-        expect(core.addPluginListener).toHaveBeenCalledWith('media', 'change', callback);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:media|play', {
+        expect(core.addPluginListener).toHaveBeenCalledWith('lairport-media', 'change', callback);
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-media|play', {
             item: { url: 'https://cdn.acme.com/1.mp3', title: 'Episode 1', artist: 'Acme' },
         });
-        expect(core.invoke).toHaveBeenCalledWith('plugin:media|seek', { seconds: 90 });
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-media|seek', { seconds: 90 });
 
         core.invoke.mockRejectedValue({ message: 'Nothing is playing.', code: 'notPlaying' });
         const error = await media.pause().catch((error: unknown) => error);
@@ -261,14 +261,14 @@ describe('the plugin packages send the commands the native code takes', () => {
 
     it("asks for the store's review prompt", async () => {
         await review.request();
-        expect(core.invoke).toHaveBeenCalledWith('plugin:review|request');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-review|request');
     });
 
     it('sends a file to share in pieces, in order and one at a time', async () => {
         const pieces: { id: string; name: string; data: string }[] = [];
         let writing = 0;
         core.invoke.mockImplementation(async (command: string, args: (typeof pieces)[number]) => {
-            if (command === 'plugin:share|write') {
+            if (command === 'plugin:lairport-share|write') {
                 expect(++writing).toBe(1);
                 await new Promise((resolve) => setTimeout(resolve));
                 writing--;
@@ -292,7 +292,7 @@ describe('the plugin packages send the commands the native code takes', () => {
         const [tourId, , , emptyId] = pieces.map((piece) => piece.id);
         expect(new Set(pieces.map((piece) => piece.id)).size).toBe(2);
         expect(tourId).toMatch(/^[a-z0-9-]{1,64}$/);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:share|share', {
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-share|share', {
             share: {
                 title: 'Tour',
                 text: undefined,
@@ -311,7 +311,7 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         expect(await share.share({ files: ['report.pdf', kept] })).toBe(false);
 
-        expect(core.invoke).toHaveBeenCalledExactlyOnceWith('plugin:share|share', {
+        expect(core.invoke).toHaveBeenCalledExactlyOnceWith('plugin:lairport-share|share', {
             share: { files: [{ path: 'report.pdf' }, { path: kept.path, name: 'a.mp4', type: 'video/mp4' }] },
         });
     });
@@ -336,8 +336,8 @@ describe('the plugin packages send the commands the native code takes', () => {
 
         expect(error).toBeInstanceOf(share.ShareError);
         expect(error).toMatchObject({ code: 'nothingToShare', message: 'Pass text, a url, or files to share.' });
-        core.invoke.mockRejectedValue('plugin share not found');
-        await expect(share.share({ text: 'Hi' })).rejects.toBe('plugin share not found');
+        core.invoke.mockRejectedValue('plugin lairport-share not found');
+        await expect(share.share({ text: 'Hi' })).rejects.toBe('plugin lairport-share not found');
     });
 });
 
@@ -346,7 +346,7 @@ describe('the device package', () => {
         core.invoke.mockResolvedValue({ id: '2f1c6a52-0d1e-4c1b-9a55-6f0c5a8f3b21' });
 
         expect(await device.installId()).toBe('2f1c6a52-0d1e-4c1b-9a55-6f0c5a8f3b21');
-        expect(core.invoke).toHaveBeenCalledWith('plugin:device|install_id');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-device|install_id');
     });
 
     it("reads the phone's maker and model", async () => {
@@ -354,7 +354,7 @@ describe('the device package', () => {
         core.invoke.mockResolvedValue(pixel);
 
         expect(await device.model()).toEqual(pixel);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:device|model');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-device|model');
     });
 
     it('reads the battery, whose level the simulator leaves out', async () => {
@@ -362,21 +362,21 @@ describe('the device package', () => {
         core.invoke.mockResolvedValue(simulator);
 
         expect(await device.battery()).toEqual(simulator);
-        expect(core.invoke).toHaveBeenCalledWith('plugin:device|battery');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-device|battery');
     });
 
     it('turns the flashlight on and off, and says whether there is one', async () => {
         core.invoke.mockResolvedValueOnce({ available: true }).mockResolvedValueOnce({ available: false });
 
         expect(await device.flashlight(true)).toBe(true);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:device|flashlight', { on: true });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-device|flashlight', { on: true });
         expect(await device.flashlight(false)).toBe(false);
-        expect(core.invoke).toHaveBeenLastCalledWith('plugin:device|flashlight', { on: false });
+        expect(core.invoke).toHaveBeenLastCalledWith('plugin:lairport-device|flashlight', { on: false });
     });
 
     it("opens the app's page in Settings", async () => {
         await device.openSettings();
-        expect(core.invoke).toHaveBeenCalledWith('plugin:device|open_settings');
+        expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-device|open_settings');
     });
 });
 
@@ -436,6 +436,52 @@ describe('every plugin has a device check', () => {
         // The check of transfer is tests/transfer, in the root of the repository.
         if (plugin !== 'transfer') {
             expect(makeApps.includes(plugin), `Add plugins/${plugin}/tests/make-app, which makes its check app.`).toBe(true);
+        }
+    });
+});
+
+describe('every plugin goes by one name, and one version', () => {
+    const files = import.meta.glob<string>(
+        ['../*/{Cargo.toml,package.json,README.md}', '../*/src/lib.rs', '../*/guest-js/index.ts', '../*/permissions/autogenerated/reference.md', '../*/ios/Sources/*Plugin.swift'],
+        { query: '?raw', import: 'default', eager: true },
+    );
+    const folders = Object.keys(files).filter((file) => file.endsWith('/Cargo.toml')).map((file) => file.split('/')[1]);
+    const read = (plugin: string, file: string) => files[`../${plugin}/${file}`];
+    const names = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))];
+
+    // Tauri names the permissions after `links`, and a page's calls after the builder. A community
+    // plugin may have the short name, such as tauri-plugin-camera, so ours all start with `lairport-`.
+    it.each(folders)('names %s the same everywhere', (plugin) => {
+        const name = `lairport-${plugin}`;
+
+        expect(names(read(plugin, 'Cargo.toml'), /^links = "(.+)"$/gm)).toEqual([`tauri-plugin-${name}`]);
+        expect(names(read(plugin, 'src/lib.rs'), /\bBuilder::new\("(.+?)"\)/g)).toEqual([name]);
+        expect(names(read(plugin, 'permissions/autogenerated/reference.md'), /^`(.+):(?:allow|deny)-/gm)).toEqual([name]);
+        expect(names(read(plugin, 'README.md'), /`([\w-]+):default`/g)).toEqual([name]);
+
+        const guest = read(plugin, 'guest-js/index.ts');
+        if (guest) {
+            expect(names(guest, /plugin:([\w-]+)\|/g)).toEqual([name]);
+            expect(names(guest, /addPluginListener(?:<.+?>)?\('(.+?)'/g).filter((listened) => listened !== name)).toEqual([]);
+            expect(names(guest, /`([\w-]+):default`/g)).toEqual([name]);
+        }
+    });
+
+    // Two libraries with the same C name don't link into one iOS app.
+    it.each(folders.filter((plugin) => read(plugin, 'src/lib.rs').includes('ios_plugin_binding!')))('gives %s its own name on iOS', (plugin) => {
+        const [swift] = Object.entries(files).filter(([file]) => file.startsWith(`../${plugin}/ios/`)).map(([, source]) => source);
+
+        expect(names(read(plugin, 'src/lib.rs'), /\b(init_plugin_\w+)/g)).toEqual([`init_plugin_lairport_${plugin}`]);
+        expect(names(swift, /@_cdecl\("(.+?)"\)/g)).toEqual([`init_plugin_lairport_${plugin}`]);
+    });
+
+    it.each(folders)('gives %s one version', (plugin) => {
+        const [version] = names(read(plugin, 'Cargo.toml'), /^version = "(.+)"$/gm);
+        const manifest = read(plugin, 'package.json');
+
+        expect(names(read(plugin, 'README.md'), /^cargo add lairport-[\w-]+@(\S+)$/gm)).toEqual([version]);
+        if (manifest) {
+            expect(JSON.parse(manifest).version).toBe(version);
         }
     });
 });

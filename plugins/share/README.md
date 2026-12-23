@@ -24,7 +24,7 @@ Read the [Sharing](https://docs.lairport.app/sharing/) guide.
 The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-share@0.1.0-alpha.2
+cargo add lairport-share@0.1.0-alpha.3
 npm install @lairport/plugin-share
 ```
 
@@ -34,7 +34,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_share::init())
 ```
 
-Then grant `share:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+Then grant `lairport-share:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
 
 ```js
 import { share } from '@lairport/plugin-share';

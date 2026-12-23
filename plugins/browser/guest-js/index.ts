@@ -1,7 +1,7 @@
 /**
  * An in-app browser for Tauri apps: a web page over the app, such as your terms or a help
  * article, in a Custom Tab on Android and a Safari view on iOS. Register `lairport_browser::init()`
- * and grant `browser:default`. A refusal throws a `BrowserError` whose `code` says why.
+ * and grant `lairport-browser:default`. A refusal throws a `BrowserError` whose `code` says why.
  *
  * ```ts
  * import { open } from '@lairport/plugin-browser';
@@ -54,7 +54,7 @@ export function close(): Promise<boolean> {
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     try {
-        return await invoke<T>(`plugin:browser|${command}`, args);
+        return await invoke<T>(`plugin:lairport-browser|${command}`, args);
     } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
             const refusal = error as { message: string; code: BrowserErrorCode };

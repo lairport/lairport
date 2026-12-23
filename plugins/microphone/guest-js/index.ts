@@ -1,7 +1,7 @@
 /**
  * Microphone recording for Tauri apps: start, pause, resume, and stop a recording, with the
  * sound's level for a meter, as AAC in an `.m4a` file. Register `lairport_microphone::init()`,
- * grant `microphone:default`, and give iOS and Android a reason for the microphone. A refusal
+ * grant `lairport-microphone:default`, and give iOS and Android a reason for the microphone. A refusal
  * throws a `MicrophoneError` whose `code` says why.
  *
  * The app keeps each recording until you `remove` it. `recordings` lists them, with one that was
@@ -70,7 +70,7 @@ export interface Recording {
 /** Calls the plugin, turning its refusals into a `MicrophoneError`. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     try {
-        return await invoke<T>(`plugin:microphone|${command}`, args);
+        return await invoke<T>(`plugin:lairport-microphone|${command}`, args);
     } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
             const refusal = error as { message: string; code: MicrophoneErrorCode };
@@ -135,7 +135,7 @@ function recording(saved: SavedRecording): Recording {
  * (silence) to 1, for a meter. Resolves a listener whose `unregister()` stops it.
  */
 export async function onLevel(callback: (level: number) => void): Promise<PluginListener> {
-    return addPluginListener<{ level: number }>('microphone', 'level', ({ level }) => callback(level));
+    return addPluginListener<{ level: number }>('lairport-microphone', 'level', ({ level }) => callback(level));
 }
 
 /**
@@ -143,5 +143,5 @@ export async function onLevel(callback: (level: number) => void): Promise<Plugin
  * recording, which `resume()` carries on. Resolves a listener whose `unregister()` stops it.
  */
 export async function onInterrupt(callback: () => void): Promise<PluginListener> {
-    return addPluginListener('microphone', 'interrupted', () => callback());
+    return addPluginListener('lairport-microphone', 'interrupted', () => callback());
 }

@@ -63,12 +63,12 @@ await step('open another', () => openTerms());
 
 // The address has a space, which the plugin encodes.
 await step('open in color', () =>
-    openTerms((url) => native.invoke('plugin:browser|open', { url: `${url}?from=the app`, options: { toolbarColor: '#b91c1c', colorScheme: 'dark' } })),
+    openTerms((url) => native.invoke('plugin:lairport-browser|open', { url: `${url}?from=the app`, options: { toolbarColor: '#b91c1c', colorScheme: 'dark' } })),
 );
 
 await step('refuse a color', async () => {
     try {
-        await native.invoke('plugin:browser|open', { url: `${location.origin}/terms`, options: { toolbarColor: 'red' } });
+        await native.invoke('plugin:lairport-browser|open', { url: `${location.origin}/terms`, options: { toolbarColor: 'red' } });
         return [false, 'opened'];
     } catch (error) {
         return [error?.code === 'notAllowed', String(error?.message ?? error)];
@@ -76,7 +76,7 @@ await step('refuse a color', async () => {
 });
 
 await step('close with nothing open', async () => {
-    const closed = await native.invoke('plugin:browser|close');
+    const closed = await native.invoke('plugin:lairport-browser|close');
     return [closed === false, String(closed)];
 });
 

@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-browser"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-camera"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-device"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-keyboard"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-media"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-microphone"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-review"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "lairport-share"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "base64 0.22.1",
  "serde",

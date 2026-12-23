@@ -24,7 +24,7 @@ class ReviewPlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_review")
+@_cdecl("init_plugin_lairport_review")
 func initPlugin() -> Plugin {
   return ReviewPlugin()
 }

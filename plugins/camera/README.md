@@ -27,7 +27,7 @@ Read the [Camera and Photos](https://docs.lairport.app/camera/) guide.
 The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-camera@0.1.0-alpha.3
+cargo add lairport-camera@0.1.0-alpha.4
 npm install @lairport/plugin-camera
 ```
 
@@ -37,7 +37,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_camera::init())
 ```
 
-Then grant `camera:default` in your capability, such as `src-tauri/capabilities/default.json`. The camera needs a reason on each phone: `NSCameraUsageDescription` in your `Info.plist` (and `NSMicrophoneUsageDescription` to record video), and `<uses-permission android:name="android.permission.CAMERA" />` in your `AndroidManifest.xml`. Picking from the photo library needs neither. Saving to it with `save` needs `NSPhotoLibraryAddUsageDescription` on iOS, and `<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />` for Android 9 and earlier.
+Then grant `lairport-camera:default` in your capability, such as `src-tauri/capabilities/default.json`. The camera needs a reason on each phone: `NSCameraUsageDescription` in your `Info.plist` (and `NSMicrophoneUsageDescription` to record video), and `<uses-permission android:name="android.permission.CAMERA" />` in your `AndroidManifest.xml`. Picking from the photo library needs neither. Saving to it with `save` needs `NSPhotoLibraryAddUsageDescription` on iOS, and `<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />` for Android 9 and earlier.
 
 Now call it from your frontend:
 

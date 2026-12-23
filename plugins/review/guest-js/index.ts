@@ -1,6 +1,6 @@
 /**
  * The store's review prompt for Tauri apps: Google Play's in-app review card on Android, and
- * StoreKit's prompt on iOS. Register `lairport_review::init()` and grant `review:default`.
+ * StoreKit's prompt on iOS. Register `lairport_review::init()` and grant `lairport-review:default`.
  *
  * ```ts
  * import { request } from '@lairport/plugin-review';
@@ -19,5 +19,5 @@ import { invoke } from '@tauri-apps/api/core';
  * as a finished order, never from a button.
  */
 export async function request(): Promise<void> {
-    await invoke('plugin:review|request');
+    await invoke('plugin:lairport-review|request');
 }

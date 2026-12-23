@@ -14,12 +14,12 @@ use tauri::Runtime;
 mod folders;
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_media);
+tauri::ios_plugin_binding!(init_plugin_lairport_media);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `media = true` is
 /// under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("media");
+    let builder = Builder::new("lairport-media");
 
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![phone::play]).setup(|app, api| {
@@ -28,7 +28,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         #[cfg(target_os = "android")]
         let native = api.register_android_plugin("app.lairport.media", "MediaPlugin")?;
         #[cfg(target_os = "ios")]
-        let native = api.register_ios_plugin(init_plugin_media)?;
+        let native = api.register_ios_plugin(init_plugin_lairport_media)?;
         app.manage(phone::Native(native));
         Ok(())
     });

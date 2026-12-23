@@ -1,7 +1,7 @@
 [package]
 name = "lairport-camera"
 description = "Photos and videos for Lairport apps: the phone's camera, and its photo library."
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 edition = "2021"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -11,8 +11,8 @@ documentation = "https://docs.lairport.app/camera/"
 readme = "README.md"
 keywords = ["laravel", "mobile", "tauri", "camera", "photos"]
 categories = ["multimedia::images", "gui"]
-# Tauri names the permissions after this: `camera:default`.
-links = "tauri-plugin-camera"
+# Tauri names the permissions after this: `lairport-camera:default`.
+links = "tauri-plugin-lairport-camera"
 include = ["src/", "android/", "ios/", "permissions/", "build.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]

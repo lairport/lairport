@@ -83,12 +83,12 @@ const android = native.platform() === 'android';
 
 if (expected.refuse) {
     await step('a refused camera throws permissionDenied', async () => {
-        const refused = await refusal(() => native.invoke('plugin:camera|take_photo', { options: {} }));
+        const refused = await refusal(() => native.invoke('plugin:lairport-camera|take_photo', { options: {} }));
         return [refused.startsWith('permissionDenied: '), refused];
     });
     await step('a refused camera stays refused', async () => {
-        const checked = await native.invoke('plugin:camera|check_permissions');
-        const requested = await native.invoke('plugin:camera|request_permissions');
+        const checked = await native.invoke('plugin:lairport-camera|check_permissions');
+        const requested = await native.invoke('plugin:lairport-camera|request_permissions');
         return [JSON.stringify([checked, requested]) === '[{"camera":"denied"},{"camera":"denied"}]', JSON.stringify([checked, requested])];
     });
     await report('refused run ended', true);
@@ -99,9 +99,9 @@ if (expected.refuse) {
 if (expected.photos) {
     /** Picks photos with `options`, reading each one that was saved. */
     const pick = async (options) => {
-        const list = await native.invoke('plugin:camera|pick', { options: { ...options, failures: true } });
+        const list = await native.invoke('plugin:lairport-camera|pick', { options: { ...options, failures: true } });
         for (const item of list) {
-            if (item.id) item.bytes = new Uint8Array(await native.invoke('plugin:camera|read', { id: item.id }));
+            if (item.id) item.bytes = new Uint8Array(await native.invoke('plugin:lairport-camera|read', { id: item.id }));
         }
         return list;
     };
@@ -138,7 +138,7 @@ if (expected.lose) {
     const name = `lose the page to a ${expected.lose}`;
     document.getElementById('step').textContent = name;
     await fetch(`/result?${new URLSearchParams({ name: `step ${name}`, pass: true })}`);
-    await native.invoke('plugin:camera|take_photo', { options: { maxSize: 800 } }).catch(() => {});
+    await native.invoke('plugin:lairport-camera|take_photo', { options: { maxSize: 800 } }).catch(() => {});
     // Only a page that outlived its screen gets here.
     location.reload();
     await new Promise(() => {});
@@ -148,18 +148,18 @@ if (expected.restore) {
     await step(`restore the photo of a ${expected.restore}`, async () => {
         let photos = [];
         for (let tries = 0; tries < 60 && photos.length === 0; tries++) {
-            photos = await native.invoke('plugin:camera|restored');
+            photos = await native.invoke('plugin:lairport-camera|restored');
             if (photos.length === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
         }
         if (photos.length !== 1) return [false, `restored ${photos.length}`];
-        const again = await native.invoke('plugin:camera|restored');
-        const bytes = new Uint8Array(await native.invoke('plugin:camera|read', { id: photos[0].id }));
+        const again = await native.invoke('plugin:lairport-camera|restored');
+        const bytes = new Uint8Array(await native.invoke('plugin:lairport-camera|read', { id: photos[0].id }));
         const size = await show(new File([bytes], photos[0].name, { type: photos[0].type }), false);
         const longest = Math.max(...size.split('x').map(Number));
         return [longest > 0 && longest <= 800 && again.length === 0, `${photos[0].name} ${size}, then ${again.length}`];
     });
     // The script waits for the camera, which opens only when the lost call left nothing busy.
-    if (expected.again) await step('open the camera again', async () => [true, JSON.stringify(await native.invoke('plugin:camera|take_photo', { options: {} }))]);
+    if (expected.again) await step('open the camera again', async () => [true, JSON.stringify(await native.invoke('plugin:lairport-camera|take_photo', { options: {} }))]);
     await new Promise(() => {});
 }
 
@@ -170,7 +170,7 @@ if (android) {
     await step('refuse bad options', async () => {
         const refused = [];
         for (const [command, options] of [['take_photo', { maxSize: 0 }], ['take_photo', { quality: 2 }], ['pick', { limit: 0 }], ['pick', { type: 'photo' }]]) {
-            refused.push(await refusal(() => native.invoke(`plugin:camera|${command}`, { options })));
+            refused.push(await refusal(() => native.invoke(`plugin:lairport-camera|${command}`, { options })));
         }
         return [refused.every((message) => message.startsWith('invalidOption: ')), refused.join(' ')];
     });
@@ -191,9 +191,9 @@ if (android) {
 
     // The page never holds the video: the app keeps it, and uploads it from its path.
     await step('record a video', async () => {
-        const [video] = await native.invoke('plugin:camera|record_video', { options: { maxDuration: 2 } });
+        const [video] = await native.invoke('plugin:lairport-camera|record_video', { options: { maxDuration: 2 } });
         if (!video) return [false, 'resolved nothing'];
-        const kept = await native.invoke('plugin:camera|keep', { id: video.id });
+        const kept = await native.invoke('plugin:lairport-camera|keep', { id: video.id });
         const sent = await native.files.upload('/raw', kept.path);
         return [kept.type === 'video/mp4' && kept.size > 0 && sent === String(kept.size), `${JSON.stringify(kept)}, uploaded ${sent}`];
     });
@@ -216,9 +216,9 @@ if (android) {
     });
 
     await step('save a kept photo by its path', async () => {
-        const [photo] = await native.invoke('plugin:camera|pick', { options: { type: 'image', multiple: false } });
+        const [photo] = await native.invoke('plugin:lairport-camera|pick', { options: { type: 'image', multiple: false } });
         if (!photo) return [false, 'resolved nothing'];
-        const kept = await native.invoke('plugin:camera|keep', { id: photo.id });
+        const kept = await native.invoke('plugin:lairport-camera|keep', { id: photo.id });
         const saved = await native.gallery.save(kept.path);
         return [Boolean(saved?.id) && saved.name.endsWith('.jpg'), `${kept.path} ${JSON.stringify(saved)}`];
     });
@@ -229,7 +229,7 @@ if (android) {
     });
 
     await step('read a file only once', async () => {
-        const refused = await refusal(() => native.invoke('plugin:camera|read', { id: '0' }));
+        const refused = await refusal(() => native.invoke('plugin:lairport-camera|read', { id: '0' }));
         return [refused.startsWith('unreadable: ') && refused.includes('can be read once'), refused];
     });
 }

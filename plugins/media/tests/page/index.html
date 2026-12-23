@@ -106,7 +106,7 @@ async function hear(event, action) {
 }
 
 // The page's @lairport/core may not have this yet, so call the command itself.
-const remove = (recording) => native.invoke('plugin:microphone|delete', { path: recording.path });
+const remove = (recording) => native.invoke('plugin:lairport-microphone|delete', { path: recording.path });
 
 /** The loudest sound of a recording, as the WebView decodes it. */
 async function loudest(recording) {

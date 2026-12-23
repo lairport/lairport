@@ -51,7 +51,7 @@ function receipt() {
 await step('runs in the app', async () => [native.isMobile(), native.platform()]);
 
 // The new files of the share command, which native.share does not send yet.
-const share = (share) => native.invoke('plugin:share|share', { share });
+const share = (share) => native.invoke('plugin:lairport-share|share', { share });
 
 /** The code the command is refused with, or `none` when it is not refused. */
 async function refusal(call) {
@@ -93,7 +93,7 @@ async function sharesOnAndroid() {
     await step('cancel a file written in pieces', async () => {
         const file = { id: 'notes-1', name: 'Notes.txt' };
         for (const text of ['one ', 'two']) {
-            await native.invoke('plugin:share|write', { ...file, data: btoa(text) });
+            await native.invoke('plugin:lairport-share|write', { ...file, data: btoa(text) });
         }
         const { shared } = await share({ files: [file] });
         return [shared === false, String(shared)];

@@ -3,7 +3,7 @@
 /**
  * The on-screen keyboard for Tauri apps: hear when it opens and closes, read its height, and
  * hide it. The plugin also sets the `--keyboard-inset` CSS variable to how much of the page the
- * keyboard covers. It runs on iOS and Android; on the desktop each call rejects. Register `lairport_keyboard::init()` and grant `keyboard:default`.
+ * keyboard covers. It runs on iOS and Android; on the desktop each call rejects. Register `lairport_keyboard::init()` and grant `lairport-keyboard:default`.
  *
  * ```ts
  * import { onChange, hide } from '@lairport/plugin-keyboard';
@@ -27,12 +27,12 @@ export interface KeyboardState {
 
 /** Closes the keyboard, leaving the field as it is. */
 export async function hide(): Promise<void> {
-    await invoke('plugin:keyboard|hide');
+    await invoke('plugin:lairport-keyboard|hide');
 }
 
 /** Shows or hides the bar of arrows and Done above the keyboard on iOS. Android has none. */
 export async function accessoryBar(visible: boolean): Promise<void> {
-    await invoke('plugin:keyboard|accessory_bar', { visible });
+    await invoke('plugin:lairport-keyboard|accessory_bar', { visible });
 }
 
 /**
@@ -40,5 +40,5 @@ export async function accessoryBar(visible: boolean): Promise<void> {
  * whose `unregister()` stops it.
  */
 export async function onChange(callback: (keyboard: KeyboardState) => void): Promise<PluginListener> {
-    return addPluginListener('keyboard', 'change', callback);
+    return addPluginListener('lairport-keyboard', 'change', callback);
 }

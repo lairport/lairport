@@ -11,12 +11,12 @@ use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_keyboard);
+tauri::ios_plugin_binding!(init_plugin_lairport_keyboard);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `keyboard = true`
 /// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("keyboard");
+    let builder = Builder::new("lairport-keyboard");
 
     #[cfg(desktop)]
     let builder = builder.invoke_handler(tauri::generate_handler![desktop::hide, desktop::accessory_bar]);
@@ -29,7 +29,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             #[cfg(target_os = "android")]
             let native = api.register_android_plugin("app.lairport.keyboard", "KeyboardPlugin")?;
             #[cfg(target_os = "ios")]
-            let native = api.register_ios_plugin(init_plugin_keyboard)?;
+            let native = api.register_ios_plugin(init_plugin_lairport_keyboard)?;
             app.manage(phone::Native(native));
             Ok(())
         })

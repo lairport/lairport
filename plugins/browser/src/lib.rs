@@ -11,12 +11,12 @@ use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Runtime, Url};
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_browser);
+tauri::ios_plugin_binding!(init_plugin_lairport_browser);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `browser = true`
 /// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("browser");
+    let builder = Builder::new("lairport-browser");
 
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![phone::open, phone::close]).setup(|app, api| {
@@ -25,7 +25,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         #[cfg(target_os = "android")]
         let native = api.register_android_plugin("app.lairport.browser", "BrowserPlugin")?;
         #[cfg(target_os = "ios")]
-        let native = api.register_ios_plugin(init_plugin_browser)?;
+        let native = api.register_ios_plugin(init_plugin_lairport_browser)?;
         app.manage(phone::Native(native));
         Ok(())
     });

@@ -340,7 +340,7 @@ extension CameraPlugin: PHPickerViewControllerDelegate {
   }
 }
 
-@_cdecl("init_plugin_camera")
+@_cdecl("init_plugin_lairport_camera")
 func initPlugin() -> Plugin {
   return CameraPlugin()
 }

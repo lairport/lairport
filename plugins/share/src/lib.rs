@@ -18,12 +18,12 @@ mod files;
 mod folders;
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_share);
+tauri::ios_plugin_binding!(init_plugin_lairport_share);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `share = true`
 /// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("share");
+    let builder = Builder::new("lairport-share");
 
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![phone::share, phone::write]).setup(|app, api| {
@@ -32,7 +32,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         #[cfg(target_os = "android")]
         let native = api.register_android_plugin("app.lairport.share", "SharePlugin")?;
         #[cfg(target_os = "ios")]
-        let native = api.register_ios_plugin(init_plugin_share)?;
+        let native = api.register_ios_plugin(init_plugin_lairport_share)?;
         app.manage(phone::Native(native));
 
         if let Ok(cache) = app.path().app_cache_dir() {

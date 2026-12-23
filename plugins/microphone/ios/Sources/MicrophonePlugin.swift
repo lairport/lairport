@@ -243,7 +243,7 @@ class MicrophonePlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_microphone")
+@_cdecl("init_plugin_lairport_microphone")
 func initPlugin() -> Plugin {
   return MicrophonePlugin()
 }

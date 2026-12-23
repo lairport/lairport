@@ -3,8 +3,8 @@
  * picker, which needs no permission. Each function resolves `File`s you may upload or show, or
  * their paths with `as: 'path'`, and none when the user cancels, and `save` puts a photo or video
  * in the photo library. A refusal throws a `CameraError` whose `code` says why. Register
- * `lairport_camera::init()`, grant `camera:default`, and give iOS and Android a reason for the
- * camera (and the microphone, to record video on iOS, and the photo library, to save on iOS).
+ * `lairport_camera::init()`, grant `lairport-camera:default`, and give iOS and Android a reason for
+ * the camera (and the microphone, to record video on iOS, and the photo library, to save on iOS).
  *
  * ```ts
  * import { takePhoto } from '@lairport/plugin-camera';
@@ -48,7 +48,7 @@ export class CameraError extends Error {
 /** Calls the plugin, turning its refusals into a `CameraError`. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     try {
-        return await invoke<T>(`plugin:camera|${command}`, args);
+        return await invoke<T>(`plugin:lairport-camera|${command}`, args);
     } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
             const refusal = error as { message: string; code: CameraErrorCode };

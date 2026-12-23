@@ -403,7 +403,7 @@ class MediaPlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_media")
+@_cdecl("init_plugin_lairport_media")
 func initPlugin() -> Plugin {
   return MediaPlugin()
 }

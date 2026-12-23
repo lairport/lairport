@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Tauri knows the plugin as `lairport-keyboard`, so it can't clash with another keyboard plugin. In a Tauri app, grant `lairport-keyboard:default` instead of `keyboard:default`, and update `lairport-keyboard` and `@lairport/plugin-keyboard` together.
 - `onChange` calls back only when the keyboard opens, closes, or changes height, not when only the inset changes.
 
 ### Fixed

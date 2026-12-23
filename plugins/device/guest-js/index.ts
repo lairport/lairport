@@ -1,6 +1,7 @@
 /**
  * The phone a Tauri app runs on: an ID for this install, the model, the battery, the flashlight,
- * and the app's page in Settings. Register `lairport_device::init()` and grant `device:default`.
+ * and the app's page in Settings. Register `lairport_device::init()` and grant
+ * `lairport-device:default`.
  *
  * ```ts
  * import { battery, installId } from '@lairport/plugin-device';
@@ -37,17 +38,17 @@ export interface BatteryState {
  * restoring a backup onto a new phone, gives a new one, so it names an install, not a person.
  */
 export async function installId(): Promise<string> {
-    return (await invoke<{ id: string }>('plugin:device|install_id')).id;
+    return (await invoke<{ id: string }>('plugin:lairport-device|install_id')).id;
 }
 
 /** The phone's maker and model. */
 export async function model(): Promise<DeviceModel> {
-    return await invoke<DeviceModel>('plugin:device|model');
+    return await invoke<DeviceModel>('plugin:lairport-device|model');
 }
 
 /** The battery's level and whether it's charging. */
 export async function battery(): Promise<BatteryState> {
-    return await invoke<BatteryState>('plugin:device|battery');
+    return await invoke<BatteryState>('plugin:lairport-device|battery');
 }
 
 /**
@@ -55,7 +56,7 @@ export async function battery(): Promise<BatteryState> {
  * Rejects when another app, or your app's own camera, is using it.
  */
 export async function flashlight(on: boolean): Promise<boolean> {
-    return (await invoke<{ available: boolean }>('plugin:device|flashlight', { on })).available;
+    return (await invoke<{ available: boolean }>('plugin:lairport-device|flashlight', { on })).available;
 }
 
 /**
@@ -63,5 +64,5 @@ export async function flashlight(on: boolean): Promise<boolean> {
  * after refusing it.
  */
 export async function openSettings(): Promise<void> {
-    await invoke('plugin:device|open_settings');
+    await invoke('plugin:lairport-device|open_settings');
 }

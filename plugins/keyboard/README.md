@@ -38,7 +38,7 @@ On iOS, the keyboard lies over the page. On Android, a Lairport app makes the pa
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-keyboard@0.1.0-alpha.3
+cargo add lairport-keyboard@0.1.0-alpha.4
 npm install @lairport/plugin-keyboard
 ```
 
@@ -48,7 +48,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_keyboard::init())
 ```
 
-Then grant `keyboard:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+Then grant `lairport-keyboard:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
 
 ```js
 import { onChange, hide } from '@lairport/plugin-keyboard';

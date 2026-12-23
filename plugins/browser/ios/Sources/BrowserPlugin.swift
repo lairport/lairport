@@ -122,7 +122,7 @@ class BrowserPlugin: Plugin, SFSafariViewControllerDelegate, UIAdaptivePresentat
   }
 }
 
-@_cdecl("init_plugin_browser")
+@_cdecl("init_plugin_lairport_browser")
 func initPlugin() -> Plugin {
   return BrowserPlugin()
 }

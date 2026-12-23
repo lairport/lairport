@@ -80,7 +80,7 @@ class SharePlugin: Plugin {
   }
 }
 
-@_cdecl("init_plugin_share")
+@_cdecl("init_plugin_lairport_share")
 func initPlugin() -> Plugin {
   return SharePlugin()
 }

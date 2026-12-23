@@ -1,7 +1,7 @@
 [package]
 name = "lairport-share"
 description = "The system share sheet for Lairport apps: text, links, and files."
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 edition = "2021"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -11,8 +11,8 @@ documentation = "https://docs.lairport.app/sharing/"
 readme = "README.md"
 keywords = ["laravel", "mobile", "tauri", "share"]
 categories = ["gui"]
-# Tauri names the permissions after this: `share:default`.
-links = "tauri-plugin-share"
+# Tauri names the permissions after this: `lairport-share:default`.
+links = "tauri-plugin-lairport-share"
 include = ["src/", "android/", "ios/", "permissions/", "build.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]

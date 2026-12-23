@@ -1,7 +1,7 @@
 /**
  * The system share sheet for Tauri apps, for text, links, and files. Files keep their names, so
  * the app they're shared to sees `receipt.pdf`. Register `lairport_share::init()` and grant
- * `share:default`. A refusal throws a `ShareError` whose `code` says why.
+ * `lairport-share:default`. A refusal throws a `ShareError` whose `code` says why.
  *
  * ```ts
  * import { share } from '@lairport/plugin-share';
@@ -113,7 +113,7 @@ export async function share(data: ShareData): Promise<boolean> {
 /** Calls the plugin, turning its refusals into a `ShareError`. */
 async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
     try {
-        return await invoke<T>(`plugin:share|${command}`, args);
+        return await invoke<T>(`plugin:lairport-share|${command}`, args);
     } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
             const refusal = error as { message: string; code: ShareErrorCode };

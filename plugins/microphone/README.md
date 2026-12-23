@@ -36,7 +36,7 @@ With the media plugin on as well, starting a recording pauses the audio that pla
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-microphone@0.1.0-alpha.1
+cargo add lairport-microphone@0.1.0-alpha.2
 npm install @lairport/plugin-microphone
 ```
 
@@ -46,7 +46,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_microphone::init())
 ```
 
-Then grant `microphone:default` in your capability, such as `src-tauri/capabilities/default.json`, and give the microphone a reason: `NSMicrophoneUsageDescription` in iOS's `Info.plist`, and the `RECORD_AUDIO` permission in Android's manifest. Now call it from your frontend:
+Then grant `lairport-microphone:default` in your capability, such as `src-tauri/capabilities/default.json`, and give the microphone a reason: `NSMicrophoneUsageDescription` in iOS's `Info.plist`, and the `RECORD_AUDIO` permission in Android's manifest. Now call it from your frontend:
 
 ```js
 import { onLevel, start, stop } from '@lairport/plugin-microphone';

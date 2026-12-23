@@ -24,7 +24,7 @@ Read the [In-App Browser](https://docs.lairport.app/in-app-browser/) guide.
 The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-browser@0.1.0-alpha.2
+cargo add lairport-browser@0.1.0-alpha.3
 npm install @lairport/plugin-browser
 ```
 
@@ -34,7 +34,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_browser::init())
 ```
 
-Then grant `browser:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
+Then grant `lairport-browser:default` in your capability, such as `src-tauri/capabilities/default.json`. Now call it from your frontend:
 
 ```js
 import { open } from '@lairport/plugin-browser';

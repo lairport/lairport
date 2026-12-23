@@ -21,12 +21,12 @@ use tauri::Runtime;
 mod folders;
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_microphone);
+tauri::ios_plugin_binding!(init_plugin_lairport_microphone);
 
 /// The plugin, for `tauri::Builder::plugin`. `lairport sync` registers it when `microphone = true`
 /// is under `[plugins]` in lairport.toml.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    let builder = Builder::new("microphone");
+    let builder = Builder::new("lairport-microphone");
 
     #[cfg(mobile)]
     let builder = builder
@@ -43,7 +43,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             #[cfg(target_os = "android")]
             let native = api.register_android_plugin("app.lairport.microphone", "MicrophonePlugin")?;
             #[cfg(target_os = "ios")]
-            let native = api.register_ios_plugin(init_plugin_microphone)?;
+            let native = api.register_ios_plugin(init_plugin_lairport_microphone)?;
             app.manage(phone::Native(native));
             Ok(())
         });

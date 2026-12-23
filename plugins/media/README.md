@@ -47,7 +47,7 @@ Read [Playing Media](https://docs.lairport.app/media/) guide.
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-media@0.1.0-alpha.1
+cargo add lairport-media@0.1.0-alpha.2
 npm install @lairport/plugin-media
 ```
 
@@ -57,7 +57,7 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_media::init())
 ```
 
-Then grant `media:default` in your capability, such as `src-tauri/capabilities/default.json`, and add `audio` to `UIBackgroundModes` in iOS's `Info.plist`, so the audio keeps playing with the app in the background. On Android, the plugin's own manifest adds the foreground service.
+Then grant `lairport-media:default` in your capability, such as `src-tauri/capabilities/default.json`, and add `audio` to `UIBackgroundModes` in iOS's `Info.plist`, so the audio keeps playing with the app in the background. On Android, the plugin's own manifest adds the foreground service.
 
 Now call it from your frontend:
 

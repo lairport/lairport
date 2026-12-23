@@ -1,8 +1,8 @@
 /**
  * Audio that keeps playing in the background for Tauri apps, such as podcasts, music, and
  * audiobooks, with play, pause, and seek on the lock screen and in the notification. Register
- * `lairport_media::init()`, grant `media:default`, and add the `audio` background mode to iOS's
- * `Info.plist`. A refusal throws a `MediaError` whose `code` says why.
+ * `lairport_media::init()`, grant `lairport-media:default`, and add the `audio` background mode to
+ * iOS's `Info.plist`. A refusal throws a `MediaError` whose `code` says why.
  *
  * ```ts
  * import { onChange, play } from '@lairport/plugin-media';
@@ -72,7 +72,7 @@ export interface MediaChange extends MediaState {
 /** Calls the plugin, turning its refusals into a `MediaError`. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     try {
-        return await invoke<T>(`plugin:media|${command}`, args);
+        return await invoke<T>(`plugin:lairport-media|${command}`, args);
     } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
             const refusal = error as { message: string; code: MediaErrorCode };
@@ -117,5 +117,5 @@ export async function state(): Promise<MediaState> {
  * listener whose `unregister()` stops it.
  */
 export async function onChange(callback: (change: MediaChange) => void): Promise<PluginListener> {
-    return addPluginListener<MediaChange>('media', 'change', callback);
+    return addPluginListener<MediaChange>('lairport-media', 'change', callback);
 }
