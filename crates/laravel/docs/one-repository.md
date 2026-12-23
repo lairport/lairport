@@ -131,7 +131,7 @@ Every screen falls into one of four levels. The further down the list you go, th
 | 1. One page, with small conditions | Your existing pages and layouts | The screen is the same on every platform, and you only hide a header or make a button larger on a phone. |
 | 2. One route, with a server-side branch | Your handlers and routes | A route should behave differently in the app, such as skipping a landing page, or existing only in the app. |
 | 3. Native shell settings and Rust commands | `lairport.toml`, `apps/native/src/lib.rs`, and `crates/shared` | The app needs a tab bar, a native header, local storage, or a device feature that `@lairport/core` doesn't provide. |
-| 4. Native SwiftUI and Compose screens | `apps/native/ios/Screens` and `apps/native/android/screens` | A screen should feel fully native on a phone, such as a dashboard or a login form, and the web page stays for the browser. |
+| 4. Native SwiftUI and Compose screens | `apps/native/ios/Screens` and `apps/native/android/screens` | A screen should feel fully native on a phone, such as a dashboard or a login form, and the web page stays for the browser. Alpha |
 
 Keep one page whenever the information on it is the same on every platform, such as a form, a list, or a settings page. Use `useNativeChrome()`, the `app:` variant, and the `@lairport/core` calls, which fall back to web APIs in a browser.
 
@@ -144,6 +144,8 @@ inertia::render(if request.is_native_app() { "Mobile/Feed" } else { "Feed" }, pr
 Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
 
 ## Native Screens
+
+Native screens are Alpha, and they have not been checked on a physical iPhone.
 
 A native screen draws a page with SwiftUI on iOS and Compose on Android, from the same props the web page gets. Your handler doesn't change, and you write no API for it:
 
