@@ -10,6 +10,7 @@ use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -97,9 +98,12 @@ fn record(target: &Path) -> PathBuf {
     target.with_file_name(format!(".{}.part.json", name(target)))
 }
 
-/// Whether `target` is only a name that an earlier try took, for the next to go on with.
+/// Whether `target` is only a name that an earlier try took, for the next to go on with. The user
+/// may have deleted the empty file, and can't see the part.
 pub fn is_kept(target: &Path) -> bool {
-    is_empty(target) && record(target).is_file()
+    let is_gone = fs::symlink_metadata(target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+
+    (is_gone || is_empty(target)) && record(target).is_file()
 }
 
 /// Deletes what downloads left in `folder` and nothing has touched for `age`.
@@ -175,6 +179,12 @@ fn not_saved(target: &Path, error: io::Error) -> TransferError {
     )
 }
 
+/// What a record keeps of `url`. The address itself can hold a signature or a token, and other
+/// programs can read Downloads.
+fn fingerprint(url: &str) -> String {
+    Sha256::digest(url).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The length of the file in an answer. With an encoding, the header gives that of the encoded body.
 fn length(response: &Response) -> Option<u64> {
     response.content_length().filter(|_| !response.headers().contains_key(CONTENT_ENCODING))
@@ -216,6 +226,7 @@ struct Wanted {
 /// What a part is, so that a later call can go on with it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Record {
+    /// The `fingerprint` of the address.
     url: String,
     etag: String,
     /// The name the download took, such as `report (1).pdf` when the page asked for `report.pdf`.
@@ -240,6 +251,7 @@ struct Unfinished {
     /// Whether the empty file at `target` only holds the name.
     claimed: bool,
     part: PathBuf,
+    /// The `fingerprint` of the address.
     url: String,
     /// The record under the name the page asked for, which is how the next call finds the part.
     /// `None` without `resume`, or when another download of that name has it.
@@ -254,6 +266,7 @@ impl Unfinished {
     /// Starts a download to `target`, or goes on with the part that an earlier one left.
     fn new(target: PathBuf, wanted: Wanted) -> Result<Self, TransferError> {
         let Wanted { name: asked, url, overwrite, resume } = wanted;
+        let url = fingerprint(&url);
         // Without `overwrite` the rules made the file. On the desktop other programs use the folder,
         // so a free name is held there too.
         let made = !overwrite || !cfg!(mobile) && fs::File::create_new(&target).is_ok();
@@ -353,6 +366,9 @@ impl Unfinished {
             tokio::fs::File::create_new(&self.part).await
         };
         let mut part = BufWriter::new(part.map_err(failed)?);
+        // An unfinished file can wait here for days.
+        #[cfg(target_os = "ios")]
+        exclude_from_backup(&self.part);
         self.remember(&response, start).await;
 
         let mut loaded = start;
@@ -718,6 +734,31 @@ mod tests {
     }
 
     #[test]
+    fn resume_goes_on_after_the_user_deletes_the_empty_file() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        let (url, _served) = serve(vec![HALF, REST], |_| ());
+        assert!(save(&target, wanted(&target, &url, true), IDLE).0.is_err());
+        fs::remove_file(&target).unwrap();
+
+        assert!(is_kept(&target));
+        assert_eq!(save(&target, wanted(&target, &url, true), IDLE).0.unwrap().size, 6);
+        assert_eq!(files(&folder), ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_record_does_not_hold_the_address() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        let (url, _served) = serve(vec![HALF], |_| ());
+        let url = format!("{url}?signature=secret");
+        assert!(save(&target, wanted(&target, &url, true), IDLE).0.is_err());
+
+        let record = fs::read_to_string(record(&target)).unwrap();
+        assert!(!record.contains("secret") && !record.contains("127.0.0.1"), "{record}");
+    }
+
+    #[test]
     fn a_file_that_changed_starts_again() {
         for answers in [
             vec![HALF, "HTTP/1.1 200 OK\r\nETag: \"2\"\r\nContent-Length: 3\r\n\r\nnew"],
@@ -794,7 +835,7 @@ mod tests {
         // The kept name was downloaded to under its own name, which replaced the part.
         let record = |url: &str| {
             serde_json::to_vec(&Record {
-                url: url.into(),
+                url: fingerprint(url),
                 etag: "\"1\"".into(),
                 name: "b (1).pdf".into(),
                 claimed: true,

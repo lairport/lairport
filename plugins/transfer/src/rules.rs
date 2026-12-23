@@ -287,6 +287,8 @@ mod tests {
 
         fs::write(root.join("documents/.new.pdf.part.json"), "{}").unwrap();
         assert_eq!(desktop(&root).download("new.pdf", true).unwrap(), file);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(desktop(&root).download("new.pdf", true).unwrap(), file, "the user deleted the empty file");
         fs::write(&file, "the user's own").unwrap();
         assert!(desktop(&root).download("new.pdf", true).is_err());
     }
