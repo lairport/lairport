@@ -36,4 +36,4 @@ required-features = ["push"]
 
 [dev-dependencies]
 laravel = { package = "laravel-rust", version = ">=0.2, <0.6", default-features = false }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time"] }

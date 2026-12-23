@@ -1,9 +1,13 @@
 //! Runs a retried request once, by its `Idempotency-Key` header.
 
+use std::pin::pin;
+
 use laravel::axum::body::{Body, HttpBody, to_bytes};
 use laravel::axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use laravel::cache;
 use laravel::http::{Next, Request, Response, middleware};
+use laravel::session::Session;
+use laravel::task;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +17,21 @@ const LARGEST_BODY: u64 = 1024 * 1024;
 
 /// Larger request bodies are refused, because the middleware reads the body to fingerprint it.
 const LARGEST_REQUEST: usize = 16 * 1024 * 1024;
+
+/// How long a response is kept.
+const KEPT_HOURS: i64 = 24;
+
+/// How long a response to an offline request is kept: 7 days, because a phone can be offline for days.
+const OFFLINE_KEPT_HOURS: i64 = 7 * 24;
+
+/// How long the marker of a running request lasts, so that a crash frees its key.
+const MARKER_MINUTES: i64 = 1;
+
+/// How often the marker is written again while the handler runs.
+const RENEWAL_SECONDS: i64 = 20;
+
+/// The session key where `laravel-rust` keeps the logged-in user's ID. It doesn't export the name.
+const USER_ID: &str = "_auth.web.id";
 
 #[derive(Serialize, Deserialize)]
 enum Saved {
@@ -42,14 +61,40 @@ impl Saved {
 /// })
 /// ```
 ///
-/// A key belongs to the session that sent it, or for a request without a session, to its
-/// `Authorization` header, so one user never gets another's response. A request with neither
-/// runs as usual. The first successful (`2xx`) response to a POST, PUT, PATCH, or DELETE request
-/// is kept in the default cache store for 24 hours, and a request with the same key, method, path,
-/// and query gets it back, with an `Idempotent-Replayed: true` header, instead of running your
-/// handler again. The same key with a different body gets a `422`. A request whose first attempt
-/// is still running gets a `409`. Redirects and error responses are not kept, so a retry runs
-/// again. Requests without the header, and Precognition checks, are untouched.
+/// The first successful (`2xx`) response to a POST, PUT, PATCH, or DELETE request is kept in the
+/// default cache store, and a request with the same key, method, path, and query gets it back, with
+/// an `Idempotent-Replayed: true` header, instead of running your handler again. The same key with
+/// a different body gets a `422`. A request whose first attempt is still running gets a `409`.
+/// Error responses are not kept, and neither are redirects, except those of offline requests, so a
+/// retry runs again. Requests without the header, and Precognition checks, are untouched.
+///
+/// # Who a key belongs to
+///
+/// A key belongs to the logged-in user, so a retry still gets the first response after the user
+/// logs out and in again. A guest's key belongs to the session, and the key of a request without a
+/// session to its `Authorization` header. One user never gets another's response. A request with
+/// none of these runs as usual.
+///
+/// # Offline requests
+///
+/// `native.offline` marks its requests with an `X-Lairport-Offline: 1` header. Their responses are
+/// kept for 7 days, because a phone can be offline for days. Other responses are kept for 24 hours.
+///
+/// A page can't read a redirect that it doesn't follow. So when your handler answers a logged-in
+/// user's offline request with a redirect, the response becomes a `204` with the redirect's target
+/// in an `X-Lairport-Redirect` header. It is kept, and the request counts as sent. A guest's
+/// redirect goes on unchanged and is not kept.
+///
+/// A redirect counts as sent even when it carries errors. A handler that redirects `with_errors`,
+/// and your own middleware that redirects a logged-in user, must answer an offline request with
+/// JSON instead, such as a `422` with the errors. A [`ValidRequest`](laravel::validation::ValidRequest)
+/// already does.
+///
+/// # Lost connections
+///
+/// Your handler runs to its end and its response is kept, even when the phone disconnects first.
+/// A graceful shutdown of the server doesn't wait for a handler whose phone has disconnected.
+/// After a crash, the key is free again within a minute.
 #[middleware]
 pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Response> {
     // A Precognition check only validates, so its `204` must not stand in for the real submission.
@@ -69,7 +114,9 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
             "The Idempotency-Key header must be 16 to 255 letters, digits, dashes, or underscores.",
         ));
     }
-    let Some(owner) = owner(&request) else {
+    let offline = request.header("x-lairport-offline") == Some("1");
+    let session = request.session().ok().cloned();
+    let Some(owner) = owner(&request, session.as_ref()).await else {
         return Ok(next.run(request).await);
     };
     let target = request.uri().path_and_query().map_or_else(|| request.path().to_owned(), |path| path.to_string());
@@ -87,15 +134,81 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
         Some(saved) if saved.body() != fingerprint => return Ok(mismatch()),
         Some(Saved::Done { status, headers, content, .. }) => return Ok(replay(status, headers, content)),
         Some(Saved::Running { .. }) => return Ok(still_running()),
-        None if !cache::add(&name, Saved::Running { body: fingerprint.clone() }, 1.minutes()).await? => {
+        None if !cache::add(&name, Saved::Running { body: fingerprint.clone() }, MARKER_MINUTES.minutes()).await? => {
             return Ok(still_running());
         }
         None => {}
     }
 
-    let response = next.run(request).await;
+    // In a task of its own, so a dropped connection doesn't stop the handler or lose its response.
+    let attempt = task::spawn({
+        let name = name.clone();
+        async move {
+            let response = run(next, request, &name, &fingerprint).await;
+            let signed_in = session.is_some_and(|session| user_id(&session).is_some());
+            let response = if offline && signed_in { mark_redirect(response) } else { response };
+            let hours = if offline { OFFLINE_KEPT_HOURS } else { KEPT_HOURS };
+            keep(response, &name, fingerprint, hours).await
+        }
+    });
+    match attempt.await {
+        Ok(response) => response,
+        Err(error) if error.is_panic() => {
+            forget(&name).await;
+            std::panic::resume_unwind(error.into_panic())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Runs the handler, and writes its marker again while it runs.
+async fn run(next: Next, request: Request, name: &str, fingerprint: &str) -> Response {
+    let mut handler = pin!(next.run(request));
+    loop {
+        task::select! {
+            response = &mut handler => return response,
+            () = task::sleep(RENEWAL_SECONDS.seconds()) => {}
+        }
+        let marker = Saved::Running { body: fingerprint.to_owned() };
+        let mut renewal = pin!(cache::put(name, marker, MARKER_MINUTES.minutes()));
+        // The handler goes on during the write, which may need a database lock that it holds.
+        task::select! {
+            response = &mut handler => {
+                // Let the write end first, so that it can't replace the finished response.
+                if let Err(error) = renewal.await {
+                    laravel::report(error);
+                }
+                return response;
+            }
+            renewed = &mut renewal => {
+                if let Err(error) = renewed {
+                    laravel::report(error);
+                }
+            }
+        }
+    }
+}
+
+/// Turns a redirect into a `204` that a page can read. Other responses are unchanged.
+fn mark_redirect(response: Response) -> Response {
+    let mut response = response.into_http();
+    if response.status().is_redirection()
+        && let Some(location) = response.headers_mut().remove("location")
+    {
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        *response.body_mut() = Body::empty();
+        let headers = response.headers_mut();
+        headers.remove("content-length");
+        headers.remove("content-type");
+        headers.insert("x-lairport-redirect", location);
+    }
+    Response::from_http(response)
+}
+
+/// Keeps a successful response, and frees the key of any other.
+async fn keep(response: Response, name: &str, fingerprint: String, hours: i64) -> laravel::Result<Response> {
     if !response.status().is_success() {
-        cache::forget(&name).await?;
+        forget(name).await;
         return Ok(response);
     }
 
@@ -114,18 +227,42 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
     } else {
         (body, None)
     };
+
+    // The handler has done its work, so a cache that fails must not turn the response into an error.
     let saved = Saved::Done { body: fingerprint, status: parts.status.as_u16(), headers, content };
-    cache::put(&name, saved, 24.hours()).await?;
+    if cache::put(name, &saved, hours.hours()).await.is_err()
+        && let Err(error) = cache::put(name, &saved, hours.hours()).await
+    {
+        laravel::report(error);
+    }
 
     Ok(Response::from_http(laravel::axum::http::Response::from_parts(parts, body)))
 }
 
-/// Who the key belongs to: the session, or else the credentials in the `Authorization` header.
-fn owner(request: &Request) -> Option<String> {
-    if let Ok(session) = request.session() {
-        return Some(format!("session:{}", session.id()));
+/// Frees a key, so a retry runs again.
+async fn forget(name: &str) {
+    if let Err(error) = cache::forget(name).await {
+        laravel::report(error);
+    }
+}
+
+/// Who the key belongs to: the logged-in user, or else the session, or else the credentials in the
+/// `Authorization` header.
+async fn owner(request: &Request, session: Option<&Session>) -> Option<String> {
+    if let Some(session) = session {
+        // This also logs in a user who comes back with a remember cookie.
+        let signed_in = request.authenticated().await.unwrap_or(false);
+        return Some(match user_id(session) {
+            Some(id) if signed_in => format!("user:{id}"),
+            _ => format!("session:{}", session.id()),
+        });
     }
     request.header("authorization").map(|credentials| format!("authorization:{credentials}"))
+}
+
+/// The logged-in user's ID as JSON, so that `1` and `"1"` are different users.
+fn user_id(session: &Session) -> Option<serde_json::Value> {
+    session.get(USER_ID)
 }
 
 fn hash(parts: &[&dyn AsRef<[u8]>]) -> String {

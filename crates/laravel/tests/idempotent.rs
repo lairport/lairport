@@ -1,9 +1,19 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use laravel::Application;
+use laravel::auth::{Auth, Authenticatable, UserProvider};
+use laravel::axum::extract::Path;
+use laravel::cache::Store;
+use laravel::config::cache::StoreConfig;
+use laravel::hash::PasswordHash;
+use laravel::http::middleware::Timeout;
 use laravel::http::{Json, Redirect, Request};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
@@ -48,6 +58,7 @@ fn app() -> Application {
                         Redirect::to("/login")
                     })
                     .middleware(lairport::idempotent);
+                route.post("/expired-offline", async || Redirect::to("/login")).middleware(lairport::idempotent);
             });
             routing.routes(|route| {
                 route.post("/api/drafts", async |request: Request| saved(request)).middleware(lairport::idempotent);
@@ -224,4 +235,369 @@ async fn a_short_or_unusual_key_is_refused() {
     let app = app();
     app.post("/drafts").header("idempotency-key", "1").await.assert_status(400);
     app.post("/drafts").header("idempotency-key", "drafts/../../etc/passwd").await.assert_status(400);
+}
+
+#[derive(Clone)]
+struct User {
+    id: u64,
+}
+
+impl Authenticatable for User {
+    type Id = u64;
+
+    fn auth_id(&self) -> u64 {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        Some("a-token-that-stays-the-same")
+    }
+}
+
+/// Every ID is a user.
+struct Users;
+
+impl UserProvider for Users {
+    type User = User;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
+        Ok(Some(User { id: *id }))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+async fn log_in(Path(id): Path<u64>, auth: Auth<User>) -> laravel::Result<&'static str> {
+    auth.login(&User { id }).remember(true).await?;
+    Ok("Hello.")
+}
+
+async fn log_out(auth: Auth<User>) -> laravel::Result<&'static str> {
+    auth.logout().await?;
+    Ok("Goodbye.")
+}
+
+/// An app with real logins. Each app counts the runs of its own handlers.
+fn app_with_logins() -> (Application, Arc<AtomicUsize>) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let (orders, notes) = (runs.clone(), runs.clone());
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|app| {
+            app.singleton(|_| async { Ok(Users) });
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .with_routing(move |routing, _| {
+            routing.web(move |route| {
+                route.get("/", async || "Home");
+                route.post("/login/{id}", log_in);
+                route.post("/logout", log_out);
+                route
+                    .post("/orders", move || {
+                        orders.fetch_add(1, Ordering::SeqCst);
+                        async { Redirect::to("/orders/1") }
+                    })
+                    .middleware(lairport::idempotent);
+                route
+                    .post("/notes", move || {
+                        let number = notes.fetch_add(1, Ordering::SeqCst) + 1;
+                        async move { Json(json!({ "number": number })) }
+                    })
+                    .middleware(lairport::idempotent);
+            });
+        })
+        .create();
+    (app, runs)
+}
+
+async fn login(app: &Application, id: u64) -> TestResponse {
+    let response = app.post(format!("/login/{id}")).await;
+    response.assert_ok();
+    response
+}
+
+#[tokio::test]
+async fn a_signed_in_redirect_runs_once_for_offline_requests() {
+    let (app, runs) = app_with_logins();
+    let phone = login(&app, 1).await;
+    let send = || {
+        app.post("/orders").with_cookies_from(&phone).header("idempotency-key", KEY).header("x-lairport-offline", "1")
+    };
+    let first = send().await;
+    first.assert_status(204).assert_header_missing("location").assert_header_missing("idempotent-replayed");
+    let target = first.header("x-lairport-redirect").expect("the redirect's target").to_owned();
+    assert!(target.ends_with("/orders/1"), "{target}");
+
+    send()
+        .await
+        .assert_status(204)
+        .assert_header("x-lairport-redirect", &target)
+        .assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_signed_in_redirect_without_the_offline_header_is_unchanged() {
+    let (app, runs) = app_with_logins();
+    let phone = login(&app, 1).await;
+    for _ in 0..2 {
+        app.post("/orders")
+            .with_cookies_from(&phone)
+            .header("idempotency-key", KEY)
+            .await
+            .assert_redirect_to("/orders/1")
+            .assert_header_missing("x-lairport-redirect");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_retry_after_a_new_login_gets_the_first_response() {
+    let (app, runs) = app_with_logins();
+    let phone = login(&app, 1).await;
+    app.post("/notes").with_cookies_from(&phone).header("idempotency-key", KEY).await.assert_ok();
+    app.post("/logout").with_cookies_from(&phone).await.assert_ok();
+
+    let phone = login(&app, 1).await;
+    app.post("/notes")
+        .with_cookies_from(&phone)
+        .header("idempotency-key", KEY)
+        .await
+        .assert_ok()
+        .assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_remember_cookie_owns_the_same_keys_as_the_login() {
+    let (app, runs) = app_with_logins();
+    let phone = login(&app, 1).await;
+    app.post("/notes").with_cookies_from(&phone).header("idempotency-key", KEY).await.assert_ok();
+
+    // The session is gone, and only the remember cookie is left.
+    let session = app.config().session.cookie.clone();
+    app.post("/notes")
+        .with_cookies_from(&phone)
+        .cookie(&session, "expired")
+        .header("idempotency-key", KEY)
+        .await
+        .assert_ok()
+        .assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn another_user_with_the_same_key_runs_the_handler() {
+    let (app, runs) = app_with_logins();
+    for id in [1, 2] {
+        let phone = login(&app, id).await;
+        app.post("/notes")
+            .with_cookies_from(&phone)
+            .header("idempotency-key", KEY)
+            .await
+            .assert_ok()
+            .assert_header_missing("idempotent-replayed");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_guests_redirect_is_not_kept() {
+    let (app, runs) = app_with_logins();
+    let phone = session(&app).await;
+    for _ in 0..2 {
+        app.post("/orders")
+            .with_cookies_from(&phone)
+            .header("idempotency-key", KEY)
+            .header("x-lairport-offline", "1")
+            .await
+            .assert_redirect_to("/orders/1")
+            .assert_header_missing("x-lairport-redirect")
+            .assert_header_missing("idempotent-replayed");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn an_app_without_auth_still_works() {
+    let app = app();
+    let phone = session(&app).await;
+    let send = |path: &str| {
+        app.post(path).with_cookies_from(&phone).header("idempotency-key", KEY).header("x-lairport-offline", "1")
+    };
+    send("/drafts").await.assert_status(201);
+    send("/drafts").await.assert_status(201).assert_header("idempotent-replayed", "true");
+    send("/expired-offline").await.assert_redirect_to("/login").assert_header_missing("x-lairport-redirect");
+}
+
+/// A cache whose values expire by Tokio's clock, which a test can pause. It keeps each value's
+/// lifetime, and refuses finished responses while `broken` is set.
+#[derive(Clone, Default)]
+struct PausedStore {
+    values: Arc<Mutex<HashMap<String, (String, tokio::time::Instant)>>>,
+    lifetimes: Arc<Mutex<Vec<Duration>>>,
+    broken: Arc<AtomicBool>,
+    refused: Arc<AtomicUsize>,
+}
+
+impl Store for PausedStore {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        let values = self.values.lock().unwrap();
+        Ok(values.get(key).filter(|(_, end)| *end > tokio::time::Instant::now()).map(|(value, _)| value.clone()))
+    }
+
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        if value.contains("Done") {
+            if self.broken.load(Ordering::SeqCst) {
+                self.refused.fetch_add(1, Ordering::SeqCst);
+                return Err(std::io::Error::other("The cache is down.").into());
+            }
+            self.lifetimes.lock().unwrap().push(ttl);
+        }
+        self.values.lock().unwrap().insert(key.to_owned(), (value, tokio::time::Instant::now() + ttl));
+        Ok(())
+    }
+
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        if self.get(key).await?.is_some() {
+            return Ok(false);
+        }
+        self.put(key, value, ttl).await?;
+        Ok(true)
+    }
+
+    async fn increment(&self, _: &str, _: i64) -> laravel::Result<Option<i64>> {
+        Ok(None)
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        if self.broken.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Err(std::io::Error::other("The cache is down.").into());
+        }
+        Ok(self.values.lock().unwrap().remove(key).is_some())
+    }
+
+    async fn flush(&self) -> laravel::Result<()> {
+        self.values.lock().unwrap().clear();
+        Ok(())
+    }
+}
+
+/// An app on `store`, with a handler that saves and then works for 90 seconds, one that fails,
+/// and one that panics.
+fn app_on(store: PausedStore) -> (Application, Arc<AtomicUsize>) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let (slow, panics) = (runs.clone(), runs.clone());
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            config.cache.add_store("paused", StoreConfig::custom("paused"));
+            config.cache.default = "paused".into();
+        })
+        .with_services(move |app| {
+            app.cache().extend("paused", move |_, _| {
+                let store = store.clone();
+                async move { Ok(store) }
+            });
+        })
+        .with_routing(move |routing, _| {
+            routing.routes(move |route| {
+                route
+                    .post("/slow", move || {
+                        let number = slow.fetch_add(1, Ordering::SeqCst) + 1;
+                        async move {
+                            tokio::time::sleep(Duration::from_secs(90)).await;
+                            Json(json!({ "number": number }))
+                        }
+                    })
+                    .middleware(lairport::idempotent)
+                    .middleware(Timeout::after(2.minutes()));
+                route
+                    .post("/fails", async || laravel::http::Response::new("Try later.").with_status(503))
+                    .middleware(lairport::idempotent);
+                route
+                    .post("/panics", move || {
+                        panics.fetch_add(1, Ordering::SeqCst);
+                        async { if true { panic!("The handler panicked.") } else { "Never." } }
+                    })
+                    .middleware(lairport::idempotent);
+            });
+        })
+        .create();
+    (app, runs)
+}
+
+fn send(app: &Application, path: &str) -> laravel::testing::TestRequest {
+    app.post(path).header("authorization", "Bearer alice").header("idempotency-key", KEY)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_request_still_saves_its_response() {
+    let (app, runs) = app_on(PausedStore::default());
+    let request = send(&app, "/slow").into_future();
+    assert!(tokio::time::timeout(Duration::from_secs(1), request).await.is_err());
+    tokio::time::sleep(Duration::from_secs(100)).await;
+
+    send(&app, "/slow").await.assert_ok().assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_handler_keeps_its_marker() {
+    let (app, runs) = app_on(PausedStore::default());
+    let first = tokio::spawn(send(&app, "/slow").into_future());
+    tokio::time::sleep(Duration::from_secs(80)).await;
+    send(&app, "/slow").await.assert_status(409);
+
+    first.await.unwrap().assert_ok().assert_header_missing("idempotent-replayed");
+    send(&app, "/slow").await.assert_ok().assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_cache_write_still_returns_the_response() {
+    let store = PausedStore::default();
+    store.broken.store(true, Ordering::SeqCst);
+    let (app, _) = app_on(store.clone());
+    send(&app, "/slow").await.assert_ok().assert_header_missing("idempotent-replayed");
+    assert_eq!(store.refused.load(Ordering::SeqCst), 2, "the save is tried twice");
+
+    send(&app, "/fails").await.assert_status(503).assert_see("Try later.");
+    assert_eq!(store.refused.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_panic_frees_the_key() {
+    let (app, runs) = app_on(PausedStore::default());
+    send(&app, "/panics").await.assert_status(500);
+    send(&app, "/panics").await.assert_status(500);
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offline_response_is_kept_for_7_days_and_others_for_24_hours() {
+    let store = PausedStore::default();
+    let (app, _) = app_on(store.clone());
+    send(&app, "/slow").await.assert_ok();
+    send(&app, "/slow?offline").header("x-lairport-offline", "1").await.assert_ok();
+    let hours: Vec<_> =
+        store.lifetimes.lock().unwrap().iter().map(|ttl| (ttl.as_secs_f64() / 3600.0).round()).collect();
+    assert_eq!(hours, [24.0, 168.0]);
 }
