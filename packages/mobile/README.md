@@ -59,6 +59,7 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.biometrics.verify(reason, options?)` | Asks the same, and answers `{ verified: true }`, or `{ verified: false, reason }` with `'cancelled'`, `'lockout'`, `'unavailable'`, or `'failed'`. Needs `biometric = true` and `permissions.biometrics`. | The reason `'unavailable'`. |
 | `native.notifications.requestPermission()`, `.granted()`, `.send(title, options?)` | Local notifications. Needs `permissions.notifications`, and `push-notifications = true` on phones. | Web notifications. |
 | `native.push.register()`, `.unregister()`, `.onTap(callback)`, `.onReceive(callback)` | Push notifications. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and nothing. |
+| `native.push.registerWith(url)` | Registers as `register` does, and posts `{ token, platform }` to a route of your app with the user's session. Rejects when your server refuses it. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and sends nothing. |
 | `native.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept between launches. Needs `store = true`. | `localStorage`. |
 | `native.clipboard.copy(text)`, `.read()` | The system clipboard. Needs `clipboard-manager = true`. | The browser's clipboard. |
 | `native.location.current()` | `{ latitude, longitude, accuracy }`, or `null`. Needs `geolocation = true` and `permissions.location`. | The browser's location, or `null`. |
@@ -68,7 +69,7 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.network.online()`, `.onChange(callback)` | Whether the device is online, and a listener for changes. | The same. |
 | `native.navigation.reset()` | Forgets where each tab was, for pages that don't share `auth.user`. | Nothing. |
 | `native.forgetPages()` | Deletes the pages kept on the phone by `save_offline = true` under `[[rules]]`, for pages that don't share `auth.user`. | Nothing. |
-| `native.share(data)` | The system share sheet. | The browser's share sheet, or `false`. |
+| `native.share(data)` | The system share sheet. Throws without text, a `url`, or files. | The browser's share sheet, or `false`. |
 | `native.invoke(command, args?)` | Calls your own Tauri command in `apps/native/src/lib.rs`. | Throws. |
 | `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Every script on your pages can read them. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |
 | `native.biometricLogin.available()`, `.enabled()`, `.enable(reason, options?)`, `.login(reason, options?)`, `.disable()` | Log in behind biometrics. `login` with `{ verify: '/dashboard' }` checks the login with your server, and forgets it on a `401`. Paid: needs `biometric-login = true` and `permissions.biometrics`. | `false` |

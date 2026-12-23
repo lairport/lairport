@@ -237,6 +237,7 @@ const METHODS: Record<string, Method> = {
     'notifications.requestPermission': { plugin: ['notification', 'push-notifications'] },
     'notifications.send': { plugin: ['notification', 'push-notifications'] },
     'push.register': { plugin: 'push-notifications' },
+    'push.registerWith': { plugin: 'push-notifications' },
     'push.unregister': { plugin: 'push-notifications' },
     'push.onTap': { plugin: 'push-notifications' },
     'push.onReceive': { plugin: 'push-notifications' },
@@ -928,29 +929,47 @@ const storage = {
     },
 };
 
+/** The full address of a web page. Other schemes, such as `javascript:`, would run code rather than show a page. */
+function webPage(url: string): string {
+    try {
+        const page = new URL(absolute(url));
+
+        if (page.protocol === 'https:' || page.protocol === 'http:') {
+            return page.href;
+        }
+    } catch {
+        // Not an address at all.
+    }
+
+    throw new Error(`native.browser opens http and https pages, not "${url}". Pass a full address, or a path on your server such as \`/terms\`.`);
+}
+
 /**
  * An in-app browser: a web page over the app, such as your terms or a help article, in a Custom
  * Tab on Android and a Safari view on iOS. Needs `browser = true` under [plugins]. Alpha.
  */
 const browser = {
     /**
-     * Opens `url`, an http or https page, resolving once the user closes it. The desktop app opens
-     * it in the default browser and a browser in a new tab, resolving straight away.
+     * Opens `url`, an http or https page or a path on your server such as `/terms`, resolving once
+     * the user closes it. The desktop app opens it in the default browser and a browser in a new
+     * tab, resolving straight away.
      */
     async open(url: string): Promise<void> {
+        const page = webPage(url);
+
         if (phone()) {
-            await call('plugin:browser|open', { url });
+            await call('plugin:browser|open', { url: page });
 
             return;
         }
 
         if (native.isNative()) {
-            await call('plugin:opener|open_url', { url });
+            await call('plugin:opener|open_url', { url: page });
 
             return;
         }
 
-        window.open(url, '_blank', 'noopener');
+        window.open(page, '_blank', 'noopener');
     },
 };
 
@@ -2050,6 +2069,36 @@ const push = {
         const token = await call<string>('plugin:notifications|register_for_push_notifications');
 
         return token ? { token, platform: native.platform() as 'ios' | 'android' } : null;
+    },
+
+    /**
+     * Registers the phone as `register` does, and posts `{ token, platform }` to `url`, a route of
+     * your app, with the user's session. Resolves the token once your server has it, or `null` when
+     * the user says no or the page is not in the phone app. A refusal rejects with a `NativeError`
+     * whose code is `refused`, so you can try again on the next page.
+     *
+     *     await native.push.registerWith('/devices');
+     */
+    async registerWith(url: string): Promise<PushToken | null> {
+        const device = await push.register();
+
+        if (!device) {
+            return null;
+        }
+
+        const response = await deliver({ method: 'POST', url, data: device }, false);
+
+        if (!response.ok) {
+            const redirected = outcome(response) === 'redirected';
+
+            throw new NativeError(
+                `The server answered POST ${url} with ${redirected ? 'a redirect' : response.status}, so it may not have this phone's push token. Check the route that stores it${redirected ? ', which should answer without a redirect, such as with `NoContent`' : ''}.`,
+                'refused',
+                'push-notifications',
+            );
+        }
+
+        return device;
     },
 
     /** Stops push notifications to this phone, such as when the user logs out. */
@@ -3172,16 +3221,19 @@ function sameOrigin(url: string): boolean {
 /** A request on its way to the server. `id` is its idempotency key. */
 type OutgoingRequest = Pick<OfflineRequest, 'id' | 'method' | 'url' | 'data'>;
 
+/** A request to send. One without an `id`, such as a push token, goes without the offline headers. */
+type Delivery = Omit<OutgoingRequest, 'id'> & { id?: string };
+
 /** How long a request the phone holds may wait for its answer, in milliseconds. */
 const ANSWER_LIMIT = 15_000;
 
 /**
- * Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key.
+ * Sends a request as Inertia would, with the session cookie, CSRF token, and any idempotency key.
  * When the session's CSRF token has changed, it loads a page to get the new one, and sends the
  * request once more. A login changes the token too, so it asks `stillAllowed` before that.
  * Only a request `held` in the outbox has a time limit, because any other would be lost.
  */
-async function deliver(request: OutgoingRequest, held: boolean, stillAllowed = () => true): Promise<Response> {
+async function deliver(request: Delivery, held: boolean, stillAllowed = () => true): Promise<Response> {
     const response = await attempt(request, held);
 
     if (!tokenMismatch(response) || !sameOrigin(request.url) || !stillAllowed()) {
@@ -3223,7 +3275,7 @@ function tokenMismatch(response: Response): boolean {
     return response.status === 419 || response.headers.get('X-CSRF-Error') === 'token-mismatch';
 }
 
-async function attempt({ id, method, url, data }: OutgoingRequest, held: boolean): Promise<Response> {
+async function attempt({ id, method, url, data }: Delivery, held: boolean): Promise<Response> {
     const ownServer = sameOrigin(url);
     const token = ownServer ? xsrfToken() : undefined;
 
@@ -3237,9 +3289,9 @@ async function attempt({ id, method, url, data }: OutgoingRequest, held: boolean
                 Accept: 'application/json',
                 'Content-Type': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
-                'Idempotency-Key': id,
+                ...(id === undefined ? {} : { 'Idempotency-Key': id }),
                 // Asks `lairport::idempotent` to answer a redirect with a 204, which the page can read.
-                ...(ownServer ? { 'X-Lairport-Offline': '1' } : {}),
+                ...(id !== undefined && ownServer ? { 'X-Lairport-Offline': '1' } : {}),
                 ...(token ? { 'X-XSRF-TOKEN': token } : {}),
             },
             body: data == null ? undefined : JSON.stringify(data),
@@ -3991,6 +4043,10 @@ const files = {
      * throws a `TransferError` with the server's status and answer.
      */
     async upload(url: string, file: File | string, options: UploadOptions = {}): Promise<string> {
+        if (!file) {
+            throw new Error('There is no file to upload. The camera and the photo library resolve null when your user cancels.');
+        }
+
         if (typeof file !== 'string') {
             return postForm(url, file, options);
         }
@@ -4340,7 +4396,8 @@ export interface MediaItem {
     /**
      * An https:// address, or a path on your app's server such as `/storage/episodes/42.mp3`. The
      * app also plays http:// on localhost and on your app's own server, and files in its own
-     * folders, such as a recording's `path` or a download.
+     * folders, such as a recording's `path` or a download. The phone's player sends no session
+     * cookie, so play private audio through a signed URL.
      */
     url: string;
     title: string;
@@ -5496,10 +5553,18 @@ export const native = {
      * Opens the system share sheet. Resolves `true` once the user shares, and `false` when they
      * cancel or there is no share sheet, as in most desktop browsers and the desktop app on Linux,
      * so you can fall back to copying a link. With `share = true` under [plugins], it shares
-     * files too; without it, on Android it resolves `true` once the sheet opens.
+     * files too; without it, on Android it resolves `true` once the sheet opens. On a phone it
+     * throws without any text, link, or files.
      */
     async share(data: ShareData): Promise<boolean> {
         if (phone()) {
+            // An empty string is nothing to share, such as a note without a link.
+            data = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== ''));
+
+            if (!data.text && !data.url && !data.files?.length) {
+                throw new Error('Pass text, a url, or files to share.');
+            }
+
             const shared = await shareOnPhone(data);
 
             if (shared !== undefined) {

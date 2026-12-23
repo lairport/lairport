@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MediaError, MicrophoneError, native, nativeChrome } from '../src/index';
+import { MediaError, MicrophoneError, native, NativeError, nativeChrome } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 import { fakePage, globals, inApp, notInApp } from './helpers';
@@ -362,6 +362,41 @@ describe('inside the app', () => {
         await expect(native.browser.open('https://acme.com/terms')).rejects.toThrow(
             '`browser = true` under [plugins] in lairport.toml',
         );
+    });
+
+    it('opens a path on the server by its full address', async () => {
+        const invoke = inApp();
+        globals.location = new URL('https://acme.com/orders/42?tab=items');
+
+        await native.browser.open('/terms');
+        await native.browser.open('https://laravel.com/a b');
+        delete globals.location;
+
+        expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
+            { url: 'https://acme.com/terms' },
+            { url: 'https://laravel.com/a%20b' },
+        ]);
+    });
+
+    it('says when there is nothing to share, and leaves empty text and links out', async () => {
+        const invoke = inApp(undefined, () => ({ shared: true }));
+        const nothing = 'Pass text, a url, or files to share.';
+
+        await expect(native.share({ title: 'x' })).rejects.toThrow(nothing);
+        await expect(native.share({ title: 'x', text: '', url: '', files: [] })).rejects.toThrow(nothing);
+        expect(invoke).not.toHaveBeenCalled();
+
+        expect(await native.share({ title: '', text: 'Hello', url: '' })).toBe(true);
+        expect(invoke.mock.calls).toEqual([['plugin:lairport-share|share', { share: { text: 'Hello', files: [] } }]]);
+    });
+
+    it('says when there is no file to upload, as after the user cancels the camera', async () => {
+        const nothing = 'There is no file to upload. The camera and the photo library resolve null when your user cancels.';
+        const invoke = inApp();
+
+        await expect(native.files.upload('/x', null as unknown as File)).rejects.toThrow(nothing);
+        await expect(native.files.upload('/x', undefined as unknown as File)).rejects.toThrow(nothing);
+        expect(invoke).not.toHaveBeenCalled();
     });
 
     it('hears the keyboard open and close until the page stops listening', async () => {
@@ -867,6 +902,25 @@ describe('web APIs the app and browsers share', () => {
         expect(open).toHaveBeenCalledWith('https://acme.com/terms', '_blank', 'noopener');
     });
 
+    it.each([
+        ['on a phone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'],
+        ['on the desktop', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15'],
+        ['in a browser', null],
+    ])('opens only http and https pages %s', async (_, userAgent) => {
+        const open = vi.fn();
+        const invoke = userAgent === null ? undefined : inApp(userAgent);
+        globals.window = { ...(globals.window as object), open };
+        globals.location = new URL('https://acme.com/orders');
+
+        for (const url of ['javascript:alert(1)', ' JavaScript:alert(1)', 'file:///etc/hosts', 'mailto:help@acme.com', 'https://']) {
+            await expect(native.browser.open(url)).rejects.toThrow(`opens http and https pages, not "${url}".`);
+        }
+        delete globals.location;
+
+        expect(open).not.toHaveBeenCalled();
+        expect(invoke?.mock.calls ?? []).toEqual([]);
+    });
+
     it('keeps one install ID in a browser, and has no model or flashlight', async () => {
         const items = new Map<string, string>();
         globals.localStorage = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => items.set(key, value) };
@@ -1138,6 +1192,105 @@ describe('push notifications', () => {
             command === 'plugin:notifications|request_permission' ? 'denied' : command.endsWith('is_permission_granted') ? false : 'unexpected',
         );
         expect(await native.push.register()).toBeNull();
+    });
+
+    describe('sent to the server with registerWith', () => {
+        const headers = (init: RequestInit) => init.headers as Record<string, string>;
+
+        /** An Android app that may show notifications, on a page of acme.com whose server answers with `reply`. */
+        function registering(reply: (init: RequestInit) => Response, allowed = true) {
+            inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+                ({
+                    'plugin:notifications|is_permission_granted': allowed,
+                    'plugin:notifications|request_permission': 'denied',
+                    'plugin:notifications|register_for_push_notifications': 'fcm-token',
+                })[command],
+            );
+            (globals.window as Record<string, Record<string, unknown>>).__TAURI_INTERNALS__.transformCallback = () => 0;
+            const cookies = { cookie: 'theme=dark; XSRF-TOKEN=old%3D' };
+            globals.document = cookies;
+            globals.location = new URL('https://acme.com/dashboard');
+            const fetch = vi.fn(async (_url: string, init: RequestInit) => reply(init));
+            vi.stubGlobal('fetch', fetch);
+
+            return { cookies, fetch };
+        }
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+            delete globals.location;
+        });
+
+        it('posts the token with the session and the CSRF token', async () => {
+            const { fetch } = registering(() => new Response(null, { status: 204 }));
+
+            expect(await native.push.registerWith('/devices')).toEqual({ token: 'fcm-token', platform: 'android' });
+
+            expect(fetch).toHaveBeenCalledTimes(1);
+            const [url, init] = fetch.mock.calls[0];
+            expect(url).toBe('/devices');
+            expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+            expect(JSON.parse(init.body as string)).toEqual({ token: 'fcm-token', platform: 'android' });
+            // The headers of the offline requests stay out.
+            expect(headers(init)).toEqual({
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-XSRF-TOKEN': 'old=',
+            });
+        });
+
+        it('fetches a new CSRF token after a mismatch and posts once more', async () => {
+            const mismatch = () => new Response('{}', { status: 403, headers: { 'X-CSRF-Error': 'token-mismatch' } });
+            const { cookies, fetch } = registering((init) => {
+                if (init.method === 'GET') {
+                    cookies.cookie = 'XSRF-TOKEN=new';
+
+                    return new Response('<html>');
+                }
+
+                return headers(init)['X-XSRF-TOKEN'] === 'new' ? new Response(null, { status: 204 }) : mismatch();
+            });
+
+            expect(await native.push.registerWith('/devices')).toMatchObject({ token: 'fcm-token' });
+            expect(fetch.mock.calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+                'POST /devices',
+                'GET https://acme.com/',
+                'POST /devices',
+            ]);
+
+            fetch.mockClear();
+            fetch.mockImplementation(async () => mismatch());
+            await expect(native.push.registerWith('/devices')).rejects.toMatchObject({ code: 'refused' });
+            expect(fetch).toHaveBeenCalledTimes(3);
+        });
+
+        it('rejects with the status when the server refuses the token', async () => {
+            const { fetch } = registering(() => new Response('{"errors":{}}', { status: 422 }));
+
+            const error = await native.push.registerWith('/devices').catch((error) => error);
+
+            expect(error).toBeInstanceOf(NativeError);
+            expect(error).toMatchObject({ code: 'refused', plugin: 'push-notifications' });
+            expect(error.message).toContain('answered POST /devices with 422');
+            expect(fetch).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects a redirect, which may lead to the login page', async () => {
+            // What `fetch` gives for a redirect it may not follow.
+            registering(() => ({ type: 'opaqueredirect', status: 0, ok: false, headers: new Headers() }) as Response);
+
+            await expect(native.push.registerWith('/devices')).rejects.toThrow('answered POST /devices with a redirect');
+        });
+
+        it('sends nothing when the user says no, or in a browser', async () => {
+            const { fetch } = registering(() => new Response(), false);
+            expect(await native.push.registerWith('/devices')).toBeNull();
+
+            delete globals.window;
+            expect(await native.push.registerWith('/devices')).toBeNull();
+            expect(fetch).not.toHaveBeenCalled();
+        });
     });
 });
 
