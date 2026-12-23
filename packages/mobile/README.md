@@ -49,7 +49,7 @@ In React or Vue components, use `useNative()` from `@lairport/core/react` or `@l
 | `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
 | `native.oauth.redirectUri()`, `.signIn(provider)`, `.refresh(provider, refreshToken)` | Sign in with an OAuth provider. Paid: needs `oauth = true` and `deep_links.schemes`. | `null` |
 | `native.db.select()`, `.selectOne()`, `.insert()`, `.update()`, `.delete()`, `.statement()`, `.transaction()`, `.migrate()` | A SQLite database on the phone. Paid: needs `sqlite = true`. | Throws. |
-| `native.offline.post()`, `.put()`, `.patch()`, `.delete()`, `.queued()`, `.sync()`, `.onSync(callback)`, `.retry(id)`, `.forget(id)`, `.clear()` | JSON requests that wait on the phone when they can't be sent, and go out later as the user who made them. Paid: needs `offline = true`. | Sent right away, never queued. |
+| `native.offline.post()`, `.put()`, `.patch()`, `.delete()`, `.queued()`, `.sync()`, `.onSync(callback)`, `.retry(id)`, `.forget(id)`, `.clear()` | JSON requests that wait on the phone when they can't be sent, and go out by themselves later, as the user who made them. Paid: needs `offline = true`. | Sent right away, never queued. |
 | `native.offline.as(user)` | Sets whose requests are queued and sent, for pages that don't share `auth.user`: the user's ID, or `null` for nobody. | Nothing. |
 
 The [JavaScript Adapter](https://docs.lairport.app/js-adapter/) guide gives each call's full signature, what it does in every place it runs, and the setting or paid plugin it needs.

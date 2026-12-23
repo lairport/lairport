@@ -330,7 +330,8 @@ describe('an app that refuses every call', () => {
         const { invoke } = listeningApp(refused);
 
         await visitThreePages();
-        expect(invoke.mock.calls.map(([command]) => command)).toEqual(['plugin:lairport|visiting', 'plugin:lairport|page']);
+        const heard = invoke.mock.calls.map(([command]) => command).filter((command) => command.startsWith('plugin:lairport|'));
+        expect(heard).toEqual(['plugin:lairport|visiting', 'plugin:lairport|page']);
         expect(warn).not.toHaveBeenCalled();
     });
 
@@ -340,6 +341,6 @@ describe('an app that refuses every call', () => {
         });
 
         await visitThreePages();
-        expect(invoke).toHaveBeenCalledTimes(6);
+        expect(invoke.mock.calls.filter(([command]) => command.startsWith('plugin:lairport|'))).toHaveLength(6);
     });
 });

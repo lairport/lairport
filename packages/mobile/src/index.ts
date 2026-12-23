@@ -2512,8 +2512,12 @@ export interface OfflineRequest {
      * sends it, as that user's.
      */
     status: 'pending' | 'failed';
-    /** The server's last answer, such as `{ status: 422, body: { errors } }`. */
-    response: { status: number; body: unknown } | null;
+    /**
+     * The server's last answer, such as `{ status: 422, body: { errors } }`. While the server fails
+     * with errors of its own, such as a `500`, `failures` counts them in a row, and `failingSince`
+     * is when the first came, in milliseconds since 1970.
+     */
+    response: { status: number; body: unknown; failures?: number; failingSince?: number } | null;
 }
 
 /**
@@ -2537,6 +2541,8 @@ export interface SyncSummary {
     sent: number;
     failed: number;
     pending: number;
+    /** The request that stopped the sync, which the others wait for, or `null` when none did. */
+    blocked: OfflineRequest | null;
 }
 
 const syncListeners = new Set<(summary: SyncSummary) => void>();
@@ -2548,6 +2554,8 @@ let loginsRunning = 0;
 let awaitingUser = false;
 /** Whether to sync once nothing pauses it. */
 let syncAgain = false;
+/** Whether `sync()` was called since the running sync last read the queue. */
+let syncAsked = false;
 
 /** Whether the session's cookie may already belong to another user than the page knows. */
 function syncPaused(): boolean {
@@ -2562,16 +2570,77 @@ function resumeSync(): void {
     }
 }
 
-/** Syncs whenever the connection comes back, once per page. */
-function syncWhenOnline(): void {
-    if (listening || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+/** Syncs whenever the connection or the app comes back. Listens once per page. */
+function keepSyncing(): void {
+    if (listening || !phone() || typeof window.addEventListener !== 'function') {
         return;
     }
 
     listening = true;
-    window.addEventListener('online', () => {
+    const back = () => {
+        retryDelay = FIRST_RETRY;
         offline.sync().catch(() => {});
-    });
+    };
+    window.addEventListener('online', back);
+    onLifecycle('resume', back);
+}
+
+/**
+ * Sends what an earlier launch queued, in an app with the plugin. Apps from before 0.14 don't say
+ * which plugins they have, so there it asks the outbox.
+ */
+async function startSyncing(): Promise<void> {
+    if (!phone()) {
+        return;
+    }
+
+    const listed = appDetails()?.plugins?.includes('offline');
+
+    if (listed ?? (await orElse(callPaid('Offline support', 'plugin:offline|entries').then(() => true), () => false))) {
+        await offline.sync();
+    }
+}
+
+/** How long to wait before requests that still wait are sent again, in milliseconds. It doubles each time. */
+const FIRST_RETRY = 5_000;
+const LONGEST_RETRY = 300_000;
+/** The longest `Retry-After` to follow. */
+const LONGEST_ASKED = 86_400_000;
+
+let retryDelay = FIRST_RETRY;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Syncs again in a while, or when the server's `response` asks for it. */
+function retryLater(response?: Response): void {
+    const asked = retryAfter(response);
+
+    if (retryTimer !== undefined && asked === undefined) {
+        return;
+    }
+
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        syncAgain = true;
+        resumeSync();
+    }, asked ?? retryDelay);
+
+    if (asked === undefined) {
+        retryDelay = Math.min(retryDelay * 2, LONGEST_RETRY);
+    }
+}
+
+/** The answer's `Retry-After`, seconds or a date, in milliseconds from now. At least a second. */
+function retryAfter(response?: Response): number | undefined {
+    const value = response?.headers.get('Retry-After')?.trim();
+
+    if (!value) {
+        return undefined;
+    }
+
+    const wait = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+
+    return Number.isNaN(wait) ? undefined : Math.min(Math.max(wait, 1000), LONGEST_ASKED);
 }
 
 /**
@@ -2783,7 +2852,7 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
         return sentResult(request, await deliver(request, false));
     }
 
-    syncWhenOnline();
+    keepSyncing();
     await ownerKnown();
     const owner = currentOwner();
     const request = { id: ownedId(requestId(), owner), method, url, data };
@@ -2827,6 +2896,8 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
     }
 
     if (!sameOwner()) {
+        retryLater();
+
         return queued('signed-out');
     }
 
@@ -2841,6 +2912,8 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
         response = await deliver(request, true, sameOwner);
     } catch (error) {
         if (unanswered(error)) {
+            retryLater();
+
             return queued('offline');
         }
 
@@ -2853,7 +2926,8 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
 
     // The server has answered, so an outbox that fails now must not turn that into an error.
     if (result === 'signed-out' || result === 'server') {
-        await recordAnswer(id, 'pending', response).catch(warnOfFailure);
+        await recordAnswer(id, 'pending', response, countFailures(response)).catch(warnOfFailure);
+        retryLater(response);
 
         return queued(result);
     }
@@ -2863,24 +2937,65 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
     return sentResult(request, response);
 }
 
+/** How often in a row the server failed a request with an error of its own, and since when. */
+interface Failures {
+    failures: number;
+    failingSince: number;
+}
+
+/**
+ * Adds the answer to the request's failures so far. A `502`, `503`, or `504` says that the server is
+ * away, not that it fails this request, so like any other answer it starts the count again.
+ */
+function countFailures({ status }: Response, last?: OfflineRequest['response']): Failures | undefined {
+    if (status < 500 || [502, 503, 504].includes(status)) {
+        return undefined;
+    }
+
+    return { failures: (last?.failures ?? 0) + 1, failingSince: last?.failingSince ?? Date.now() };
+}
+
+/** Whether the server failed a request so often, over at least an hour, that the others go first. */
+function keepsFailing(failures: Failures | undefined): boolean {
+    return failures !== undefined && failures.failures >= 8 && Date.now() - failures.failingSince >= 3_600_000;
+}
+
 /** Keeps the server's answer with a queued request. */
-async function recordAnswer(id: string, status: OfflineRequest['status'], response: Response): Promise<void> {
-    await callPaid('Offline support', 'plugin:offline|record', { id, status, response: await answer(response) });
+async function recordAnswer(id: string, status: OfflineRequest['status'], response: Response, failures?: Failures): Promise<void> {
+    await callPaid('Offline support', 'plugin:offline|record', { id, status, response: { ...(await answer(response)), ...failures } });
 }
 
 /**
  * Sends the signed-in user's pending requests in order, stopping at the first that has to wait
  * longer, and while a login runs. It reads the queue again before each request, so one that was
- * forgotten meanwhile, or belongs to a user who just left, is not sent.
+ * forgotten meanwhile, or belongs to a user who just left, is not sent, and one that came in
+ * meanwhile is. Requests that still wait are sent again later.
  */
 async function flush(): Promise<SyncSummary> {
     let sent = 0;
     let failed = 0;
+    let stopped: { id: string; response?: Response } | undefined;
+    let waiting: OfflineRequest[];
+    let blocked: OfflineRequest | null;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
 
     for (;;) {
-        const [request] = await waitingRequests();
+        syncAsked = false;
+        waiting = await waitingRequests();
+        blocked = waiting.find(({ id }) => id === stopped?.id) ?? null;
+        const [request] = waiting;
 
-        if (!request || syncPaused()) {
+        if (blocked || syncPaused()) {
+            break;
+        }
+
+        if (!request) {
+            // A request that `send()` queued during the read isn't in it.
+            if (syncAsked) {
+                continue;
+            }
+
             break;
         }
 
@@ -2896,7 +3011,8 @@ async function flush(): Promise<SyncSummary> {
             response = await deliver(request, true, stillAllowed);
         } catch (error) {
             if (unanswered(error)) {
-                break;
+                stopped = { id: request.id };
+                continue;
             }
 
             throw error;
@@ -2906,22 +3022,34 @@ async function flush(): Promise<SyncSummary> {
 
         if (result === 'sent') {
             await offline.forget(request.id);
+            retryDelay = FIRST_RETRY;
             sent++;
             continue;
         }
 
-        if (result === 'signed-out' || result === 'server') {
-            await recordAnswer(request.id, 'pending', response);
-            break;
+        const failures = countFailures(response, request.response);
+
+        if (result === 'signed-out' || (result === 'server' && !keepsFailing(failures))) {
+            await recordAnswer(request.id, 'pending', response, failures);
+            stopped = { id: request.id, response };
+            continue;
         }
 
-        await recordAnswer(request.id, 'failed', response);
+        await recordAnswer(request.id, 'failed', response, failures);
         failed++;
     }
 
-    const pending = (await waitingRequests()).length;
-    syncAgain ||= pending > 0 && syncPaused();
-    const summary = { sent, failed, pending };
+    const pending = waiting.length;
+
+    if (pending === 0) {
+        retryDelay = FIRST_RETRY;
+    } else if (syncPaused()) {
+        syncAgain = true;
+    } else {
+        retryLater(stopped?.response);
+    }
+
+    const summary = { sent, failed, pending, blocked };
     syncListeners.forEach((callback) => callback(summary));
 
     return summary;
@@ -4093,7 +4221,13 @@ const DOWNLOAD_DIRECTORY = 7;
  * only listed and sent while that user is signed in. If your pages share the user another way,
  * call `native.offline.as(user.id)` on each page load, and after each login and logout.
  *
- * Call `native.offline.sync()` once when the app starts, to send what an earlier launch queued.
+ * Queued requests go out by themselves: when the app starts or comes back to the screen, when the
+ * connection returns, and while they wait, first after 5 seconds, then less and less often, up to
+ * every 5 minutes, or when the server's `Retry-After` header says. An app without Inertia calls
+ * `native.offline.sync()` once when it starts. The first request that has to wait holds up the
+ * ones after it, and `sync()` and `onSync()` name it as `blocked`. When the server answers one with
+ * a `500` 8 times in a row, over at least an hour, it is marked `failed` and the next ones go out.
+ *
  * A server that refuses a queued request, such as with validation errors, marks it `failed`, and
  * `queued()` keeps it with the server's answer until you `retry()` or `forget()` it. A paid
  * plugin: enable it with `offline = true` under [plugins]. In a browser, and in an app without
@@ -4163,24 +4297,34 @@ const offline = {
             .map((request) => (request.owner === current ? request : { ...request, status: 'failed' }));
     },
 
-    /** Sends the pending requests now, in order. Resolves what it did. */
+    /**
+     * Sends the pending requests now, in order. Resolves what it did. Requests also go out by
+     * themselves, so call it only for something like a "Send now" button.
+     */
     async sync(): Promise<SyncSummary> {
         if (!phone()) {
-            return { sent: 0, failed: 0, pending: 0 };
+            return { sent: 0, failed: 0, pending: 0, blocked: null };
         }
 
-        syncWhenOnline();
-        syncing ??= flush().finally(() => {
-            syncing = undefined;
-            resumeSync();
-        });
+        keepSyncing();
+        syncAsked = true;
+        syncing ??= flush()
+            .catch((error) => {
+                retryLater();
+
+                throw error;
+            })
+            .finally(() => {
+                syncing = undefined;
+                resumeSync();
+            });
 
         return syncing;
     },
 
     /** Calls `callback` after every sync. Returns a function that stops listening. */
     onSync(callback: (summary: SyncSummary) => void): () => void {
-        syncWhenOnline();
+        keepSyncing();
         syncListeners.add(callback);
 
         return () => {
@@ -4343,6 +4487,7 @@ export function connectRouter(router: InertiaRouter): void {
             resumeSync();
         }
     });
+    startSyncing().catch(() => {});
 }
 
 export const native = {

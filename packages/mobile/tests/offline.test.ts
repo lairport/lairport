@@ -7,6 +7,7 @@ import { globals, inApp, notInApp } from './helpers';
 let native: typeof import('../src/index').native;
 let connectRouter: typeof import('../src/index').connectRouter;
 let warn: MockInstance<typeof console.warn>;
+let timers: MockInstance<typeof setTimeout>;
 
 describe.each([
     ['the 0.1 plugin', 'offline'],
@@ -65,10 +66,13 @@ describe.each([
         vi.resetModules();
         ({ native, connectRouter } = await import('../src/index'));
         warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        timers = vi.spyOn(globalThis, 'setTimeout');
         globals.location = { href: 'https://acme.com/drafts/new', origin: 'https://acme.com' };
     });
 
     afterEach(() => {
+        // A page's retries must not run in the next test.
+        timers.mock.results.forEach(({ value }) => clearTimeout(value));
         delete globals.fetch;
         delete globals.document;
         delete globals.location;
@@ -114,7 +118,7 @@ describe.each([
         const summary = await native.offline.sync();
 
         expect(received).toEqual(['POST https://acme.com/drafts {"title":"Lunch"}', 'DELETE https://acme.com/drafts/3 undefined']);
-        expect(summary).toEqual({ sent: 2, failed: 0, pending: 0 });
+        expect(summary).toEqual({ sent: 2, failed: 0, pending: 0, blocked: null });
         expect(outbox).toEqual([]);
         const keys = fetch.mock.calls.map(([, init]) => headers(init)['Idempotency-Key']);
         expect(keys[0]).toBe(first.status === 'queued' && first.id);
@@ -147,8 +151,8 @@ describe.each([
         await native.offline.post('/after', {});
         online = true;
 
-        expect(await native.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 2 });
-        expect(synced).toHaveBeenCalledWith({ sent: 1, failed: 1, pending: 2 });
+        expect(await native.offline.sync()).toMatchObject({ sent: 1, failed: 1, pending: 2, blocked: { url: 'https://acme.com/expired' } });
+        expect(synced).toHaveBeenCalledWith(expect.objectContaining({ sent: 1, failed: 1, pending: 2 }));
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
             ['https://acme.com/invalid', 'failed', 1],
             ['https://acme.com/expired', 'pending', 1],
@@ -166,7 +170,7 @@ describe.each([
 
         // The server still running the first attempt (409, from lairport::idempotent) waits too.
         expired = 409;
-        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 2 });
+        expect(await native.offline.sync()).toMatchObject({ sent: 0, failed: 0, pending: 2 });
         expect(outbox.map((entry) => [entry.url, entry.status, entry.attempts])).toEqual([
             ['https://acme.com/expired', 'pending', 2],
             ['https://acme.com/after', 'pending', 0],
@@ -255,7 +259,7 @@ describe.each([
         expect((await native.offline.patch('/drafts/3', { title: 'Taxi' })).status).toBe('sent');
         expect(fetch).toHaveBeenCalledOnce();
         expect(await native.offline.queued()).toEqual([]);
-        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+        expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
     });
 
     const uuid = '0b8f6c1e-3d52-4a7b-9c10-5e2f7a94d3b6';
@@ -309,7 +313,7 @@ describe.each([
             fetch.mockClear();
             native.offline.as('2');
             expect(await native.offline.queued()).toEqual([]);
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
             // Nor does the new user's request wait behind it.
             expect((await native.offline.post('/of-2', {})).status).toBe('sent');
             expect(urls(fetch)).toEqual(['/of-2']);
@@ -358,7 +362,7 @@ describe.each([
             expect(await native.offline.queued()).toMatchObject([
                 { id: uuid, owner: null, status: 'failed', response: { status: 0, body: '' } },
             ]);
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
             expect(fetch).not.toHaveBeenCalled();
 
             invoke.mockClear();
@@ -379,7 +383,7 @@ describe.each([
             outbox.push(row(uuid, '/old'));
             fakeRouter().opens({ auth: { user: null } });
 
-            expect(await native.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 1, failed: 0, pending: 0, blocked: null });
             expect(urls(fetch)).toEqual(['/old']);
             expect(warn).not.toHaveBeenCalled();
         });
@@ -389,7 +393,7 @@ describe.each([
             const { outbox, fetch } = offlineApp((url) => (url === '/moved' && !there ? new Response('', { status }) : ok()));
             outbox.push(row(`${uuid}_31`, '/moved'), row('b_31', '/next'));
             native.offline.as(1);
-            expect(await native.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 1, failed: 1, pending: 0, blocked: null });
             expect(outbox).toMatchObject([{ url: '/moved', status: 'failed', response: { status } }]);
 
             there = true;
@@ -488,16 +492,16 @@ describe.each([
 
             outbox.splice(0, outbox.length, row('a_31', '/first'), row('b_31', '/second'));
             const summary = await native.offline.sync();
-            expect(summary).toEqual({
-                gone: { sent: 2, failed: 0, pending: 0 },
-                pending: { sent: 0, failed: 0, pending: 2 },
-                failed: { sent: 0, failed: 2, pending: 0 },
-            }[synced]);
+            expect(summary).toMatchObject({
+                gone: { sent: 2, failed: 0, pending: 0, blocked: null },
+                pending: { sent: 0, failed: 0, pending: 2, blocked: { id: 'a_31' } },
+                failed: { sent: 0, failed: 2, pending: 0, blocked: null },
+            }[synced]!);
             expect(outbox.map(({ status }) => status)).toEqual(synced === 'gone' ? [] : [synced, synced]);
 
             // A failed request is never sent again by itself.
             if (synced === 'failed') {
-                expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+                expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
             }
         });
 
@@ -569,7 +573,7 @@ describe.each([
 
             const synced = native.offline.sync();
             await vi.advanceTimersByTimeAsync(limit);
-            expect(await synced).toEqual({ sent: 0, failed: 0, pending: 1 });
+            expect(await synced).toMatchObject({ sent: 0, failed: 0, pending: 1, blocked: { id: outbox[0].id } });
         });
 
         it('gives up on a stalled page load for a new CSRF token', async () => {
@@ -588,7 +592,7 @@ describe.each([
             outbox.push(row('a_31', '/first'), row('b_31', '/second'));
             const synced = native.offline.sync();
             await vi.advanceTimersByTimeAsync(limit);
-            expect(await synced).toEqual({ sent: 1, failed: 1, pending: 0 });
+            expect(await synced).toEqual({ sent: 1, failed: 1, pending: 0, blocked: null });
             expect(outbox).toMatchObject([{ url: '/first', response: { status: 422, body: '' } }]);
         });
 
@@ -613,7 +617,7 @@ describe.each([
             const posted = native.offline.post('/drafts', {});
             await settle();
             expect(outbox).toHaveLength(1);
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
 
             respond(ok());
             expect((await posted).status).toBe('sent');
@@ -658,7 +662,7 @@ describe.each([
             expect((await native.offline.post('/drafts', {})).status).toBe('sent');
             expect(fetch).toHaveBeenCalledOnce();
             expect(await native.offline.queued()).toEqual([]);
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0 });
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 0, blocked: null });
             expect(warn).not.toHaveBeenCalled();
         });
 
@@ -796,7 +800,7 @@ describe.each([
 
             router.fire('start', { visit: { method: 'post' } });
             respond(ok());
-            expect(await synced).toEqual({ sent: 1, failed: 0, pending: 1 });
+            expect(await synced).toEqual({ sent: 1, failed: 0, pending: 1, blocked: null });
             router.brings(as(2));
             await settle();
             expect(urls(fetch)).toEqual(['/a']);
@@ -824,7 +828,7 @@ describe.each([
             const router = fakeRouter();
             outbox.push(row('a_31', '/a'));
             router.opens(as(1));
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
+            expect(await native.offline.sync()).toMatchObject({ sent: 0, failed: 0, pending: 1 });
             expect(urls(fetch)).toEqual(['/a']);
         });
 
@@ -834,7 +838,7 @@ describe.each([
             const router = fakeRouter();
             router.opens(as(1));
             router.fire('start', { visit: { method: 'patch' } });
-            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1 });
+            expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1, blocked: null });
             router.fire('finish', { visit: { method: 'patch' } });
             await settle();
             expect(urls(fetch)).toEqual(['/a']);
@@ -872,6 +876,251 @@ describe.each([
         });
     });
 
+    describe('when requests go out again', () => {
+        const second = 1000;
+        const minute = 60 * second;
+        const status = (code: number, headers: Record<string, string> = {}) => new Response('{}', { status: code, headers });
+        const wait = (milliseconds: number) => vi.advanceTimersByTimeAsync(milliseconds);
+
+        /** The app, with the events of the page and of the app itself. */
+        function listeningApp(server: Parameters<typeof offlineApp>[0], about?: object) {
+            const app = offlineApp(server);
+            const page: Record<string, () => void> = {};
+            const channels: ((raw: unknown) => void)[] = [];
+            const { __TAURI_INTERNALS__: tauri } = globals.window as { __TAURI_INTERNALS__: object };
+            Object.assign(tauri, { transformCallback: (callback: (raw: unknown) => void) => channels.push(callback) - 1 });
+            Object.assign(globals.window as object, {
+                addEventListener: (event: string, callback: () => void) => (page[event] = callback),
+                ...(about ? { __LAIRPORT__: about } : {}),
+            });
+            const comesBack = () => {
+                const [, args] = app.invoke.mock.calls.find(([, args]) => args?.event === 'resume')!;
+                channels[Number(String(args?.handler).split(':')[1])]({});
+            };
+
+            return { ...app, page, comesBack };
+        }
+
+        beforeEach(() => {
+            vi.useFakeTimers({ now: new Date('2026-12-23T08:00:00Z') });
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('sends a request 5 seconds after a failed fetch, with no online event', async () => {
+            let online = false;
+            const { outbox, fetch } = offlineApp(() => (online ? ok() : down()));
+            native.offline.as(1);
+            await native.offline.post('/drafts', {});
+            online = true;
+            await wait(5 * second - 1);
+            expect(fetch).toHaveBeenCalledTimes(1);
+            await wait(1);
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(outbox).toEqual([]);
+
+            // Nothing waits, so nothing runs.
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('waits twice as long each time, up to 5 minutes, and starts again after a sent request', async () => {
+            let healthy = false;
+            const times: number[] = [];
+            const start = Date.now();
+            const { outbox } = offlineApp((url) => {
+                times.push((Date.now() - start) / second);
+
+                return healthy && url === '/a' ? ok() : status(503);
+            });
+            native.offline.as(1);
+            outbox.push(row('a_31', '/a'), row('b_31', '/b'));
+            await native.offline.sync();
+            await wait(20 * minute);
+            expect(times).toEqual([0, 5, 15, 35, 75, 155, 315, 615, 915]);
+
+            times.length = 0;
+            healthy = true;
+            await wait(minute);
+            expect(times).toEqual([1215, 1215, 1220, 1230, 1250]);
+        });
+
+        it.each([
+            ['seconds', '30'],
+            ['a date', 'Wed, 23 Dec 2026 08:00:30 GMT'],
+        ])('waits as long as a Retry-After in %s says', async (_, value) => {
+            const { fetch } = offlineApp(() => status(429, { 'Retry-After': value }));
+            native.offline.as(1);
+            await native.offline.post('/drafts', {});
+            await wait(30 * second - 1);
+            expect(fetch).toHaveBeenCalledTimes(1);
+            await wait(1);
+            expect(fetch).toHaveBeenCalledTimes(2);
+        });
+
+        it.each(['0', '-5', 'soon', '99999999999'])('does not flood the server after a Retry-After of %s', async (value) => {
+            const { fetch } = offlineApp(() => status(503, { 'Retry-After': value }));
+            native.offline.as(1);
+            await native.offline.post('/drafts', {});
+            await wait(999);
+            expect(fetch).toHaveBeenCalledTimes(1);
+        });
+
+        it('starts at once when the connection or the app comes back', async () => {
+            const { fetch, page, comesBack } = listeningApp(down);
+            native.offline.as(1);
+            await native.offline.post('/drafts', {});
+            await wait(10 * minute);
+            fetch.mockClear();
+            page.online();
+            await wait(0);
+            expect(fetch).toHaveBeenCalledTimes(1);
+            comesBack();
+            await wait(0);
+            expect(fetch).toHaveBeenCalledTimes(2);
+            // It no longer waits the 5 minutes it had come to.
+            await wait(5 * second);
+            expect(fetch).toHaveBeenCalledTimes(3);
+        });
+
+        it('keeps a request that fails 8 times in ten minutes, and passes it after an hour', async () => {
+            const { outbox, fetch } = offlineApp((url) => (url === '/bad' ? status(500) : ok()));
+            native.offline.as(1);
+            outbox.push(row('a_31', '/bad'), row('b_31', '/ok'));
+            const since = Date.now();
+            await native.offline.sync();
+            await wait(10.5 * minute);
+            expect(outbox).toMatchObject([{ status: 'pending', response: { status: 500, failures: 8, failingSince: since } }, { url: '/ok' }]);
+
+            await wait(45 * minute);
+            expect(urls(fetch)).not.toContain('/ok');
+            await wait(10 * minute);
+            expect(urls(fetch).at(-1)).toBe('/ok');
+            expect(outbox).toMatchObject([{ url: '/bad', status: 'failed', response: { status: 500, body: {} } }]);
+
+            // Trying it again starts a new count.
+            await native.offline.retry('a_31');
+            await wait(0);
+            expect(outbox).toMatchObject([{ status: 'pending', response: { failures: 1 } }]);
+        });
+
+        it('needs 8 failures, however long ago the first was', async () => {
+            const { outbox } = offlineApp(() => status(500));
+            native.offline.as(1);
+            const response = { status: 500, body: '', failures: 6, failingSince: Date.now() - 120 * minute };
+            outbox.push(row('a_31', '/bad', { response }));
+            expect(await native.offline.sync()).toMatchObject({ failed: 0, blocked: { response: { failures: 7 } } });
+            expect(await native.offline.sync()).toMatchObject({ failed: 1, blocked: null });
+        });
+
+        it.each([401, 409, 429, 502, 503, 504])('starts the count again after a %i, and never gives up on it', async (code) => {
+            const { outbox } = offlineApp(() => status(code));
+            native.offline.as(1);
+            const response = { status: 500, body: '', failures: 20, failingSince: Date.now() - 120 * minute };
+            outbox.push(row('a_31', '/drafts', { response }));
+            await native.offline.sync();
+            expect(outbox).toMatchObject([{ status: 'pending' }]);
+            expect(outbox[0].response).toEqual({ status: code, body: {} });
+        });
+
+        it('keeps the count while the server gives no answer', async () => {
+            const { outbox } = offlineApp(down);
+            native.offline.as(1);
+            const response = { status: 500, body: '', failures: 3, failingSince: Date.now() };
+            outbox.push(row('a_31', '/drafts', { response }));
+            expect(await native.offline.sync()).toMatchObject({ blocked: { id: 'a_31', response } });
+        });
+
+        it('names the request that a 401 holds', async () => {
+            const { outbox } = offlineApp((url) => (url === '/a' ? status(401) : ok()));
+            native.offline.as(1);
+            outbox.push(row('a_31', '/a'), row('b_31', '/b'));
+            const { blocked, pending } = await native.offline.sync();
+            expect(blocked).toMatchObject({ id: 'a_31', owner: '1', status: 'pending', attempts: 1, response: { status: 401 } });
+            expect(pending).toBe(2);
+        });
+
+        it('sends a request that came in during a sync in that sync', async () => {
+            const { outbox, fetch } = offlineApp((url) => {
+                if (url === '/a') {
+                    outbox.push(row('b_31', '/b'));
+                }
+
+                return ok();
+            });
+            native.offline.as(1);
+            outbox.push(row('a_31', '/a'));
+            expect(await native.offline.sync()).toEqual({ sent: 2, failed: 0, pending: 0, blocked: null });
+            expect(urls(fetch)).toEqual(['/a', '/b']);
+        });
+
+        it('sends a request that was queued while a sync read the queue for the last time', async () => {
+            const { outbox, fetch, invoke } = offlineApp(ok);
+            native.offline.as(1);
+            // The page now knows the plugin's name.
+            await native.offline.queued();
+            const reply = invoke.getMockImplementation()!;
+            let deliverRows = () => {};
+            invoke.mockImplementationOnce(async (command, args) => {
+                const rows = await reply(command, args);
+                await new Promise<void>((resolve) => (deliverRows = resolve));
+
+                return rows;
+            });
+            const synced = native.offline.sync();
+            await wait(0);
+            outbox.push(row('a_31', '/a'));
+            native.offline.sync();
+            deliverRows();
+            expect(await synced).toMatchObject({ sent: 1 });
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+
+        it('goes on after the outbox fails to answer', async () => {
+            const { outbox, fetch, invoke } = offlineApp(ok);
+            native.offline.as(1);
+            outbox.push(row('a_31', '/a'));
+            invoke.mockRejectedValueOnce('database is locked');
+            await expect(native.offline.sync()).rejects.toThrow('database is locked');
+            await wait(5 * second);
+            expect(urls(fetch)).toEqual(['/a']);
+        });
+
+        it.each([
+            ['lists the plugin', { plugins: ['offline'] }],
+            ["is from before 0.14 and doesn't list any", { platform: 'ios' }],
+        ])('sends what the last launch queued after the first page, in an app that %s', async (_, about) => {
+            const { outbox, fetch } = listeningApp(ok, about);
+            outbox.push(row('a_31', '/a'));
+            const router = fakeRouter();
+            await wait(0);
+            expect(fetch).not.toHaveBeenCalled();
+            router.opens(as(1));
+            await wait(0);
+            expect(urls(fetch)).toEqual(['/a']);
+        });
+
+        it('sends the requests of the user who logs in on the first page', async () => {
+            const { outbox, fetch } = listeningApp(ok, { plugins: ['offline'] });
+            outbox.push(row('a_31', '/a'));
+            const router = fakeRouter();
+            router.opens({ auth: { user: null } });
+            await wait(0);
+            expect(fetch).not.toHaveBeenCalled();
+            router.brings(as(1));
+            await wait(0);
+            expect(urls(fetch)).toEqual(['/a']);
+        });
+
+        it('asks nothing of an app that does not list the plugin', async () => {
+            const { invoke } = listeningApp(ok, { plugins: ['camera'] });
+            fakeRouter().opens(as(1));
+            await wait(0);
+            expect(invoke.mock.calls.map(([command]) => command)).toEqual(['plugin:lairport|page']);
+        });
+    });
+
     it("follows Inertia's own router, from its first page object to a login", async () => {
         let respond = (_: Response) => {};
         const { outbox, fetch } = offlineApp((url) => (url === '/slow' ? new Promise((resolve) => (respond = resolve)) : ok()));
@@ -902,7 +1151,7 @@ describe.each([
             resolveComponent: async () => ({}) as never,
             swapComponent: async () => {},
         } as Parameters<typeof inertia.init>[0]);
-        expect(await synced).toEqual({ sent: 1, failed: 0, pending: 0 });
+        expect(await synced).toEqual({ sent: 1, failed: 0, pending: 0, blocked: null });
         expect(urls(fetch)).toEqual(['/of-1']);
 
         // User 2 logs in while user 1's requests go out.
@@ -914,7 +1163,7 @@ describe.each([
         router.post('/login', {});
         await settle();
         respond(ok());
-        expect(await running).toEqual({ sent: 1, failed: 0, pending: 1 });
+        expect(await running).toEqual({ sent: 1, failed: 0, pending: 1, blocked: null });
 
         const home = { component: 'Home', url: '/', version: null, props: { errors: {}, ...as(2) } };
         answer({ status: 200, data: JSON.stringify(home), headers: { 'x-inertia': 'true' } });
