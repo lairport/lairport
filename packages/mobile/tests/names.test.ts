@@ -129,7 +129,7 @@ it("falls back past a 0.13 app's own `lairport-offline` plugin, the offline page
         return [{ id: 'a' }];
     });
 
-    expect(await native.offline.queued()).toEqual([{ id: 'a' }]);
+    expect(await native.offline.queued()).toEqual([{ id: 'a', owner: null }]);
     expect(commands(invoke)).toEqual(['plugin:lairport-offline|entries', 'plugin:offline|entries']);
 });
 

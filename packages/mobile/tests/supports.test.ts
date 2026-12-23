@@ -113,7 +113,7 @@ describe('the table behind supports()', () => {
         .filter((method) => !questions.includes(method));
 
     /** Methods that need their plugin without calling it themselves. */
-    const silent = ['os.version', 'os.arch', 'notifications.granted', 'offline.onSync'];
+    const silent = ['os.version', 'os.arch', 'notifications.granted', 'offline.onSync', 'offline.as'];
 
     /** Arguments for the methods that read more than text from them. */
     const args: Record<string, unknown[]> = {
@@ -179,7 +179,7 @@ describe('the table behind supports()', () => {
 
     beforeEach(() => {
         fakePage();
-        (globals.document as Record<string, unknown>).addEventListener = () => {};
+        Object.assign(globals.document as object, { addEventListener: () => {}, readyState: 'complete' });
         vi.spyOn(console, 'error').mockImplementation(() => {});
     });
 

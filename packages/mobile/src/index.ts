@@ -242,6 +242,9 @@ const METHODS: Record<string, Method> = {
     'offline.sync': { plugin: 'offline' },
     'offline.onSync': { plugin: 'offline' },
     'offline.forget': { plugin: 'offline' },
+    'offline.retry': { plugin: 'offline' },
+    'offline.clear': { plugin: 'offline' },
+    'offline.as': { plugin: 'offline' },
 };
 
 /** The keys under [plugins] that the methods use. */
@@ -2054,9 +2057,19 @@ const biometricLogin = {
      * request will be logged in, and `false` when they cancel or biometric login is not enabled.
      */
     async login(reason: string, options: BiometricLoginOptions = {}): Promise<boolean> {
-        const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|restore', { reason, ...options });
+        loginsRunning++;
 
-        return result?.ok ?? false;
+        try {
+            const result = await callPaid<BiometricLoginResult>('Biometric login', 'plugin:biometric-login|restore', { reason, ...options });
+            const ok = result?.ok ?? false;
+            // The next request logs in, and only the page it brings says who that is.
+            awaitingUser ||= ok;
+
+            return ok;
+        } finally {
+            loginsRunning--;
+            resumeSync();
+        }
     },
 
     /** Forgets the protected login. Call it when the user logs out. */
@@ -2340,17 +2353,164 @@ const db = {
     },
 };
 
+/** The user a page shares as `auth.user`. `id` is `null` when the page shares a user without one. */
+interface PageUser {
+    id: string | null;
+}
+
+/** Where the app keeps the last page's user, for a page that shares none, such as an error page. */
+const PAGE_USER = 'lairport.user';
+
+/** The user of the last page that shared one: `null` when nobody is signed in, `undefined` before any did. */
+let pageUser: PageUser | null | undefined;
+
+/** The user the page shares: `null` when nobody is signed in, `undefined` when it doesn't say. */
+function sharedUser(page: InertiaPage): PageUser | null | undefined {
+    const auth = page.props.auth as { user?: { id?: unknown } | null } | null | undefined;
+
+    if (typeof auth !== 'object' || auth === null || !('user' in auth)) {
+        return undefined;
+    }
+
+    if (auth.user == null) {
+        return null;
+    }
+
+    const id = auth.user.id;
+
+    return { id: typeof id === 'number' || (typeof id === 'string' && id !== '') ? String(id) : null };
+}
+
+/** The user an earlier page of this session shared. */
+function savedPageUser(): PageUser | null | undefined {
+    try {
+        return JSON.parse(window.sessionStorage.getItem(PAGE_USER) ?? 'null')?.user;
+    } catch {
+        return undefined;
+    }
+}
+
+function savePageUser(user: PageUser | null): void {
+    if (!internals()) {
+        return;
+    }
+
+    try {
+        window.sessionStorage.setItem(PAGE_USER, JSON.stringify({ user }));
+    } catch {
+        // Without storage, only this page remembers the user.
+    }
+}
+
+/** The user given to `native.offline.as()`, which wins over the page's. */
+let namedOwner: string | null | undefined;
+let routerConnected = false;
+let ownerSettled = false;
+const ownerWaiters: (() => void)[] = [];
+
+/** Whose offline requests this page queues and sends: the signed-in user's ID, or `null` for nobody's. */
+function currentOwner(): string | null {
+    return namedOwner === undefined ? (pageUser?.id ?? null) : namedOwner;
+}
+
+function settleOwner(): void {
+    ownerSettled = true;
+    ownerWaiters.splice(0).forEach((resolve) => resolve());
+}
+
+/**
+ * Waits until the page knows who is signed in: from the first page object or `native.offline.as()`.
+ * Without Inertia's router no page object comes, so then it waits only for the page to load.
+ */
+async function ownerKnown(): Promise<void> {
+    if (!ownerSettled && !routerConnected && (typeof document === 'undefined' || document.readyState === 'complete')) {
+        settleOwner();
+    }
+
+    if (!ownerSettled) {
+        await new Promise<void>((resolve) => {
+            ownerWaiters.push(resolve);
+            window.addEventListener('load', () => routerConnected || settleOwner(), { once: true });
+        });
+    }
+}
+
+/** Runs `change`, then sends what waits for the user it brings. */
+function changeOwner(change: () => void): void {
+    const before = currentOwner();
+    change();
+
+    if (!ownerSettled) {
+        settleOwner();
+    } else if (listening && currentOwner() !== before) {
+        syncAgain = true;
+    }
+
+    resumeSync();
+}
+
+/** Takes the user from a page object the server just sent. */
+function readPageUser(user: PageUser | null | undefined): void {
+    changeOwner(() => {
+        awaitingUser = false;
+
+        if (user !== undefined) {
+            pageUser = user;
+            savePageUser(user);
+        } else if (pageUser === undefined) {
+            pageUser = savedPageUser();
+        }
+    });
+}
+
+/** Warns once when neither the pages nor `native.offline.as()` say who is signed in. */
+function warnOfUnknownOwner(): void {
+    if (namedOwner === undefined && (pageUser === undefined || pageUser?.id === null)) {
+        warnOfFailure(
+            "native.offline doesn't know who is signed in, so requests queued on a shared phone could be sent as the next user. Share `auth.user` with your pages, or call native.offline.as(user.id).",
+        );
+    }
+}
+
+/** The ID of a request that belongs to `owner`: `<uuid>_<hex of the owner>`, or only `<uuid>` for nobody's. */
+function ownedId(uuid: string, owner: string | null): string {
+    if (owner === null) {
+        return uuid;
+    }
+
+    const bytes = new TextEncoder().encode(owner);
+
+    if (bytes.length > 100) {
+        throw new Error("The owner of an offline request can be at most 100 bytes, such as a user's ID.");
+    }
+
+    return `${uuid}_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Whose request the ID belongs to. IDs from before 0.14 name nobody. */
+function ownerOf(id: string): string | null {
+    const [, hex] = id.split('_');
+
+    return hex === undefined ? null : new TextDecoder().decode(Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16)));
+}
+
 /** A request waiting in the offline outbox. */
 export interface OfflineRequest {
     /** Its idempotency key, sent as `Idempotency-Key` with every attempt. */
     id: string;
+    /** The ID of the user who made it, or `null` when the page didn't know who was signed in. */
+    owner: string | null;
     method: string;
     url: string;
     data: unknown;
     /** When it was queued, in milliseconds since 1970. */
     queuedAt: number;
     attempts: number;
-    /** `pending` until it is sent; `failed` when the server refused it, such as with validation errors. */
+    /**
+     * `pending` until it is sent; `failed` when the server refused it, such as with validation
+     * errors. A request with no owner is `failed` too while a user is signed in: only `retry()`
+     * sends it, as that user's.
+     */
     status: 'pending' | 'failed';
     /** The server's last answer, such as `{ status: 422, body: { errors } }`. */
     response: { status: number; body: unknown } | null;
@@ -2369,6 +2529,25 @@ export interface SyncSummary {
 const syncListeners = new Set<(summary: SyncSummary) => void>();
 let syncing: Promise<SyncSummary> | undefined;
 let listening = false;
+/** Inertia form visits and biometric logins now running, which may change who is signed in. */
+let loginsRunning = 0;
+/** Whether a login finished and no page has said yet who it signed in. */
+let awaitingUser = false;
+/** Whether to sync once nothing pauses it. */
+let syncAgain = false;
+
+/** Whether the session's cookie may already belong to another user than the page knows. */
+function syncPaused(): boolean {
+    return loginsRunning > 0 || awaitingUser;
+}
+
+/** Runs the sync that is due, unless one runs already or a login pauses it. */
+function resumeSync(): void {
+    if (syncAgain && !syncing && !syncPaused()) {
+        syncAgain = false;
+        offline.sync().catch(() => {});
+    }
+}
 
 /** Syncs whenever the connection comes back, once per page. */
 function syncWhenOnline(): void {
@@ -2423,19 +2602,19 @@ function sameOrigin(url: string): boolean {
 /**
  * Sends a request as Inertia would, with the session cookie, CSRF token, and idempotency key.
  * When the session's CSRF token has changed, it loads a page to get the new one, and sends the
- * request once more.
+ * request once more. A login changes the token too, so it asks `stillAllowed` before that.
  */
-async function deliver(method: string, url: string, data: unknown, id: string): Promise<Response> {
+async function deliver(method: string, url: string, data: unknown, id: string, stillAllowed = () => true): Promise<Response> {
     const response = await attempt(method, url, data, id);
 
-    if (!tokenMismatch(response) || !sameOrigin(url)) {
+    if (!tokenMismatch(response) || !sameOrigin(url) || !stillAllowed()) {
         return response;
     }
 
     // Any page of the app sets a fresh XSRF-TOKEN cookie.
     await fetch(new URL('/', location.href).href, { method: 'GET', credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
 
-    return attempt(method, url, data, id);
+    return stillAllowed() ? attempt(method, url, data, id) : response;
 }
 
 /**
@@ -2484,19 +2663,21 @@ async function answer(response: Response): Promise<{ status: number; body: unkno
 }
 
 async function send(method: string, url: string, data?: unknown): Promise<OfflineResult> {
-    const id = requestId();
-
     if (!phone()) {
-        return { status: 'sent', response: await deliver(method, url, data, id) };
+        return { status: 'sent', response: await deliver(method, url, data, requestId()) };
     }
 
     syncWhenOnline();
+    await ownerKnown();
+    const owner = currentOwner();
+    const sameOwner = () => currentOwner() === owner;
+    const id = ownedId(requestId(), owner);
     // Requests already waiting go first, so the server sees them in order.
     const waiting = (await offline.queued()).some((request) => request.status === 'pending');
 
-    if (!waiting && native.network.online()) {
+    if (!waiting && sameOwner() && native.network.online()) {
         try {
-            const response = await deliver(method, url, data, id);
+            const response = await deliver(method, url, data, id, sameOwner);
 
             if (!redirected(response)) {
                 return { status: 'sent', response };
@@ -2520,20 +2701,32 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
     return { status: 'queued', id };
 }
 
-/** Sends every pending request in order, stopping at the first that has to wait longer. */
+/**
+ * Sends the signed-in user's pending requests in order, stopping at the first that has to wait
+ * longer, and while a login runs. It reads the queue again before each request, so one that was
+ * forgotten meanwhile, or belongs to a user who just left, is not sent.
+ */
 async function flush(): Promise<SyncSummary> {
     let sent = 0;
     let failed = 0;
 
-    for (const request of await offline.queued()) {
-        if (request.status !== 'pending') {
+    for (;;) {
+        const request = (await offline.queued()).find((request) => request.status === 'pending');
+
+        if (!request || syncPaused()) {
+            break;
+        }
+
+        const stillAllowed = () => currentOwner() === request.owner && !syncPaused();
+
+        if (!stillAllowed()) {
             continue;
         }
 
         let response: Response;
 
         try {
-            response = await deliver(request.method, request.url, request.data, request.id);
+            response = await deliver(request.method, request.url, request.data, request.id, stillAllowed);
         } catch (error) {
             if (error instanceof TypeError) {
                 break;
@@ -2565,6 +2758,7 @@ async function flush(): Promise<SyncSummary> {
     }
 
     const pending = (await offline.queued()).filter((request) => request.status === 'pending').length;
+    syncAgain ||= pending > 0 && syncPaused();
     const summary = { sent, failed, pending };
     syncListeners.forEach((callback) => callback(summary));
 
@@ -3727,11 +3921,15 @@ const DOWNLOAD_DIRECTORY = 7;
  * }
  * ```
  *
+ * A request belongs to the user who made it, from the `auth.user.id` your pages share, and is
+ * only listed and sent while that user is signed in. If your pages share the user another way,
+ * call `native.offline.as(user.id)` on each page load, and after each login and logout.
+ *
  * Call `native.offline.sync()` once when the app starts, to send what an earlier launch queued.
  * A server that refuses a queued request, such as with validation errors, marks it `failed`, and
- * `queued()` keeps it with the server's answer until you `forget()` it. A paid plugin: enable it
- * with `offline = true` under [plugins]. In a browser the requests are sent right away and never
- * queued.
+ * `queued()` keeps it with the server's answer until you `retry()` or `forget()` it. A paid
+ * plugin: enable it with `offline = true` under [plugins]. In a browser the requests are sent
+ * right away and never queued.
  */
 const offline = {
     post(url: string, data?: unknown): Promise<OfflineResult> {
@@ -3750,9 +3948,44 @@ const offline = {
         return send('DELETE', url, data);
     },
 
-    /** Every queued request, oldest first, including failed ones. */
+    /**
+     * Sets whose requests these are, for an app whose pages don't share `auth.user`: the signed-in
+     * user's ID, or `null` for nobody. It wins over `auth.user` until the next full page load. Call
+     * it before you log in with your own `fetch`, with `null`, and after it with the new user.
+     */
+    as(user: string | number | null): void {
+        const owner = user == null ? null : String(user);
+
+        if (owner === '') {
+            throw new Error("The owner of an offline request can't be empty. Pass the signed-in user's ID, or null when nobody is signed in.");
+        }
+
+        // Refuses an owner that is too long here, before a request needs it.
+        ownedId('', owner);
+        changeOwner(() => {
+            namedOwner = owner;
+            awaitingUser = false;
+        });
+    },
+
+    /**
+     * The signed-in user's queued requests, oldest first, including failed ones. Requests with no
+     * owner, such as from before Lairport 0.14, are listed as `failed` while a user is signed in.
+     */
     async queued(): Promise<OfflineRequest[]> {
-        return (await callPaid<OfflineRequest[]>('Offline support', 'plugin:offline|entries')) ?? [];
+        if (!phone()) {
+            return [];
+        }
+
+        await ownerKnown();
+        const requests = (await callPaid<Omit<OfflineRequest, 'owner'>[]>('Offline support', 'plugin:offline|entries')) ?? [];
+        warnOfUnknownOwner();
+        const current = currentOwner();
+
+        return requests
+            .map((request) => ({ ...request, owner: ownerOf(request.id) }))
+            .filter(({ owner }) => owner === null || owner === current)
+            .map((request) => (request.owner === current ? request : { ...request, status: 'failed' }));
     },
 
     /** Sends the pending requests now, in order. Resolves what it did. */
@@ -3764,6 +3997,7 @@ const offline = {
         syncWhenOnline();
         syncing ??= flush().finally(() => {
             syncing = undefined;
+            resumeSync();
         });
 
         return syncing;
@@ -3783,6 +4017,42 @@ const offline = {
     async forget(id: string): Promise<void> {
         await callPaid('Offline support', 'plugin:offline|forget', { id });
     },
+
+    /**
+     * Puts a failed request back in the queue as the signed-in user's, and starts a sync. The
+     * server may have run a request it answered with a redirect, so let the user decide.
+     */
+    async retry(id: string): Promise<void> {
+        const request = (await offline.queued()).find((request) => request.id === id);
+
+        if (!request) {
+            return;
+        }
+
+        const owner = currentOwner();
+
+        if (request.owner === owner) {
+            await callPaid('Offline support', 'plugin:offline|record', { id, status: 'pending', response: null });
+        } else {
+            // The new ID follows from the old one, so a second tap can't queue the request twice.
+            const { method, url, data } = request;
+            await callPaid('Offline support', 'plugin:offline|queue', { entry: { id: ownedId(id, owner), method, url, data } });
+            await offline.forget(id);
+        }
+
+        syncAgain = true;
+        resumeSync();
+    },
+
+    /**
+     * Removes the signed-in user's queued requests and those with no owner, such as when they log
+     * out and don't want them sent. Call it before the logout request. Requests of other users stay.
+     */
+    async clear(): Promise<void> {
+        for (const request of await offline.queued()) {
+            await offline.forget(request.id);
+        }
+    },
 };
 
 /** A native screen's form, as JSON. */
@@ -3796,7 +4066,9 @@ interface InertiaRouter {
     visit(url: string, options?: { method?: FormMethod; data?: Record<string, FormValue> }): unknown;
     reload(): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: { url: URL } }>) => void): unknown;
-    on(event: 'navigate' | 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
+    on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
+    on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
+    on(event: 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
     on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage }>) => void): unknown;
 }
 
@@ -3804,6 +4076,13 @@ interface InertiaRouter {
 interface InertiaPage {
     url: string;
     props: Record<string, unknown>;
+}
+
+/** The parts of an Inertia visit the app reads. */
+interface InertiaVisit {
+    method: string;
+    cancelled?: boolean;
+    interrupted?: boolean;
 }
 
 interface RouterWindow {
@@ -3826,6 +4105,7 @@ export function connectRouter(router: InertiaRouter): void {
         return;
     }
 
+    routerConnected = true;
     const shell = window as unknown as RouterWindow;
     shell.__lairportVisit = (url) => router.visit(url);
     // `_method` in a screen's form picks its method, such as `patch`, as in a Laravel form.
@@ -3845,17 +4125,47 @@ export function connectRouter(router: InertiaRouter): void {
     // forget the native pages it kept for offline, which show the last user's data.
     const changed = (page: InertiaPage) => {
         shell.__lairportPage = page;
-        const auth = page.props.auth as { user?: unknown } | undefined;
-        const signedOut = typeof auth === 'object' && auth !== null && 'user' in auth && auth.user == null;
-        tellApp('plugin:lairport|page', { signedOut });
+        tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null });
     };
-    router.on('navigate', (event) => changed(event.detail.page));
-    router.on('success', (event) => changed(event.detail.page));
+    router.on('navigate', (event) => {
+        const { page, type } = event.detail;
+        changed(page);
+
+        // Going back shows an old page object, which can name a user who has left. So only the first
+        // page counts here, and later ones when `success` or `error` says the server sent them.
+        if (pageUser === undefined) {
+            const saved = type === 'history' ? savedPageUser() : undefined;
+            readPageUser(saved === undefined ? sharedUser(page) : saved);
+        }
+    });
+    router.on('success', (event) => {
+        changed(event.detail.page);
+        readPageUser(sharedUser(event.detail.page));
+    });
     router.on('error', (event) => {
+        if (event.detail.page) {
+            readPageUser(sharedUser(event.detail.page));
+        }
         const last = shell.__lairportPage as InertiaPage | undefined;
         const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
         if (page) {
             changed(page);
+        }
+    });
+    // A form may log a user in or out, and the cookie changes before the page does, so offline
+    // requests wait for it. After one that was cut off, only the next page says who is signed in.
+    router.on('start', (event) => {
+        if (event.detail.visit.method !== 'get') {
+            loginsRunning++;
+        }
+    });
+    router.on('finish', (event) => {
+        const { method, cancelled, interrupted } = event.detail.visit;
+
+        if (method !== 'get') {
+            loginsRunning = Math.max(0, loginsRunning - 1);
+            awaitingUser ||= Boolean(cancelled || interrupted);
+            resumeSync();
         }
     });
 }
