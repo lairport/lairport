@@ -23,6 +23,7 @@ lairport doctor                      # Check the iOS, Android, and desktop toolc
 lairport dev                         # Serve the app to phones on your network
 lairport dev ios                     # Run the app in the iOS simulator
 lairport dev desktop                 # Run the desktop app on this computer
+lairport dev ios android             # Run the app on both, with one server
 lairport build ios --simulator       # Build the app for the iOS simulator
 lairport build android               # Build a release APK and AAB
 lairport build desktop               # Build this computer's desktop installers
@@ -43,7 +44,7 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/native from lairport.toml
-* `upgrade` — Move an app to Lairport 0.6: today's names and the lairport-laravel crate
+* `upgrade` — Move an app from an earlier release to this version of Lairport
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
 * `emulator` — Create an Android emulator to run the app on
@@ -53,6 +54,7 @@ lairport docs tabs                   # Read the docs for this app's version of L
 * `docs` — Read the docs for this app's version of Lairport
 * `auth` — Check your Lairport account on this machine
 * `credentials` — Create and check the keys the app stores need, on this machine
+* `builds` — List your app's cloud builds, follow one, or download it again
 * `profiles` — List and change your app's build profiles in Lairport Cloud
 * `environments` — List and change your app's environments in Lairport Cloud
 * `destinations` — List and change your app's destinations in Lairport Cloud
@@ -100,7 +102,7 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:
-    Local notifications scheduled on the device, with `native.notifications`
+    Local notifications your page shows at once, with `native.notifications`
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
@@ -176,7 +178,7 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:
-    Local notifications scheduled on the device, with `native.notifications`
+    Local notifications your page shows at once, with `native.notifications`
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
@@ -228,13 +230,13 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
 
 Check that this machine can build and run the app.
 
-Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. Every failed check prints the command that fixes it; --fix runs those commands.
+Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. A failed check prints the command that fixes it, or what to do. --fix runs those commands, except the ones that are yours to run: it never runs `lairport init`, accepts the Android SDK licenses, or creates keys and accounts.
 
-**Usage:** `lairport doctor [OPTIONS]`
+**Usage:** `lairport doctor [OPTIONS] [PLATFORM]`
 
-### Options
+### Arguments
 
-* `--platform <PLATFORM>` — Check only this platform's toolchain
+* `<PLATFORM>` — Check only this platform's toolchain
 
   Possible values:
   - `ios`
@@ -242,21 +244,23 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
   - `desktop`:
     The desktop app for this computer: macOS, Windows, or Linux
 
+### Options
+
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
-* `--fix` — Run the fix for every failed check that has one, then check again
-* `-y`, `--yes` — With --fix, run fixes without asking
+* `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
+* `-y`, `--yes` — With --fix, run the fixes without asking. The ones you run yourself still don't run
 
 ## `lairport dev`
 
 Run the app on a phone, simulator, or emulator with live reload.
 
-Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
+Starts the Laravel Rust server, queue worker, and Vite on your LAN address so phones can reach them. With no platform, prints a URL and QR code to open on any phone on the same network. With ios or android, also builds and launches the native app, pointed at this machine. With desktop, serves on 127.0.0.1 and opens the desktop app on this computer. With several, such as `lairport dev ios android`, the apps share one server and one Vite. Other dev:* scripts that `npm run dev` starts, such as a scheduler, run too. When .env sets BROADCAST_CONNECTION=reverb with a local REVERB_HOST, also starts Reverb and points Echo at the same address.
 
-**Usage:** `lairport dev [OPTIONS] [PLATFORM]`
+**Usage:** `lairport dev [OPTIONS] [PLATFORM]...`
 
 ### Arguments
 
-* `<PLATFORM>` — Also build and launch the native app on this platform
+* `<PLATFORM>` — Also build and launch the native app on these platforms, up to three
 
   Possible values:
   - `ios`
@@ -266,7 +270,7 @@ Starts the Laravel Rust server, queue worker, and Vite on your LAN address so ph
 
 ### Options
 
-* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends
+* `--device <DEVICE>` — The simulator, emulator, or device to launch: its name or part of it, such as "iPhone 17 Pro" or moto, or an adb serial from `adb devices`. `emulator` (or `simulator`) uses a running one, or starts one: `[dev] emulator`, or your only one. A stopped emulator's name starts it too, and dev stops what it started when it ends. With both ios and android, pass it once for each; `simulator` is then for iOS and `emulator` for Android
 * `--host <HOST>` — The address phones use to reach this machine. Overrides dev.host. A connected Android phone or emulator is otherwise reached over USB
 * `--port <PORT>` — The Laravel Rust server's port. Overrides dev.port and SERVER_PORT
 * `--no-server` — Use a server that is already running instead of starting one
@@ -325,10 +329,13 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--environment <NAME>` — With --cloud: build with this environment's variables from the dashboard, such as staging
 * `--no-wait` — With --cloud: start the build and return, instead of following its log and downloading it
 * `--submit <DESTINATION>` — Android with --cloud: build an AAB and send it to Google Play once it's signed, to this destination, such as --submit="QA testers", or a track, or release.play_track (internal by default). Needs the app's upload key and a Play service account in Lairport Cloud; `lairport credentials android setup` or `push` sends them
+* `--allow-dirty` — With --cloud: build files with uncommitted changes as they are. Without it, --submit asks first, or stops where nobody can answer, such as in CI
+* `--allow-unsigned` — Android with --cloud: build even when the app has no upload key in the cloud. Google Play won't take the unsigned AAB. Without it, an AAB build asks first, or stops where nobody can answer, such as in CI
+* `--force` — With --submit: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
-* `--dry-run` — Print the commands build would run, then exit
+* `--dry-run` — Print the commands build would run, then exit. With --cloud, print each file it would upload and the size of the upload instead, and send nothing
 
 ## `lairport submit`
 
@@ -361,6 +368,7 @@ Uploads the newest store build of the profile, production by default, from targe
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
+* `--force` — Android only: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
 * `--dry-run` — Print what would be uploaded, then exit
 
 ## `lairport sync`
@@ -368,6 +376,8 @@ Uploads the newest store build of the profile, production by default, from targe
 Regenerate the native files in apps/native from lairport.toml.
 
 Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configuration.json, and src/plugins.rs, and the plugin crates in apps/native/Cargo.toml. It also lets your server's pages call the commands you register with `tauri::generate_handler!`. Run it after editing lairport.toml or adding a command; dev runs it for you.
+
+When Cargo.lock has two versions of laravel-rust, which your server can't compile with, it also runs `cargo update -p lairport-laravel` to go back to one.
 
 **Usage:** `lairport sync [OPTIONS]`
 
@@ -377,15 +387,20 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 ## `lairport upgrade`
 
-Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
+Move an app from an earlier release to this version of Lairport.
 
-Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Since Lairport 0.9, every other command stops until the old names are gone.
+Raises lairport-laravel in Cargo.toml and @lairport/core in package.json, regenerates the native files as sync does, then runs `cargo update` and your package manager's install. An exact version you set for either, and path or git dependencies, stay as they are.
+
+Workflows that install Lairport from crates.io install the version your app uses from then on.
+
+An app from before Lairport 0.5 also gets today's names: mobile.toml moves to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native. It lists the old names in your own code by file and line, and exits with 1 until you rename them.
 
 **Usage:** `lairport upgrade [OPTIONS]`
 
 ### Options
 
-* `--dry-run` — Show the changes without writing anything
+* `--no-install` — Update package.json without running `npm install`
+* `--dry-run` — Show the changes and the commands to run without doing any of them
 
 ## `lairport config`
 
@@ -447,13 +462,13 @@ Create an Android emulator to run the app on
 
 ### Subcommands
 
-* `create` — Create an Android emulator: a Pixel 9 with the newest system image the SDK has
+* `create` — Create an Android emulator: a Pixel 9 with the SDK's newest Google APIs system image
 
 ## `lairport emulator create`
 
-Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+Create an Android emulator: a Pixel 9 with the SDK's newest Google APIs system image.
 
-Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. Without a Google APIs image it uses a default one, which can't receive push notifications. When the SDK has neither, prints the sdkmanager command that adds one.
 
 **Usage:** `lairport emulator create [NAME]`
 
@@ -530,11 +545,11 @@ Starts the Laravel Rust server, opens the app with `lairport dev`, and visits se
 * `--login-path <PATH>` — The path of the login page for --login
 
   Default value: `/login`
-* `--password <PASSWORD>` — The password for --login
+* `--password <PASSWORD>` — The password for --login. Set LAIRPORT_VERIFY_PASSWORD instead to keep it out of the process list and your shell history
 * `--port <PORT>` — The port the app loads pages from. The Laravel Rust server runs on the next one
 
   Default value: `8400`
-* `--output <DIR>` — Where to write the screenshots and results.json
+* `--output <DIR>` — Where to write the screenshots and results.json, in a folder named after the target. Replaces the last run
 
   Default value: `target/lairport/verify`
 
@@ -647,6 +662,51 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
 **Usage:** `lairport credentials ios check`
+
+## `lairport builds`
+
+List your app's cloud builds, follow one, or download it again.
+
+With no subcommand, lists the latest 50 with their number, platform, state, commit, and age. `follow` and `download` take that number. Downloads go to target/mobile-cloud. Needs `lairport login`.
+
+**Usage:** `lairport builds [OPTIONS] [COMMAND]`
+
+### Subcommands
+
+* `follow` — Show a build's log until it finishes, then download what it made
+* `download` — Download a finished build again
+
+### Options
+
+* `--platform <PLATFORM>` — Look only at this platform's builds
+
+  Possible values:
+  - `ios`
+  - `android`
+  - `desktop`:
+    The desktop app for this computer: macOS, Windows, or Linux
+
+## `lairport builds follow`
+
+Show a build's log until it finishes, then download what it made.
+
+When the build goes to Google Play, also waits for Google Play's answer, and exits with 3 when there is none after 20 minutes.
+
+**Usage:** `lairport builds follow <NUMBER>`
+
+### Arguments
+
+* `<NUMBER>` — The build's number, such as 12
+
+## `lairport builds download`
+
+Download a finished build again
+
+**Usage:** `lairport builds download <NUMBER>`
+
+### Arguments
+
+* `<NUMBER>` — The build's number, such as 12
 
 ## `lairport profiles`
 
@@ -826,6 +886,8 @@ Lairport Cloud moves the release without building or uploading again, so the ver
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
+* `--force` — Release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
+* `--dry-run` — Print what would change on Google Play, then exit
 
 ## `lairport rollout`
 
@@ -833,7 +895,7 @@ Widen, halt, resume, or complete a staged rollout on Google Play.
 
 Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, then `rollout production 50%` widens it, --halt stops it for new users, --resume carries on, and --complete releases it to everyone. Needs `lairport login`.
 
-**Usage:** `lairport rollout <PERCENT|--halt|--resume|--complete> <DESTINATION>`
+**Usage:** `lairport rollout [OPTIONS] <PERCENT|--halt|--resume|--complete> <DESTINATION>`
 
 ### Arguments
 
@@ -845,6 +907,8 @@ Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, th
 * `--halt` — Stop releasing it to more users. Those who have it keep it
 * `--resume` — Carry on a halted rollout at its percent
 * `--complete` — Release it to everyone
+* `--force` — Release to production without asking. Without it, every change to the production track but --halt asks first, or stops where nobody can answer, such as in CI
+* `--dry-run` — Print what would change on Google Play, then exit
 
 ## `lairport link`
 
@@ -886,7 +950,7 @@ Work with the Lairport Cloud agent's runs for your app
 
 Write what an agent run applied into this checkout, as uncommitted changes.
 
-Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Refuses to touch a file with uncommitted changes of yours unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
+Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its ID. Adds and replaces the files the agent changed and deletes the ones it removed, relative to the app's directory. Merges them with the commits you made since the run started, and writes nothing when they conflict or when a file has uncommitted changes of yours, unless you pass --force. Review the result with `git diff`, then commit it. Needs `lairport login`.
 
 **Usage:** `lairport agent pull [OPTIONS] <RUN>`
 
@@ -896,7 +960,7 @@ Takes the run's number from the dashboard, such as `pull 2` for Agent #2, or its
 
 ### Options
 
-* `--force` — Overwrite files that have uncommitted changes
+* `--force` — Replace your files with the agent's, uncommitted changes and later commits included
 * `--dry-run` — Show the changes without writing anything
 
 ## `lairport login`

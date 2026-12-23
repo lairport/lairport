@@ -86,8 +86,9 @@ The app's name, identifier, and version. Required.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | string | required | The name shown under the app icon, 1 to 30 characters. |
-| `id` | string | required | The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment starts with a letter and uses only letters and digits, because Android rejects `-` and Tauri rejects `_`. |
+| `id` | string | required | The reverse-DNS bundle ID and Android application ID, such as `com.acme.receipts`. Each segment starts with a letter and uses only letters and digits, because Android rejects `-` and Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in `java` or `kotlin`. |
 | `version` | string | `"1.0.0"` | The version users see, as `MAJOR.MINOR.PATCH`. |
+| `minimum_version` | string | unset | The oldest version of the app your server still serves, such as `1.2.0`, on routes with the `lairport::minimum_version` middleware. Older apps get a page that asks the user to update. A deploy changes it. Raise it only when every store offers that version to everyone, staged rollouts included. Without it, your server serves every version. For the oldest iOS version, use `[ios] minimum_version`. |
 | `build` | integer | `1` | The build number. Raise it for every store upload. |
 | `description` | string | unset | One line about the app, at most 80 characters, such as `Keep every receipt with a photo.` Linux shows it under the app's name in menus and package managers. |
 | `category` | `business`, `developer-tool`, `education`, `entertainment`, `finance`, `game`, `graphics-and-design`, `healthcare-and-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utility`, `video`, `weather` | `"productivity"` | Where the desktop app is filed: the Linux menu section and the macOS app category. |
@@ -101,9 +102,11 @@ The Laravel Rust server the app loads. Required.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `url` | string | required | The production URL the app loads. Must use `https`, except `localhost`. |
+| `next_url` | string | unset | The address your site is moving to, such as `https://acme.io`. Must use `https`. Its pages stay in the app and may call native code, as `url`'s do. Release a build with it, wait until your users have that build, and only then move the site. Leave it out when you aren't moving. |
 | `start_path` | string | `"/"` | The first page the app opens, such as `/dashboard`. |
-| `allowed_hosts` | array of strings | `[]` | Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or `*.acme.com` for every subdomain. Links to every other host open in the system browser, and `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. |
-| `preview` | boolean | `false` | Keeps the pages of any server the app opens inside it, with that server's own tabs and `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as Lairport Preview that opens other developers' apps. Defaults to `false`. |
+| `allowed_hosts` | array of strings | `[]` | Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or `*.acme.com` for every subdomain. Links to every other host open in the system browser, and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a form posts to another host, such as a payment page, list that host too, because the browser opens the address without what the form sent. A change needs a new build, so release that build before your site uses a new host. |
+| `blocked_commands` | array of strings | `[]` | Your own commands, from `generate_handler!`, that pages may not call, such as `reset_cache`. Pages can call every other one, so check its input as you would a request's. Defaults to none. |
+| `preview` | boolean | `false` | Lets the app open any server, over plain http too, and gives each one the user opens the app's plugins and commands. Leave it off in an app for your own server. It is for an app such as Lairport Preview, which opens other developers' apps. The app takes the server's `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, but keeps its own tabs and header. Defaults to `false`. |
 
 ## `[dev]`
 
@@ -125,9 +128,10 @@ iOS settings.
 | --- | --- | --- | --- |
 | `minimum_version` | string | `"15.0"` | The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest version current Xcode builds for. Tailwind CSS 4 needs `16.4`. |
 | `team_id` | string | unset | The 10-character Apple Developer team ID. Needed to run on a device. |
+| `app_store_id` | string | unset | The app's Apple ID in App Store Connect, such as `123456789`, under App Information. The page that asks users of an old version to update links to the App Store with it. Without it, the page has no link on iOS. |
 | `info_plist` | object | unset | Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work. The app's name, ID, version, and `[permissions]` set their own keys. |
 | `ipad` | boolean | `true` | Whether the app fills the screen of an iPad, `true` by default. With `false`, it is an iPhone app, which an iPad shows in a small window. Choose before your first release: once a version for iPad is in the App Store, Apple refuses an update that drops it. |
-| `entitlements` | object | unset | Extra entitlements, such as `"com.apple.security.application-groups" = ["group.com.acme.app"]`. Strings, numbers, booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts` set their own. Turn on the matching capability for your App ID at [https://developer.apple.com/account](https://developer.apple.com/account). |
+| `entitlements` | object | unset | Extra entitlements, such as `"com.apple.security.application-groups" = ["group.com.acme.receipts"]`. Strings, numbers, booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts` set their own. Turn on the matching capability for your App ID at [https://developer.apple.com/account](https://developer.apple.com/account). |
 | `privacy` | Privacy | `{"tracking":false}` | What the app's privacy manifest, `PrivacyInfo.xcprivacy`, tells Apple. Lairport already declares the APIs that it and its plugins use, so add only what your own app does. |
 
 ## `[android]`
@@ -136,10 +140,22 @@ Android settings.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `min_sdk` | integer | `24` | The oldest Android API level the app runs on, at least 24. |
+| `min_sdk` | integer | `24` | The oldest Android API level the app runs on, at least 24. Device features also need a recent Android System WebView. On a phone with an old one your pages still work, and the app asks the user to update it. |
 | `target_sdk` | integer | unset | The Android API level the app targets. Google Play requires a recent one for new uploads (36 since 2026-08-31). Without it, the app uses Tauri's, which `doctor --release` checks. |
 | `compile_sdk` | integer | unset | The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's Android libraries need. Without it, the app uses Tauri's. |
+| `required_features` | array of strings | unset | What a device must have to run the app, such as `android.hardware.camera`. Google Play hides the app from devices without it. Empty by default: Google Play then offers the app to devices without a camera, microphone, or GPS too, even when `[permissions]` asks for them. |
+| `photo_library` | boolean | `false` | Whether the app may ask to read every photo on the phone, for a plugin of your own that lists them. Google Play allows it only for an app whose main purpose needs it often, such as a photo editor, and asks you to declare why. Picking photos with `native.gallery` or a file input needs no permission. |
 | `meta_data` | object | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
+
+## `[desktop]`
+
+The desktop app's window, and how its Windows installer is signed.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `width` | integer | `1200` | The width of the window when the app first starts, at least 360. |
+| `height` | integer | `800` | The height of the window when the app first starts, at least 480. |
+| `windows` | WindowsSigning | `{}` | How `lairport build desktop` signs the Windows app and its installer: with a certificate on your machine, or with a command. Without either, Windows warns people who install the app. |
 
 ## `[icon]`
 
@@ -166,7 +182,8 @@ Custom URL schemes and universal or app links that open the app.
 | --- | --- | --- | --- |
 | `schemes` | array of strings | `[]` | Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42` on `/receipts/42` of `server.url`. |
 | `hosts` | array of strings | `[]` | Hosts whose `https` links open the app (iOS universal links, Android app links), on the link's path of `server.url`. |
-| `android_fingerprints` | array of strings | `[]` | SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from Play Console under Test and release, App integrity. The Laravel package serves them in `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app and before the app's pages sign in with the site's passkeys. |
+| `android_fingerprints` | array of strings | `[]` | SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from Play Console under Test and release, App integrity. The Laravel package serves them in `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app and before the app's pages sign in with the site's passkeys. List only the keys of your release builds: an app signed with any key here, such as a debug key, may use the site's passkeys and saved passwords too. |
+| `credentials` | boolean | `true` | Lets the Android app use the site's passkeys and saved passwords. With `false`, `/.well-known/assetlinks.json` only lets `hosts` links open the app. An iOS app with the `oauth` plugin may always use the site's saved passwords, because iOS returns a sign-in over `https` only to such an app. Defaults to `true`. |
 
 ## `[permissions]`
 
@@ -178,57 +195,107 @@ Each text permission is the reason iOS shows in its permission prompt. Setting o
 | --- | --- | --- | --- |
 | `camera` | string | unset | Why the app uses the camera. |
 | `microphone` | string | unset | Why the app uses the microphone. |
-| `photos` | string | unset | Why the app reads the photo library. |
+| `photos` | string | unset | Why the app reads the photo library, which iOS shows. An app that only lets the user pick photos needs no permission. On Android, set `android.photo_library` too. |
 | `save_photos` | string | unset | Why the app saves photos and videos to the photo library, with `native.gallery.save`. iOS asks only to add, so the app never sees the user's other photos. Android 9 and earlier ask for storage, and later versions ask for nothing. |
 | `location` | string | unset | Why the app uses the device's location while it is open. |
-| `contacts` | string | unset | Why the app reads contacts. |
+| `contacts` | string | unset | Why the app reads contacts. No built-in plugin does, so set it only for a command or a custom plugin of your own. |
 | `biometrics` | string | unset | Why the app uses Face ID or fingerprint unlock. |
+| `nfc` | string | unset | Why the app reads and writes NFC tags. |
 | `notifications` | boolean | `false` | Whether the app shows notifications (POST_NOTIFICATIONS on Android). |
 
 ## `[plugins]`
 
-Official Tauri plugins to install, such as `haptics = true`.
+Plugins to install, such as `haptics = true`.
 
-Official Tauri v2 plugins. Set a plugin to `true` to install it; `lairport sync` adds its crate, registers it, and grants its default permissions.
+Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants its permissions.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `autostart` | boolean | `false` | Opens the desktop app when the user signs in to their computer, for `native.autostart`. It stays off until your page turns it on, so ask the user first. Alpha. |
 | `barcode-scanner` | boolean | `false` | QR and barcode scanning. Needs `permissions.camera`. |
 | `biometric` | boolean | `false` | Face ID, Touch ID, and fingerprint prompts. Needs `permissions.biometrics`. |
 | `biometric-login` | boolean | `false` | Signs users back in with Face ID, Touch ID, or a fingerprint after their session ends, for `native.biometricLogin`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
 | `browser` | boolean | `false` | An in-app browser for `native.browser`: web pages such as your terms open over the app, in a Custom Tab on Android and a Safari view on iOS. Alpha. |
 | `camera` | boolean | `false` | Photos and videos from the camera and the photo library, for `native.camera` and `native.gallery`. The camera needs `permissions.camera`, and recording video on iOS also `permissions.microphone`. Picking from the photo library needs no permission, and saving to it needs `permissions.save_photos`. Alpha. |
+| `cli` | boolean | `false` | The options the desktop app was opened with, such as `--open /receipts`, for `native.cli`. Name them under `[[cli.args]]`. Alpha. |
 | `clipboard-manager` | boolean | `false` | Read and write the clipboard. |
 | `deep-link` | boolean | `false` | Handle deep links. Installed automatically when `[deep_links]` is set. |
 | `device` | boolean | `false` | The device for `native.device`: an ID for this install, the model, the battery's level and charging, the flashlight, and opening the app's page in Settings. Needs no permission. Alpha. |
 | `dialog` | boolean | `false` | The system's alert and confirm dialogs, for `native.dialog`. Every app has it, so you needn't set it. |
+| `fs` | boolean | `false` | Reading and writing files in the app's own folder, for `native.files`, and on phones in its documents folder. On the desktop, also the files the user picks with `native.dialog`. Alpha. |
 | `geolocation` | boolean | `false` | The device's location. Needs `permissions.location`. |
+| `global-shortcut` | boolean | `false` | Keyboard shortcuts that work while another app is in front, on the desktop, for `native.shortcuts`. Each needs Ctrl, Alt, Cmd, or Super, unless it is a function or media key. Alpha. |
 | `haptics` | boolean | `false` | Vibration and haptic feedback. |
+| `http` | boolean | `false` | Requests that the app sends itself, so the browser's cross-origin rules don't apply, for `native.http`. Pages reach their own server and `network.hosts`. Alpha. |
 | `keyboard` | boolean | `false` | The on-screen keyboard for `native.keyboard`: when it opens and closes, its height, hiding it, and the bar above it on iOS. Alpha. |
+| `log` | boolean | `false` | A log file on the device for what your pages and the app report, for `native.log`. Alpha. |
 | `media` | boolean | `false` | Audio that keeps playing in the background, such as podcasts, music, and audiobooks, for `native.media`, with play, pause, and seek on the lock screen and in the notification. Adds the `audio` background mode to the iOS app. Needs no permission. Alpha. |
 | `microphone` | boolean | `false` | Microphone recording for `native.microphone`: start, pause, resume, and stop, with the sound's level for a meter, saved as AAC in an `.m4a` file. Needs `permissions.microphone`. Alpha. |
-| `notification` | boolean | `false` | Local notifications scheduled on the device. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
+| `nfc` | boolean | `false` | Reading and writing NFC tags on phones, for `native.nfc`. Needs `permissions.nfc`, and on iOS the NFC Tag Reading capability on your App ID. Alpha. |
+| `notification` | boolean | `false` | Local notifications your page shows at once, with `native.notifications`. Push (APNs and FCM) is not included. Needs `permissions.notifications`. |
 | `push-notifications` | boolean | `false` | Push notifications through Firebase on Android and APNs on iOS, for `native.push`. Needs `permissions.notifications`, and on Android your Firebase project's `resources/native/google-services.json`. |
 | `offline` | boolean | `false` | Requests made offline wait on the phone and are sent once it is back online, for `native.offline`. A paid plugin, from the `lairport` Cargo registry. |
 | `oauth` | boolean | `false` | Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's sign-in sheet, for `native.oauth`. The provider sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the `lairport` Cargo registry. |
 | `opener` | boolean | `false` | Open links in other apps, for `native.opener`. Every app has it, so you needn't set it. |
 | `os` | boolean | `false` | The operating system's version and architecture, and the user's locale, for `native.os`. Every app has it, so you needn't set it. |
+| `persisted-scope` | boolean | `false` | Keeps the files the user picked open to `fs` after the desktop app restarts. Needs `fs`. Alpha. |
+| `positioner` | boolean | `false` | Moving the desktop app's window to a corner, an edge, or the center of the screen, for `native.window`. Alpha. |
 | `privacy-screen` | boolean | `false` | Hides the app in the app switcher, and on Android in screenshots, and locks it after time away until Face ID, a fingerprint, or the passcode unlocks it, for `native.privacyScreen`. Needs `permissions.biometrics`. A paid plugin, from the `lairport` Cargo registry. |
+| `process` | boolean | `false` | Quitting and restarting the desktop app, for `native.process`. Alpha. |
 | `review` | boolean | `false` | The store's own review prompt, for `native.review`: Google Play's in-app review on Android and StoreKit's on iOS. Needs no permission. Alpha. |
-| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry. |
+| `secure-storage` | boolean | `false` | Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for `native.secureStorage`. Any script on your app's pages can read a plain secret, so keep long-lived tokens on your server where you can. A paid plugin, from the `lairport` Cargo registry. |
 | `share` | boolean | `false` | The system share sheet for text, links, and files, for `native.share`. Without it, `native.share` still shares text and links. Alpha. |
+| `shell` | boolean | `false` | Running the programs named under `[shell.commands]` on the user's computer, for `native.shell`. Every script on your pages can run them. Desktop only. Alpha. |
+| `sql` | boolean | `false` | Local SQLite databases that aren't encrypted, for `native.sql`. For migrations and transactions, see the paid `sqlite`. Alpha. |
 | `sqlite` | boolean | `false` | A local SQLite database with migrations, for `native.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
+| `stronghold` | boolean | `false` | Encrypted files of small values, for `native.vault`. Your page supplies the password, so a vault protects a lost or copied disk, but not against a script on your pages. Alpha. |
 | `transfer` | boolean | `false` | Downloads into the app's own folder and uploads with progress, for `native.files`, through Tauri's upload plugin. Alpha. |
+| `updater` | boolean | `false` | Updates the desktop app from your own server, for `native.updates`. Needs `updater.public_key`, which `lairport install updater` writes. Phones update through their stores. Alpha. |
+| `websocket` | boolean | `false` | WebSocket connections that the app opens itself, so a page can send headers, for `native.websocket`. Pages reach their own server and `network.hosts`. Alpha. |
+| `custom` | object | unset | Plugins without a key of their own: a community plugin, or one you wrote in Swift and Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call it with `native.invoke('plugin:hello\|greet')`. Every script on your pages may use the permissions you list, and Lairport doesn't check what they send. |
+
+## `[network]`
+
+The servers that pages reach through the `http` and `websocket` plugins.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hosts` | array of strings | `[]` | Hosts that pages reach besides their own, over `https` and `wss`, such as `api.acme.com`, or `*.acme.dev` for every subdomain. Add a port as `api.acme.com:8443`. Defaults to none: the page's own host always works. |
+
+## `[shell]`
+
+The programs that pages run through the `shell` plugin, on the desktop.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `commands` | object | unset | Each program that pages may run, in a table named after it, such as `[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`. Defaults to none, so pages can run nothing. |
+
+## `[cli]`
+
+The command line options that the desktop app reads through the `cli` plugin.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `args` | array of objects | unset | The options, each under its own `[[cli.args]]`. Pages read them with `native.cli.matches()`. Defaults to none. |
+
+## `[updater]`
+
+Where the desktop app gets its updates, for the `updater` plugin. Phones update through their stores.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `public_key` | string | unset | The public half of the key that signs your updates. `lairport install updater` writes it. |
+| `url` | string | unset | The address of the file that describes the newest version. The app fills in `{{target}}`, such as `windows`, and `{{arch}}`, such as `x86_64`. Must use `https`, except `localhost` in a debug build. Defaults to `/updates/{{target}}-{{arch}}.json` on `server.url`. |
 
 ## `[[tabs]]`
 
-The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides on others, such as the login page, and while the keyboard is open.
+The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, and hides on others, such as the login page, and while the keyboard is open. A change needs a new build. Installed apps keep the tabs they came with, so once you release a tab, keep its path: the route must still show the page there. A redirect to a new path hides the tab bar in those apps.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | string | required | The tab's label. |
-| `path` | string | required | The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it matches any value, and the tab opens with the value from the last page that had one. |
+| `path` | string | required | The page the tab opens, such as `/dashboard`. The tab shows on this page and the pages under it. A segment in braces, such as `/{household}/lists`, is a route parameter: it matches any value, and the tab opens with the value from the last page that had one. When two tabs match a page, the one with more segments wins, then the one with fewer parameters, then the first. |
 | `icon` | one of the icons below | required | A built-in icon that maps to an SF Symbol on iOS and a Material Symbol on Android. |
 | `sf_symbol` | string | unset | An SF Symbol name that overrides `icon` on iOS. |
 | `material_icon` | string | unset | A Material Symbols name that overrides `icon` on Android. Only the names of the built-in icons ship with the app, so another name shows `icon` instead, and `sync` warns. |
@@ -237,11 +304,11 @@ The native tab bar: none, or 2 to 5 tabs. It shows on pages under a tab's path, 
 >
 > Use one short word for each label, such as `Home` or `Alerts`. With a large system font, Android cuts a longer label short, so `Notifications` can show as `Notificatio…`.
 
-Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `star`, `user`, `wallet`.
+Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `check`, `edit`, `filter`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `share`, `star`, `trash`, `user`, `wallet`.
 
 ## `[header]`
 
-The native header: a title bar above each page, with the page's `<Head title>` and a back button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some pages with `header = false` in `[[rules]]`.
+The native header: a title bar above each page, with the page's `<Head title>` and a back button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some pages with `header = false` in `[[rules]]`. A change to `[header]` needs a new build.
 
 The native header. It has no settings yet: its title comes from each page, and its colors from `[splash]`.
 
@@ -250,7 +317,7 @@ The native header. It has no settings yet: its title comes from each page, and i
 
 ## `[[menu]]`
 
-Links in the native header's menu, such as Help or Settings. Needs `[header]`.
+Links in the native header's menu, such as Help or Settings. Needs `[header]`. A change needs a new build. Installed apps keep the links they came with, so keep each released path working.
 
 A link in the native header's menu.
 
@@ -262,15 +329,17 @@ A link in the native header's menu.
 
 ## `[[rules]]`
 
-Navigation rules, applied in order. A page takes each key from the last matching rule that sets it, then from the key's default, the way CSS cascades, so a rule that only sets `pull_to_refresh = false` keeps the header an earlier rule turned off.
+Navigation rules, applied in order. A page takes each key from the last matching rule that sets it, then from the key's default, the way CSS cascades, so a rule that only sets `pull_to_refresh = false` keeps the header an earlier rule turned off. Apps ask your server for the rules, so a deploy changes them in installed apps too.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`. |
+| `patterns` | array of strings | required | Regular expressions matched against the URL path, such as `/edit$`, in the syntax that iOS and Android share. |
 | `presentation` | `push`, `modal`, `native` | `"push"` | How matching pages open: `push`, the default; `modal`, which opens them in a sheet over the page before, such as a form for a new record; or `native`, which shows the app's own SwiftUI or Compose screen for the page. |
 | `pull_to_refresh` | boolean | `true` | Whether pulling down reloads matching pages. |
 | `header` | boolean | `true` | Whether matching pages show the native header from `[header]`. Set `false` for pages with their own branding, such as the login page. |
 | `large_title` | boolean | `false` | iOS only: show matching pages' titles large, as the top page of an iOS app does. |
+| `save_offline` | boolean | `false` | Whether the phone keeps the props of matching `native` pages, so their screens open without a connection. It keeps the last 50 pages for 7 days at most, and deletes them when the user logs out. Props can hold private data, so set `true` only for pages that need it. |
+| `minimum_version` | string | unset | The oldest version of the app that gets this rule, such as `1.2.0`, for a page that needs something new in the app, such as a native screen. Your server leaves the rule out for older versions. Without it, every version gets the rule. |
 
 - `push`: Push onto the navigation stack.
 - `modal`: Open in a sheet that slides up over the page before it. Close, a swipe down on iOS, or Back
