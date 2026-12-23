@@ -295,6 +295,9 @@ const METHODS: Record<string, Method> = {
     'scanner.cancel': { plugin: 'barcode-scanner' },
     'camera.takePhoto': { plugin: 'camera' },
     'camera.recordVideo': { plugin: 'camera' },
+    'camera.checkPermissions': { plugin: 'camera' },
+    'camera.requestPermissions': { plugin: 'camera' },
+    'camera.restored': { plugin: 'camera' },
     'gallery.pickOne': { plugin: 'camera' },
     'gallery.pick': { plugin: 'camera' },
     'gallery.save': { plugin: 'camera' },
@@ -1068,6 +1071,36 @@ const storage = {
     },
 };
 
+/** Why the in-app browser refused, as `BrowserError`'s `code` says it. */
+export type BrowserErrorCode = 'busy' | 'closed' | 'notAllowed' | 'unavailable';
+
+/**
+ * The in-app browser refused. `code` says why: `busy` while a page, or another plugin's screen, is
+ * already open, `closed` when the app's screen closed behind the page, `notAllowed` for an address
+ * that isn't an http or https page, and `unavailable` when it can't open.
+ */
+export class BrowserError extends NativeError {
+    declare readonly code: BrowserErrorCode;
+
+    constructor(message: string, code: BrowserErrorCode, cause?: unknown) {
+        super(message, code, 'browser', cause);
+        this.name = 'BrowserError';
+    }
+}
+
+/** Calls the browser plugin, turning its refusals into a `BrowserError`. */
+async function callBrowser<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(command, args);
+    } catch (error) {
+        if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
+            throw new BrowserError(error.message, error.code as BrowserErrorCode, error.cause);
+        }
+
+        throw error;
+    }
+}
+
 /** The full address of a web page. Other schemes, such as `javascript:`, would run code rather than show a page. */
 function webPage(url: string): string {
     try {
@@ -1080,7 +1113,10 @@ function webPage(url: string): string {
         // Not an address at all.
     }
 
-    throw new Error(`native.browser opens http and https pages, not "${url}". Pass a full address, or a path on your server such as \`/terms\`.`);
+    throw new BrowserError(
+        `native.browser opens http and https pages, not "${url}". Pass a full address, or a path on your server such as \`/terms\`.`,
+        'notAllowed',
+    );
 }
 
 /**
@@ -1091,13 +1127,13 @@ const browser = {
     /**
      * Opens `url`, an http or https page or a path on your server such as `/terms`, resolving once
      * the user closes it. The desktop app opens it in the default browser and a browser in a new
-     * tab, resolving straight away.
+     * tab, resolving straight away. A refusal throws a `BrowserError`.
      */
     async open(url: string): Promise<void> {
         const page = webPage(url);
 
         if (phone()) {
-            await call('plugin:browser|open', { url: page });
+            await callBrowser('plugin:browser|open', { url: page });
 
             return;
         }
@@ -4143,8 +4179,17 @@ export interface PhotoOptions {
     camera?: 'back' | 'front';
     /** The longest side in pixels; larger photos are scaled down and saved as JPEG. Full size by default. */
     maxSize?: number;
-    /** The JPEG quality from 0 to 1 when the photo is scaled down. Defaults to `0.8`. */
+    /**
+     * The JPEG quality from 0 to 1 when the photo is saved as a new JPEG. Defaults to `0.8` with
+     * `maxSize`, and `1` without it.
+     */
     quality?: number;
+    /**
+     * Whether the photo keeps the location the camera app wrote in it. Defaults to `false`. With
+     * `maxSize`, and always on iOS, the photo has no location to keep. An app from before 0.14
+     * ignores this and may leave the location in.
+     */
+    keepLocation?: boolean;
 }
 
 export interface VideoOptions {
@@ -4161,30 +4206,133 @@ export interface PickOptions {
     limit?: number;
     /** The longest side of each photo in pixels; larger photos are scaled down and saved as JPEG. */
     maxSize?: number;
-    /** The JPEG quality from 0 to 1 when a photo is scaled down. Defaults to `0.8`. */
+    /**
+     * The JPEG quality from 0 to 1 when a photo is saved as a new JPEG. Defaults to `0.8` with
+     * `maxSize`, and `1` without it.
+     */
     quality?: number;
+    /**
+     * Whether photos keep the location they were taken at. Defaults to `false`. A photo saved as a
+     * new JPEG, with `maxSize` or from HEIC, has none left to keep. Videos always keep theirs. An
+     * app from before 0.14 ignores this and may leave the location in.
+     */
+    keepLocation?: boolean;
+    /**
+     * Called with the photos and videos that could not be saved, when others were. When none could
+     * be saved, `pick` throws a `CameraError` with the code `unreadable` instead.
+     */
+    onFailed?: (failed: FailedFile[]) => void;
 }
 
-/** A photo or video the plugin saved for the page, read once with `plugin:camera|read`. */
+/** A photo or video the user picked that could not be saved. */
+export interface FailedFile {
+    name: string;
+    /** Why, as a sentence that names the file. */
+    message: string;
+}
+
+/** A photo or video on the phone, which `as: 'path'` gives in place of a `File`. */
+export interface MediaFile {
+    /** Where it is, to pass to `native.files.upload` or `native.gallery.save`. It lasts until the app next starts. */
+    path: string;
+    /** Its name, such as `tour.mp4`. */
+    name: string;
+    /** Its MIME type, such as `video/mp4`. */
+    type: string;
+    /** Its size in bytes. */
+    size: number;
+}
+
+/** Resolves a `File`, with the photo or video in memory. This is the default. */
+export interface AsFile {
+    as?: 'file';
+}
+
+/** Resolves a `MediaFile`, and leaves the photo or video on the phone. Best for videos. */
+export interface AsPath {
+    as: 'path';
+}
+
+/**
+ * Whether the user allows the camera. `prompt` means the phone asks the next time you open it.
+ * Android may still ask after `denied` too, so call `requestPermissions` before you send your user
+ * to Settings.
+ */
+export interface CameraPermissions {
+    camera: 'granted' | 'denied' | 'prompt';
+}
+
+/** Why the camera or the photo library refused, as `CameraError`'s `code` says it. */
+export type CameraErrorCode =
+    | 'busy'
+    | 'closed'
+    | 'invalidOption'
+    | 'noReason'
+    | 'permissionDenied'
+    | 'unavailable'
+    | 'unreadable'
+    | 'unsupported';
+
+/**
+ * The camera, the picker, or the photo library refused. `code` says why: `permissionDenied` when
+ * the user doesn't allow it, `noReason` when lairport.toml gives no reason for it under
+ * [permissions], `busy` while the camera, the picker, or another plugin's screen is already open,
+ * `closed` when the app's screen closed behind it, `invalidOption` for an option out of range,
+ * `unavailable` when the phone has no camera or can't open it, `unreadable` for a photo or video
+ * that can't be read, and `unsupported` when `save` gets a file that is neither.
+ */
+export class CameraError extends NativeError {
+    declare readonly code: CameraErrorCode;
+
+    constructor(message: string, code: CameraErrorCode, cause?: unknown) {
+        super(message, code, 'camera', cause);
+        this.name = 'CameraError';
+    }
+}
+
+/** Calls the camera plugin on a phone, turning its refusals into a `CameraError`. */
+async function callCamera<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await callPhone<T>(command, args);
+    } catch (error) {
+        if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
+            throw new CameraError(error.message, error.code as CameraErrorCode, error.cause);
+        }
+
+        throw error;
+    }
+}
+
+/** A photo or video the plugin saved for the page, which may read or keep it once. */
 interface SavedMedia {
     id: string;
     name: string;
     type: string;
 }
 
+/** A photo or video the plugin could not save, which it lists only for a page that sends `failures`. */
+interface FailedMedia {
+    name: string;
+    error: string;
+}
+
 /**
- * Runs a camera plugin command, then reads each file it saved as a `File`. Outside the phone app,
- * opens the browser's file chooser instead, with the camera when `capture` is set.
+ * Runs a camera plugin command, resolving each file it saved. Outside the phone app, opens the
+ * browser's file chooser instead, with the camera when `capture` is set.
  */
 async function media(
     command: string,
-    options: object,
+    { as, onFailed, ...options }: { as?: 'file' | 'path' } & Pick<PickOptions, 'onFailed'>,
     browser: { accept: string; capture?: string; multiple?: boolean; limit?: number },
-): Promise<File[]> {
+): Promise<(File | MediaFile)[]> {
     for (const [name, value] of Object.entries(options)) {
-        if (['maxSize', 'limit', 'maxDuration'].includes(name) && value !== undefined && !(value >= 1)) {
-            throw new Error(`The ${name} option must be at least 1, but it was ${value}.`);
+        if (['maxSize', 'limit', 'maxDuration'].includes(name) && value !== undefined && !((value as number) >= 1)) {
+            throw new CameraError(`The ${name} option must be at least 1, but it was ${value}.`, 'invalidOption');
         }
+    }
+
+    if (as === 'path') {
+        needsPaths();
     }
 
     if (!phone()) {
@@ -4193,16 +4341,54 @@ async function media(
         return browser.limit ? files.slice(0, browser.limit) : files;
     }
 
-    const saved = (await call<SavedMedia[]>(`plugin:camera|${command}`, { options })) ?? [];
+    const list = (await callCamera<(SavedMedia | FailedMedia)[]>(command, { options: { ...options, failures: true } })) ?? [];
+    const failed = list.filter((item) => 'error' in item);
 
-    return Promise.all(
-        saved.map(async (file) => {
-            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
-            const bytes = await call<ArrayBuffer | number[]>('plugin:camera|read', { id: file.id });
+    if (failed.length > 0) {
+        onFailed?.(failed.map(({ name, error }) => ({ name, message: error })));
+    }
 
-            return new File([new Uint8Array(bytes ?? [])], file.name, { type: file.type });
-        }),
+    return savedMedia(
+        list.filter((item) => 'id' in item),
+        as,
     );
+}
+
+/**
+ * Throws where nothing can give the path of a photo or video. An app from before 0.14 finds out
+ * only after the user has recorded a video, which would then be lost.
+ */
+function needsPaths(): void {
+    if (!phone()) {
+        throw new UnsupportedError("`as: 'path'` needs the app on a phone. Leave `as` out to get a `File` here.", 'camera', 'camera');
+    }
+
+    if (!appDetails()?.lairport) {
+        throw new UnsupportedError(
+            "This app is too old for `as: 'path'`. Leave `as` out to get a `File`, or run `lairport upgrade`, and release a new build.",
+            'camera',
+            'camera',
+        );
+    }
+}
+
+/** The files the plugin saved, as `File`s, or by their paths. */
+async function savedMedia(saved: SavedMedia[], as?: 'file' | 'path'): Promise<(File | MediaFile)[]> {
+    const files = [];
+
+    // One at a time, so memory holds a second copy of one file only.
+    for (const { id, name, type } of saved) {
+        if (as === 'path') {
+            files.push((await callCamera<MediaFile>('plugin:camera|keep', { id }))!);
+        } else {
+            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+            const bytes = await callCamera<ArrayBuffer | number[]>('plugin:camera|read', { id });
+
+            files.push(new File([new Uint8Array(bytes ?? [])], name, { type }));
+        }
+    }
+
+    return files;
 }
 
 /** Opens the browser's file chooser, resolving the chosen files, or none when the user cancels. */
@@ -4234,29 +4420,92 @@ function chooseFiles(accept: string, capture: string | undefined, multiple: bool
     });
 }
 
+/** The `capture` attribute that opens the camera the page asked for. */
+function facing(options: { camera?: 'back' | 'front' }): string {
+    return options.camera === 'front' ? 'user' : 'environment';
+}
+
+/** Opens the camera to take a photo. */
+function takePhoto(options?: PhotoOptions & AsFile): Promise<File | null>;
+/** Opens the camera to take a photo, resolving its path on the phone. Throws an `UnsupportedError` in a browser and the desktop app. */
+function takePhoto(options: PhotoOptions & AsPath): Promise<MediaFile | null>;
+async function takePhoto(options: PhotoOptions & { as?: 'file' | 'path' } = {}): Promise<File | MediaFile | null> {
+    const [photo] = await media('plugin:camera|take_photo', options, { accept: 'image/*', capture: facing(options) });
+
+    return photo ?? null;
+}
+
 /**
- * The phone's camera. Each method resolves a `File` you may upload with an Inertia form, or `null`
- * when the user cancels or doesn't allow the camera. In a browser and the desktop app, it opens
- * the file chooser instead, which on a phone's browser offers the camera. Call it from a tap, as
- * browsers only open the chooser for one.
+ * Opens the camera to record a video. On iOS, also needs `[permissions] microphone`. Pass
+ * `as: 'path'` for a long one, as a `File` holds the whole video in memory.
+ */
+function recordVideo(options?: VideoOptions & AsFile): Promise<File | null>;
+/**
+ * Opens the camera to record a video, resolving its path on the phone. On iOS, also needs
+ * `[permissions] microphone`. Throws an `UnsupportedError` in a browser and the desktop app.
+ *
+ * ```ts
+ * const video = await native.camera.recordVideo({ as: 'path' });
+ *
+ * if (video) {
+ *     await native.files.upload(url, video.path);
+ * }
+ * ```
+ */
+function recordVideo(options: VideoOptions & AsPath): Promise<MediaFile | null>;
+async function recordVideo(options: VideoOptions & { as?: 'file' | 'path' } = {}): Promise<File | MediaFile | null> {
+    const [video] = await media('plugin:camera|record_video', options, { accept: 'video/*', capture: facing(options) });
+
+    return video ?? null;
+}
+
+/**
+ * The photo or video the camera took while the app was closed, or `null` when there is none.
+ * Android can end your app while the camera is open, so call this when your page loads. It gives
+ * each one once, with the options you opened the camera with, except `as`: pass `as: 'path'` here
+ * too, as a `File` holds a whole video in memory. Always `null` on iOS, in a browser, in the
+ * desktop app, and in an app from before 0.14.
+ */
+function restored(options?: AsFile): Promise<File | null>;
+/** The path of the photo or video the camera took while the app was closed, or `null` when there is none. */
+function restored(options: AsPath): Promise<MediaFile | null>;
+async function restored({ as }: { as?: 'file' | 'path' } = {}): Promise<File | MediaFile | null> {
+    const saved = await orElse(callCamera<SavedMedia[]>('plugin:camera|restored'), () => []);
+    const [file] = await savedMedia(saved ?? [], as);
+
+    return file ?? null;
+}
+
+/**
+ * The phone's camera. Each method resolves a `File` you may upload with an Inertia form, or a
+ * `MediaFile` with `as: 'path'`, and `null` when the user cancels. A refusal throws a
+ * `CameraError`, with the code `permissionDenied` when your user doesn't allow the camera. An app
+ * from before 0.14 gives `null` then too. In a browser and the desktop app, it opens the file
+ * chooser instead, which on a phone's browser offers the camera. Call it from a tap, as browsers
+ * only open the chooser for one.
  *
  * Enable it with `camera = true` under [plugins], and say why in `[permissions] camera`.
  */
 const camera = {
-    /** Opens the camera to take a photo. */
-    async takePhoto(options: PhotoOptions = {}): Promise<File | null> {
-        const facing = options.camera === 'front' ? 'user' : 'environment';
-        const [photo] = await media('take_photo', options, { accept: 'image/*', capture: facing });
+    takePhoto,
+    recordVideo,
+    restored,
 
-        return photo ?? null;
+    /**
+     * Whether the user allows the camera, without asking them. Always `prompt` in a browser and
+     * the desktop app. An app from before 0.14 throws an `UnsupportedError`.
+     */
+    async checkPermissions(): Promise<CameraPermissions> {
+        return (await callCamera<CameraPermissions>('plugin:camera|check_permissions')) ?? { camera: 'prompt' };
     },
 
-    /** Opens the camera to record a video. On iOS, also needs `[permissions] microphone`. */
-    async recordVideo(options: VideoOptions = {}): Promise<File | null> {
-        const facing = options.camera === 'front' ? 'user' : 'environment';
-        const [video] = await media('record_video', options, { accept: 'video/*', capture: facing });
-
-        return video ?? null;
+    /**
+     * Asks for the camera without opening it. `takePhoto` and `recordVideo` ask by themselves.
+     * Always `prompt` in a browser and the desktop app, which ask nothing here. An app from before
+     * 0.14 throws an `UnsupportedError`.
+     */
+    async requestPermissions(): Promise<CameraPermissions> {
+        return (await callCamera<CameraPermissions>('plugin:camera|request_permissions')) ?? { camera: 'prompt' };
     },
 };
 
@@ -4285,39 +4534,47 @@ function downloadFile(file: Blob, name: string): void {
 /** The `accept` attribute for a picker type. */
 const ACCEPT = { image: 'image/*', video: 'video/*', any: 'image/*,video/*' } as const;
 
+/** Lets the user pick one photo or video. Resolves `null` when they cancel. */
+function pickOneMedia(options?: Omit<PickOptions, 'limit' | 'onFailed'> & AsFile): Promise<File | null>;
+/** Lets the user pick one photo or video, resolving its path on the phone. Throws an `UnsupportedError` in a browser and the desktop app. */
+function pickOneMedia(options: Omit<PickOptions, 'limit' | 'onFailed'> & AsPath): Promise<MediaFile | null>;
+async function pickOneMedia(
+    options: Omit<PickOptions, 'limit' | 'onFailed'> & { as?: 'file' | 'path' } = {},
+): Promise<File | MediaFile | null> {
+    const sent = { ...options, multiple: false };
+    const [file] = await media('plugin:camera|pick', sent, { accept: ACCEPT[options.type ?? 'image'] });
+
+    return file ?? null;
+}
+
+/** Lets the user pick several photos or videos, in the order they picked them. Resolves `[]` when they cancel. */
+function pickMedia(options?: PickOptions & AsFile): Promise<File[]>;
+/** Lets the user pick several photos or videos, resolving their paths on the phone. Throws an `UnsupportedError` in a browser and the desktop app. */
+function pickMedia(options: PickOptions & AsPath): Promise<MediaFile[]>;
+async function pickMedia(options: PickOptions & { as?: 'file' | 'path' } = {}): Promise<(File | MediaFile)[]> {
+    const sent = { ...options, multiple: true };
+
+    return media('plugin:camera|pick', sent, { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit });
+}
+
 /**
  * The phone's photo library. Picking goes through the system picker, which needs no permission
  * because the app only sees what the user picks. In a browser and the desktop app, it opens the
- * file chooser, and `save` downloads the file instead.
+ * file chooser, and `save` downloads the file instead. A refusal throws a `CameraError`.
  *
  * Enable it with `camera = true` under [plugins]. Saving also needs `[permissions] save_photos`.
  */
 const gallery = {
-    /** Lets the user pick one photo or video. Resolves `null` when they cancel. */
-    async pickOne(options: Omit<PickOptions, 'limit'> = {}): Promise<File | null> {
-        const [file] = await media(
-            'pick',
-            { ...options, multiple: false },
-            { accept: ACCEPT[options.type ?? 'image'] },
-        );
-
-        return file ?? null;
-    },
-
-    /** Lets the user pick several photos or videos, in the order they picked them. Resolves `[]` when they cancel. */
-    async pick(options: PickOptions = {}): Promise<File[]> {
-        return media(
-            'pick',
-            { ...options, multiple: true },
-            { accept: ACCEPT[options.type ?? 'image'], multiple: true, limit: options.limit },
-        );
-    },
+    pickOne: pickOneMedia,
+    pick: pickMedia,
 
     /**
      * Saves a photo or video to the photo library, in an album named after the app on Android.
      * Takes a `File` or `Blob`, such as one from `native.camera` or a canvas, or the `path` of
-     * a file `native.files.download` saved. Resolves where it went, or `null` when the user
-     * doesn't allow the photo library. Anything but a photo or video is refused.
+     * a file in the app's own folders, such as one `native.files.download` or `as: 'path'` gave.
+     * Resolves where it went. When your user doesn't allow the photo library, it throws a
+     * `CameraError` with the code `permissionDenied`, and an app from before 0.14 gives `null`.
+     * Anything but a photo or video is refused.
      */
     async save(file: Blob | string): Promise<SavedToGallery | null> {
         const name = typeof file === 'string' ? baseName(file) : file instanceof File ? file.name : '';
@@ -4337,8 +4594,8 @@ const gallery = {
 
         const saved =
             typeof file === 'string'
-                ? await call<SavedToGallery | null>('plugin:camera|save', { file: { path: file } })
-                : await call<SavedToGallery | null>('plugin:camera|save', {
+                ? await callCamera<SavedToGallery | null>('plugin:camera|save', { file: { path: file } })
+                : await callCamera<SavedToGallery | null>('plugin:camera|save', {
                       file: { name, type: file.type, data: await base64(file) },
                   });
 
@@ -4661,9 +4918,9 @@ const files = {
     /**
      * Uploads a file, resolving the server's answer as text. A `File`, such as a photo from
      * `native.camera`, is posted as a form with your session, as an Inertia form is, so a
-     * handler takes it as an `UploadedFile`. A `path` from `native.files.download` is sent by the
-     * app itself as the request's body, which suits `storage::temporary_upload_url`. A refusal
-     * throws a `TransferError` with the server's status and answer.
+     * handler takes it as an `UploadedFile`. A `path` from `native.files.download`, or from the
+     * camera with `as: 'path'`, is sent by the app itself as the request's body, which suits
+     * `storage::temporary_upload_url`. A refusal throws a `TransferError` with the server's status and answer.
      */
     async upload(url: string, file: File | string, options: UploadOptions = {}): Promise<string> {
         if (!file) {
