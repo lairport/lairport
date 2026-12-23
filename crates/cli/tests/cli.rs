@@ -1672,6 +1672,199 @@ esac
         .stderr(predicate::str::contains("tauri android dev lrm_test --config"));
 }
 
+/// Writes a stand-in for Xcode's `xcrun`, for `LAIRPORT_XCRUN`, which lists these connected iPhones
+/// and these simulators, by name, UDID, and state. It notes each call in `xcrun.log` beside it.
+#[cfg(unix)]
+fn fake_xcrun(root: &Path, phones: &[(&str, &str)], simulators: &[(&str, &str, &str)]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let phones: Vec<serde_json::Value> = phones
+        .iter()
+        .map(|(name, udid)| {
+            serde_json::json!({
+                "connectionProperties": { "pairingState": "paired", "tunnelState": "connected" },
+                "deviceProperties": { "name": name, "osVersionNumber": "26.1" },
+                "hardwareProperties": { "platform": "iOS", "udid": udid },
+                "visibilityClass": "default",
+            })
+        })
+        .collect();
+    let simulators: Vec<serde_json::Value> = simulators
+        .iter()
+        .map(|(name, udid, state)| serde_json::json!({ "name": name, "udid": udid, "state": state }))
+        .collect();
+    let dir = root.join("xcode");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("phones.json"), serde_json::json!({ "result": { "devices": phones } }).to_string())
+        .unwrap();
+    std::fs::write(
+        dir.join("simulators.json"),
+        serde_json::json!({ "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-26-1": simulators } }).to_string(),
+    )
+    .unwrap();
+    let xcrun = dir.join("xcrun");
+    std::fs::write(
+        &xcrun,
+        r#"#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/xcrun.log"
+case "$*" in
+  "devicectl list devices --json-output "*) cp "$here/phones.json" "$5" ;;
+  "simctl list devices available --json") cat "$here/simulators.json" ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    xcrun
+}
+
+/// `lairport dev ios --dry-run` with these iPhones and simulators, and more arguments.
+#[cfg(unix)]
+fn dev_ios(
+    phones: &[(&str, &str)],
+    simulators: &[(&str, &str, &str)],
+    extra: &[&str],
+) -> (TempDir, assert_cmd::assert::Assert) {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // A set address, so the test needs no network.
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    let config = if config.contains("\n[dev]\n") {
+        config.replace("\n[dev]\n", "\n[dev]\nhost = \"192.168.1.20\"\n")
+    } else {
+        format!("{config}\n[dev]\nhost = \"192.168.1.20\"\n")
+    };
+    std::fs::write(root.join("lairport.toml"), config).unwrap();
+    let assert = cli(root)
+        .args(["dev", "ios", "--dry-run"])
+        .args(extra)
+        .env("LAIRPORT_XCRUN", fake_xcrun(root, phones, simulators))
+        .env_remove("BROADCAST_CONNECTION")
+        .assert();
+    let calls = std::fs::read_to_string(root.join("xcode/xcrun.log")).unwrap();
+    assert!(!calls.contains("boot"), "a dry run boots nothing: {calls}");
+    (app, assert)
+}
+
+#[cfg(unix)]
+const SIMULATORS: [(&str, &str, &str); 3] =
+    [("iPhone 17", "SIM-1", "Shutdown"), ("iPhone 17 Pro", "SIM-2", "Shutdown"), ("iPad mini", "SIM-3", "Shutdown")];
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_starts_a_simulator_when_no_iphone_is_connected() {
+    let (_app, one) = dev_ios(&[], &[("iPhone 17", "SIM-1", "Shutdown")], &[]);
+    one.success()
+        .stderr(predicate::str::contains("dev would start the iPhone 17 simulator first."))
+        .stderr(predicate::str::contains("tauri ios dev 'iPhone 17' --config"))
+        .stderr(predicate::str::contains("App URL: http://127.0.0.1:8080"));
+    // Without a terminal, the newest iPhone. Tauri would ask, and dev cannot answer it.
+    for extra in [&[][..], &["--device", "simulator"]] {
+        let (_app, several) = dev_ios(&[], &SIMULATORS, extra);
+        several.success().stderr(predicate::str::contains("tauri ios dev 'iPhone 17 Pro' --config"));
+    }
+    let booted = [SIMULATORS[1], ("iPhone 17", "SIM-1", "Booted")];
+    let (_app, running) = dev_ios(&[], &booted, &[]);
+    running
+        .success()
+        .stderr(predicate::str::contains("tauri ios dev 'iPhone 17' --config"))
+        .stderr(predicate::str::contains("would start").not());
+    let (_app, none) = dev_ios(&[], &[], &[]);
+    none.code(1).stderr(predicate::str::contains("dev::no_simulator"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_uses_the_connected_iphone_or_asks_which() {
+    let jane = ("Jane\u{2019}s iPhone", "00008110-AA");
+    let (_app, one) = dev_ios(&[jane], &SIMULATORS, &[]);
+    one.success()
+        .stderr(predicate::str::contains("tauri ios dev 'Jane\u{2019}s iPhone' --config"))
+        .stderr(predicate::str::contains("App URL: http://192.168.1.20:8080"));
+    let (_app, simulator) = dev_ios(&[jane], &SIMULATORS, &["--device", "simulator"]);
+    simulator
+        .success()
+        .stderr(predicate::str::contains("tauri ios dev 'iPhone 17 Pro' --config"))
+        .stderr(predicate::str::contains("App URL: http://127.0.0.1:8080"));
+    let (_app, two) = dev_ios(&[("Sam's iPhone", "00008110-BB"), jane], &SIMULATORS, &[]);
+    two.code(1)
+        .stderr(predicate::str::contains("dev::several_devices"))
+        .stderr(predicate::str::contains(
+            "2 iPhones are connected: \"Sam's iPhone\" (00008110-BB), 'Jane\u{2019}s iPhone' (00008110-AA)",
+        ))
+        .stderr(predicate::str::contains("--device \"Sam's iPhone\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_finds_a_device_by_part_of_its_name_in_any_case() {
+    let phones = [("Jane\u{2019}s iPhone", "00008110-AA")];
+    // The straight apostrophe people type for the curly one iOS writes.
+    for wanted in ["JANE'S IPHONE", "jane", "00008110-AA"] {
+        let (_app, phone) = dev_ios(&phones, &SIMULATORS, &["--device", wanted]);
+        phone
+            .success()
+            .stderr(predicate::str::contains("tauri ios dev 'Jane\u{2019}s iPhone' --config"))
+            .stderr(predicate::str::contains("App URL: http://192.168.1.20:8080"));
+    }
+    let (_app, simulator) = dev_ios(&phones, &SIMULATORS, &["--device", "iphone 17"]);
+    simulator
+        .success()
+        .stderr(predicate::str::contains("tauri ios dev 'iPhone 17' --config"))
+        .stderr(predicate::str::contains("App URL: http://127.0.0.1:8080"));
+    let (_app, several) = dev_ios(&phones, &SIMULATORS, &["--device", "iphone"]);
+    several
+        .code(1)
+        .stderr(predicate::str::contains("dev::ambiguous_device"))
+        .stderr(predicate::str::contains("`iphone` matches 3 devices"));
+    let (_app, unknown) = dev_ios(&phones, &SIMULATORS, &["--device", "Pixel 9"]);
+    unknown
+        .code(1)
+        .stderr(predicate::str::contains("dev::unknown_device"))
+        .stderr(predicate::str::contains("no iPhone or simulator is called `Pixel 9`"))
+        .stderr(predicate::str::contains("'iPad mini' (SIM-3)"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_stops_when_tauri_would_take_an_iphone_for_the_simulator() {
+    let (_app, taken) = dev_ios(&[("Jane's iPhone 17", "00008110-AA")], &SIMULATORS, &["--device", "iPhone 17"]);
+    taken.code(1).stderr(predicate::str::contains("dev::devices_share_a_name"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_connected_iphone_is_listed_and_refused_where_only_a_simulator_works() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let xcrun = fake_xcrun(root, &[("Jane\u{2019}s iPhone", "00008110-AA")], &SIMULATORS);
+    let run = |args: &[&str]| cli(root).args(args).env("LAIRPORT_XCRUN", &xcrun).assert();
+
+    let output = run(&["devices", "--json"]).success().get_output().stdout.clone();
+    let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let phone = listed["devices"].as_array().unwrap().iter().find(|device| device["id"] == "00008110-AA").unwrap();
+    assert_eq!(
+        *phone,
+        serde_json::json!({
+            "platform": "ios", "id": "00008110-AA", "name": "Jane\u{2019}s iPhone", "kind": "phone",
+            "state": "connected", "os": "iOS 26.1",
+        })
+    );
+
+    for (args, code) in [
+        (["screenshot", "ios", "--device", "jane's iphone"], "screenshot::needs_simulator"),
+        (["verify", "ios", "--device", "00008110-AA"], "verify::needs_simulator"),
+    ] {
+        run(&args).code(1).stderr(predicate::str::contains(code));
+    }
+    // With no --device, the iPhone is no choice for a screenshot.
+    run(&["screenshot", "ios"]).code(1).stderr(predicate::str::contains("screenshot::no_device"));
+}
+
 #[test]
 fn deep_links_bring_serde_json_for_tauris_generated_context() {
     let app = laravel_app();
@@ -4175,6 +4368,7 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
     std::fs::rename(root.join("lairport.toml"), root.join("mobile.toml")).unwrap();
     std::fs::rename(root.join("apps/native"), root.join("apps/mobile")).unwrap();
     std::fs::rename(root.join("resources/native"), root.join("resources/mobile")).unwrap();
+    std::fs::create_dir_all(root.join("apps/mobile/gen/android")).unwrap();
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
@@ -4204,12 +4398,14 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
         .args(["upgrade", "--dry-run"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("move apps/mobile to apps/native"));
+        .stderr(predicate::str::contains("  move apps/mobile to apps/native\n  remove apps/native/gen\n"));
     assert!(root.join("mobile.toml").exists(), "--dry-run writes nothing");
+    assert!(root.join("apps/mobile/gen/android").exists(), "--dry-run deletes nothing");
 
     cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("Moved mobile.toml to lairport.toml."));
     assert!(root.join("lairport.toml").exists() && !root.join("mobile.toml").exists());
     assert!(root.join("apps/native/Cargo.toml").exists() && root.join("resources/native/icon.png").exists());
+    assert!(!root.join("apps/native/gen").exists());
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("\"apps/native\"") && cargo.contains(&new_dependency()), "{cargo}");
     assert!(std::fs::read_to_string(&app_rs).unwrap().contains("lairport::NativeServiceProvider"));
@@ -4221,6 +4417,138 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
         .stderr(predicate::str::contains("lairport.toml is valid."))
         .stderr(predicate::str::contains("names from before").not());
     cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+}
+
+#[test]
+fn upgrade_refuses_a_committed_gen_folder() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::rename(root.join("apps/native"), root.join("apps/mobile")).unwrap();
+    let manifest = root.join("apps/mobile/gen/android/AndroidManifest.xml");
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    std::fs::write(&manifest, "<manifest />").unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "--force", "apps/mobile/gen"]);
+
+    for args in [&["upgrade", "--dry-run"][..], &["upgrade"]] {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("upgrade::tracked_gen"))
+            .stderr(predicate::str::contains("apps/mobile/gen/android/AndroidManifest.xml"))
+            .stderr(predicate::str::contains("git rm -r --cached apps/mobile/gen"));
+        assert!(manifest.exists() && !root.join("apps/native").exists(), "it stops before the first change");
+    }
+    git(root, &["rm", "-r", "--quiet", "--cached", "apps/mobile/gen"]);
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Removed apps/native/gen"));
+}
+
+#[test]
+fn upgrade_replaces_the_workflow_pin() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join(".github/workflows/lairport.yml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let workflow = |version: &str| {
+        format!(
+            "jobs:\n    native:\n        steps:\n            - name: Install lairport\n              run: cargo install lairport --version {version} --locked\n\n            - name: My own step\n              run: cargo install cargo-nextest --version 0.9.0 --locked\n"
+        )
+    };
+    std::fs::write(&path, workflow("0.9.0")).unwrap();
+    let output = cli(root).args(["upgrade", "--dry-run", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["changes"], serde_json::json!(["update .github/workflows/lairport.yml"]));
+    assert_eq!(report["old_names"], serde_json::json!([]));
+
+    cli(root).args(["upgrade", "--no-install"]).assert().success();
+    let recorded = "\"$(cat apps/native/.lairport-version)\"";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), workflow(recorded));
+    cli(root).args(["upgrade", "--no-install"]).assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+
+    // In a repository above the app, the record's path would be wrong.
+    let repository = tempfile::tempdir().unwrap();
+    let shop = repository.path().join("apps/shop");
+    std::fs::create_dir_all(shop.parent().unwrap()).unwrap();
+    std::fs::rename(root, &shop).unwrap();
+    std::fs::create_dir(repository.path().join(".git")).unwrap();
+    let path = repository.path().join(".github/workflows/shop.yml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, workflow("0.9.0")).unwrap();
+    cli(&shop)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Updated ../../.github/workflows/shop.yml."));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), workflow(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn upgrade_lists_old_names_and_fails_until_they_are_gone() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let middleware = root.join("src/http/middleware/handle_inertia_requests.rs");
+    let page = root.join("resources/js/pages/Home.vue");
+    for path in [&middleware, &page] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    std::fs::write(&middleware, "// lairport::Mobile\nprops! {\n    mobile => lairport::Mobile::from(request),\n}\n")
+        .unwrap();
+    std::fs::write(
+        &page,
+        "<script setup>\nimport { mobile } from '@lairport/core';\n</script>\n<!-- $page.props.mobile -->\n<p>{{ $page.props.mobile }}</p>\n",
+    )
+    .unwrap();
+    // The app's own hook is not Lairport's.
+    std::fs::write(root.join("resources/js/menu.ts"), "import { useMobile } from './use-mobile';\n").unwrap();
+
+    let lines = [
+        "resources/js/pages/Home.vue:2  `mobile` is now `native`",
+        "resources/js/pages/Home.vue:5  `mobile` is now `native`",
+        "src/http/middleware/handle_inertia_requests.rs:3  `lairport::Mobile` is now `lairport::Native`",
+        "src/http/middleware/handle_inertia_requests.rs:3  `mobile` is now `native`",
+    ];
+    let listed = format!(
+        "Lairport 0.9 removed these names. Rename them, then run `lairport upgrade` again:\n  {}\n",
+        lines.join("\n  ")
+    );
+    cli(root)
+        .arg("upgrade")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(&listed))
+        .stderr(predicate::str::contains(ALREADY_CURRENT).not());
+    let output = cli(root).args(["upgrade", "--json"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(
+        report["old_names"][0],
+        serde_json::json!({ "file": "resources/js/pages/Home.vue", "line": 2, "old": "mobile", "new": "native" })
+    );
+    assert_eq!(report["old_names"].as_array().unwrap().len(), 4);
+
+    // An app that also moves to this version gets the rest done first.
+    age(root, &library("0.9"), "^0.9.1");
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Upgraded this app from Lairport 0.9"))
+        .stderr(predicate::str::contains(&listed));
+
+    for path in [&middleware, &page] {
+        let text = std::fs::read_to_string(path).unwrap();
+        std::fs::write(path, text.replace("Mobile", "Native").replace("mobile", "native")).unwrap();
+    }
     cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
 }
 

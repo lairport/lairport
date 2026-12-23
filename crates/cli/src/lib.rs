@@ -8,6 +8,7 @@ mod cloud;
 pub mod commands;
 mod desktop;
 mod http;
+mod ios;
 mod native;
 mod paid;
 mod play;
@@ -136,8 +137,11 @@ pub enum Command {
     /// native files as sync does, then runs `cargo update` and your package manager's install.
     /// An exact version you set for either, and path or git dependencies, stay as they are.
     ///
+    /// Workflows that install Lairport from crates.io install the version your app uses from then on.
+    ///
     /// An app from before Lairport 0.5 also gets today's names: mobile.toml moves to lairport.toml,
-    /// apps/mobile to apps/native, and resources/mobile to resources/native.
+    /// apps/mobile to apps/native, and resources/mobile to resources/native. It lists the old names
+    /// in your own code by file and line, and exits with 1 until you rename them.
     Upgrade(UpgradeArgs),
 
     /// Validate lairport.toml and print its schema or generated config.

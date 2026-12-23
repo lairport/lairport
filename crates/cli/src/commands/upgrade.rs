@@ -1,10 +1,12 @@
 //! `lairport upgrade`: moves an app from any earlier Lairport release to this CLI's version. It
-//! raises `lairport-laravel` and `@lairport/core`, writes the native files again, and updates the
-//! lock files. An app from before Lairport 0.5 gets today's names first: `mobile.toml` becomes
+//! raises `lairport-laravel` and `@lairport/core`, writes the native files again, updates the lock
+//! files, and has the app's workflows install the same CLI. An app from before Lairport 0.5 gets today's names first: `mobile.toml` becomes
 //! `lairport.toml`, `apps/mobile` becomes `apps/native`, `resources/mobile` becomes
-//! `resources/native`, and its `lairport` dependency becomes `lairport-laravel`.
+//! `resources/native`, and its `lairport` dependency becomes `lairport-laravel`. The old names in
+//! the developer's own code are listed, not changed.
 
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use miette::{IntoDiagnostic, Result, miette};
 use semver::Version;
@@ -15,8 +17,9 @@ use crate::commands::init::{PACKAGE_NAME, package, package_version};
 use crate::commands::sync::{self, plugin_item, raise, requirement, wanted_version};
 use crate::process::Process;
 use crate::project::{
-    NATIVE_DIR, Project, RENAMED, cli_version, laravel_rust_range, laravel_rust_upgrade, lowest_version,
+    NATIVE_DIR, Project, RENAMED, VERSION_FILE, cli_version, laravel_rust_range, laravel_rust_upgrade, lowest_version,
 };
+use crate::source::{closing, without_comments};
 use crate::tauri::{CORE_PACKAGE, CORE_VERSION, PackageManager};
 use crate::{skill, ui};
 
@@ -152,50 +155,366 @@ fn core_requirement(package_json: &str) -> Option<String> {
     version.as_str().map(str::to_owned)
 }
 
-/// Each workflow that installs a set version of the CLI from crates.io, and that version. The
-/// workflows are at the root of the repository, which can be above the app.
-fn workflow_installs(project: &Project) -> Vec<(String, Version)> {
-    let root = project.root.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&project.root);
-    let mut files: Vec<_> =
-        std::fs::read_dir(root.join(".github/workflows")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+/// The root of the repository, which can be above the app.
+fn repository_root(project: &Project) -> &Path {
+    project.root.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&project.root)
+}
+
+/// The workflows at the root of the repository, with their text.
+fn workflows(project: &Project) -> Vec<(PathBuf, String)> {
+    let dir = repository_root(project).join(".github/workflows");
+    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     files.retain(|path| path.extension().is_some_and(|extension| extension == "yml" || extension == "yaml"));
     files.sort();
+    files.into_iter().filter_map(|path| Some((path.clone(), std::fs::read_to_string(path).ok()?))).collect()
+}
+
+/// Each workflow that installs a set version of the CLI from crates.io, and that version.
+fn workflow_installs(project: &Project) -> Vec<(String, Version)> {
+    let root = repository_root(project);
     let mut installs = Vec::new();
-    for path in files {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+    for (path, text) in workflows(project) {
         let name = format!("lairport in {}", ui::relative(&path, root));
-        installs.extend(text.lines().filter_map(installed_version).map(|version| (name.clone(), version)));
+        installs.extend(cli_installs(&text).iter().filter_map(CliInstall::version).map(|found| (name.clone(), found)));
     }
     installs
 }
 
-/// The version in a workflow's `cargo install lairport --version 0.12.0`, or `None` for any other
-/// line, a `--git` or `--path` install, and one that reads the recorded version.
-fn installed_version(line: &str) -> Option<Version> {
-    if line.trim_start().starts_with('#') {
+/// A `cargo install lairport` from crates.io in a workflow.
+struct CliInstall<'a> {
+    /// `lairport` or `lairport-cli`, with the `@0.12.0` after it, and where that is in the file.
+    package: &'a str,
+    package_at: Range<usize>,
+    /// The value of `--version` and where it is, with its quotes.
+    flag: Option<(&'a str, Range<usize>)>,
+    /// Whether it installs other crates too, which `--version` does not allow.
+    with_others: bool,
+    locked: bool,
+    /// Whether it is inside double quotes, as in `run: "cargo install lairport"`.
+    in_quotes: bool,
+}
+
+impl CliInstall<'_> {
+    fn requirement(&self) -> Option<&str> {
+        let version = self.package.split_once('@').map(|(_, version)| version);
+        version.or(self.flag.as_ref().map(|(version, _)| *version)).map(|version| version.trim_matches(['"', '\'']))
+    }
+
+    /// The version it asks for, or `None` without one, or with an expression such as `$(cat ...)`.
+    fn version(&self) -> Option<Version> {
+        named_version(self.requirement()?)
+    }
+
+    /// The edit that makes it install `version`, a shell word.
+    fn edit(&self, version: &str) -> (Range<usize>, String) {
+        let locked = if self.locked { "" } else { " --locked" };
+        let name = self.package.split('@').next().unwrap_or_default();
+        match &self.flag {
+            Some((_, at)) => (at.clone(), format!("{version}{locked}")),
+            None if self.with_others => (self.package_at.clone(), format!("{name}@{version}{locked}")),
+            None => (self.package_at.clone(), format!("{name} --version {version}{locked}")),
+        }
+    }
+}
+
+/// Every install of the CLI from crates.io in a workflow. Comments, step names, and `--git`,
+/// `--path` and other registries' installs are left out.
+fn cli_installs(text: &str) -> Vec<CliInstall<'_>> {
+    const COMMAND: &str = "cargo install ";
+    text.match_indices(COMMAND)
+        .filter_map(|(at, _)| {
+            let line = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+            let before = text[line..at].trim_start();
+            let before = before.strip_prefix("- ").unwrap_or(before).trim_start();
+            if before.starts_with('#') || before.contains(" #") || before.starts_with("name:") {
+                return None;
+            }
+            let start = at + COMMAND.len();
+            let install = cli_install(text, start..command_end(text, start), before)?;
+            // Without a version, only what a shell runs counts, not a sentence that names the command.
+            (install.requirement().is_some() || starts_command(before)).then_some(install)
+        })
+        .collect()
+}
+
+/// The install in `command`, the part of `text` after `cargo install`.
+fn cli_install<'a>(text: &'a str, command: Range<usize>, before: &str) -> Option<CliInstall<'a>> {
+    let words: Vec<(&str, Range<usize>)> = text[command.clone()]
+        .split_whitespace()
+        .take_while(|word| !word.starts_with('#'))
+        .filter(|word| *word != "\\")
+        .map(|word| shell_word(text, word))
+        .collect();
+    let elsewhere = ["--git", "--path", "--registry", "--index"];
+    if words.iter().any(|(word, _)| elsewhere.iter().any(|flag| word.starts_with(flag))) {
         return None;
     }
-    let command = line.split_once("cargo install ")?.1.split(['&', ';', '|']).next()?;
-    let command = command.replace(['"', '\''], "");
-    let words: Vec<&str> = command.split_whitespace().collect();
-    if words.iter().any(|word| word.starts_with("--git") || word.starts_with("--path")) {
-        return None;
-    }
-    let (_, at) = words
+    let package = words
         .iter()
-        .map(|word| word.split_once('@').map_or((*word, None), |(name, version)| (name, Some(version))))
-        .find(|(name, _)| ["lairport", "lairport-cli"].contains(name))?;
-    let flag = words.iter().enumerate().find_map(|(index, word)| match word.strip_prefix("--version")? {
-        "" => words.get(index + 1).copied(),
-        value => value.strip_prefix('='),
-    });
-    named_version(at.or(flag)?)
+        .position(|(word, _)| ["lairport", "lairport-cli"].contains(&word.split('@').next().unwrap_or_default()))?;
+    let mut flag = None;
+    let mut flag_value = None;
+    for (index, (word, at)) in words.iter().enumerate() {
+        match word.strip_prefix("--version").or_else(|| word.strip_prefix("--vers")) {
+            Some("") => {
+                flag_value = Some(index + 1);
+                flag = words.get(index + 1).cloned();
+            }
+            Some(value) if value.starts_with('=') => {
+                flag = text[at.clone()].split_once('=').map(|(_, value)| shell_word(text, value));
+            }
+            _ => {}
+        }
+    }
+    let with_others = words
+        .iter()
+        .enumerate()
+        .any(|(index, (word, _))| index != package && Some(index) != flag_value && !word.starts_with('-'));
+    Some(CliInstall {
+        package: words[package].0,
+        package_at: words[package].1.clone(),
+        flag,
+        with_others,
+        locked: words.iter().any(|(word, _)| *word == "--locked"),
+        in_quotes: before.matches('"').count() % 2 == 1,
+    })
+}
+
+/// The text of the shell word `word` of `text`, and its place with the quotes that are its own. A
+/// quote or bracket that closes something from before the word is not part of it.
+fn shell_word<'a>(text: &str, word: &'a str) -> (&'a str, Range<usize>) {
+    let start = word.as_ptr() as usize - text.as_ptr() as usize;
+    let mut own = word;
+    while let Some(last) = own.chars().last()
+        && ("`),}".contains(last) || ("\"'".contains(last) && own.matches(last).count() % 2 == 1))
+    {
+        own = &own[..own.len() - 1];
+    }
+    (own.trim_matches(['"', '\'']), start..start + own.len())
+}
+
+/// Where the shell command that goes on at `start` ends: at `&`, `;` or `|`, or at the end of a
+/// line that neither ends in `\` nor has a flag on the line below it, as in folded YAML.
+fn command_end(text: &str, start: usize) -> usize {
+    text[start..]
+        .char_indices()
+        .map(|(at, character)| (start + at, character))
+        .find(|(at, character)| match character {
+            '&' | ';' | '|' => true,
+            '\n' => {
+                let next = text[at + 1..].trim_start_matches([' ', '\t']);
+                let has_flag = next.starts_with("--") && !next.starts_with("---");
+                !has_flag && !text[..*at].trim_end_matches('\r').ends_with('\\')
+            }
+            _ => false,
+        })
+        .map_or(text.len(), |(at, _)| at)
+}
+
+/// Whether a command starts after `before`, the text on its line, as after `run:` or `&&`.
+fn starts_command(before: &str) -> bool {
+    let before = before.strip_prefix("run:").unwrap_or(before).trim().trim_start_matches(['"', '\'']);
+    let last = before.split_whitespace().last().unwrap_or_default();
+    before.is_empty()
+        || ["&&", "||", "then", "do", "else", "sudo", "time"].contains(&last)
+        || last.ends_with([';', '('])
+        || last.contains('=')
+}
+
+/// A workflow with each install of the CLI at the version `lairport sync` records, or at `number`
+/// where the record's path would be wrong. A version from an expression is the developer's own.
+fn upgrade_workflow(text: &str, number: Option<&Version>) -> String {
+    let mut updated = text.to_owned();
+    for install in cli_installs(text).iter().rev() {
+        if install.requirement().is_some_and(|version| version.starts_with('$')) {
+            continue;
+        }
+        let version = match number {
+            Some(number) if install.version().is_some_and(|found| found >= *number) => continue,
+            Some(number) => number.to_string(),
+            None if install.in_quotes => format!("$(cat {VERSION_FILE})"),
+            None => format!("\"$(cat {VERSION_FILE})\""),
+        };
+        let (at, new) = install.edit(&version);
+        updated.replace_range(at, &new);
+    }
+    updated
+}
+
+/// A name from before Lairport 0.5 in the developer's own code, which Lairport 0.9 removed.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+struct OldName {
+    file: String,
+    line: usize,
+    old: String,
+    new: String,
+}
+
+/// The old names in the server's Rust and the scripts under `resources/js`, as they are after
+/// `changes`.
+fn old_names(project: &Project, changes: &[Change]) -> Vec<OldName> {
+    let read = |dir: &Path, extensions: &[&str]| -> Vec<(String, String)> {
+        let walk = ignore::WalkBuilder::new(dir).require_git(false).build();
+        let files = walk.flatten().map(ignore::DirEntry::into_path).filter(|path| {
+            path.extension().is_some_and(|extension| extensions.iter().any(|wanted| extension == *wanted))
+                && !path.components().any(|part| part.as_os_str() == "node_modules")
+        });
+        files
+            .filter_map(|path| {
+                let file = ui::relative(&path, &project.root);
+                let edited = changes.iter().find_map(|change| match change {
+                    Change::Edit(edited, text) if *edited == file => Some(text.clone()),
+                    _ => None,
+                });
+                Some((file, edited.or_else(|| std::fs::read_to_string(&path).ok())?))
+            })
+            .collect()
+    };
+    let mut names = Vec::new();
+    let mut add = |file: &str, text: &str, found: Vec<(usize, &str)>| {
+        names.extend(found.into_iter().map(|(at, old)| OldName {
+            file: file.to_owned(),
+            line: text[..at].matches('\n').count() + 1,
+            old: old.to_owned(),
+            new: old.replace("Mobile", "Native").replace("mobile", "native"),
+        }));
+    };
+    let mut own_prop = false;
+    for (file, text) in read(&project.path(&project.server_dir()), &["rs"]) {
+        let code = without_comments(&text, b"\"");
+        own_prop |= shares_own_mobile_prop(&code);
+        add(&file, &code, old_rust_names(&code));
+    }
+    for (file, text) in read(&project.path("resources/js"), &["ts", "tsx", "js", "jsx", "vue", "svelte"]) {
+        let code = without_html_comments(&without_comments(&text, b"\"'`"));
+        add(&file, &code, old_script_names(&code, own_prop));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Each identifier in `code` and where it starts.
+fn identifiers(code: &str) -> impl Iterator<Item = (usize, &str)> {
+    let is_part = |character: char| character.is_alphanumeric() || character == '_' || character == '$';
+    code.split(move |character| !is_part(character))
+        .filter(|word| !word.is_empty())
+        .map(|word| (word.as_ptr() as usize - code.as_ptr() as usize, word))
+}
+
+/// What `mobile =>` shares at `at` in Rust, or `None` when no `=>` follows the name there.
+fn shared_value(code: &str, at: usize) -> Option<&str> {
+    let value = code[at + "mobile".len()..].trim_start().strip_prefix("=>")?.trim_start();
+    Some(value.strip_prefix("lairport::").unwrap_or(value))
+}
+
+/// Whether the server shares a `mobile` prop that is not Lairport's, such as a phone number.
+fn shares_own_mobile_prop(code: &str) -> bool {
+    identifiers(code)
+        .filter(|(_, word)| *word == "mobile")
+        .filter_map(|(at, _)| shared_value(code, at))
+        .any(|value| !value.starts_with("Mobile::") && !value.starts_with("Native::"))
+}
+
+/// The old names of the library in a Rust file: under `lairport::`, the methods of
+/// `MobileRequest`, and the `mobile` prop.
+fn old_rust_names(code: &str) -> Vec<(usize, &str)> {
+    const NAMES: [&str; 5] = ["Mobile", "mobile", "MobileServiceProvider", "MobileRequest", "MobileConfig"];
+    const METHODS: [&str; 3] = ["is_mobile_app", "mobile_platform", "mobile_app_version"];
+    let mut found = Vec::new();
+    let mut uses_lairport = false;
+    for (at, word) in identifiers(code) {
+        if word == "mobile"
+            && shared_value(code, at)
+                .is_some_and(|value| value.starts_with("Mobile::") || value.starts_with("Native::"))
+        {
+            found.push((at, word));
+        }
+        if word != "lairport" {
+            continue;
+        }
+        uses_lairport = true;
+        let path = at + "lairport::".len();
+        let Some(rest) = code.get(path..).filter(|_| code[at..].starts_with("lairport::")) else { continue };
+        if rest.starts_with('{') {
+            let group = &code[path..closing(code, path, b"\"").unwrap_or(code.len())];
+            found.extend(imported(group).filter(|(_, name)| NAMES.contains(name)).map(|(at, name)| (path + at, name)));
+        } else if let Some((0, name)) = identifiers(rest).next().filter(|(_, name)| NAMES.contains(name)) {
+            found.push((at, &code[at..path + name.len()]));
+        }
+    }
+    if uses_lairport {
+        found.extend(identifiers(code).filter(|(at, word)| METHODS.contains(word) && code[..*at].ends_with('.')));
+    }
+    found
+}
+
+/// The names an import list takes from its package: not the new name after `as`, nor one from a
+/// path of its own, such as `plugins::mobile`.
+fn imported(list: &str) -> impl Iterator<Item = (usize, &str)> {
+    identifiers(list).filter(|(at, _)| {
+        let before = list[..*at].trim_end();
+        !before.ends_with("::") && before.split_whitespace().last() != Some("as")
+    })
+}
+
+/// The old names in a script: what it imports from `@lairport/core`, and the `mobile` page prop
+/// unless the server shares one of its own.
+fn old_script_names(code: &str, own_prop: bool) -> Vec<(usize, &str)> {
+    const NAMES: [&str; 4] = ["mobile", "useMobile", "Mobile", "MobileProp"];
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices(CORE_PACKAGE) {
+        let before = code[..at].trim_end_matches(['"', '\'']).trim_end();
+        let Some(list) = before.strip_suffix("from") else { continue };
+        let Some(start) = list.rfind("import").max(list.rfind("export")) else { continue };
+        let names = imported(&list[start..]).filter(|(_, name)| NAMES.contains(name));
+        found.extend(names.map(|(at, name)| (start + at, name)));
+    }
+    if !own_prop {
+        let uses_page = identifiers(code).any(|(_, word)| word == "usePage");
+        found.extend(identifiers(code).filter(|(at, word)| {
+            let before = code[..*at].strip_suffix("props.").or_else(|| code[..*at].strip_suffix("props?."));
+            // A component's own `props.mobile` is not the page's.
+            *word == "mobile"
+                && before.is_some_and(|before| {
+                    before.ends_with('.') || (uses_page && !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                })
+        }));
+    }
+    found
+}
+
+/// `text` with the comments of a Vue or Svelte template blanked at the same offsets.
+fn without_html_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        let end = comment.find("-->").map_or(comment.len(), |end| end + "-->".len());
+        out.push_str(before);
+        out.push_str("    ");
+        out.extend(comment[..end].bytes().map(|byte| if byte == b'\n' { '\n' } else { ' ' }));
+        rest = &comment[end..];
+    }
+    out + rest
+}
+
+/// Lists the old names the developer has to change. Returns the exit code: 1 while any is left.
+fn list_old_names(names: &[OldName]) -> u8 {
+    if names.is_empty() {
+        return 0;
+    }
+    ui::warn("Lairport 0.9 removed these names. Rename them, then run `lairport upgrade` again:");
+    for OldName { file, line, old, new } in names {
+        eprintln!("  {file}:{line}  `{old}` is now `{new}`");
+    }
+    1
 }
 
 /// A change `upgrade` makes, as `--dry-run` prints it.
 enum Change {
     Move(&'static str, &'static str),
     Edit(String, String),
+    Remove(String),
 }
 
 /// An older version of Lairport the developer asks for exactly, which `upgrade` keeps.
@@ -231,6 +550,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         .map(|change| match change {
             Change::Move(old, new) => format!("move {old} to {new}"),
             Change::Edit(path, _) => format!("update {path}"),
+            Change::Remove(path) => format!("remove {path}"),
         })
         .collect();
     let locked = locked_behind(&project, &pins);
@@ -250,6 +570,8 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     ui::data("dry_run", args.dry_run);
     ui::data("changes", &summary);
     ui::data("commands", &commands);
+    let old_names = old_names(&project, &changes);
+    ui::data("old_names", &old_names);
 
     if summary.is_empty() && commands.is_empty() {
         if installs {
@@ -257,6 +579,8 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
                 "The lock file still has an older {CORE_PACKAGE} than package.json asks for. Run `{}`.",
                 manager.install()
             ));
+        } else if !old_names.is_empty() {
+            // The list below says what is left.
         } else if pins.is_empty() {
             ui::info(format!(
                 "This app already uses Lairport {}. For a newer release, run `cargo install lairport` first.",
@@ -265,7 +589,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         } else {
             ui::info(format!("The rest of this app already uses Lairport {}.", cli_version()));
         }
-        return Ok(0);
+        return Ok(list_old_names(&old_names));
     }
     if args.dry_run {
         ui::heading("lairport upgrade would:");
@@ -275,7 +599,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         for command in &commands {
             eprintln!("  run {command}");
         }
-        return Ok(0);
+        return Ok(list_old_names(&old_names));
     }
 
     apply(&project, &changes)?;
@@ -297,19 +621,14 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         install_packages(&project, manager)?;
     }
 
-    let middleware = project.server_path("src/http/middleware/handle_inertia_requests.rs");
-    if std::fs::read_to_string(project.path(&middleware))
-        .is_ok_and(|text| crate::source::without_comments(&text, b"\"").contains("Mobile::from"))
-    {
-        ui::info(format!(
-            "Pages still get the `mobile` prop, which works until a later release removes it. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
-        ));
-    }
     let what = if pins.is_empty() { "this app" } else { "the rest of this app" };
     let from = from.map(|from| format!(" from Lairport {from}")).unwrap_or_default();
     let to = if from.is_empty() { "to Lairport" } else { "to" };
     ui::success(format!("Upgraded {what}{from} {to} {}.", cli_version()));
 
+    if !old_names.is_empty() {
+        return Ok(list_old_names(&old_names));
+    }
     let install = manager.install();
     let mut steps = vec![
         ("git diff", "read what changed"),
@@ -389,6 +708,12 @@ fn plan(project: &Project) -> Result<(Vec<Change>, Vec<Pin>)> {
             ));
         }
         changes.push(Change::Move(old, new));
+        // The Xcode and Gradle projects hold the old directory's absolute paths; `dev` and `build`
+        // create them again.
+        if new == NATIVE_DIR && from.join("gen").exists() {
+            refuse_tracked_gen(project, &format!("{old}/gen"))?;
+            changes.push(Change::Remove(format!("{NATIVE_DIR}/gen")));
+        }
     }
 
     // The config file, wherever it ends up: its schema comment and an icon under resources/mobile.
@@ -444,7 +769,33 @@ fn plan(project: &Project) -> Result<(Vec<Change>, Vec<Pin>)> {
             }
         }
     }
+    let above = project.root.strip_prefix(repository_root(project)).map_or(0, |inside| inside.components().count());
+    let number = cli_version();
+    for (path, text) in workflows(project) {
+        // The record's path is wrong in a repository above the app, and in a step that runs elsewhere.
+        let elsewhere = above > 0 || text.contains("working-directory:");
+        let updated = upgrade_workflow(&text, elsewhere.then_some(&number));
+        if updated != text {
+            let path = ui::relative(&path, repository_root(project));
+            changes.push(Change::Edit(format!("{}{path}", "../".repeat(above)), updated));
+        }
+    }
     Ok((changes, pins))
+}
+
+/// Stops when Git tracks files in the generated projects, since `upgrade` deletes them and the
+/// developer may have changed them.
+fn refuse_tracked_gen(project: &Project, dir: &str) -> Result<()> {
+    let listed = std::process::Command::new("git").args(["ls-files", "--", dir]).current_dir(&project.root).output();
+    let listed = listed.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    let Some(first) = listed.lines().next() else { return Ok(()) };
+    Err(miette!(
+        code = "upgrade::tracked_gen",
+        help = format!(
+            "move your changes there into a Tauri plugin, run `git rm -r --cached {dir}`, then run `lairport upgrade` again"
+        ),
+        "Git tracks files in {dir}, such as {first}, and `upgrade` deletes that folder"
+    ))
 }
 
 fn apply(project: &Project, changes: &[Change]) -> Result<()> {
@@ -459,14 +810,15 @@ fn apply(project: &Project, changes: &[Change]) -> Result<()> {
                 std::fs::write(project.path(path), updated).into_diagnostic()?;
                 ui::success(format!("Updated {path}."));
             }
+            Change::Remove(path) => match std::fs::remove_dir_all(project.path(path)) {
+                Ok(()) => {
+                    ui::info(format!("Removed {path}; the next `lairport dev` or `lairport build` creates it again."))
+                }
+                Err(error) => ui::warn(format!(
+                    "Couldn't remove all of {path}: {error}. Delete it before the next `lairport dev` or `lairport build`."
+                )),
+            },
         }
-    }
-    // The Xcode and Gradle projects hold the old directory's absolute paths; `dev` and `build`
-    // create them again.
-    let generated = project.path(&format!("{NATIVE_DIR}/gen"));
-    if changes.iter().any(|change| matches!(change, Change::Move(_, new) if *new == NATIVE_DIR)) && generated.exists() {
-        std::fs::remove_dir_all(&generated).ok();
-        ui::info(format!("Removed {NATIVE_DIR}/gen; the next `lairport dev` or `lairport build` creates it again."));
     }
     Ok(())
 }
@@ -794,13 +1146,14 @@ mod tests {
 
     #[test]
     fn the_cli_version_a_workflow_installs() {
+        let installed = |line: &str| cli_installs(line).first().and_then(CliInstall::version);
         let version = Some(Version::new(0, 12, 0));
         for line in [
             "run: cargo install lairport --version 0.12.0 --locked",
             "    cargo install --locked --version=\"0.12.0\" lairport-cli && lairport sync --check",
             "- run: cargo install lairport@0.12.0",
         ] {
-            assert_eq!(installed_version(line), version, "{line}");
+            assert_eq!(installed(line), version, "{line}");
         }
         for line in [
             "run: cargo install lairport --version \"$(cat apps/native/.lairport-version)\" --locked",
@@ -810,8 +1163,100 @@ mod tests {
             "run: cargo install tauri-cli --version 2.0.0",
             "# run: cargo install lairport --version 0.12.0",
         ] {
-            assert_eq!(installed_version(line), None, "{line}");
+            assert_eq!(installed(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn a_workflow_installs_the_recorded_version() {
+        let recorded = "\"$(cat apps/native/.lairport-version)\"";
+        for (old, new) in [
+            (
+                "run: cargo install lairport --version 0.12.0 --locked",
+                "run: cargo install lairport --version NEW --locked",
+            ),
+            ("- run: cargo install lairport", "- run: cargo install lairport --version NEW --locked"),
+            ("- run: cargo install lairport-cli@0.12.0", "- run: cargo install lairport-cli --version NEW --locked"),
+            (
+                "cargo install --locked --version=\"0.12.0\" lairport && lairport sync --check",
+                "cargo install --locked --version=NEW lairport && lairport sync --check",
+            ),
+            (
+                "cargo install lairport \\\n    --version '0.12.0' \\\n    --locked\n",
+                "cargo install lairport \\\n    --version NEW \\\n    --locked\n",
+            ),
+            (
+                "run: >\n  cargo install lairport\n  --version 0.12.0\n  --locked\n",
+                "run: >\n  cargo install lairport\n  --version NEW\n  --locked\n",
+            ),
+            (
+                "command -v lairport || cargo install lairport --locked # the CLI",
+                "command -v lairport || cargo install lairport --version NEW --locked # the CLI",
+            ),
+            ("cargo install --locked cargo-nextest lairport", "cargo install --locked cargo-nextest lairport@NEW"),
+            ("run: 'cargo install lairport --version 0.12.0'", "run: 'cargo install lairport --version NEW --locked'"),
+        ] {
+            let new = new.replace("NEW", recorded);
+            assert_eq!(upgrade_workflow(old, None), new);
+            assert_eq!(upgrade_workflow(&new, None), new, "a second run changes nothing");
+        }
+        // A double quote would end the YAML string.
+        assert_eq!(
+            upgrade_workflow("run: \"cargo install lairport --version 0.12.0\"", None),
+            "run: \"cargo install lairport --version $(cat apps/native/.lairport-version) --locked\""
+        );
+        for own in [
+            "cargo install lairport --git https://github.com/acme/lairport --version 0.12.0",
+            "cargo install --path ../lairport lairport",
+            "cargo install lairport --registry acme",
+            "cargo install lairport --version ${{ matrix.lairport }}",
+            "cargo install tauri-cli --version 2.0.0",
+            "- name: cargo install lairport",
+            "# cargo install lairport --version 0.12.0",
+            "echo \"Run cargo install lairport first\"",
+        ] {
+            assert_eq!(upgrade_workflow(own, None), own);
+        }
+    }
+
+    #[test]
+    fn a_workflow_above_the_app_gets_the_version_number() {
+        let number = Version::new(0, 14, 0);
+        let line = |version: &str| format!("run: cargo install lairport --version {version} --locked");
+        assert_eq!(upgrade_workflow(&line("0.12.0"), Some(&number)), line("0.14.0"));
+        for current in ["0.14.0", "0.14.1", "\"$(cat shop/apps/native/.lairport-version)\""] {
+            assert_eq!(upgrade_workflow(&line(current), Some(&number)), line(current));
+        }
+    }
+
+    #[test]
+    fn old_names_are_the_librarys_and_not_the_apps_own() {
+        fn words(found: Vec<(usize, &str)>) -> Vec<&str> {
+            found.into_iter().map(|(_, name)| name).collect()
+        }
+        let rust = "use lairport::{Mobile, MobileRequest as Request, native as mobile, plugins::mobile};\nmobile => Mobile::from(request),\nrequest.is_mobile_app();";
+        assert_eq!(words(old_rust_names(rust)), ["Mobile", "MobileRequest", "mobile", "is_mobile_app"]);
+        assert_eq!(words(old_rust_names("route.middleware(lairport::mobile)")), ["lairport::mobile"]);
+        for own in ["lairport::mobile_app();", "struct MobileConfig;", "crate::mobile::Mobile", "mobile => user.mobile"]
+        {
+            assert_eq!(words(old_rust_names(own)), [""; 0], "{own}");
+        }
+
+        let script = "import { useState } from 'react';\nimport {\n  mobile,\n  type MobileProp,\n} from '@lairport/core';\nimport { useMobile } from \"@lairport/core/react\";\npage.props.mobile?.platform";
+        assert_eq!(words(old_script_names(script, false)), ["mobile", "MobileProp", "useMobile", "mobile"]);
+        assert_eq!(words(old_script_names("const { props } = usePage(); props?.mobile", false)), ["mobile"]);
+        for own in [
+            "import { useMobile } from '@/hooks/use-mobile';\nimport { native as mobile } from '@lairport/core';",
+            "function Menu(props) { return props.mobile }",
+            "page.props.mobileMenu",
+            "usePage(); menuprops.mobile",
+        ] {
+            assert_eq!(words(old_script_names(own, false)), [""; 0], "{own}");
+        }
+        // The server's own `mobile` prop, such as a phone number.
+        assert!(shares_own_mobile_prop("mobile => user.mobile"));
+        assert!(!shares_own_mobile_prop("mobile => lairport::Mobile::from(request)"));
+        assert_eq!(words(old_script_names("page.props.mobile", true)), [""; 0]);
     }
 
     #[test]
