@@ -802,7 +802,10 @@ pub(crate) fn submit_build(
     dry_run: bool,
 ) -> Result<u8> {
     let cloud = Cloud::connect()?;
-    let build = cloud.find_build(&config.app.id, number, Some(Platform::Android))?;
+    let found = cloud.find_build(&config.app.id, number, Some(Platform::Android))?;
+    let id = found["id"].as_str().unwrap_or_default();
+    // Only the build itself has its profile and commit, not the list.
+    let build = cloud.get_retrying(&format!("/v1/builds/{id}"))?;
     let track = cloud.track(&config.app.id, to)?;
     let code = build["build_number"].as_u64();
     let mut steps = vec![
@@ -824,13 +827,12 @@ pub(crate) fn submit_build(
     if track == PRODUCTION && !confirm_release(&what, release, force, &steps)? {
         return Ok(1);
     }
-    let id = build["id"].as_str().unwrap_or_default().to_owned();
     cloud.call(
         "POST",
         &format!("/v1/builds/{id}/submit"),
         Some(json!({ "destination": to, "rollout": release.rollout, "notes": release.notes })),
     )?;
-    follow_submission(&cloud, config, &id)
+    follow_submission(&cloud, config, id)
 }
 
 /// After a build with --submit: waits for Google Play's answer to the upload the cloud started.
@@ -1472,17 +1474,20 @@ fn project_id(from_build: Option<&Value>, project: &Project) -> String {
 /// How many of the app's files have changes that aren't committed, new files included. Zero outside
 /// a Git checkout. In one that Git can't read, such as another user's, the first line of its error.
 fn uncommitted(root: &Path) -> std::result::Result<usize, String> {
-    let status = std::process::Command::new("git")
-        // Lists each new file, where Git shows only its folder by default.
-        .args(["status", "--porcelain", "--untracked-files=all", "--", "."])
-        .current_dir(root)
-        .output();
-    let why = match status {
-        Ok(out) if out.status.success() => return Ok(String::from_utf8_lossy(&out.stdout).lines().count()),
+    // Lists each new file, where Git shows only its folder by default.
+    let status = git_output(root, &["status", "--porcelain", "--untracked-files=all", "--", "."])?;
+    Ok(String::from_utf8_lossy(&status).lines().count())
+}
+
+/// What a Git command prints in `dir`, and nothing outside a checkout. In a checkout that Git can't
+/// read, the first line of its error.
+fn git_output(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, String> {
+    let why = match std::process::Command::new("git").args(args).current_dir(dir).output() {
+        Ok(out) if out.status.success() => return Ok(out.stdout),
         Ok(out) => String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("it gave no reason").to_owned(),
         Err(error) => format!("git did not start: {error}"),
     };
-    if root.ancestors().any(|folder| folder.join(".git").exists()) { Err(why) } else { Ok(0) }
+    if dir.ancestors().any(|folder| folder.join(".git").exists()) { Err(why) } else { Ok(Vec::new()) }
 }
 
 /// The commit the app is checked out at, and whether its files have changes since, for the build's
@@ -1596,12 +1601,14 @@ struct Sources {
     /// Sorted by path.
     files: Vec<Source>,
     skipped: Vec<Skipped>,
+    /// Each checkout that Git couldn't list, with its error. The ignore rules chose its files.
+    unlisted: Vec<(PathBuf, String)>,
 }
 
 struct Source {
     /// Relative to the app, as every path here.
     path: PathBuf,
-    /// Where a symbolic link points, relative to its own folder.
+    /// The file or folder a symbolic link leads to.
     link: Option<PathBuf>,
 }
 
@@ -1615,8 +1622,8 @@ impl Sources {
     fn of(root: &Path) -> Result<Self> {
         let real_root = std::fs::canonicalize(root).map_err(cannot_read(root))?;
         let mut found = BTreeMap::new();
-        find_files(root, Path::new(""), &mut found)?;
-        let mut sources = Self { files: Vec::new(), skipped: Vec::new() };
+        let mut sources = Self { files: Vec::new(), skipped: Vec::new(), unlisted: Vec::new() };
+        find_files(root, Path::new(""), &mut found, &mut sources.unlisted)?;
         for (path, tracked) in found {
             if let Some(folder) = build_folder(&path) {
                 // One line for the folder, which may hold thousands of files.
@@ -1653,13 +1660,48 @@ impl Sources {
                 None => sources.files.push(Source { path, link }),
             }
         }
+        sources.leave_out_broken_links();
         Ok(sources)
+    }
+
+    /// Leaves out each link to a file or folder that isn't in the upload itself.
+    fn leave_out_broken_links(&mut self) {
+        loop {
+            let packed = |target: &Path| {
+                let at = self.files.partition_point(|file| file.path.as_path() < target);
+                self.files.get(at).is_some_and(|file| file.path.starts_with(target))
+            };
+            // The cloud installs the npm packages before it builds.
+            let installed = |target: &Path| target.iter().any(|name| name == "node_modules");
+            let leads_nowhere = |target: &PathBuf| !packed(target) && !installed(target);
+            let broken = self.files.iter().filter(|file| file.link.as_ref().is_some_and(leads_nowhere));
+            let broken: Vec<PathBuf> = broken.map(|file| file.path.clone()).collect();
+            // A folder may have held only such links, so look again after each round.
+            if broken.is_empty() {
+                break;
+            }
+            self.files.retain(|file| !broken.contains(&file.path));
+            let reason = "it links to a file the upload leaves out";
+            self.skipped.extend(broken.into_iter().map(|path| Skipped { path, reason }));
+        }
+        self.skipped.sort_by(|a, b| a.path.cmp(&b.path));
     }
 
     fn report_skipped(&self) {
         let skipped =
             self.skipped.iter().map(|file| json!({ "path": file.path.display().to_string(), "reason": file.reason }));
         ui::data("skipped", skipped.collect::<Vec<_>>());
+        for (checkout, why) in &self.unlisted {
+            let files = if checkout == Path::new("") {
+                "the app's files".to_owned()
+            } else {
+                format!("the files in {}", checkout.display())
+            };
+            ui::warn(format!(
+                "Git can't list {files}, so the upload leaves out every file that .gitignore matches, even one you \
+                 added to Git. Run `git status` to see how to fix it. It says: {why}"
+            ));
+        }
         for Skipped { path, reason } in &self.skipped {
             ui::warn(format!("Left {} out of the upload, because {reason}.", path.display()));
         }
@@ -1668,15 +1710,24 @@ impl Sources {
 
 /// Adds the files under `dir` to `found`, with whether Git tracks each one. In a checkout Git says
 /// which files count, so one added by force stays, whatever the ignore rules say.
-fn find_files(root: &Path, dir: &Path, found: &mut BTreeMap<PathBuf, bool>) -> Result<()> {
-    if let Some(files) = git_files(&root.join(dir)) {
+fn find_files(
+    root: &Path,
+    dir: &Path,
+    found: &mut BTreeMap<PathBuf, bool>,
+    unlisted: &mut Vec<(PathBuf, String)>,
+) -> Result<()> {
+    let files = git_files(&root.join(dir)).unwrap_or_else(|why| {
+        unlisted.push((dir.to_owned(), why));
+        Vec::new()
+    });
+    if !files.is_empty() {
         for (path, tracked) in files {
             let path = dir.join(path);
             let full = root.join(&path);
             // Git lists a submodule, or another checkout inside this one, as only its folder.
             let checkout = path != dir && !full.is_symlink() && full.join(".git").exists();
             if checkout && build_folder(&path).is_none() {
-                find_files(root, &path, found)?;
+                find_files(root, &path, found, unlisted)?;
             } else {
                 found.insert(path, tracked);
             }
@@ -1704,17 +1755,15 @@ fn find_files(root: &Path, dir: &Path, found: &mut BTreeMap<PathBuf, bool>) -> R
     Ok(())
 }
 
-/// The files Git tracks in `dir`, and the new ones it doesn't ignore. None outside a checkout, and
+/// The files Git tracks in `dir`, and the new ones it doesn't ignore. Empty outside a checkout, and
 /// when Git lists nothing, as in an app inside a checkout that ignores the app's folder.
-fn git_files(dir: &Path) -> Option<Vec<(PathBuf, bool)>> {
+fn git_files(dir: &Path) -> std::result::Result<Vec<(PathBuf, bool)>, String> {
     let list = |tracked: bool, args: &[&str]| {
-        let out = std::process::Command::new("git").args(["ls-files", "-z"]).args(args).current_dir(dir).output();
-        let out = out.ok().filter(|out| out.status.success())?.stdout;
+        let out = git_output(dir, &[&["ls-files", "-z"], args].concat())?;
         let paths = out.split(|byte| *byte == 0).filter(|path| !path.is_empty());
-        Some(paths.map(|path| (path_from(path), tracked)).collect::<Vec<_>>())
+        Ok::<_, String>(paths.map(|path| (path_from(path), tracked)).collect::<Vec<_>>())
     };
-    let files = [list(true, &["--cached"])?, list(false, &["--others", "--exclude-standard"])?].concat();
-    (!files.is_empty()).then_some(files)
+    Ok([list(true, &["--cached"])?, list(false, &["--others", "--exclude-standard"])?].concat())
 }
 
 #[cfg(unix)]
@@ -1768,31 +1817,88 @@ fn secret_contents(file: &Path, size: u64) -> std::io::Result<Option<&'static st
 /// Whether a line of .npmrc or .yarnrc.yml holds a token or password itself, not the name of the
 /// variable that has it.
 fn npm_login(line: &str) -> bool {
-    let line = line.trim();
+    let line = hide_variables(line.trim());
     if line.starts_with(['#', ';']) {
         return false;
+    }
+    if line.split("://").skip(1).any(url_password) {
+        return true;
     }
     // `_auth` is also the start of `_authToken`, as `npmAuth` is of yarn's npmAuthToken and npmAuthIdent.
     let Some(at) = ["_auth", "_password", "npmAuth"].iter().filter_map(|key| line.find(key)).min() else {
         return false;
     };
-    let value = line[at..].split_once(['=', ':']).map_or("", |(_, value)| value).trim().trim_matches(['"', '\'']);
-    let variable = value.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')).is_some_and(|name| {
-        // `${NAME?}` and `${NAME:-}` allow a variable that isn't set.
-        let name = name.trim_end_matches(['?', '-', ':']);
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    });
-    !variable
+    let (key, value) = line[at..].split_once(['=', ':']).unwrap_or((&line[at..], ""));
+    let value = without_comment(value).trim();
+    // Yarn also reads a value from the next line.
+    if value.is_empty() {
+        return true;
+    }
+    // Yarn's npmAuthIdent is `user:password`, and the user is no secret.
+    let secret = match value.split_once(':') {
+        Some((_, password)) if key.starts_with("npmAuthIdent") => password,
+        _ => value,
+    };
+    !secret.trim_matches(['"', '\'', ':', VARIABLE]).is_empty()
 }
 
-/// Where the link at `path` points, from its own folder, so it works wherever the app is unpacked.
-/// Otherwise, why it can't be uploaded.
+/// Stands for a `${NAME}` in a line of npm settings.
+const VARIABLE: char = '\0';
+
+/// The line with [`VARIABLE`] for each `${NAME}`. `${NAME?}` and `${NAME:-}` allow a variable that
+/// isn't set, but the default in `${NAME:-abc}` may be a secret, so that one stays.
+fn hide_variables(line: &str) -> String {
+    let mut hidden = String::new();
+    let mut rest = line;
+    while let Some((before, after)) = rest.split_once("${") {
+        hidden.push_str(before);
+        let variable = after.split_once('}').filter(|(name, _)| {
+            let name = name.trim_end_matches(['?', '-', ':']);
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        match variable {
+            Some((_, after)) => {
+                hidden.push(VARIABLE);
+                rest = after;
+            }
+            None => {
+                hidden.push_str("${");
+                rest = after;
+            }
+        }
+    }
+    hidden + rest
+}
+
+/// Whether a URL has a password, as in `user:password@host`. `url` starts after its `://`.
+fn url_password(url: &str) -> bool {
+    let host = url.split(['/', '?', '#', '"', '\'', ' ', '\t']).next().unwrap_or_default();
+    let password =
+        host.rsplit_once('@').and_then(|(login, _)| login.split_once(':')).map_or("", |(_, password)| password);
+    !password.trim_matches(VARIABLE).is_empty()
+}
+
+/// The value up to a comment, which starts after a space and outside quotes.
+fn without_comment(value: &str) -> &str {
+    let comment = value.match_indices(['#', ';']).map(|(at, _)| &value[..at]).find(|before| {
+        before.ends_with([' ', '\t']) && ['"', '\''].iter().all(|quote| before.matches(*quote).count() % 2 == 0)
+    });
+    comment.unwrap_or(value)
+}
+
+/// The file or folder in the app that the link at `path` leads to. Otherwise, why it can't be
+/// uploaded.
 fn link_inside(real_root: &Path, root: &Path, path: &Path) -> Result<PathBuf, &'static str> {
     let target = std::fs::canonicalize(root.join(path)).map_err(|_| "it links to a file that doesn't exist")?;
-    let inside = target.strip_prefix(real_root).map_err(|_| "it links to a file outside the app")?;
+    target.strip_prefix(real_root).map(Path::to_owned).map_err(|_| "it links to a file outside the app")
+}
+
+/// The way from the folder of the link at `path` to its target, so the link works wherever the app
+/// is unpacked.
+fn relative_link(path: &Path, target: &Path) -> PathBuf {
     let up = path.parent().into_iter().flat_map(Path::components).map(|_| Path::new(".."));
-    let target: PathBuf = up.chain(inside.iter().map(Path::new)).collect();
-    Ok(if target.as_os_str().is_empty() { ".".into() } else { target })
+    let link: PathBuf = up.chain(target.iter().map(Path::new)).collect();
+    if link.as_os_str().is_empty() { ".".into() } else { link }
 }
 
 fn cannot_pack(what: &Path, error: &dyn std::fmt::Display) -> miette::Report {
@@ -1834,7 +1940,8 @@ fn pack<W: Write>(root: &Path, files: &[Source], out: W) -> Result<W> {
             header.set_entry_type(tar::EntryType::Symlink);
             header.set_size(0);
             header.set_mode(0o777);
-            archive.append_link(&mut header, path, target).map_err(|error| cannot_pack(path, &error))?;
+            let link = relative_link(path, target);
+            archive.append_link(&mut header, path, link).map_err(|error| cannot_pack(path, &error))?;
             continue;
         }
         let file = std::fs::File::open(root.join(path)).map_err(|error| cannot_pack(path, &error))?;
@@ -1997,7 +2104,29 @@ mod tests {
         assert_eq!(entries(&tarball), [".npmrc", ".yarnrc.yml"]);
         assert!(skipped.is_empty(), "{skipped:?}");
 
+        for kept in [
+            "npmAuthIdent: \"${NPM_USER}:${NPM_PASSWORD}\"",
+            "npmAuthIdent: acme:${NPM_PASSWORD}",
+            "npmAuthToken: \"${NPM_TOKEN}\" # from CI",
+            "registry=https://npm.acme.com/@acme:80/",
+            "registry=https://ci@npm.acme.com/",
+            "registry=https://${NPM_USER}:${NPM_PASSWORD}@npm.acme.com/",
+            "registry=https://ci:${NPM_PASSWORD?}@npm.acme.com/",
+        ] {
+            write(root, &[(".npmrc", kept)]);
+            let skipped = packed(root).1;
+            assert!(skipped.is_empty(), "{kept}: {skipped:?}");
+        }
+
         for login in [
+            "registry=https://ci:s3cret@npm.acme.com/",
+            "https-proxy=http://user:pass@proxy.acme.com:8080",
+            "npmRegistryServer: \"https://ci:s3cret@npm.acme.com\"",
+            "registry=https://ci:${NPM_PASSWORD:-abc}@npm.acme.com/",
+            "npmAuthIdent: \"${NPM_USER}:abc\"",
+            "npmAuthToken: \"${NPM_TOKEN} #abc\"",
+            "npmAuthToken: abc # ${NPM_TOKEN}",
+            "npmAuthToken:",
             "_auth=YWNtZTpzZWNyZXQ=",
             "//npm.acme.com/:_password = \"abc\"",
             "_authToken=${NPM_TOKEN}abc",
@@ -2046,6 +2175,40 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pack_reports_links_to_what_the_upload_leaves_out() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, &[(".gitignore", "/storage\n"), ("storage/data.json", "x"), ("keys/upload.jks", "x")]);
+        write(root, &[("node_modules/acme/icon.png", "x"), ("target/app", "x"), ("resources/app.css", "x")]);
+        for (target, link) in [
+            ("../storage/data.json", "resources/data.json"),
+            ("../keys", "resources/keys"),
+            ("../keys/upload.jks", "resources/upload"),
+            ("../node_modules/acme/icon.png", "resources/icon.png"),
+            ("../target/app", "resources/app"),
+            // Its folder holds only a link that is left out too.
+            ("links", "all"),
+        ] {
+            symlink(target, root.join(link)).unwrap();
+        }
+        std::fs::create_dir(root.join("links")).unwrap();
+        symlink("../storage", root.join("links/storage")).unwrap();
+        git(root, &["init", "--quiet"]);
+        git(root, &["add", "."]);
+
+        let (tarball, skipped) = packed(root);
+        let icon = "resources/icon.png -> ../node_modules/acme/icon.png";
+        assert_eq!(entries(&tarball), [".gitignore", "resources/app.css", icon]);
+        let gone = "it links to a file the upload leaves out";
+        let left: Vec<&str> = skipped.iter().filter(|(_, why)| *why == gone).map(|(path, _)| &**path).collect();
+        let links =
+            ["all", "links/storage", "resources/app", "resources/data.json", "resources/keys", "resources/upload"];
+        assert_eq!(left, links);
     }
 
     #[test]

@@ -5455,6 +5455,28 @@ fn a_cloud_dry_run_lists_files_and_uploads_nothing() {
 }
 
 #[test]
+fn a_cloud_upload_says_when_git_cannot_list_the_files() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join(".gitignore"), "/target\n*.log\n").unwrap();
+    std::fs::write(root.join("notes.log"), "").unwrap();
+    let list = || {
+        let mut command = cli(root);
+        command.args(["build", "android", "--cloud", "--dry-run"]).assert().success()
+    };
+    let warning = "Git can't list the app's files";
+    // Outside a checkout there is nothing to say.
+    list().stderr(predicate::str::contains(warning).not());
+    // Git refuses this folder, as it does a checkout that another user owns.
+    std::fs::write(root.join(".git"), "gitdir: /nonexistent\n").unwrap();
+    list()
+        .stderr(predicate::str::contains(warning))
+        .stderr(predicate::str::contains("It says: fatal: "))
+        .stderr(predicate::str::contains("\n  notes.log\n").not());
+}
+
+#[test]
 fn a_cloud_submit_from_a_dirty_checkout_needs_allow_dirty() {
     let app = laravel_app();
     let root = app.path();
@@ -5865,6 +5887,8 @@ fn cloud_submission(root: &Path, server: &mut mockito::ServerGuard) -> Command {
         .match_query(mockito::Matcher::Any)
         .with_body(r#"[{"id":"b8","number":8}]"#)
         .create();
+    // Read once before it is submitted.
+    server.mock("GET", "/v1/builds/b8").with_body(r#"{"id":"b8","number":8}"#).expect(1).create();
     server.mock("POST", "/v1/builds/b8/submit").with_status(202).with_body("{}").expect(1).create();
     let mut command = cli(root);
     command
@@ -6408,9 +6432,18 @@ fn submit_android_build_dry_run_sends_nothing() {
         .mock("GET", "/v1/builds")
         .match_query(mockito::Matcher::Any)
         .with_body(
-            r#"[{"id":"b8","number":8,"build_number":42,"git":{"sha":"0a1b2c3d"},"settings":{"profile":"staging"}},
-                {"id":"b7","number":7,"build_number":null,"git":null,"settings":{"profile":null}}]"#,
+            r#"[{"id":"b8","number":8,"build_number":42,"git_sha":"0a1b2c3d"},
+                {"id":"b7","number":7,"build_number":null,"git_sha":null}]"#,
         )
+        .create();
+    // As the API has it, only the build itself names its profile.
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(r#"{"id":"b8","build_number":42,"git":{"sha":"0a1b2c3d"},"settings":{"profile":"staging"}}"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/b7")
+        .with_body(r#"{"id":"b7","build_number":null,"git":null,"settings":{"profile":null}}"#)
         .create();
     server
         .mock("GET", "/v1/projects/com.acme.app/destinations")
@@ -6534,7 +6567,11 @@ fn cloud_with_destinations(root: &Path) -> (mockito::ServerGuard, impl Fn(&str, 
     server
         .mock("GET", "/v1/builds")
         .match_query(mockito::Matcher::Any)
-        .with_body(r#"[{"id":"b8","number":8,"build_number":42,"settings":{"profile":null}}]"#)
+        .with_body(r#"[{"id":"b8","number":8,"build_number":42,"git_sha":"0a1b2c3d"}]"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(r#"{"id":"b8","build_number":42,"git":{"sha":"0a1b2c3d"},"settings":{"profile":"staging"}}"#)
         .create();
     let root = root.to_owned();
     let run = move |url: &str, args: &[&str]| {
@@ -6581,6 +6618,11 @@ fn production_needs_force_without_a_terminal() {
         // `rollout` has no --rollout to add.
         refused.stderr(predicate::str::contains(start_smaller).count(usize::from(args[0] != "rollout")));
     }
+    run(&url, &["submit", "android", "--build", "8", "--to", "production"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("profile staging"))
+        .stderr(predicate::str::contains("commit 0a1b2c3d"));
     run(&url, &["promote", "42", "--to", "Everyone", "--rollout", "10%"])
         .assert()
         .code(1)
