@@ -74,8 +74,19 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
         refuse_to_lose_work(root, &touched)?;
     }
 
+    let started = build["git"]["sha"].as_str();
+    let replaced: Vec<PathBuf> = touched.into_iter().filter(|path| root.join(path).exists()).cloned().collect();
+    if started.is_none() && !force && !replaced.is_empty() {
+        return Err(miette!(
+            code = "agent::base_missing",
+            help = "nothing was written; pass --force to replace your files with the agent's, then bring back any changes you made since from `git diff`",
+            "{name} started from an upload with no Git commit, so its changes can't be merged with yours in {}",
+            list(&replaced)
+        ));
+    }
+
     let mut merged = Vec::new();
-    if let (Some(started), Some(here)) = (build["git"]["sha"].as_str(), git(root, &["rev-parse", "HEAD"]))
+    if let (Some(started), Some(here)) = (started, git(root, &["rev-parse", "HEAD"]))
         && here != started
         && differs
     {
@@ -86,7 +97,7 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
                 short(&here)
             ));
         } else {
-            merged = changes.merge(root, started, &name)?;
+            merged = changes.merge(root, started, build["git"]["dirty"] == true, &name)?;
         }
     }
 
@@ -269,7 +280,8 @@ impl Changes {
 
     /// Merges the commits made here since `started`, the run's commit, into the agent's files, and
     /// returns the files where both sides had changes. Fails without writing when one can't merge.
-    fn merge(&mut self, root: &Path, started: &str, name: &str) -> Result<Vec<PathBuf>> {
+    /// A `dirty` run also had uncommitted changes, which its files hold and `started` lacks.
+    fn merge(&mut self, root: &Path, started: &str, dirty: bool, name: &str) -> Result<Vec<PathBuf>> {
         if git(root, &["cat-file", "-e", &format!("{started}^{{commit}}")]).is_none() {
             return Err(miette!(
                 code = "agent::base_missing",
@@ -306,6 +318,15 @@ impl Changes {
         if conflicts.is_empty() {
             return Ok(merged);
         }
+        if dirty {
+            return Err(miette!(
+                code = "agent::changed_since",
+                help = "nothing was written; the agent's files already hold those uncommitted changes, so pass --force to replace yours, then bring back anything you changed later from `git diff`",
+                "{name} started from commit {} with uncommitted changes, so it can't be merged with yours in {}",
+                short(started),
+                list(&conflicts)
+            ));
+        }
         Err(miette!(
             code = "agent::changed_since",
             help = format!(
@@ -335,13 +356,32 @@ fn at_commit(root: &Path, commit: &str, path: &Path) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// The text with the line endings of `ours`, since GitHub, Windows and this checkout can each have
+/// their own. Unchanged when `ours` has no line endings or mixes them.
+fn with_endings_of(ours: &[u8], text: &[u8]) -> Vec<u8> {
+    let count = |text: &[u8]| {
+        let crlf = text.windows(2).filter(|pair| pair == b"\r\n").count();
+        (crlf, text.iter().filter(|byte| **byte == b'\n').count() - crlf)
+    };
+    let ending: &[u8] = match count(ours) {
+        (0, 1..) => b"\n",
+        (1.., 0) => b"\r\n",
+        _ => return text.to_vec(),
+    };
+    let lines: Vec<&[u8]> = text.split(|byte| *byte == b'\n').collect();
+    let last = lines.len() - 1;
+    let ended = lines[..last].iter().map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+    ended.chain([lines[last]]).collect::<Vec<_>>().join(ending)
+}
+
 /// Both sides' changes to `base` in one file, or None when they conflict or the file isn't text.
 fn merge_file(root: &Path, ours: &[u8], base: &[u8], theirs: &[u8]) -> Result<Option<Vec<u8>>> {
     let folder = std::env::temp_dir();
     let dir = tempfile::tempdir().map_err(cannot_write(&folder))?;
+    let (base, theirs) = (with_endings_of(ours, base), with_endings_of(ours, theirs));
     let mut command = Command::new("git");
     command.args(["merge-file", "-p", "--quiet"]).current_dir(root);
-    for (name, contents) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+    for (name, contents) in [("ours", ours), ("base", &base), ("theirs", &theirs)] {
         let file = dir.path().join(name);
         std::fs::write(&file, contents).map_err(cannot_write(&file))?;
         command.arg(file);

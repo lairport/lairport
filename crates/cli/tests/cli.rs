@@ -7106,6 +7106,8 @@ fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-qm", "start"]);
+    let head = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().unwrap();
+    let started = String::from_utf8(head.stdout).unwrap().trim().to_owned();
 
     let home = TempDir::new().unwrap();
     let mut server = mockito::Server::new();
@@ -7121,7 +7123,7 @@ fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
         server
             .mock("GET", format!("/v1/builds/{id}").as_str())
             .with_body(format!(
-                r#"{{"id":"{id}","number":{number},"kind":"apply","state":"succeeded","agent_ids":["offline-page"]}}"#
+                r#"{{"id":"{id}","number":{number},"kind":"apply","state":"succeeded","agent_ids":["offline-page"],"git":{{"sha":"{started}"}}}}"#
             ))
             .create();
     }
@@ -7236,12 +7238,17 @@ impl AgentRuns {
     }
 
     fn applied(&mut self, id: &str, app: &str, sha: &str, files: &[(&str, &str)], deleted: &str) {
+        self.applied_from(id, app, serde_json::json!({ "sha": sha, "dirty": false }), files, deleted);
+    }
+
+    /// A run whose source is `git`, as the API describes it: null for an upload with no commit.
+    fn applied_from(&mut self, id: &str, app: &str, git: serde_json::Value, files: &[(&str, &str)], deleted: &str) {
         self.server
             .mock("GET", format!("/v1/builds/{id}").as_str())
             .with_body(
                 serde_json::json!({
                     "id": id, "app_id": app, "number": 2, "kind": "apply", "state": "succeeded",
-                    "agent_ids": ["offline-page"], "git": { "sha": sha }
+                    "agent_ids": ["offline-page"], "git": git
                 })
                 .to_string(),
             )
@@ -7396,6 +7403,98 @@ fn agent_pull_merges_with_commits_made_since_the_run() {
         .success()
         .stderr(predicate::str::contains("the agent's files replace yours"));
     assert_eq!(runs.read("both.txt"), agents);
+}
+
+#[test]
+fn agent_pull_explains_a_run_that_started_from_uncommitted_changes() {
+    let mut runs = AgentRuns::new();
+    runs.write("notes.txt", "start\n");
+    runs.write("other.txt", "start\n");
+    let started = runs.commit();
+    // Uploaded with these edits, which are committed afterwards.
+    runs.write("notes.txt", "mine\n");
+    runs.write("new.txt", "mine\n");
+    runs.commit();
+
+    let git = serde_json::json!({ "sha": started, "dirty": true });
+    let files = [("notes.txt", "mine, and the agent's\n"), ("new.txt", "mine\nthe agent's\n")];
+    runs.applied_from("dirty", "com.acme.app", git.clone(), &files, "");
+    runs.pull(&["dirty"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("agent::changed_since"))
+        .stderr(predicate::str::contains("uncommitted changes"))
+        .stderr(predicate::str::contains("notes.txt, new.txt"))
+        .stderr(predicate::str::contains("--force"))
+        // A branch from the run's commit would meet the same conflict.
+        .stderr(predicate::str::contains("git switch").not());
+    assert_eq!(runs.git(&["status", "--porcelain"]), "");
+    runs.pull(&["dirty", "--force"]).assert().success();
+    assert_eq!(runs.read("notes.txt"), "mine, and the agent's\n");
+    assert_eq!(runs.read("new.txt"), "mine\nthe agent's\n");
+
+    // Files without such edits still merge.
+    runs.commit();
+    runs.applied_from("apart", "com.acme.app", git, &[("other.txt", "the agent's\n")], "");
+    runs.pull(&["apart"]).assert().success();
+    assert_eq!(runs.read("other.txt"), "the agent's\n");
+}
+
+#[test]
+fn agent_pull_stops_for_a_run_with_no_commit_to_merge_from() {
+    let mut runs = AgentRuns::new();
+    runs.write("notes.txt", "mine\n");
+    runs.write("old.txt", "mine\n");
+    runs.commit();
+
+    let none = serde_json::Value::Null;
+    runs.applied_from("changes", "com.acme.app", none.clone(), &[("notes.txt", "the agent's\n")], "");
+    runs.applied_from("deletes", "com.acme.app", none.clone(), &[("new.txt", "new\n")], "old.txt\n");
+    for (id, file) in [("changes", "notes.txt"), ("deletes", "old.txt")] {
+        for args in [vec![id], vec![id, "--dry-run"]] {
+            runs.pull(&args)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("agent::base_missing"))
+                .stderr(predicate::str::contains(file))
+                .stderr(predicate::str::contains("--force"));
+        }
+        assert_eq!(runs.git(&["status", "--porcelain"]), "", "{id} writes nothing");
+    }
+    runs.pull(&["changes", "--force"]).assert().success();
+    assert_eq!(runs.read("notes.txt"), "the agent's\n");
+
+    // A run that only adds files, or whose files are here already, replaces nothing.
+    runs.commit();
+    let files = [("new.txt", "new\n"), ("notes.txt", "the agent's\n")];
+    runs.applied_from("adds", "com.acme.app", none, &files, "");
+    runs.pull(&["adds"]).assert().success();
+    assert_eq!(runs.read("new.txt"), "new\n");
+}
+
+#[test]
+fn agent_pull_merges_files_with_other_line_endings() {
+    let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    let crlf = |text: String| text.replace('\n', "\r\n");
+    let mut runs = AgentRuns::new();
+    runs.git(&["config", "core.autocrlf", "true"]);
+    runs.git(&["config", "core.safecrlf", "false"]);
+    runs.write("crlf.txt", &crlf(lines("1", "9")));
+    runs.write("lf.txt", &lines("1", "9"));
+    let started = runs.commit();
+    runs.write("crlf.txt", &crlf(lines("mine", "9")));
+    runs.write("lf.txt", &lines("mine", "9"));
+    runs.commit();
+
+    // GitHub gives the cloud LF files, and an upload from Windows gives it CRLF ones.
+    let (unix, windows) = (lines("1", "the agent's"), crlf(lines("1", "the agent's")));
+    runs.applied("merge", "com.acme.app", &started, &[("crlf.txt", &unix), ("lf.txt", &windows)], "");
+    runs.pull(&["merge"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Merged the agent's changes with yours in crlf.txt, lf.txt."));
+    assert_eq!(runs.read("crlf.txt"), crlf(lines("mine", "the agent's")));
+    assert_eq!(runs.read("lf.txt"), lines("mine", "the agent's"));
 }
 
 #[test]
