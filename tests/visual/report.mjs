@@ -3,7 +3,11 @@
 // folder, which the workflow pushes to the visual-checks branch that GitHub Pages serves.
 //
 //   node tests/visual/report.mjs --results artifacts --site site --run 123 --images https://.../runs/123 \
-//       --gallery https://lairport.github.io/lairport/runs/123/ --summary "$GITHUB_STEP_SUMMARY"
+//       --gallery https://lairport.github.io/lairport/runs/123/ --summary "$GITHUB_STEP_SUMMARY" \
+//       --expected expected.json
+//
+// --expected is a JSON list of the {kit, platform} pairs that should have a result, as matrix.mjs
+// prints it. A pair without one is reported as "Did not run", and counts as failed.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,6 +15,7 @@ import { parseArgs } from 'node:util';
 const { values: args } = parseArgs({
     options: {
         results: { type: 'string' },
+        expected: { type: 'string' },
         site: { type: 'string' },
         run: { type: 'string', default: 'local' },
         images: { type: 'string', default: '' },
@@ -46,12 +51,14 @@ const STATUS = {
     fail: { icon: '❌', word: 'Differs' },
     new: { icon: '🆕', word: 'New, no reference yet' },
     error: { icon: '⚠️', word: 'Error' },
-    missing: { icon: '⛔', word: "The job didn't finish" },
+    missing: { icon: '⛔', word: 'Did not run' },
 };
 
 // Every results.json under --results, one per kit and platform.
 function findResults(dir) {
     const found = [];
+    // No job uploaded anything.
+    if (!existsSync(dir)) return found;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) found.push(...findResults(path));
@@ -61,6 +68,10 @@ function findResults(dir) {
 }
 
 const found = findResults(args.results);
+const expected = args.expected ? JSON.parse(readFileSync(args.expected, 'utf8')) : [];
+for (const { kit, platform } of expected) {
+    if (!found.some((job) => job.kit === kit && job.platform === platform)) found.push({ kit, platform, missing: true, screens: [], checks: [] });
+}
 // Plugin checks and other suites name their own groups; list them after the kits.
 for (const job of found) if (!KITS.includes(job.kit)) KITS.push(job.kit);
 for (const job of found) KIT_NAMES[job.kit] ??= job.title ?? job.kit;
@@ -80,30 +91,59 @@ for (const job of jobs) {
             }
         }
     }
-    if (job.error && !job.screens.length) job.screens.push({ name: 'run', label: 'The check', status: 'error', message: job.error });
+    if (job.missing) job.screens.push({ name: 'run', label: 'The check', status: 'missing' });
+    // Screens from before the check stopped may all match, so the error gets its own entry.
+    if (job.error) job.screens.push({ name: 'run', label: 'The check', status: 'error', message: job.error });
 }
 
 const screens = jobs.flatMap((job) => job.screens);
 const count = (status) => screens.filter((screen) => screen.status === status).length;
-const totals = { pass: count('pass'), fail: count('fail'), new: count('new'), error: count('error') };
+const totals = { pass: count('pass'), fail: count('fail'), new: count('new'), error: count('error'), missing: count('missing') };
 const checks = jobs.flatMap((job) => job.checks ?? []);
 const failedChecks = checks.filter((check) => check.status !== 'pass').length;
-const failed = totals.fail + totals.error + failedChecks;
-const headline = failed
-    ? `${totals.fail + totals.error ? `${totals.fail + totals.error} of ${screens.length} screens` : ''}${totals.fail + totals.error && failedChecks ? ' and ' : ''}${failedChecks ? `${failedChecks} server checks` : ''} need a look`
-    : totals.new
-      ? `${totals.pass} of ${screens.length} screens match, ${totals.new} new`
-      : `All ${screens.length} screens match`;
+const different = totals.fail + totals.error;
+const failed = totals.missing + different + failedChecks;
+const ran = screens.length - totals.missing;
+const jobName = (job) => `${KIT_NAMES[job.kit].replace(/`/g, '')} · ${PLATFORM_NAMES[job.platform]}`;
+const plural = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
 
-// The badge: shields.io draws it from this JSON, in the Night colours.
+const look = [different && `${different} of ${plural(ran, 'screen')}`, failedChecks && plural(failedChecks, 'server check')].filter(Boolean);
+const headline = failed
+    ? [totals.missing && `${plural(totals.missing, 'job')} did not run`, look.length && `${look.join(' and ')} need a look`].filter(Boolean).join(', ')
+    : totals.new
+      ? `${totals.pass} of ${ran} screens match, ${totals.new} new`
+      : `All ${ran} screens match`;
+
+// What the workflow's last steps print, one line for each problem.
+const eachScreen = (statuses) =>
+    jobs.flatMap((job) =>
+        job.screens.filter((screen) => statuses.includes(screen.status)).map((screen) => `${jobName(job)} · ${screen.label}: ${STATUS[screen.status].word}.`),
+    );
+const problems = {
+    missing: jobs.filter((job) => job.missing).map((job) => `${jobName(job)} did not run.`),
+    checks: jobs.flatMap((job) => (job.checks ?? []).filter((check) => check.status !== 'pass').map((check) => `${jobName(job)} · ${check.label}: Failed.`)),
+    screens: eachScreen(['fail', 'error']),
+    new: eachScreen(['new']),
+};
+
+// The badge: shields.io draws it from this JSON, in the Night colours. It names a single missing
+// job, and counts more than one.
+const missingJobs = jobs.filter((job) => job.missing);
+const badge = [
+    missingJobs.length === 1 && `${missingJobs[0].kit} ${PLATFORM_NAMES[missingJobs[0].platform]} did not run`,
+    missingJobs.length > 1 && `${missingJobs.length} jobs did not run`,
+    different + failedChecks && `${different + failedChecks} differ`,
+    !failed && `${totals.pass} of ${ran} match`,
+    !failed && totals.new && `${totals.new} new`,
+];
 mkdirSync(args.site, { recursive: true });
 writeFileSync(
     join(args.site, 'badge.json'),
     JSON.stringify({
         schemaVersion: 1,
         label: 'screenshots',
-        message: failed ? `${failed} differ` : `${totals.pass + totals.new} of ${screens.length} match`,
-        color: failed ? 'ff6b4a' : '5fd3a0',
+        message: badge.filter(Boolean).join(', '),
+        color: failed ? 'ff6b4a' : totals.new ? 'ffb547' : '5fd3a0',
         labelColor: '0b1020',
         style: 'flat',
     }),
@@ -112,7 +152,7 @@ writeFileSync(
 // The job summary. GitHub shows images in it only from public URLs, so they point at the branch.
 const image = (path, alt) => (path && args.images ? `<img src="${args.images}/${path}" width="150" alt="${alt}">` : path ? '(in the artifact)' : '—');
 let md = `## 🛫 Screenshots: ${headline}\n\n`;
-md += `✅ ${totals.pass} match · ❌ ${totals.fail} differ · 🆕 ${totals.new} new · ⚠️ ${totals.error} errors`;
+md += `✅ ${totals.pass} match · ❌ ${totals.fail} differ · 🆕 ${totals.new} new · ⚠️ ${totals.error} errors · ⛔ ${totals.missing} did not run`;
 if (checks.length) md += ` · 🗄️ ${checks.length - failedChecks} of ${checks.length} server checks pass`;
 if (args.gallery) md += ` · **[Open the gallery](${args.gallery})**`;
 md += '\n\n';
@@ -129,7 +169,7 @@ for (const kit of KITS.filter((k) => jobs.some((j) => j.kit === k))) {
 md += '\n';
 for (const job of jobs) {
     const bad = job.screens.some((screen) => screen.status !== 'pass');
-    md += `<details${bad ? ' open' : ''}><summary><b>${KIT_NAMES[job.kit].replace(/`/g, '')} · ${PLATFORM_NAMES[job.platform]}</b> ${job.screens.map((s) => STATUS[s.status].icon).join(' ')}</summary>\n\n`;
+    md += `<details${bad ? ' open' : ''}><summary><b>${jobName(job)}</b> ${job.screens.map((s) => STATUS[s.status].icon).join(' ')}</summary>\n\n`;
     md += '<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>\n';
     for (const screen of job.screens) {
         const note = screen.message ? `<br><sub>${screen.message}</sub>` : '';
@@ -216,7 +256,7 @@ h3 { margin: 22px 0 12px; color: var(--haze); font: 500 13px 'JetBrains Mono', m
 .screen header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 h4 { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 100%; }
 .chip { font: 600 12px Inter, sans-serif; padding: 2px 10px; border-radius: 999px; color: var(--midnight); }
-.chip.pass { background: var(--beta); } .chip.fail, .chip.error { background: var(--signal); } .chip.new { background: var(--runway); }
+.chip.pass { background: var(--beta); } .chip.fail, .chip.error, .chip.missing { background: var(--signal); } .chip.new { background: var(--runway); }
 .share { color: var(--haze); font: 12px 'JetBrains Mono', monospace; }
 .message { color: var(--signal); font-size: 13px; margin: 0 0 10px; }
 .trio { display: flex; gap: 12px; }
@@ -242,6 +282,7 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <button data-filter="fail">❌ ${totals.fail} differ</button>
 <button data-filter="new">🆕 ${totals.new} new</button>
 <button data-filter="error">⚠️ ${totals.error} errors</button>
+<button data-filter="missing">⛔ ${totals.missing} did not run</button>
 </div>
 </div>
 <main>
@@ -262,5 +303,5 @@ for (const button of document.querySelectorAll('[data-filter]')) {
 </html>
 `,
 );
-writeFileSync(join(runDir, 'results.json'), JSON.stringify({ run: args.run, commit: args.commit, totals, jobs: jobs.map(({ dir, ...job }) => job) }, null, 2));
+writeFileSync(join(runDir, 'results.json'), JSON.stringify({ run: args.run, commit: args.commit, totals, problems, jobs: jobs.map(({ dir, ...job }) => job) }, null, 2));
 console.log(`Screenshots: ${headline}.`);

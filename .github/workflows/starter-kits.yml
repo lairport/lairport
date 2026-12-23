@@ -4,12 +4,14 @@
 # tests/visual/references, and the run's gallery is published to GitHub Pages from the
 # visual-checks branch.
 #
-# Where it runs, all on GitHub's runners, which are free on the public repo:
+# Where it runs, all on GitHub's runners, which are free on the public repo. tests/visual/matrix.mjs
+# holds the lists:
 # - lairport/lairport `dev` (work in progress): every platform, the cloud build and the deployed
 #   server, on each push.
-# - lairport/lairport `main` (mirrors stable): every platform on each push, which is each release;
-#   every night a lighter run, the kits, Android and the Linux desktop, catches outside changes
-#   such as a new laravel/rust or npm release.
+# - lairport/lairport `main` (mirrors stable): every platform on each push, which is each release.
+#   Every night the kits, Android, iOS and the Linux desktop catch outside changes, such as a new
+#   laravel/rust or npm release. Every Monday everything runs, as on dev.
+# - lairport/lairport's other branches: every platform on each push.
 # - Forks and copies: only when started by hand.
 name: Starter kits
 
@@ -17,26 +19,52 @@ on:
   push:
     branches-ignore: [visual-checks]
   schedule:
+    # matrix.mjs knows the nightly by this line.
     - cron: "0 7 * * *"
+    # The weekly full run.
+    - cron: "0 5 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: starter-kits-${{ github.ref }}
-  # A dev push is a release check, so a later push waits for it instead of cancelling it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
+  # Only pull requests share a group. A shared group drops a waiting run even when it cancels none,
+  # and a push may be the commit of a release.
+  group: starter-kits-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
 
 jobs:
+  plan:
+    name: Plan
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      screens: ${{ steps.lists.outputs.screens }}
+      expected: ${{ steps.lists.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: List the kits and platforms
+        id: lists
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          screens="$(node tests/visual/matrix.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$SCHEDULE")"
+          expected="$(node tests/visual/matrix.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$SCHEDULE" --expected)"
+          { echo "screens=$screens"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
+
   make:
     name: Make · ${{ matrix.kit }}
     if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -75,12 +103,11 @@ jobs:
 
   screens:
     name: ${{ matrix.kit }} · ${{ matrix.name }}
-    needs: make
+    needs: [plan, make]
     strategy:
       fail-fast: false
-      # Every platform, or Android and the Linux desktop on the nightly check of main.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"native","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"huis","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"dont-text-them","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]' || '[{"kit":"hybrid","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"native","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"huis","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"dont-text-them","platform":"android","name":"Android emulator","os":"ubuntu-latest"},{"kit":"hybrid","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"native","platform":"ios","name":"iOS simulator","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-macos","name":"macOS desktop","os":"macos-latest"},{"kit":"hybrid","platform":"desktop-windows","name":"Windows desktop","os":"windows-latest"},{"kit":"hybrid","platform":"desktop-linux","name":"Linux desktop","os":"ubuntu-latest"}]') }}
+        include: ${{ fromJSON(needs.plan.outputs.screens) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -132,7 +159,10 @@ jobs:
       - name: Install XcodeGen and AXe
         if: matrix.platform == 'ios'
         run: |
-          brew install -q xcodegen
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$HOME"
+          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
           mkdir -p "$HOME/axe"
           curl -fsSL https://github.com/cameroncooke/AXe/releases/download/v2.2.0/AXe-macOS-v2.2.0-universal.tar.gz | tar -xz -C "$HOME/axe"
           echo "$HOME/axe" >> "$GITHUB_PATH"
@@ -227,12 +257,11 @@ jobs:
           script: node tests/visual/run.mjs --platform android --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
 
       # The same app against a deployed copy of the hybrid kit on Laravel Cloud, so it registers,
-      # signs in, saves and deletes on a real server. Only main's nightly and manual runs use it.
+      # signs in, saves and deletes on a real server. It runs when the cloud build does.
       - name: Screenshots against the deployed server
         if: >-
-          !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && github.repository == 'lairport/lairport' &&
-          (github.ref == 'refs/heads/dev' && github.event_name == 'push' ||
-           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch')
+          !cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' &&
+          contains(needs.plan.outputs.expected, '"android-server"')
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -302,17 +331,14 @@ jobs:
   # Builds the hybrid kit in Lairport Cloud, as `lairport build android --cloud` does for a
   # developer, then screenshots the signed release APK it returns on the emulator. The build is
   # charged to the CI's own cloud account, whose token lives in the cloud-build environment, which
-  # only main and dev can use. Forks and pull requests never get it, so the job runs only for this
-  # repository's main and dev: on each push to dev, and by hand on either.
+  # only main and dev can use. Forks and pull requests never get it, so matrix.mjs lists this job
+  # only for this repository's main and dev.
   cloud:
     name: hybrid · Android cloud build
-    needs: make
-    if: >-
-      github.repository == 'lairport/lairport' &&
-      (github.ref == 'refs/heads/dev' && github.event_name == 'push' ||
-       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.event_name == 'workflow_dispatch')
+    needs: [plan, make]
+    if: contains(needs.plan.outputs.expected, '"android-cloud"')
     environment: cloud-build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 75
     env:
       APP: ${{ github.workspace }}/../app
@@ -376,9 +402,9 @@ jobs:
           base64 -d <<< "$CI_DEVICE_TLS_CERT" > "$RUNNER_TEMP/ci-device.crt"
           (umask 077; base64 -d <<< "$CI_DEVICE_TLS_KEY" > "$RUNNER_TEMP/ci-device.key")
           # A Let's Encrypt certificate lasts 90 days: warn three weeks ahead, fail once it has expired.
-          openssl x509 -checkend 0 -noout -in "$RUNNER_TEMP/ci-device.crt" || { echo "::error::The ci-device.lairport.app certificate has expired. Renew it."; exit 1; }
+          openssl x509 -checkend 0 -noout -in "$RUNNER_TEMP/ci-device.crt" || { echo "::error::The ci-device.lairport.app certificate has expired. Renew it: run the ci-device certificate workflow."; exit 1; }
           openssl x509 -checkend $((21 * 86400)) -noout -in "$RUNNER_TEMP/ci-device.crt" \
-            || echo "::warning::The ci-device.lairport.app certificate expires within 21 days ($(openssl x509 -enddate -noout -in "$RUNNER_TEMP/ci-device.crt" | cut -d= -f2)). Renew it."
+            || echo "::warning::The ci-device.lairport.app certificate expires within 21 days ($(openssl x509 -enddate -noout -in "$RUNNER_TEMP/ci-device.crt" | cut -d= -f2)). Renew it: run the ci-device certificate workflow."
           url=https://ci-device.lairport.app:8443
           { echo "PUBLIC_URL=$url"; echo "TLS_CERT=$RUNNER_TEMP/ci-device.crt"; echo "TLS_KEY=$RUNNER_TEMP/ci-device.key"; } >> "$GITHUB_ENV"
           perl -pi -e "s|^url = \"http://127\.0\.0\.1:8000\"|url = \"$url\"|" "$APP/lairport.toml"
@@ -412,11 +438,11 @@ jobs:
 
   report:
     name: Gallery
-    needs: [screens, cloud]
-    # Not after a cancel, such as a newer run on the same branch replacing this one: there are no
-    # results to show, and a red Gallery would read as a failure.
+    needs: [plan, screens, cloud]
+    # Also when a job failed, or was cancelled because no runner took it: cancelled() is true only
+    # when the whole run was cancelled, which leaves no results to show.
     if: ${{ !cancelled() && needs.screens.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -439,8 +465,11 @@ jobs:
           fi
 
       - name: Build the gallery and the job summary
+        env:
+          EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
-          node tests/visual/report.mjs --results results --site site --run "$GITHUB_RUN_ID" \
+          printf '%s\n' "$EXPECTED" > "$RUNNER_TEMP/expected.json"
+          node tests/visual/report.mjs --results results --expected "$RUNNER_TEMP/expected.json" --site site --run "$GITHUB_RUN_ID" \
             --images "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/visual-checks/runs/$GITHUB_RUN_ID" \
             --gallery "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/runs/$GITHUB_RUN_ID/" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -461,8 +490,20 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Screenshots from run $GITHUB_RUN_ID"
-          for _ in 1 2 3; do git push -q origin HEAD:visual-checks && break; git pull -q --rebase origin visual-checks; done
+          # Two runs can publish at once. In a rebase, "theirs" is this run's badge and latest link.
+          for _ in 1 2 3; do git push -q origin HEAD:visual-checks && break; git pull -q --rebase -X theirs origin visual-checks; done
 
-      - name: Fail when a screen differs
-        run: |
-          node -e "const r = require('./site/runs/$GITHUB_RUN_ID/results.json'); const bad = r.totals.fail + r.totals.error + r.jobs.flatMap(j => j.checks ?? []).filter(c => c.status !== 'pass').length; if (bad) { console.error(bad + ' screens or server checks need a look; see the summary.'); process.exit(1); }"
+      # One step for each kind of problem, so the red one says what went wrong. Each prints the kit
+      # and platform of every problem.
+      - name: A job did not run
+        if: "!cancelled()"
+        run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" missing
+
+      - name: A server check failed
+        if: "!cancelled()"
+        run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" checks
+
+      # A new screen has no reference to match. That is fine in work in progress, not on main.
+      - name: A screen differs
+        if: "!cancelled()"
+        run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" screens ${{ github.ref == 'refs/heads/main' && 'new' || '' }}

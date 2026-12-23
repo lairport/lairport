@@ -1,0 +1,112 @@
+// Runs matrix.mjs, report.mjs and problems the way the Starter kits workflow does.
+//
+//   node --test tests/visual/report.test.mjs
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const run = (program, ...args) =>
+    spawnSync(program, args, { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: 'lairport/lairport' } });
+const script = (name) => join(import.meta.dirname, name);
+const matrix = (...args) => JSON.parse(run(process.execPath, script('matrix.mjs'), ...args).stdout);
+const pairs = (list) => list.map(({ kit, platform }) => `${kit}/${platform}`);
+
+const linux = { kit: 'hybrid', platform: 'desktop-linux' };
+const macos = { kit: 'hybrid', platform: 'desktop-macos' };
+const screen = (status) => ({ name: 'home', label: 'Home', status });
+
+function report(t, jobs, expected) {
+    const dir = mkdtempSync(join(tmpdir(), 'report-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    for (const job of jobs) {
+        const target = join(dir, 'results', job.kit, job.platform);
+        mkdirSync(target, { recursive: true });
+        writeFileSync(join(target, 'results.json'), JSON.stringify({ checks: [], ...job }));
+    }
+    writeFileSync(join(dir, 'expected.json'), JSON.stringify(expected));
+    const { status, stderr } = run(
+        process.execPath, script('report.mjs'), '--results', join(dir, 'results'), '--site', join(dir, 'site'), '--run', '1', '--expected', join(dir, 'expected.json'),
+    );
+    assert.equal(status, 0, stderr);
+    const file = join(dir, 'site/runs/1/results.json');
+    return {
+        badge: JSON.parse(readFileSync(join(dir, 'site/badge.json'), 'utf8')),
+        summary: readFileSync(join(dir, 'site/runs/1/summary.md'), 'utf8'),
+        page: readFileSync(join(dir, 'site/runs/1/index.html'), 'utf8'),
+        totals: JSON.parse(readFileSync(file, 'utf8')).totals,
+        problems: (...kinds) => run(script('problems'), file, ...kinds),
+    };
+}
+
+test('a job with no result is named and counts as failed', (t) => {
+    const { badge, summary, page, totals, problems } = report(t, [{ ...linux, screens: [screen('pass')] }], [linux, macos]);
+    assert.equal(badge.message, 'hybrid macOS desktop did not run');
+    assert.equal(badge.color, 'ff6b4a');
+    assert.equal(totals.missing, 1);
+    assert.match(summary, /Screenshots: 1 job did not run\n/);
+    assert.match(summary, /\| Hybrid starter kit \| ⛔ \| ✅ \|/);
+    assert.match(page, /<span class="chip missing">Did not run<\/span>/);
+    assert.equal(problems('missing').status, 1);
+    assert.equal(problems('missing').stdout, '::error::Hybrid starter kit · macOS desktop did not run.\n');
+    assert.equal(problems('checks').status, 0);
+    assert.equal(problems('screens', 'new').status, 0);
+});
+
+test('a run where no job left a result is red', (t) => {
+    const { badge, totals } = report(t, [], [linux, macos]);
+    assert.equal(badge.message, '2 jobs did not run');
+    assert.equal(totals.missing, 2);
+});
+
+test('a new screen is not a match', (t) => {
+    const { badge, summary, problems } = report(t, [{ ...linux, screens: [screen('new')] }], [linux]);
+    assert.equal(badge.message, '0 of 1 match, 1 new');
+    assert.notEqual(badge.color, '5fd3a0');
+    assert.match(summary, /0 of 1 screens match, 1 new/);
+    assert.equal(problems('screens').status, 0);
+    assert.equal(problems('screens', 'new').status, 1);
+});
+
+test('a failed server check and a different screen are told apart', (t) => {
+    const checks = [{ label: 'The task is saved', status: 'fail', expected: '1', got: '0' }];
+    const { badge, problems } = report(t, [{ ...linux, screens: [screen('fail')], checks }, { ...macos, screens: [screen('pass')] }], [linux, macos]);
+    assert.equal(badge.message, '2 differ');
+    assert.equal(problems('missing').status, 0);
+    assert.equal(problems('checks').stdout, '::error::Hybrid starter kit · Linux desktop · The task is saved: Failed.\n');
+    assert.equal(problems('screens').stdout, '::error::Hybrid starter kit · Linux desktop · Home: Differs.\n');
+});
+
+test('a check that stopped part way is an error, though its screens match', (t) => {
+    const { totals, problems } = report(t, [{ ...linux, screens: [screen('pass')], error: 'The app closed.' }], [linux]);
+    assert.equal(totals.error, 1);
+    assert.equal(problems('screens').status, 1);
+});
+
+test('a run where everything matches is green', (t) => {
+    const { badge, problems } = report(t, [{ ...linux, screens: [screen('pass')] }], [linux]);
+    assert.equal(badge.message, '1 of 1 match');
+    assert.equal(badge.color, '5fd3a0');
+    assert.equal(problems('missing', 'checks', 'screens', 'new').status, 0);
+});
+
+test('the nightly runs both iOS jobs, and no macOS or Windows desktop', () => {
+    const nightly = ['schedule', 'refs/heads/main', '0 7 * * *'];
+    const listed = pairs(matrix(...nightly));
+    assert.ok(listed.includes('hybrid/ios') && listed.includes('native/ios'));
+    assert.ok(!listed.includes('hybrid/desktop-macos') && !listed.includes('hybrid/desktop-windows'));
+    assert.deepEqual(pairs(matrix(...nightly, '--expected')), listed);
+});
+
+test('dev, the weekly run and a run by hand expect the cloud build and the deployed server', () => {
+    for (const args of [['push', 'refs/heads/dev'], ['schedule', 'refs/heads/main', '0 5 * * 1'], ['workflow_dispatch', 'refs/heads/main']]) {
+        const screens = pairs(matrix(...args));
+        assert.ok(screens.includes('hybrid/desktop-macos') && !screens.includes('hybrid/android-cloud'));
+        assert.deepEqual(pairs(matrix(...args, '--expected')), [...screens, 'hybrid/android-cloud', 'hybrid/android-server']);
+    }
+    for (const ref of ['refs/heads/main', 'refs/heads/native-screens']) {
+        assert.deepEqual(matrix('push', ref, '--expected'), matrix('push', ref));
+    }
+});

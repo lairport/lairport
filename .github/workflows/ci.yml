@@ -12,7 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # Only pull requests share a group. A shared group drops a waiting run even when it cancels none,
+  # and a push may be the commit of a release.
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Forks and copies run it only when started by hand.
@@ -24,9 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: Linux }
-          - { os: macos-latest, name: macOS }
-          - { os: windows-latest, name: Windows }
+          - { os: ubuntu-26.04, name: Linux }
+          - { os: macos-26, name: macOS }
+          - { os: windows-2025, name: Windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -82,7 +84,7 @@ jobs:
   javascript:
     name: "@lairport/core"
     if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     defaults:
       run:
@@ -99,6 +101,10 @@ jobs:
       - name: Check who can publish
         working-directory: .
         run: tests/release/check-publish-workflows
+
+      - name: Test the screenshot report
+        working-directory: .
+        run: node --test tests/visual/report.test.mjs
 
       - run: npm ci
       - run: npm test

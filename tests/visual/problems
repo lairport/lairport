@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Prints the problems of the given kinds from a run's results.json, which report.mjs writes, and
+# exits 1 when there are any. The kinds are missing, checks, screens and new.
+#
+#   tests/visual/problems site/runs/123/results.json screens new
+set -euo pipefail
+
+usage="Usage: tests/visual/problems <results.json> <kind>..."
+results="${1:?$usage}"
+shift
+(($#)) || { echo "$usage" >&2; exit 2; }
+found="$(jq -r '.problems as $problems | $ARGS.positional[] | $problems[.][]' "$results" --args "$@")"
+[[ -n "$found" ]] || exit 0
+while read -r problem; do echo "::error::$problem"; done <<< "$found"
+exit 1
