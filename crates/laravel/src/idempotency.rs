@@ -1,6 +1,7 @@
 //! Runs a retried request once, by its `Idempotency-Key` header.
 
 use std::pin::pin;
+use std::sync::{Arc, Weak};
 
 use laravel::axum::body::{Body, HttpBody, to_bytes};
 use laravel::axum::http::{HeaderName, HeaderValue, Method, StatusCode};
@@ -33,6 +34,9 @@ const RENEWAL_SECONDS: i64 = 20;
 
 /// The session key where `laravel-rust` keeps the logged-in user's ID. It doesn't export the name.
 const USER_ID: &str = "_auth.web.id";
+
+/// The header of the `409` that `inertia::location` answers an Inertia form with.
+const INERTIA_LOCATION: &str = "x-inertia-location";
 
 /// The session keys that hold a refused form's errors until a page shows them: a redirect's, and
 /// those of `Inertia::with_errors`. `laravel-rust` exports neither name.
@@ -92,7 +96,8 @@ impl Saved {
 /// An Inertia form usually answers with a redirect, so the redirect of a request with an
 /// `X-Inertia` header and a session is kept too, unchanged. When the session still holds validation
 /// errors, no page has shown them yet and the first attempt was refused, so a retry runs your
-/// handler again and the next page shows the errors.
+/// handler again and the next page shows the errors. The `409` of `inertia::location` counts as a
+/// redirect here.
 ///
 /// The `cookie` session driver loses those errors together with the response, so a refused form
 /// would look saved. With that driver, redirects are not kept and a retry runs again. Set
@@ -116,6 +121,13 @@ impl Saved {
 /// # Lost connections
 ///
 /// Your handler runs to its end and its response is kept, even when the phone disconnects first.
+/// `laravel-rust` doesn't save the session then, so changes that your handler made to it are lost.
+///
+/// The redirect of an Inertia form is the exception. Its validation errors are lost with the
+/// session, so a refused form would look saved. When the phone disconnects before your handler
+/// ends, the redirect is not kept and a retry runs your handler again, even when the first attempt
+/// saved the form.
+///
 /// A graceful shutdown of the server doesn't wait for a handler whose phone has disconnected.
 /// After a crash, the key is free again within a minute.
 #[middleware]
@@ -163,7 +175,7 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
         Some(saved) if saved.body() != fingerprint => return Ok(mismatch()),
         Some(Saved::Running { .. }) => return Ok(still_running()),
         Some(Saved::Done { status, headers, content, .. }) => {
-            let redirect = (300..400).contains(&status);
+            let redirect = (300..400).contains(&status) || headers.iter().any(|(name, _)| name == INERTIA_LOCATION);
             match &session {
                 Some(session) if redirect && ERRORS.iter().any(|key| session.has(key)) => {
                     cache::forget(&name).await?;
@@ -182,6 +194,9 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
         return Ok(still_running());
     }
 
+    // Dropped together with this request when the phone disconnects.
+    let connection = Arc::new(());
+    let redirects = keep_redirect.then(|| Arc::downgrade(&connection));
     // In a task of its own, so a dropped connection doesn't stop the handler or lose its response.
     let attempt = task::spawn({
         let name = name.clone();
@@ -190,10 +205,12 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
             let signed_in = session.is_some_and(|session| user_id(&session).is_some());
             let response = if offline && signed_in { mark_redirect(response) } else { response };
             let hours = if offline { OFFLINE_KEPT_HOURS } else { KEPT_HOURS };
-            keep(response, &name, fingerprint, hours, keep_redirect).await
+            keep(response, &name, fingerprint, hours, redirects).await
         }
     });
-    match attempt.await {
+    let attempt = attempt.await;
+    drop(connection);
+    match attempt {
         Ok(response) => response,
         Err(error) if error.is_panic() => {
             forget(&name).await;
@@ -247,16 +264,21 @@ fn mark_redirect(response: Response) -> Response {
     Response::from_http(response)
 }
 
-/// Keeps a successful response, and a redirect when `redirects` is set. Frees the key of any other.
+/// Keeps a successful response, and frees the key of any other. With `redirects`, also keeps a
+/// redirect while that connection lasts: only then does the session save the redirect's errors,
+/// which are out of reach here.
 async fn keep(
     response: Response,
     name: &str,
     fingerprint: String,
     hours: i64,
-    redirects: bool,
+    redirects: Option<Weak<()>>,
 ) -> laravel::Result<Response> {
     let status = response.status();
-    if !status.is_success() && !(redirects && status.is_redirection()) {
+    let location = status == StatusCode::CONFLICT && response.headers().contains_key(INERTIA_LOCATION);
+    let redirect = status.is_redirection() || location;
+    let connected = || redirects.as_ref().is_some_and(|connection| connection.strong_count() > 0);
+    if !status.is_success() && !(redirect && connected()) {
         forget(name).await;
         return Ok(response);
     }
@@ -283,6 +305,10 @@ async fn keep(
         && let Err(error) = cache::put(name, &saved, hours.hours()).await
     {
         laravel::report(error);
+    }
+    // The phone may have disconnected during the write.
+    if redirect && !connected() {
+        forget(name).await;
     }
 
     Ok(Response::from_http(laravel::axum::http::Response::from_parts(parts, body)))

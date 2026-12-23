@@ -12,6 +12,7 @@ use laravel::config::session::Driver;
 use laravel::hash::PasswordHash;
 use laravel::http::middleware::Timeout;
 use laravel::http::{Json, Redirect, Request};
+use laravel::inertia;
 use laravel::session::Session;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -604,6 +605,10 @@ async fn an_offline_response_is_kept_for_7_days_and_others_for_24_hours() {
     assert_eq!(hours, [24.0, 168.0]);
 }
 
+struct HandleInertiaRequests;
+
+impl inertia::Middleware for HandleInertiaRequests {}
+
 /// An app with forms that answer with a redirect, on a session driver. The file driver keeps its
 /// sessions in a folder of the test's own, which goes away with the returned guard.
 fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFolder) {
@@ -613,6 +618,7 @@ fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFold
     let files = folder.clone();
     let runs = Arc::new(AtomicUsize::new(0));
     let (notes, refused, uploads) = (runs.clone(), runs.clone(), runs.clone());
+    let (slow, orders) = (runs.clone(), runs.clone());
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_config(move |config, _| {
@@ -650,6 +656,23 @@ fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFold
                         async { Redirect::to("/") }
                     })
                     .middleware(lairport::idempotent);
+                route
+                    .post("/slow-refused", move || {
+                        slow.fetch_add(1, Ordering::SeqCst);
+                        async {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                            Redirect::to("/").with_errors(InvalidInput::new().with("title", "Too short."))
+                        }
+                    })
+                    .middleware(lairport::idempotent);
+                route.middleware(inertia::middleware(HandleInertiaRequests)).group(move |route| {
+                    route
+                        .post("/orders", move || {
+                            orders.fetch_add(1, Ordering::SeqCst);
+                            async { inertia::location("https://pay.example.com/1") }
+                        })
+                        .middleware(lairport::idempotent);
+                });
             });
         })
         .create();
@@ -702,6 +725,42 @@ async fn a_refused_inertia_form_runs_again_and_shows_its_errors() {
         let page = app.get("/").with_cookies_from(&phone).await;
         assert_eq!(page.json()["errors"][index]["default"]["title"][0], "Too short.", "{key}");
     }
+}
+
+#[tokio::test]
+async fn a_refused_inertia_form_runs_again_after_a_dropped_request() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    let request = inertia_form(&app, &phone, "/slow-refused").into_future();
+    assert!(tokio::time::timeout(Duration::from_millis(200), request).await.is_err());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    inertia_form(&app, &phone, "/slow-refused")
+        .await
+        .assert_redirect_to("/")
+        .assert_header_missing("idempotent-replayed");
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    let page = app.get("/").with_cookies_from(&phone).await;
+    assert_eq!(page.json()["errors"][0]["default"]["title"][0], "Too short.");
+}
+
+#[tokio::test]
+async fn an_inertia_location_is_replayed() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    let url = "https://pay.example.com/1";
+    inertia_form(&app, &phone, "/orders")
+        .await
+        .assert_status(409)
+        .assert_header("x-inertia-location", url)
+        .assert_header_missing("idempotent-replayed");
+    inertia_form(&app, &phone, "/orders")
+        .await
+        .assert_status(409)
+        .assert_header("x-inertia-location", url)
+        .assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
