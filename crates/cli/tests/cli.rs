@@ -1284,6 +1284,78 @@ fn a_server_url_with_a_password_is_refused() {
 }
 
 #[test]
+fn set_env_keeps_a_file_it_cannot_read() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let env = root.join(".env");
+    // "Café" as Latin-1 writes it, which is not UTF-8.
+    let bytes = b"APP_KEY=base64:c2VjcmV0\nAPP_NAME=\"Caf\xE9\"\n";
+    std::fs::write(&env, bytes).unwrap();
+
+    cli(root)
+        .args(["profiles", "set", "development", "--url", "https://dev.acme.com"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("project::cannot_read"))
+        .stderr(predicate::str::contains("save it as UTF-8"));
+    assert_eq!(std::fs::read(&env).unwrap(), bytes);
+
+    // No file at all is an empty one.
+    std::fs::remove_file(&env).unwrap();
+    cli(root).args(["profiles", "set", "development", "--url", "https://dev.acme.com"]).assert().success();
+    assert_eq!(std::fs::read_to_string(&env).unwrap(), "LAIRPORT_DEV_URL=https://dev.acme.com\n");
+}
+
+#[test]
+fn config_set_refuses_a_bad_profile_value() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let set = |key: &str, value: &str| cli(root).args(["config", "set", key, value]).assert();
+    let before = std::fs::read(&path).unwrap();
+
+    set("profiles.staging.app.id", "bad-id").code(1).stderr(predicate::str::contains("bad-id"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    set("app.id", "bad-id").code(1);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // Another profile's bad value does not stop you from setting this one's, or from fixing it.
+    let source = String::from_utf8(before).unwrap();
+    std::fs::write(&path, format!("{source}\n[profiles.beta]\napp.id = \"bad-id\"\n")).unwrap();
+    set("profiles.staging.app.id", "com.acme.staging").success();
+    set("profiles.beta.app.id", "com.acme.beta").success();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("com.acme.staging") && saved.contains("com.acme.beta"), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_env_stays_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let shared = tempfile::tempdir().unwrap();
+    let target = shared.path().join("acme.env");
+    let env = root.join(".env");
+    std::fs::rename(&env, &target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    symlink(&target, &env).unwrap();
+
+    cli(root).args(["profiles", "set", "development", "--url", "https://dev.acme.com"]).assert().success();
+    assert_eq!(std::fs::read_link(&env).unwrap(), target);
+    let saved = std::fs::read_to_string(&target).unwrap();
+    assert!(
+        saved.starts_with("APP_NAME=Acme\n") && saved.contains("LAIRPORT_DEV_URL=https://dev.acme.com\n"),
+        "{saved}"
+    );
+    assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(std::fs::read_dir(shared.path()).unwrap().count(), 1, "no temporary file is left");
+}
+
+#[test]
 fn release_builds_target_the_stores() {
     let app = laravel_app();
     let root = app.path();

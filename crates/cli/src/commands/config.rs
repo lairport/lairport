@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lairport_config::Config;
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
 use toml_edit::{DocumentMut, Item, Table};
@@ -68,8 +69,7 @@ fn pretty(value: &serde_json::Value) -> String {
 /// doesn't fit leaves the file as it was.
 fn set(project: &Project, key: &str, value: &str) -> Result<()> {
     let file = project.config_file();
-    let source = project.config_source()?;
-    let mut document: DocumentMut = source.parse().into_diagnostic()?;
+    let mut document: DocumentMut = project.config_source()?.parse().into_diagnostic()?;
     let parts: Vec<&str> = key.split('.').map(str::trim).collect();
     if parts.iter().any(|part| part.is_empty()) {
         return Err(miette!(
@@ -116,12 +116,14 @@ fn set(project: &Project, key: &str, value: &str) -> Result<()> {
         }
     }
 
-    let path = project.path(file);
-    std::fs::write(&path, document.to_string()).into_diagnostic()?;
-    if let Err(error) = project.config() {
-        std::fs::write(&path, &source).into_diagnostic()?;
-        return Err(error);
-    }
+    let text = document.to_string();
+    // Only the profile being set: another one's mistake must not stop you from fixing this one.
+    let profile = match parts[..] {
+        ["profiles", name, ..] => Some(name),
+        _ => None,
+    };
+    Config::parse_profile(&text, file, profile)?;
+    project.write(file, &text)?;
     ui::success(format!("Set {key} in {file}."));
     Ok(())
 }

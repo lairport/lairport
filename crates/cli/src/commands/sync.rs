@@ -14,7 +14,7 @@ use crate::SyncArgs;
 use crate::commands::upgrade;
 use crate::paid;
 use crate::project::{
-    NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check,
+    NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check, write_atomic,
 };
 use crate::{signals, split, ui};
 
@@ -360,7 +360,7 @@ pub fn write(plan: &Plan) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).into_diagnostic()?;
         }
-        std::fs::write(path, contents)
+        write_atomic(path, contents)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
     }
     drop(held);
@@ -453,7 +453,7 @@ fn put_back(files: &[Kept], root: &Path) {
         }
         let result = match before {
             Some(bytes) => {
-                path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, bytes))
+                path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_atomic(path, bytes))
             }
             None => std::fs::remove_file(path).inspect(|()| {
                 // The folder too, when it was made for this file. One with other files in it stays.

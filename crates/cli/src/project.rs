@@ -1,6 +1,8 @@
 //! Finding the Laravel Rust project and reading its files.
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -139,6 +141,40 @@ pub fn refuse_credentials(url: &str, from: &str) -> Result<()> {
             "{from} cannot hold a user name or password"
         ));
     }
+    Ok(())
+}
+
+/// Writes `path` through a temporary file beside it, so a failed or interrupted write leaves the old
+/// file whole. The file keeps its permissions, and a symbolic link stays a link.
+pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let target = match path.canonicalize() {
+        Ok(target) => target,
+        Err(error) if error.kind() == ErrorKind::NotFound => match path.read_link() {
+            // A link to a file that is not there yet.
+            Ok(link) => return write_atomic(&path.parent().unwrap_or(Path::new("")).join(link), contents),
+            Err(_) => path.to_path_buf(),
+        },
+        Err(error) => return Err(error),
+    };
+    // Opened for writing, because a rename would replace a read-only file too.
+    let permissions = match OpenOptions::new().write(true).open(&target) {
+        Ok(file) => Some(file.metadata()?.permissions()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    if permissions.is_none() {
+        // What a new file gets, less the umask. A temporary file is private otherwise.
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(target.parent().unwrap_or(Path::new("")))?;
+    if let Some(permissions) = permissions {
+        file.as_file().set_permissions(permissions)?;
+    }
+    file.write_all(contents.as_ref())?;
+    file.persist(&target)?;
     Ok(())
 }
 
@@ -327,20 +363,44 @@ impl Project {
         Ok(urls)
     }
 
-    /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is.
+    /// Writes `file`, such as `.env`, or leaves it as it was.
+    pub fn write(&self, file: &str, text: &str) -> Result<()> {
+        write_atomic(&self.path(file), text).map_err(|error| {
+            miette!(
+                code = "project::cannot_write",
+                help = format!("make {file} and its folder writable for your user, then run this command again"),
+                "cannot write {file}: {error}"
+            )
+        })
+    }
+
+    /// Sets `server.url` in `lairport.toml`, keeping the rest of the file as it is. A bad address
+    /// names its line, and leaves the file as it was.
     pub fn set_server_url(&self, url: &str) -> Result<()> {
-        let path = self.path(self.config_file());
         let mut document: DocumentMut = self.config_source()?.parse().into_diagnostic()?;
         document["server"]["url"] = toml_edit::value(url);
-        std::fs::write(&path, document.to_string()).into_diagnostic()?;
-        // Checked like any edit, so a bad address names its line.
-        self.config().map(drop)
+        let text = document.to_string();
+        Config::parse(&text, self.config_file())?;
+        self.write(self.config_file(), &text)
     }
 
     /// Sets a variable in `.env`, replacing its line or adding one, and creating the file if needed.
     pub fn set_env(&self, key: &str, value: &str) -> Result<()> {
-        let path = self.path(".env");
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = match std::fs::read_to_string(self.path(".env")) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                let fix = match error.kind() {
+                    ErrorKind::InvalidData => "save it as UTF-8",
+                    _ => "make it readable for your user",
+                };
+                return Err(miette!(
+                    code = "project::cannot_read",
+                    help = format!("{fix}, then run this command again, or add `{key}={value}` to it yourself"),
+                    "cannot read .env: {error}"
+                ));
+            }
+        };
         let line = format!("{key}={value}");
         let mut found = false;
         let mut lines: Vec<String> = text
@@ -357,7 +417,7 @@ impl Project {
         if !found {
             lines.push(line);
         }
-        std::fs::write(&path, lines.join("\n") + "\n").into_diagnostic()
+        self.write(".env", &(lines.join("\n") + "\n"))
     }
 
     pub fn config_source(&self) -> Result<String> {
@@ -782,6 +842,47 @@ mod tests {
         for url in ["https://192.168.1.20", "https://acme.test", "https://localhost@acme.com", "https://acme.com", ""] {
             assert!(!on_this_machine(url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_bad_server_url_leaves_lairport_toml_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "acme".into() };
+        let source = "[app]\nid = \"com.acme.app\"\nname = \"Acme\"\n\n[server]\nurl = \"https://acme.com\"\n";
+        std::fs::write(project.path(FILE_NAME), source).unwrap();
+
+        assert!(project.set_server_url("acme.com").is_err());
+        assert_eq!(project.config_source().unwrap(), source);
+        project.set_server_url("https://acme.dev").unwrap();
+        assert_eq!(project.config_source().unwrap(), source.replace("acme.com\"", "acme.dev\""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_treats_permissions_and_links_as_a_plain_write_does() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().permissions().mode() & 0o777;
+
+        std::fs::write(dir.path().join("plain"), "").unwrap();
+        write_atomic(&dir.path().join("new"), "new").unwrap();
+        assert_eq!(mode("new"), mode("plain"));
+
+        // A link to a file that is not there yet makes the file.
+        symlink("target", dir.path().join("link")).unwrap();
+        write_atomic(&dir.path().join("link"), "linked").unwrap();
+        assert!(dir.path().join("link").is_symlink());
+        assert_eq!(std::fs::read(dir.path().join("target")).unwrap(), b"linked");
+
+        let locked = dir.path().join("locked");
+        std::fs::write(&locked, "old").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root may write any file.
+        if OpenOptions::new().write(true).open(&locked).is_err() {
+            assert_eq!(write_atomic(&locked, "new").unwrap_err().kind(), ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read(&locked).unwrap(), b"old");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 5, "no temporary file is left");
     }
 
     #[test]
