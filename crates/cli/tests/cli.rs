@@ -7591,6 +7591,18 @@ fn upgrade_refuses_a_committed_gen_folder() {
         assert!(manifest.exists() && !root.join("apps/native").exists(), "it stops before the first change");
     }
     git(root, &["rm", "-r", "--quiet", "--cached", "apps/mobile/gen"]);
+    // A repository Git refuses to read, as one of another user's.
+    let head = std::fs::read(root.join(".git/HEAD")).unwrap();
+    std::fs::write(root.join(".git/HEAD"), "broken").unwrap();
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upgrade::git_failed"))
+        .stderr(predicate::str::contains("not a git repository"))
+        .stderr(predicate::str::contains("run `git status`"));
+    assert!(manifest.exists() && !root.join("apps/native").exists(), "it stops before the first change");
+    std::fs::write(root.join(".git/HEAD"), head).unwrap();
     cli(root)
         .args(["upgrade", "--no-install"])
         .assert()
@@ -7607,7 +7619,7 @@ fn upgrade_replaces_the_workflow_pin() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let workflow = |version: &str| {
         format!(
-            "jobs:\n    native:\n        steps:\n            - name: Install lairport\n              run: cargo install lairport --version {version} --locked\n\n            - name: My own step\n              run: cargo install cargo-nextest --version 0.9.0 --locked\n"
+            "jobs:\n    native:\n        steps:\n            - uses: actions/checkout@v7\n\n            - name: Install lairport\n              run: cargo install lairport --version {version} --locked\n\n            - name: My own step\n              run: cargo install cargo-nextest --version 0.9.0 --locked\n"
         )
     };
     std::fs::write(&path, workflow("0.9.0")).unwrap();
@@ -7698,6 +7710,33 @@ fn upgrade_lists_old_names_and_fails_until_they_are_gone() {
         std::fs::write(path, text.replace("Mobile", "Native").replace("mobile", "native")).unwrap();
     }
     cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+}
+
+#[test]
+fn upgrade_reads_page_props_and_leaves_the_apps_own_names() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("resources/js/A.tsx", "const { mobile } = usePage<any>().props;\n");
+    write("resources/js/B.tsx", "<p>Don't panic</p>\n{/* page.props.mobile */}\nthis.props.mobile\n");
+    write(
+        "src/device.rs",
+        "use lairport::Native;\ntrait Device { fn is_mobile_app(&self) -> bool; }\nfn f() { d.is_mobile_app(); s.trim_matches('\"'); }\n// lairport::Mobile\n",
+    );
+    let listed = "upgrade` again:\n  resources/js/A.tsx:1  `mobile` is now `native`\n";
+    let output = cli(root).args(["upgrade", "--dry-run"]).output().unwrap();
+    let printed = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(printed.ends_with(listed), "{printed}");
+
+    // The page then reads the app's own prop.
+    write("src/profile.rs", "inertia::render(\"A\", props! { \"mobile\" => &user.mobile })\n");
+    cli(root).args(["upgrade", "--dry-run"]).assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
 }
 
 /// What `upgrade` prints when there is nothing to do.
@@ -8557,6 +8596,11 @@ fn doctor_accepts_globs_and_names_a_workspace_inside_the_servers() {
     };
     let globs = "members = [\"apps/*\", \"crates/*\"]";
     assert_eq!(workspace(globs)["status"], "ok");
+
+    // Cargo gives an excluded crate a workspace of its own, without a `[workspace]` in it.
+    let excluded = workspace(&format!("{globs}\nexclude = [\"apps/native\"]"));
+    assert_eq!(excluded["status"], "ok");
+    assert_eq!(excluded["detail"], "apps/native has its own, and crates/shared is a member of the server's");
 
     let native = std::fs::read_to_string(root.join("apps/native/Cargo.toml")).unwrap();
     std::fs::write(root.join("apps/native/Cargo.toml"), format!("{native}\n[workspace]\n")).unwrap();

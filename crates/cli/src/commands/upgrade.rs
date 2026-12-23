@@ -19,7 +19,7 @@ use crate::process::Process;
 use crate::project::{
     NATIVE_DIR, Project, RENAMED, VERSION_FILE, cli_version, laravel_rust_range, laravel_rust_upgrade, lowest_version,
 };
-use crate::source::{closing, without_comments};
+use crate::source::{closing, open_brackets, without_comments};
 use crate::tauri::{CORE_PACKAGE, CORE_VERSION, PackageManager};
 use crate::{skill, ui};
 
@@ -370,19 +370,58 @@ fn starts_command(before: &str) -> bool {
         || last.contains('=')
 }
 
+/// Whether the command at `at` in a workflow can read the version `lairport sync` records: after
+/// the job's checkout, in the folder that wrote to.
+fn can_read_record(text: &str, at: usize) -> bool {
+    let before = &text[..at];
+    let Some(start) = before.rmatch_indices("steps:").map(|(at, _)| at).find(|at| {
+        let line = before[..*at].rfind('\n').map_or(0, |newline| newline + 1);
+        before[line..*at].trim().is_empty()
+    }) else {
+        return false;
+    };
+    // The lines of each step, without comments. A dash further in is a list or text of the step's.
+    let mut steps: Vec<Vec<&str>> = Vec::new();
+    let mut indent = None;
+    for line in before[start..].lines().skip(1).filter(|line| !line.trim_start().starts_with('#')) {
+        let text = line.trim_start();
+        if text.starts_with('-') && *indent.get_or_insert(line.len() - text.len()) == line.len() - text.len() {
+            steps.push(Vec::new());
+        }
+        if let Some(step) = steps.last_mut() {
+            step.push(text);
+        }
+    }
+    let Some((this, earlier)) = steps.split_last() else { return false };
+    let is_app_checkout = |step: &Vec<&str>| {
+        let has = |key: &str| step.iter().any(|line| line.contains(key));
+        has("actions/checkout@") && !has("path:") && !has("repository:")
+    };
+    let moves = this.iter().any(|line| {
+        let mut words = line.split(|c: char| c.is_whitespace() || ";&|()\"'".contains(c));
+        words.any(|word| ["cd", "pushd"].contains(&word))
+    });
+    earlier.iter().any(is_app_checkout) && !moves
+}
+
 /// A workflow with each install of the CLI at the version `lairport sync` records, or at `number`
-/// where the record's path would be wrong. A version from an expression is the developer's own.
-fn upgrade_workflow(text: &str, number: Option<&Version>) -> String {
+/// where a command can't read the record, as everywhere in a workflow that runs `elsewhere`. A
+/// version from an expression is the developer's own.
+fn upgrade_workflow(text: &str, number: &Version, elsewhere: bool) -> String {
     let mut updated = text.to_owned();
     for install in cli_installs(text).iter().rev() {
         if install.requirement().is_some_and(|version| version.starts_with('$')) {
             continue;
         }
-        let version = match number {
-            Some(number) if install.version().is_some_and(|found| found >= *number) => continue,
-            Some(number) => number.to_string(),
-            None if install.in_quotes => format!("$(cat {VERSION_FILE})"),
-            None => format!("\"$(cat {VERSION_FILE})\""),
+        let version = if elsewhere || !can_read_record(text, install.package_at.start) {
+            if install.version().is_some_and(|found| found >= *number) {
+                continue;
+            }
+            number.to_string()
+        } else if install.in_quotes {
+            format!("$(cat {VERSION_FILE})")
+        } else {
+            format!("\"$(cat {VERSION_FILE})\"")
         };
         let (at, new) = install.edit(&version);
         updated.replace_range(at, &new);
@@ -398,6 +437,9 @@ struct OldName {
     old: String,
     new: String,
 }
+
+/// The characters that start a string in a script.
+const JS_QUOTES: &[u8] = b"\"'`";
 
 /// The old names in the server's Rust and the scripts under `resources/js`, as they are after
 /// `changes`.
@@ -428,14 +470,17 @@ fn old_names(project: &Project, changes: &[Change]) -> Vec<OldName> {
             new: old.replace("Mobile", "Native").replace("mobile", "native"),
         }));
     };
-    let mut own_prop = false;
-    for (file, text) in read(&project.path(&project.server_dir()), &["rs"]) {
-        let code = without_comments(&text, b"\"");
-        own_prop |= shares_own_mobile_prop(&code);
-        add(&file, &code, old_rust_names(&code));
+    let mut server = read(&project.path(&project.server_dir()), &["rs"]);
+    for (_, code) in &mut server {
+        *code = without_comments(code, b"\"");
+    }
+    let own_prop = server.iter().any(|(_, code)| shares_own_mobile_prop(code));
+    let own_functions: Vec<&str> = server.iter().flat_map(|(_, code)| functions(code)).collect();
+    for (file, code) in &server {
+        add(file, code, old_rust_names(code, &own_functions));
     }
     for (file, text) in read(&project.path("resources/js"), &["ts", "tsx", "js", "jsx", "vue", "svelte"]) {
-        let code = without_html_comments(&without_comments(&text, b"\"'`"));
+        let code = without_comments(&without_html_comments(&text), JS_QUOTES);
         add(&file, &code, old_script_names(&code, own_prop));
     }
     names.sort();
@@ -451,9 +496,36 @@ fn identifiers(code: &str) -> impl Iterator<Item = (usize, &str)> {
         .map(|word| (word.as_ptr() as usize - code.as_ptr() as usize, word))
 }
 
-/// What `mobile =>` shares at `at` in Rust, or `None` when no `=>` follows the name there.
+/// The names of the functions `code` defines.
+fn functions(code: &str) -> impl Iterator<Item = &str> {
+    identifiers(code).zip(identifiers(code).skip(1)).filter(|((_, word), _)| *word == "fn").map(|(_, (_, name))| name)
+}
+
+/// The value that Rust shares as the `mobile` prop at `at`: in `props!`, as `mobile => value`,
+/// `"mobile" => value` or `mobile` alone, or as `share("mobile", value)` or `with("mobile", value)`.
 fn shared_value(code: &str, at: usize) -> Option<&str> {
-    let value = code[at + "mobile".len()..].trim_start().strip_prefix("=>")?.trim_start();
+    let after = &code[at + "mobile".len()..];
+    let (key, after) = match code[..at].ends_with('"') {
+        true => (at - 1, after.strip_prefix('"')?.trim_start()),
+        false => (at, after.trim_start()),
+    };
+    let open = *open_brackets(code, key, b"\"")?.last()?;
+    let call = code[..open].trim_end();
+    let value = if !call.ends_with("props!") {
+        let shares = key < at && identifiers(call).last().is_some_and(|(_, name)| ["share", "with"].contains(&name));
+        after.strip_prefix(',').filter(|_| shares && code[open + 1..key].trim().is_empty())?
+    } else if let Some(value) = after.strip_prefix("=>") {
+        value
+    } else if key == at
+        && after.starts_with([',', '}', ')', ']'])
+        && code[..at].trim_end().ends_with(['{', '(', '[', ','])
+    {
+        // The variable of that name.
+        code.split_once("let mobile = ").map_or("mobile", |(_, value)| value)
+    } else {
+        return None;
+    };
+    let value = value.trim_start();
     Some(value.strip_prefix("lairport::").unwrap_or(value))
 }
 
@@ -466,8 +538,8 @@ fn shares_own_mobile_prop(code: &str) -> bool {
 }
 
 /// The old names of the library in a Rust file: under `lairport::`, the methods of
-/// `MobileRequest`, and the `mobile` prop.
-fn old_rust_names(code: &str) -> Vec<(usize, &str)> {
+/// `MobileRequest` unless the app has one of that name in `own_functions`, and the `mobile` prop.
+fn old_rust_names<'a>(code: &'a str, own_functions: &[&str]) -> Vec<(usize, &'a str)> {
     const NAMES: [&str; 5] = ["Mobile", "mobile", "MobileServiceProvider", "MobileRequest", "MobileConfig"];
     const METHODS: [&str; 3] = ["is_mobile_app", "mobile_platform", "mobile_app_version"];
     let mut found = Vec::new();
@@ -493,7 +565,9 @@ fn old_rust_names(code: &str) -> Vec<(usize, &str)> {
         }
     }
     if uses_lairport {
-        found.extend(identifiers(code).filter(|(at, word)| METHODS.contains(word) && code[..*at].ends_with('.')));
+        found.extend(identifiers(code).filter(|(at, word)| {
+            METHODS.contains(word) && code[..*at].ends_with('.') && !own_functions.contains(word)
+        }));
     }
     found
 }
@@ -520,17 +594,118 @@ fn old_script_names(code: &str, own_prop: bool) -> Vec<(usize, &str)> {
         found.extend(names.map(|(at, name)| (start + at, name)));
     }
     if !own_prop {
-        let uses_page = identifiers(code).any(|(_, word)| word == "usePage");
-        found.extend(identifiers(code).filter(|(at, word)| {
-            let before = code[..*at].strip_suffix("props.").or_else(|| code[..*at].strip_suffix("props?."));
-            // A component's own `props.mobile` is not the page's.
-            *word == "mobile"
-                && before.is_some_and(|before| {
-                    before.ends_with('.') || (uses_page && !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
-                })
-        }));
+        found.extend(page_prop_reads(code));
     }
     found
+}
+
+/// Where a script reads `mobile` from the page's props: those of `usePage()`, `page` or `$page`, or
+/// of a variable that holds the page or its props. A component's own `props.mobile` is not one.
+fn page_prop_reads(code: &str) -> Vec<(usize, &str)> {
+    let (mut pages, mut props) = (Vec::new(), Vec::new());
+    let mut found = Vec::new();
+    // Twice, as a Vue template can use a variable above the script that names it.
+    for _ in 0..2 {
+        found.clear();
+        for (at, word) in identifiers(code) {
+            let before = code[..at].trim_end();
+            let is_variable = !before.ends_with('.') || before.ends_with("...");
+            let mut end = at + word.len();
+            let mut has_props = false;
+            if word == "usePage" {
+                let Some(call) = call_end(code, end) else { continue };
+                end = call;
+            } else if is_variable && props.contains(&word) {
+                has_props = true;
+            } else if !["page", "$page"].contains(&word) && !(is_variable && pages.contains(&word)) {
+                continue;
+            }
+            if !has_props && let Some((at, name)) = member(code, end).filter(|(_, name)| *name == "props") {
+                (end, has_props) = (at + name.len(), true);
+            }
+            if let Some(read) = member(code, end) {
+                found.extend(Some(read).filter(|(_, name)| has_props && *name == "mobile"));
+                continue;
+            }
+            let Some(target) = assigned(code, at).filter(|_| !code[end..].trim_start().starts_with('[')) else {
+                continue;
+            };
+            let start = target.as_ptr() as usize - code.as_ptr() as usize;
+            let mobile = |pattern: usize| keys(code, pattern).into_iter().filter(|(_, key)| *key == "mobile");
+            match (target.starts_with('{'), has_props) {
+                (true, true) => found.extend(mobile(start)),
+                (false, true) => props.push(target),
+                (false, false) => pages.push(target),
+                (true, false) => {
+                    for (at, key) in keys(code, start).into_iter().filter(|(_, key)| *key == "props") {
+                        let after = &code[at + key.len()..];
+                        let value = after.trim_start().strip_prefix(':').map(str::trim_start);
+                        match value {
+                            Some(value) if value.starts_with('{') => {
+                                found.extend(mobile(value.as_ptr() as usize - code.as_ptr() as usize));
+                            }
+                            Some(value) => props.extend(identifiers(value).next().map(|(_, name)| name)),
+                            None => props.push(key),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The property read at `at` in a script, such as `props` in `.props`, `?.props` or `!.props`.
+fn member(code: &str, at: usize) -> Option<(usize, &str)> {
+    let rest = code[at..].trim_start().trim_start_matches('!');
+    let rest = rest.strip_prefix("?.").or_else(|| rest.strip_prefix('.'))?.trim_start();
+    let (first, name) = identifiers(rest).next()?;
+    (first == 0).then_some((rest.as_ptr() as usize - code.as_ptr() as usize, name))
+}
+
+/// The end of a call whose function name ends at `at`, past type arguments such as `<PageProps>`.
+fn call_end(code: &str, at: usize) -> Option<usize> {
+    let mut open = at + code[at..].find(|c: char| !c.is_whitespace())?;
+    if code[open..].starts_with('<') {
+        let mut depth = 0;
+        let (close, _) = code[open..].char_indices().find(|(at, character)| {
+            match character {
+                '<' => depth += 1,
+                '>' if !code[..open + at].ends_with('=') => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })?;
+        open += close + 1;
+        open += code[open..].find(|c: char| !c.is_whitespace())?;
+    }
+    if code[open..].starts_with('(') { closing(code, open, JS_QUOTES).map(|close| close + 1) } else { None }
+}
+
+/// What a `const`, `let` or `var` gives the value at `at`: a name, or a pattern such as `{ props }`.
+fn assigned(code: &str, at: usize) -> Option<&str> {
+    let before = code[..at].trim_end_matches(|c: char| c == '(' || c.is_whitespace()).strip_suffix('=')?;
+    let (at, word) = identifiers(before).filter(|(_, word)| ["const", "let", "var"].contains(word)).last()?;
+    let declared = before[at + word.len()..].trim_start();
+    let end = match declared.starts_with('{') {
+        true => closing(declared, 0, JS_QUOTES)? + 1,
+        false => identifiers(declared).next().filter(|(at, _)| *at == 0)?.1.len(),
+    };
+    let annotation = declared[end..].trim_start();
+    (annotation.is_empty() || annotation.starts_with(':')).then_some(&declared[..end])
+}
+
+/// The keys that the destructuring pattern at `open` takes, not the names it gives them.
+fn keys(code: &str, open: usize) -> Vec<(usize, &str)> {
+    let Some(close) = closing(code, open, JS_QUOTES) else { return Vec::new() };
+    let pattern = &code[open..close];
+    identifiers(pattern)
+        .filter(|(at, _)| {
+            pattern[..*at].trim_end().ends_with(['{', ','])
+                && open_brackets(pattern, *at, JS_QUOTES).is_some_and(|open| open.len() == 1)
+        })
+        .map(|(at, key)| (open + at, key))
+        .collect()
 }
 
 /// `text` with the comments of a Vue or Svelte template blanked at the same offsets.
@@ -538,7 +713,7 @@ fn without_html_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, comment)) = rest.split_once("<!--") {
-        let end = comment.find("-->").map_or(comment.len(), |end| end + "-->".len());
+        let Some(end) = comment.find("-->").map(|end| end + "-->".len()) else { break };
         out.push_str(before);
         out.push_str("    ");
         out.extend(comment[..end].bytes().map(|byte| if byte == b'\n' { '\n' } else { ' ' }));
@@ -836,7 +1011,7 @@ fn plan(project: &Project) -> Result<(Vec<Change>, Vec<Pin>)> {
     for (path, text) in workflows(project) {
         // The record's path is wrong in a repository above the app, and in a step that runs elsewhere.
         let elsewhere = above > 0 || text.contains("working-directory:");
-        let updated = upgrade_workflow(&text, elsewhere.then_some(&number));
+        let updated = upgrade_workflow(&text, &number, elsewhere);
         if updated != text {
             let path = ui::relative(&path, repository_root(project));
             changes.push(Change::Edit(format!("{}{path}", "../".repeat(above)), updated));
@@ -846,10 +1021,24 @@ fn plan(project: &Project) -> Result<(Vec<Change>, Vec<Pin>)> {
 }
 
 /// Stops when Git tracks files in the generated projects, since `upgrade` deletes them and the
-/// developer may have changed them.
+/// developer may have changed them, or when Git can't say.
 fn refuse_tracked_gen(project: &Project, dir: &str) -> Result<()> {
+    if !repository_root(project).join(".git").exists() {
+        return Ok(());
+    }
     let listed = std::process::Command::new("git").args(["ls-files", "--", dir]).current_dir(&project.root).output();
-    let listed = listed.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    let listed = match listed {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("it gave no reason").to_owned()),
+        Err(error) => Err(format!("git did not start: {error}")),
+    };
+    let listed = listed.map_err(|why| {
+        miette!(
+            code = "upgrade::git_failed",
+            help = "run `git status` to see how to fix it, then run `lairport upgrade` again",
+            "`upgrade` deletes {dir}, and Git can't tell whether it tracks files there: {why}"
+        )
+    })?;
     let Some(first) = listed.lines().next() else { return Ok(()) };
     Err(miette!(
         code = "upgrade::tracked_gen",
@@ -1274,6 +1463,12 @@ mod tests {
 
     #[test]
     fn a_workflow_installs_the_recorded_version() {
+        /// The step `text` after the job's checkout.
+        fn upgraded(text: &str) -> String {
+            let checkout = "steps:\n- uses: actions/checkout@v7\n- if: true\n";
+            let updated = upgrade_workflow(&format!("{checkout}{text}"), &Version::new(0, 14, 0), false);
+            updated.strip_prefix(checkout).unwrap().to_owned()
+        }
         let recorded = "\"$(cat apps/native/.lairport-version)\"";
         for (old, new) in [
             (
@@ -1302,12 +1497,12 @@ mod tests {
             ("run: 'cargo install lairport --version 0.12.0'", "run: 'cargo install lairport --version NEW --locked'"),
         ] {
             let new = new.replace("NEW", recorded);
-            assert_eq!(upgrade_workflow(old, None), new);
-            assert_eq!(upgrade_workflow(&new, None), new, "a second run changes nothing");
+            assert_eq!(upgraded(old), new);
+            assert_eq!(upgraded(&new), new, "a second run changes nothing");
         }
         // A double quote would end the YAML string.
         assert_eq!(
-            upgrade_workflow("run: \"cargo install lairport --version 0.12.0\"", None),
+            upgraded("run: \"cargo install lairport --version 0.12.0\""),
             "run: \"cargo install lairport --version $(cat apps/native/.lairport-version) --locked\""
         );
         for own in [
@@ -1320,7 +1515,31 @@ mod tests {
             "# cargo install lairport --version 0.12.0",
             "echo \"Run cargo install lairport first\"",
         ] {
-            assert_eq!(upgrade_workflow(own, None), own);
+            assert_eq!(upgraded(own), own);
+        }
+    }
+
+    #[test]
+    fn a_step_that_cannot_read_the_record_gets_the_version_number() {
+        let checkout = "      - uses: actions/checkout@v7\n";
+        let other_job = format!("  test:\n    steps:\n{checkout}  native:\n    steps:\n");
+        let own = "      - uses: actions/cache@v5\n        with:\n          path: ~/.cargo\n      # path: app\n";
+        let install = |version: &str| format!("cargo install lairport --version {version} --locked\n");
+        for (before, reads) in [
+            (format!("{other_job}{checkout}{own}      - run: "), true),
+            (format!("{other_job}{checkout}      - run: |\n          - text\n          "), true),
+            (format!("{other_job}{checkout}      - run: cd /tmp\n      - run: "), true),
+            (format!("{other_job}      - run: "), false),
+            (format!("{other_job}      # - uses: actions/checkout@v7\n      - run: "), false),
+            (format!("{other_job}{checkout}        with:\n          path: app\n      - run: "), false),
+            (format!("{other_job}{checkout}        with: {{ repository: acme/ci }}\n      - run: "), false),
+            (format!("{other_job}{checkout}      - run: cd /tmp && "), false),
+            (format!("{other_job}{checkout}      - run: |\n          cd /tmp\n          "), false),
+        ] {
+            let new = if reads { "\"$(cat apps/native/.lairport-version)\"" } else { "0.14.0" };
+            let updated =
+                upgrade_workflow(&format!("{before}{}{checkout}", install("0.12.0")), &Version::new(0, 14, 0), false);
+            assert_eq!(updated, format!("{before}{}{checkout}", install(new)));
         }
     }
 
@@ -1328,9 +1547,9 @@ mod tests {
     fn a_workflow_above_the_app_gets_the_version_number() {
         let number = Version::new(0, 14, 0);
         let line = |version: &str| format!("run: cargo install lairport --version {version} --locked");
-        assert_eq!(upgrade_workflow(&line("0.12.0"), Some(&number)), line("0.14.0"));
+        assert_eq!(upgrade_workflow(&line("0.12.0"), &number, true), line("0.14.0"));
         for current in ["0.14.0", "0.14.1", "\"$(cat shop/apps/native/.lairport-version)\""] {
-            assert_eq!(upgrade_workflow(&line(current), Some(&number)), line(current));
+            assert_eq!(upgrade_workflow(&line(current), &number, true), line(current));
         }
     }
 
@@ -1339,29 +1558,89 @@ mod tests {
         fn words(found: Vec<(usize, &str)>) -> Vec<&str> {
             found.into_iter().map(|(_, name)| name).collect()
         }
-        let rust = "use lairport::{Mobile, MobileRequest as Request, native as mobile, plugins::mobile};\nmobile => Mobile::from(request),\nrequest.is_mobile_app();";
-        assert_eq!(words(old_rust_names(rust)), ["Mobile", "MobileRequest", "mobile", "is_mobile_app"]);
-        assert_eq!(words(old_rust_names("route.middleware(lairport::mobile)")), ["lairport::mobile"]);
-        for own in ["lairport::mobile_app();", "struct MobileConfig;", "crate::mobile::Mobile", "mobile => user.mobile"]
-        {
-            assert_eq!(words(old_rust_names(own)), [""; 0], "{own}");
+        let rust = "use lairport::{Mobile, MobileRequest as Request, native as mobile, plugins::mobile};\nprops! { mobile => Mobile::from(request) };\nrequest.is_mobile_app();";
+        assert_eq!(words(old_rust_names(rust, &[])), ["Mobile", "MobileRequest", "mobile", "is_mobile_app"]);
+        assert_eq!(words(old_rust_names("route.middleware(lairport::mobile)", &[])), ["lairport::mobile"]);
+        for own in [
+            "lairport::mobile_app();",
+            "struct MobileConfig;",
+            "crate::mobile::Mobile",
+            "props! { mobile => user.mobile }",
+        ] {
+            assert_eq!(words(old_rust_names(own, &[])), [""; 0], "{own}");
         }
+
+        // The app's own trait has a method of that name.
+        let own = "use lairport::Native; trait Device { fn is_mobile_app(&self) -> bool; } d.is_mobile_app()";
+        let functions: Vec<&str> = functions(own).collect();
+        assert_eq!(functions, ["is_mobile_app"]);
+        assert_eq!(words(old_rust_names(own, &functions)), [""; 0]);
 
         let script = "import { useState } from 'react';\nimport {\n  mobile,\n  type MobileProp,\n} from '@lairport/core';\nimport { useMobile } from \"@lairport/core/react\";\npage.props.mobile?.platform";
         assert_eq!(words(old_script_names(script, false)), ["mobile", "MobileProp", "useMobile", "mobile"]);
         assert_eq!(words(old_script_names("const { props } = usePage(); props?.mobile", false)), ["mobile"]);
+        for read in [
+            "const { mobile } = usePage<any>().props;",
+            "const { auth, mobile: phone = {} } = usePage<{ a: () => Map<string, X>; }>()\n  .props;",
+            "const { mobile }: PageProps = page.props",
+            "let { mobile } = $page.props",
+            "const { props: { mobile } } = usePage()",
+            "const { props: shared } = usePage(); const { mobile } = shared",
+            "const inertia: Page = usePage(); inertia.props!.mobile",
+            "<p>{{ shared.mobile }}</p><script setup>const shared = usePage().props</script>",
+            "usePage<SharedData>().props?.mobile.platform",
+            "event.detail.page.props.mobile",
+        ] {
+            assert_eq!(words(old_script_names(read, false)), ["mobile"], "{read}");
+        }
         for own in [
             "import { useMobile } from '@/hooks/use-mobile';\nimport { native as mobile } from '@lairport/core';",
             "function Menu(props) { return props.mobile }",
             "page.props.mobileMenu",
             "usePage(); menuprops.mobile",
+            "usePage(); this.props.mobile ? 1 : 2",
+            "wrapper.props.mobile",
+            "function Menu(props) { usePage(); return props.mobile }",
+            "const { mobile } = usePage().props.auth.user",
+            "const user = usePage().props.auth.user; user.mobile",
+            "const { user: { mobile }, phone: mobile } = usePage().props",
+            "const { mobile } = useForm()",
         ] {
             assert_eq!(words(old_script_names(own, false)), [""; 0], "{own}");
         }
         // The server's own `mobile` prop, such as a phone number.
-        assert!(shares_own_mobile_prop("mobile => user.mobile"));
-        assert!(!shares_own_mobile_prop("mobile => lairport::Mobile::from(request)"));
+        for own in [
+            "props! { mobile => user.mobile }",
+            "props! { \"mobile\" => &user.mobile }",
+            "props! { name, mobile }",
+            "inertia::share(\"mobile\", user.mobile)",
+            "inertia::render(\"A\", props! {}).with(\"mobile\", user.mobile)",
+        ] {
+            assert!(shares_own_mobile_prop(own), "{own}");
+            assert_eq!(words(old_rust_names(own, &[])), [""; 0], "{own}");
+        }
+        for librarys in [
+            "props! { mobile => lairport::Mobile::from(request) }",
+            "props! { \"mobile\" => Native::from(request) }",
+            "let mobile = Native::from(request); props! { mobile }",
+            "inertia::share(\"mobile\", Native::from(request))",
+        ] {
+            assert!(!shares_own_mobile_prop(librarys), "{librarys}");
+            assert!(words(old_rust_names(librarys, &[])).contains(&"mobile"), "{librarys}");
+        }
+        for other in ["match key { \"mobile\" => 1 }", "props! { phones => [mobile] }", "mobile, name"] {
+            assert!(!shares_own_mobile_prop(other), "{other}");
+        }
         assert_eq!(words(old_script_names("page.props.mobile", true)), [""; 0]);
+    }
+
+    #[test]
+    fn an_html_comment_ends_at_its_end_and_not_at_a_link_in_it() {
+        let vue = "<!-- See https://acme.com -->\n{{ $page.props.mobile }}";
+        let blank = without_comments(&without_html_comments(vue), JS_QUOTES);
+        assert_eq!(blank.trim_start(), "{{ $page.props.mobile }}");
+        assert_eq!(blank.len(), vue.len());
+        assert_eq!(without_html_comments("'<!--' + a"), "'<!--' + a");
     }
 
     #[test]

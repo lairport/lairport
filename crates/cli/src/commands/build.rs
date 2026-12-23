@@ -646,7 +646,12 @@ fn replaced_server(project: &Project, config: &Config, args: &BuildArgs) -> Opti
     if args.platform != Platform::Desktop || tauri_target(args).is_some() || name != project.package_name {
         return None;
     }
-    let app = bundle_dir(project, args).with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let bundles = bundle_dir(project, args);
+    // In a Cargo workspace of its own, the app can have its own folder too.
+    if bundles.starts_with(project.native_dir()) {
+        return None;
+    }
+    let app = bundles.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let build = if is_debug(args) { "cargo build" } else { "cargo build --release" };
     Some(format!(
         "{} is now the desktop app. Run `{build}` before you copy the server from there.",
@@ -659,15 +664,28 @@ fn replaced_server(project: &Project, config: &Config, args: &BuildArgs) -> Opti
 /// `.msi` and the NSIS `-setup.exe` on Windows.
 const DESKTOP_BUNDLES: [&str; 7] = ["deb", "rpm", "AppImage", "app", "dmg", "msi", "exe"];
 
-/// Where `tauri build` writes the desktop bundles: `target/release/bundle` in the project, or the
-/// Cargo target directory set by `CARGO_TARGET_DIR`, under the `--target` passed on to Tauri, such
-/// as `x86_64-pc-windows-msvc` for Windows installers built elsewhere.
+/// Where `tauri build` writes the desktop bundles: `release/bundle` in the native app's Cargo target
+/// directory, under the `--target` passed on to Tauri, such as `x86_64-pc-windows-msvc` for Windows
+/// installers built elsewhere.
 fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
-    let mut dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| project.path("target"));
+    let mut dir = target_dir(project)
+        .or_else(|| std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| project.path("target"));
     if let Some(target) = tauri_target(args) {
         dir.push(target);
     }
     dir.join(if is_debug(args) { "debug" } else { "release" }).join("bundle")
+}
+
+/// The target directory Cargo names for the native app, whose workspace and settings can move it.
+fn target_dir(project: &Project) -> Option<PathBuf> {
+    let args = ["metadata", "--no-deps", "--format-version", "1"];
+    let output = Process::new("cargo", "cargo", &args, project.native_dir_name()).command(project).output().ok()?;
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let dir = PathBuf::from(metadata["target_directory"].as_str()?);
+    // Cargo resolves links, as in macOS's /tmp.
+    let root = project.root.canonicalize().ok()?;
+    Some(dir.strip_prefix(root).map(|inside| project.root.join(inside)).unwrap_or(dir))
 }
 
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
@@ -798,7 +816,7 @@ mod tests {
     use clap::Parser;
     use lairport_config::Config;
 
-    use super::{built_for, for_one_kind_of_mac, newest, replaced_server};
+    use super::{built_for, bundle_dir, for_one_kind_of_mac, newest, replaced_server};
     use crate::project::Project;
     use crate::{BuildArgs, Cli, Command};
 
@@ -865,6 +883,35 @@ mod tests {
 
         config.app.name = "Acme Receipts".into();
         assert_eq!(warning(&config, "desktop"), None);
+    }
+
+    #[test]
+    fn desktop_bundles_are_where_cargo_builds_the_native_app() {
+        if std::env::var_os("CARGO_TARGET_DIR").is_some() {
+            return;
+        }
+        let app = tempfile::tempdir().unwrap();
+        let native = app.path().join("apps/native");
+        std::fs::create_dir_all(native.join("src")).unwrap();
+        std::fs::write(native.join("src/lib.rs"), "").unwrap();
+        let manifest = "[package]\nname = \"native\"\nversion = \"0.1.0\"\n";
+        std::fs::write(native.join("Cargo.toml"), manifest).unwrap();
+        let project = Project { root: app.path().into(), package_name: "receipts".into() };
+        let bundles = || bundle_dir(&project, &build("desktop"));
+        let config = Config::parse(
+            "[app]\nname = \"Receipts\"\nid = \"com.acme.receipts\"\n\n[server]\nurl = \"https://acme.com\"\n",
+            "lairport.toml",
+        )
+        .unwrap();
+
+        std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nmembers = [\"apps/native\"]\n").unwrap();
+        assert_eq!(bundles(), app.path().join("target/release/bundle"));
+        assert!(replaced_server(&project, &config, &build("desktop")).is_some());
+
+        std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nexclude = [\"apps/native\"]\n").unwrap();
+        std::fs::write(native.join("Cargo.toml"), format!("{manifest}\n[workspace]\n")).unwrap();
+        assert_eq!(bundles(), native.join("target/release/bundle"));
+        assert_eq!(replaced_server(&project, &config, &build("desktop")), None);
     }
 
     #[test]

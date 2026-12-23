@@ -25,8 +25,7 @@ pub fn without_comments(text: &str, quotes: &[u8]) -> String {
                 }
                 at = end;
             }
-            quote if quotes.contains(&quote) => at = string_end(bytes, at),
-            _ => at += 1,
+            _ => at = literal_end(bytes, at, quotes).unwrap_or(at + 1),
         }
     }
     // Only ASCII bytes were replaced, with ASCII spaces.
@@ -40,6 +39,10 @@ pub fn closing(text: &str, open: usize, quotes: &[u8]) -> Option<usize> {
     let mut depth = 0_usize;
     let mut at = open;
     while at < bytes.len() {
+        if let Some(end) = literal_end(bytes, at, quotes) {
+            at = end;
+            continue;
+        }
         match bytes[at] {
             b'[' | b'(' | b'{' => depth += 1,
             b']' | b')' | b'}' => {
@@ -47,10 +50,6 @@ pub fn closing(text: &str, open: usize, quotes: &[u8]) -> Option<usize> {
                 if depth == 0 {
                     return Some(at);
                 }
-            }
-            quote if quotes.contains(&quote) => {
-                at = string_end(bytes, at);
-                continue;
             }
             _ => {}
         }
@@ -66,14 +65,14 @@ pub fn open_brackets(text: &str, at: usize, quotes: &[u8]) -> Option<Vec<usize>>
     let mut open = Vec::new();
     let mut from = 0;
     while from < at {
+        if let Some(end) = literal_end(bytes, from, quotes) {
+            from = end;
+            continue;
+        }
         match bytes[from] {
             b'[' | b'(' | b'{' => open.push(from),
             b']' | b')' | b'}' => {
                 open.pop();
-            }
-            quote if quotes.contains(&quote) => {
-                from = string_end(bytes, from);
-                continue;
             }
             _ => {}
         }
@@ -82,14 +81,53 @@ pub fn open_brackets(text: &str, at: usize, quotes: &[u8]) -> Option<Vec<usize>>
     (from == at).then_some(open)
 }
 
-/// The offset just past the string that starts with the quote at `at`.
-fn string_end(bytes: &[u8], at: usize) -> usize {
+/// The offset just past the string that starts at `at`, or past a character such as `'"'` in Rust.
+/// `None` when none starts there. In JavaScript only a backtick's string goes on over lines, so
+/// another quote without its pair on the line is text, such as the apostrophe in `<p>Don't</p>`.
+fn literal_end(bytes: &[u8], at: usize, quotes: &[u8]) -> Option<usize> {
+    let is_rust = !quotes.contains(&b'\'');
     let quote = bytes[at];
+    if is_rust && quote == b'\'' {
+        return char_end(bytes, at);
+    }
+    if is_rust && quote == b'r' {
+        return raw_string_end(bytes, at);
+    }
+    if !quotes.contains(&quote) {
+        return None;
+    }
+    let one_line = !is_rust && quote != b'`';
     let mut at = at + 1;
     while at < bytes.len() && bytes[at] != quote {
+        if one_line && bytes[at] == b'\n' {
+            return None;
+        }
         at += if bytes[at] == b'\\' { 2 } else { 1 };
     }
-    (at + 1).min(bytes.len())
+    if one_line && at >= bytes.len() { None } else { Some((at + 1).min(bytes.len())) }
+}
+
+/// The offset just past the Rust character at `at`, or `None` for a lifetime.
+fn char_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let escaped = bytes.get(at + 1) == Some(&b'\\');
+    let from = at + if escaped { 3 } else { 2 };
+    // The longest are `'\u{10FFFF}'` and one character of four bytes.
+    let longest = if escaped { 9 } else { 4 };
+    let end = bytes.get(from..)?.iter().take(longest).position(|byte| *byte == b'\'')?;
+    let one = escaped || std::str::from_utf8(&bytes[at + 1..from + end]).is_ok_and(|text| text.chars().count() == 1);
+    one.then_some(from + end + 1)
+}
+
+/// The offset just past the raw string at `at`, such as `r#"a "b" c"#`.
+fn raw_string_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let hashes = bytes[at + 1..].iter().take_while(|byte| **byte == b'#').count();
+    let start = at + 1 + hashes;
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let end = [&b"\""[..], &b"#".repeat(hashes)].concat();
+    let length = bytes[start + 1..].windows(end.len()).position(|part| part == end)?;
+    Some(start + 1 + length + end.len())
 }
 
 #[cfg(test)]
@@ -104,6 +142,21 @@ mod tests {
         assert!(!blank.contains("ignored"));
         assert!(blank.contains("'http://x'"), "a // inside a string is not a comment");
         assert_eq!(blank.find('b'), js.find('b'));
+    }
+
+    #[test]
+    fn a_quote_that_starts_no_string_hides_nothing_after_it() {
+        let rust = r##"fn f<'a>(s: &'a str) { s.trim_matches('"'); s.split('\''); r#"a " b"#; r"C:\"; } // old"##;
+        let blank = without_comments(rust, b"\"");
+        assert!(blank.ends_with("}       ") && blank.contains("r#\"a \" b\"#"), "{blank}");
+        assert_eq!(closing("['[', '\\u{5b}', 'é']", 0, b"\""), Some(20));
+
+        for text in ["<p>Don't</p>\n/* old */ mobile", "<p>Don't</p> /* old */ mobile"] {
+            let blank = without_comments(text, b"\"'`");
+            assert!(!blank.contains("old") && blank.ends_with("mobile"), "{blank}");
+        }
+        let js = "a = 'b\\\n// c'; d = `\n// e`;";
+        assert_eq!(without_comments(js, b"\"'`"), js, "both strings go on over a line");
     }
 
     #[test]

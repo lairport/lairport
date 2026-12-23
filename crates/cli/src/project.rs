@@ -757,9 +757,11 @@ impl Project {
     }
 
     /// Whether `apps/native` has a Cargo workspace of its own, with its own `Cargo.lock`, rather
-    /// than sharing the server's.
+    /// than sharing the server's. Cargo also gives it one when the server's `exclude` lists it.
     pub fn native_workspace(&self) -> bool {
-        self.manifest(NATIVE_DIR).is_some_and(|doc| doc.contains_key("workspace"))
+        let excluded =
+            || self.workspace_excludes(NATIVE_DIR) && !self.workspace_members().iter().any(|dir| dir == NATIVE_DIR);
+        self.manifest(NATIVE_DIR).is_some_and(|doc| doc.contains_key("workspace") || excluded())
     }
 
     /// The `Cargo.lock` the server builds with. An app inside a parent workspace shares the parent's.
