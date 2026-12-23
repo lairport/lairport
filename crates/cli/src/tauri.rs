@@ -4,7 +4,6 @@
 //! a globally installed `cargo tauri`.
 
 use std::path::Path;
-use std::process::Command;
 
 use miette::{Result, miette};
 use semver::Version;
@@ -248,13 +247,6 @@ impl PackageManager {
         }
         args.extend(extra.iter().cloned());
         args
-    }
-
-    /// `install` as a command run in `root`.
-    pub fn install_command(self, root: &Path) -> Command {
-        let mut command = Command::new(crate::process::executable(self.name()));
-        command.arg("install").current_dir(root);
-        command
     }
 }
 

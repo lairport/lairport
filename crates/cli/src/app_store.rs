@@ -7,6 +7,8 @@ use miette::{Result, miette};
 use serde_json::{Value, json};
 use ureq::Agent;
 
+use crate::http;
+
 /// Overrides the App Store Connect host, for tests.
 const API_ENV: &str = "LAIRPORT_APPLE_API";
 
@@ -91,7 +93,7 @@ impl AppStore {
                 "cannot sign the App Store Connect token: {error}"
             )
         })?;
-        let agent = crate::http::agent();
+        let agent = http::agent();
         let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://api.appstoreconnect.apple.com".into());
         Ok(Self { agent, token, base })
     }
@@ -187,15 +189,17 @@ impl AppStore {
         let url = format!("{}{path}", self.base);
         let authorization = format!("Bearer {}", self.token);
         let response = match body {
-            Some(body) => self.agent.post(&url).header("Authorization", &authorization).send_json(body),
-            None if method == "GET" => self.agent.get(&url).header("Authorization", &authorization).call(),
-            None => self.agent.post(&url).header("Authorization", &authorization).send_empty(),
+            Some(body) => self.agent.post(&url).header("Authorization", &authorization).send_json(body).map(http::text),
+            None if method == "GET" => {
+                http::retry(|| self.agent.get(&url).header("Authorization", &authorization).call())
+            }
+            None => self.agent.post(&url).header("Authorization", &authorization).send_empty().map(http::text),
         };
-        let mut response = response.map_err(|error| {
+        let response = response.map_err(|error| {
             miette!(code = "app_store::network", help = "check your internet connection", "cannot {action}: {error}")
         })?;
         let status = response.status();
-        let body: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+        let body: Value = serde_json::from_str(response.body()).unwrap_or(Value::Null);
         if status.is_success() {
             return Ok(body);
         }

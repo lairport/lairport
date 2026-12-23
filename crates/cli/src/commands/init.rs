@@ -11,6 +11,7 @@ use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::{sync, upgrade};
+use crate::process::Process;
 use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url};
 use crate::tauri::{self, PackageManager};
 use crate::{skill, ui};
@@ -321,15 +322,10 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             ui::success(format!("Added {added} to package.json. Run `{}` to install them.", manager.install()))
         }
         Some(_) => {
-            ui::step(format!("Running {}...", ui::cyan(manager.install())));
-            match manager.install_command(&project.root).output() {
-                Ok(output) if output.status.success() => {
-                    ui::success(format!("Added {added} to package.json and installed them."))
-                }
-                result => {
-                    if let Ok(output) = result {
-                        eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
-                    }
+            // Run directly, not captured: a package manager shows its progress only in a terminal.
+            match Process::new("install", manager.name(), &["install"], "").run(&project) {
+                Ok(()) => ui::success(format!("Added {added} to package.json and installed them.")),
+                Err(_) => {
                     ui::error(format!("Added {added} to package.json, but `{}` failed.", manager.install()));
                     install_failed = true;
                 }

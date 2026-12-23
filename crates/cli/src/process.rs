@@ -1,7 +1,7 @@
 //! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
 
 use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write as _};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -72,30 +72,54 @@ impl Process {
 
     /// Runs the process in the foreground with its output shown, failing if it fails.
     pub fn run(&self, project: &Project) -> Result<()> {
-        self.attempt(project, None).map_err(|failure| failure.report)
+        let (status, output) = self.start(project, Show::Directly)?;
+        self.check(status, &output)
     }
 
     /// Runs the process like `run`, and once more when it fails with `flake` in its output: a
     /// known failure that happens now and then and passes when run again. `why` is said first.
     pub fn run_retrying(&self, project: &Project, flake: &str, why: &str) -> Result<()> {
-        match self.attempt(project, Some(flake)) {
-            Err(Failure { seen: true, .. }) => {
-                crate::ui::warn(why);
-                self.run(project)
-            }
-            result => result.map_err(|failure| failure.report),
+        if self.quiet {
+            return self.run(project);
         }
+        let (status, output) = self.start(project, Show::Copied)?;
+        if !status.success() && String::from_utf8_lossy(&output).contains(flake) {
+            crate::ui::warn(why);
+            return self.run(project);
+        }
+        self.check(status, &[])
     }
 
-    /// One run. With `watch`, the output passes through this process, which notes whether it
-    /// contained `watch`.
-    fn attempt(&self, project: &Project, watch: Option<&str>) -> std::result::Result<(), Failure> {
+    /// Runs the process with all its output shown on stderr as it arrives, and returns how it ended
+    /// and that output: stdout, then stderr. For a program whose exit status doesn't tell enough.
+    pub fn run_captured(&self, project: &Project) -> Result<(ExitStatus, String)> {
+        let (status, output) = self.start(project, Show::OnStderr)?;
+        Ok((status, String::from_utf8_lossy(&output).into_owned()))
+    }
+
+    /// Fails unless `status` is a success, after showing `hidden`, the output nobody saw yet.
+    fn check(&self, status: ExitStatus, hidden: &[u8]) -> Result<()> {
+        if status.success() {
+            return Ok(());
+        }
+        let _ = std::io::stderr().write_all(hidden);
+        Err(miette!(
+            code = "process::failed",
+            help = "the output above shows why; run `lairport doctor` if a tool is missing",
+            "`{}` failed ({status})",
+            self.display()
+        ))
+    }
+
+    /// One run, to its end. The output is empty when the process wrote it to the terminal itself.
+    fn start(&self, project: &Project, show: Show) -> Result<(ExitStatus, Vec<u8>)> {
         crate::ui::step(format!("Running {}...", crate::ui::cyan(self.display())));
+        let copied = show != Show::Directly;
         let mut command = self.command(project);
-        if self.quiet || watch.is_some() {
+        if self.quiet || copied {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
             // Piped, Cargo would drop its colors, which a terminal still shows.
-            if watch.is_some() && crate::ui::interactive() && std::env::var_os("CARGO_TERM_COLOR").is_none() {
+            if copied && crate::ui::interactive() && std::env::var_os("CARGO_TERM_COLOR").is_none() {
                 command.env("CARGO_TERM_COLOR", "always");
             }
         } else if crate::ui::json() {
@@ -121,7 +145,6 @@ impl Process {
             // stopped (SIGTTIN), and the build hangs after its work is done.
             command.stdin(Stdio::null());
         }
-        let seen = std::sync::atomic::AtomicBool::new(false);
         let result = command.spawn().and_then(|mut child| {
             let group = child.id() as i32;
             let _stop = forward
@@ -137,65 +160,48 @@ impl Process {
                 })
                 .transpose()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            match watch.filter(|_| !self.quiet) {
-                Some(flake) => {
-                    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-                    std::thread::scope(|scope| {
-                        let seen = &seen;
-                        let to_stdout = !crate::ui::json();
-                        scope.spawn(move || stdout.map(|from| echo(from, to_stdout, flake.as_bytes(), seen)));
-                        scope.spawn(move || stderr.map(|from| echo(from, false, flake.as_bytes(), seen)));
-                        child.wait()
-                    })
-                    .map(|status| std::process::Output {
-                        status,
-                        stdout: Vec::new(),
-                        stderr: Vec::new(),
-                    })
-                }
-                None => child.wait_with_output(),
+            if !copied {
+                return child.wait_with_output().map(|output| (output.status, [output.stdout, output.stderr].concat()));
             }
+            let (stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+            let to_stdout = show == Show::Copied && !crate::ui::json();
+            std::thread::scope(|scope| {
+                let stdout = scope.spawn(move || echo(stdout, to_stdout));
+                let stderr = scope.spawn(move || echo(stderr, false));
+                let status = child.wait()?;
+                let output = [stdout, stderr].map(|copy| copy.join().unwrap_or_default()).concat();
+                Ok((status, output))
+            })
         });
-        let (status, output) =
-            result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| Failure {
-                report: miette!(
-                    code = "process::spawn_failed",
-                    help = "run `lairport doctor` to check your toolchain",
-                    "cannot start `{}`: {error}",
-                    self.display()
-                ),
-                seen: false,
-            })?;
-        if status.success() {
-            return Ok(());
-        }
-        let _ = std::io::stderr().write_all(&output);
-        Err(Failure {
-            report: miette!(
-                code = "process::failed",
-                help = "the output above shows why; run `lairport doctor` if a tool is missing",
-                "`{}` failed ({status})",
+        result.map_err(|error| {
+            miette!(
+                code = "process::spawn_failed",
+                help = "run `lairport doctor` to check your toolchain",
+                "cannot start `{}`: {error}",
                 self.display()
-            ),
-            seen: seen.into_inner(),
+            )
         })
     }
 }
 
-/// A failed run, and whether its output held the text it was watched for.
-struct Failure {
-    report: miette::Report,
-    seen: bool,
+/// How a run's output reaches the terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Show {
+    /// The process writes it itself, unless it is `quiet`.
+    Directly,
+    /// It passes through this process, which keeps a copy.
+    Copied,
+    /// Like `Copied`, with the process's stdout on stderr too.
+    OnStderr,
 }
 
-/// Copies `from` to this process's stdout or stderr as it arrives, and sets `seen` once `text`
-/// passes, even split across reads.
-fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::sync::atomic::AtomicBool) {
+/// Copies `from` to this process's stdout or stderr as it arrives, and returns all of it.
+fn echo(mut from: impl Read, to_stdout: bool) -> Vec<u8> {
     let mut buffer = [0u8; 8192];
-    let mut tail: Vec<u8> = Vec::new();
+    let mut all = Vec::new();
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => return all,
             Ok(read) => &buffer[..read],
         };
         if to_stdout {
@@ -204,12 +210,7 @@ fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::
         } else {
             let _ = std::io::stderr().lock().write_all(read);
         }
-        tail.extend_from_slice(read);
-        if tail.windows(text.len()).any(|window| window == text) {
-            seen.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        let keep = tail.len().saturating_sub(text.len());
-        tail.drain(..keep);
+        all.extend_from_slice(read);
     }
 }
 
@@ -356,6 +357,19 @@ mod tests {
         let other = flaky("linker `cc` not found");
         assert!(other.run_retrying(&project(&dir), flake, "Again.").is_err(), "no second run");
         assert!(dir.path().join("ran").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_captured_returns_the_text_and_the_exit_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let process = Process::new("test", "sh", &["-c", "echo out; echo err >&2; exit 3"], "");
+        let (status, text) = process.run_captured(&project).unwrap();
+        assert_eq!((status.code(), text.as_str()), (Some(3), "out\nerr\n"));
+
+        let missing = Process::new("test", "no-such-program", &[], "");
+        assert!(missing.run_captured(&project).unwrap_err().to_string().starts_with("cannot start `no-such-program`"));
     }
 
     #[test]

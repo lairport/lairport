@@ -218,16 +218,8 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 eprintln!("  {line}");
             }
             // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
-            ui::step(format!("Running {}...", ui::cyan(altool.display())));
-            let output = altool
-                .command(&project)
-                .output()
-                .map_err(|error| miette!(code = "submit::altool", "cannot run xcrun altool: {error}"))?;
-            let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
-            eprint!("{text}");
-            if let Some(problem) =
-                altool_failure(&text).or_else(|| (!output.status.success()).then(|| output.status.to_string()))
-            {
+            let (status, text) = altool.run_captured(&project)?;
+            if let Some(problem) = altool_failure(&text).or_else(|| (!status.success()).then(|| status.to_string())) {
                 return Err(miette!(
                     code = "submit::altool",
                     help = "altool's output above has Apple's full message",

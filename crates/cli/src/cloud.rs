@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::commands::submit::{confirm_release, release_steps};
+use crate::http::Progress;
 use crate::play::Release;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write};
 use crate::{DesktopTarget, Platform, ui};
@@ -1069,8 +1070,7 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
     ui::step(format!("Uploading {} MB...", left.div_ceil(1_000_000).max(1)));
 
     let next = AtomicUsize::new(0);
-    let sent = AtomicU64::new(0);
-    let shown = AtomicU64::new(0);
+    let progress = Progress::new(left);
     let failure: Mutex<Option<miette::Report>> = Mutex::new(None);
     std::thread::scope(|scope| {
         for _ in 0..UPLOAD_THREADS.min(missing.len()) {
@@ -1081,14 +1081,9 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
                     }
                     let offset = (part - 1) * part_size;
                     let length = part_size.min(size - offset);
-                    if let Err(error) = send_part(cloud, id, tarball, part, offset, length) {
+                    if let Err(error) = send_part(cloud, id, tarball, part, offset, length, &progress) {
                         failure.lock().unwrap().get_or_insert(error);
                         return;
-                    }
-                    let percent = (sent.fetch_add(length, Ordering::Relaxed) + length) * 100 / left.max(1);
-                    // Every 10%, so a slow connection shows it is moving.
-                    if percent / 10 > shown.fetch_max(percent / 10, Ordering::Relaxed) {
-                        ui::info(format!("Uploaded {}%.", percent.min(100)));
                     }
                 }
             });
@@ -1100,7 +1095,15 @@ fn upload(cloud: &Cloud, id: &str, tarball: &Path, source: &Value) -> Result<()>
     }
 }
 
-fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, length: u64) -> Result<()> {
+fn send_part(
+    cloud: &Cloud,
+    id: &str,
+    tarball: &Path,
+    part: u64,
+    offset: u64,
+    length: u64,
+    progress: &Progress,
+) -> Result<()> {
     let mut bytes = vec![0; length as usize];
     std::fs::File::open(tarball)
         .and_then(|mut file| {
@@ -1113,11 +1116,13 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
         if attempt > 0 {
             std::thread::sleep(seconds(2 << attempt));
         }
+        let mut body = progress.reader(&bytes[..]);
         let response = cloud
             .agent
             .put(format!("{}/v1/builds/{id}/source/{part}", cloud.url))
             .header("Authorization", &cloud.auth())
-            .send(&bytes[..]);
+            .header("Content-Length", length)
+            .send(ureq::SendBody::from_reader(&mut body));
         match response {
             Ok(response) if response.status().is_success() => return Ok(()),
             Ok(mut response) => {
@@ -1128,6 +1133,7 @@ fn send_part(cloud: &Cloud, id: &str, tarball: &Path, part: u64, offset: u64, le
             }
             Err(error) => last = error.to_string(),
         }
+        body.undo();
     }
     Err(miette!(code = "cloud::upload_failed", "part {part} of the upload failed: {last}"))
 }
@@ -1426,7 +1432,7 @@ const SAME_BUILD: &str = "check your connection, then run the same command again
                           starts a second one";
 
 /// Waits before the next try: 2 seconds after the first failure, and up to 32.
-fn pause(failures: u32) {
+pub(crate) fn pause(failures: u32) {
     std::thread::sleep(seconds(2u64.pow(failures.min(5))));
 }
 

@@ -3034,6 +3034,154 @@ fn an_interrupted_profile_build_puts_the_files_back_too() {
     }
 }
 
+/// Saves a service account key in `home`, like the one Google Cloud Console downloads.
+fn save_play_key(home: &Path) {
+    let key = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+        .output()
+        .expect("openssl generates the test key");
+    let account = serde_json::json!({
+        "type": "service_account",
+        "client_email": "release@acme.iam.gserviceaccount.com",
+        "private_key": String::from_utf8(key.stdout).unwrap(),
+        "token_uri": "https://oauth2.googleapis.com/token",
+    });
+    std::fs::create_dir_all(home.join(".lairport")).unwrap();
+    std::fs::write(home.join(".lairport/google-play.json"), account.to_string()).unwrap();
+}
+
+/// Google Play's answer to the start of a resumable upload to `edit`: where to send the bundle.
+fn play_upload(server: &mut mockito::ServerGuard, edit: &str) -> mockito::Mock {
+    let path = format!("/upload/androidpublisher/v3/applications/com.acme.app/edits/{edit}/bundles");
+    let session = format!("{}/session", server.url());
+    server
+        .mock("POST", path.as_str())
+        .match_query(mockito::Matcher::UrlEncoded("uploadType".into(), "resumable".into()))
+        .with_header("location", &session)
+        .create()
+}
+
+/// `lairport submit android` for an app with the store build 7, `bundle`, and a Play that signs in and
+/// starts the edit `e`.
+fn play_submission(root: &Path, server: &mut mockito::ServerGuard, bundle: &[u8]) -> Command {
+    init(root);
+    let home = root.join("home");
+    save_play_key(&home);
+    kept_build(root, 7, bundle, |_| {});
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server.mock("POST", "/androidpublisher/v3/applications/com.acme.app/edits").with_body(r#"{"id":"e"}"#).create();
+    let mut command = cli(root);
+    crate::home(command.args(["submit", "android"]), &home)
+        .env("LAIRPORT_GOOGLE_API", server.url())
+        .env("LAIRPORT_CLOUD_SECOND_MS", "1");
+    command
+}
+
+#[test]
+fn submit_android_resumes_an_interrupted_upload() {
+    let app = laravel_app();
+    let mut server = mockito::Server::new();
+    // Two and a half parts of 8 MiB, with different bytes in each.
+    let bundle: Vec<u8> = (0..20u32 << 20).map(|at| (at >> 18) as u8).collect();
+    let mut command = play_submission(app.path(), &mut server, &bundle);
+    let part = |server: &mut mockito::ServerGuard, range: &str, sent: std::ops::Range<usize>| {
+        server
+            .mock("PUT", "/session")
+            .match_header("content-range", format!("bytes {range}/20971520").as_str())
+            .match_header("content-length", sent.len().to_string().as_str())
+            .match_body(bundle[sent].to_vec())
+    };
+    let mocks = [
+        server
+            .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/e/bundles?uploadType=resumable")
+            .match_header("x-upload-content-length", "20971520")
+            .with_header("location", &format!("{}/session", server.url()))
+            .create(),
+        part(&mut server, "0-8388607", 0..8388608).with_status(308).with_header("range", "bytes=0-8388607").create(),
+        part(&mut server, "8388608-16777215", 8388608..16777216).with_status(503).create(),
+        // Half of the part that failed had arrived.
+        part(&mut server, "*", 0..0).with_status(308).with_header("range", "bytes=0-12582911").create(),
+        part(&mut server, "12582912-20971519", 12582912..20971520).with_body(r#"{"versionCode":7}"#).create(),
+        server
+            .mock("PUT", "/androidpublisher/v3/applications/com.acme.app/edits/e/tracks/internal")
+            .with_body("{}")
+            .create(),
+        server.mock("POST", "/androidpublisher/v3/applications/com.acme.app/edits/e:commit").with_body("{}").create(),
+    ];
+    command
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Uploaded 40%.").count(1))
+        .stderr(predicate::str::contains("Uploaded 100%.").count(1))
+        .stderr(predicate::str::contains("Uploaded Acme version code 7 to the internal track"));
+    for mock in mocks {
+        mock.assert();
+    }
+}
+
+#[test]
+fn an_upload_that_cannot_go_on_deletes_the_edit() {
+    let app = laravel_app();
+    let mut server = mockito::Server::new();
+    let mut command = play_submission(app.path(), &mut server, b"signed bundle");
+    play_upload(&mut server, "e");
+    let refused = server.mock("PUT", "/session").with_status(503).expect(3).create();
+    let deleted = server.mock("DELETE", "/androidpublisher/v3/applications/com.acme.app/edits/e").create();
+    command
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("play::upload_stopped"))
+        .stderr(predicate::str::contains("Google Play answered 503"))
+        .stderr(predicate::str::contains("run the same command again"));
+    refused.assert();
+    deleted.assert();
+}
+
+#[test]
+fn a_failed_track_update_deletes_the_edit() {
+    let app = laravel_app();
+    let mut server = mockito::Server::new();
+    let mut command = play_submission(app.path(), &mut server, b"signed bundle");
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":7}"#).create();
+    let edit = "/androidpublisher/v3/applications/com.acme.app/edits/e";
+    server
+        .mock("PUT", format!("{edit}/tracks/internal").as_str())
+        .with_status(400)
+        .with_body(r#"{"error":{"message":"Release notes are too long."}}"#)
+        .create();
+    let deleted = server.mock("DELETE", edit).create();
+    let commit = server.mock("POST", format!("{edit}:commit").as_str()).expect(0).create();
+    command.assert().code(1).stderr(predicate::str::contains("Release notes are too long."));
+    deleted.assert();
+    commit.assert();
+}
+
+#[test]
+fn play_calls_are_tried_again_but_a_commit_is_not() {
+    let app = laravel_app();
+    let mut server = mockito::Server::new();
+    let edit = "/androidpublisher/v3/applications/com.acme.app/edits/e";
+    // Created first, so they answer before the working ones do.
+    let busy = [
+        server.mock("POST", "/token").with_status(503).expect(1).create(),
+        server.mock("POST", "/androidpublisher/v3/applications/com.acme.app/edits").with_status(429).expect(2).create(),
+    ];
+    let mut command = play_submission(app.path(), &mut server, b"signed bundle");
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":7}"#).create();
+    server.mock("PUT", format!("{edit}/tracks/internal").as_str()).with_body("{}").create();
+    let commit = server.mock("POST", format!("{edit}:commit").as_str()).with_status(503).expect(1).create();
+    // The release may be out, so its edit stays.
+    let deleted = server.mock("DELETE", edit).expect(0).create();
+    command.assert().code(1).stderr(predicate::str::contains("Google Play could not commit the release (503"));
+    for mock in busy {
+        mock.assert();
+    }
+    commit.assert();
+    deleted.assert();
+}
+
 #[test]
 fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let app = laravel_app();
@@ -3054,19 +3202,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .stderr(predicate::str::contains("Google Play needs a service account"))
         .stderr(predicate::str::contains("~/.lairport/google-play.json"));
 
-    // A service account key like the one Google Cloud Console downloads.
-    let key = std::process::Command::new("openssl")
-        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
-        .output()
-        .expect("openssl generates the test key");
-    let account = serde_json::json!({
-        "type": "service_account",
-        "client_email": "release@acme.iam.gserviceaccount.com",
-        "private_key": String::from_utf8(key.stdout).unwrap(),
-        "token_uri": "https://oauth2.googleapis.com/token",
-    });
-    std::fs::create_dir_all(home.join(".lairport")).unwrap();
-    std::fs::write(home.join(".lairport/google-play.json"), account.to_string()).unwrap();
+    save_play_key(&home);
 
     let mut server = mockito::Server::new();
     let api = "/androidpublisher/v3/applications/com.acme.app";
@@ -3083,8 +3219,10 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
             .match_header("authorization", "Bearer ya29.token")
             .with_body(r#"{"id":"edit-1"}"#)
             .create(),
+        play_upload(&mut server, "edit-1"),
         server
-            .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/edit-1/bundles?uploadType=media")
+            .mock("PUT", "/session")
+            .match_header("content-range", "bytes 0-12/13")
             .match_body("signed bundle")
             .with_body(r#"{"versionCode":7}"#)
             .create(),
@@ -3104,6 +3242,7 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Signing in to Google Play as release@acme.iam.gserviceaccount.com"))
+        .stderr(predicate::str::contains("Uploaded 100%."))
         .stderr(predicate::str::contains("Uploaded Acme version code 7 to the beta track on Google Play."));
     for mock in mocks {
         mock.assert();
@@ -3114,10 +3253,8 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let mut server = mockito::Server::new();
     server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
     server.mock("POST", format!("{api}/edits").as_str()).with_body(r#"{"id":"e"}"#).create();
-    server
-        .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/e/bundles?uploadType=media")
-        .with_body(r#"{"versionCode":8}"#)
-        .create();
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":8}"#).create();
     server.mock("PUT", format!("{api}/edits/e/tracks/internal").as_str()).with_body("{}").create();
     let refused = server
         .mock("POST", format!("{api}/edits/e:commit").as_str())
@@ -3142,10 +3279,8 @@ fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let mut server = mockito::Server::new();
     server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
     server.mock("POST", format!("{api}/edits").as_str()).with_body(r#"{"id":"e"}"#).create();
-    server
-        .mock("POST", "/upload/androidpublisher/v3/applications/com.acme.app/edits/e/bundles?uploadType=media")
-        .with_body(r#"{"versionCode":9}"#)
-        .create();
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":9}"#).create();
     server.mock("GET", format!("{api}/edits/e/details").as_str()).with_body(r#"{"defaultLanguage":"fr-FR"}"#).create();
     let staged = server
         .mock("PUT", format!("{api}/edits/e/tracks/production").as_str())
@@ -3211,6 +3346,7 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
         let mut command = cli(root);
         crate::home(command.args(["credentials", "ios", "check"]), &home)
             .env("LAIRPORT_APPLE_API", server)
+            .env("LAIRPORT_CLOUD_SECOND_MS", "1")
             .env("APPLE_API_KEY", "KEY1234567")
             .env("APPLE_API_ISSUER", "issuer-uuid");
         command
@@ -3241,6 +3377,8 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
     let mut server = mockito::Server::new();
     let token = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let seen = token.clone();
+    // App Store Connect is busy at first, and is asked again.
+    let busy = server.mock("GET", "/v1/bundleIds").match_query(mockito::Matcher::Any).with_status(503).create();
     let bundles = server
         .mock("GET", "/v1/bundleIds")
         .match_query(mockito::Matcher::UrlEncoded("filter[identifier]".into(), "com.acme.app".into()))
@@ -3302,6 +3440,7 @@ fn credentials_ios_check_signs_in_and_checks_the_app_record() {
             "com.acme.app belongs to team ABCDE12345, but ios.team_id in lairport.toml is FGHIJ67890.",
         ))
         .stderr(predicate::str::contains("App Store Connect has the app Acme"));
+    busy.assert();
     bundles.assert();
 
     // A key App Store Connect rejects says what to check.

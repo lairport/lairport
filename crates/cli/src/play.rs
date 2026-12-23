@@ -1,19 +1,26 @@
 //! A small Google Play Developer API client: it uploads an AAB to a track in one edit, signed in
 //! as a service account. https://developers.google.com/android-publisher/edits
 
+use std::fs::File;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
 use miette::{Result, miette};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use ureq::Agent;
+use ureq::http::Response;
+use ureq::{Agent, Body, SendBody};
 
-use crate::http;
+use crate::project::cannot_read;
+use crate::{cloud, http};
 
 /// Overrides the Google API hosts, for tests.
 const API_ENV: &str = "LAIRPORT_GOOGLE_API";
 const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
+
+/// How much of a bundle one request sends. Google takes multiples of 256 KiB.
+const PART: u64 = 8 * 1024 * 1024;
 
 /// The fields of a service account's JSON key that sign in.
 #[derive(Deserialize)]
@@ -102,10 +109,12 @@ impl Play {
                     "cannot sign the Google sign-in request: {error}"
                 )
             })?;
-        let response = agent
-            .post(&token_uri)
-            .send_form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &assertion)]);
-        let body = read(response, "sign in to Google")?;
+        let response = http::retry(|| {
+            agent
+                .post(&token_uri)
+                .send_form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &assertion)])
+        });
+        let body = check(response, "sign in to Google")?;
         let token = body["access_token"].as_str().ok_or_else(|| {
             miette!(
                 code = "play::no_token",
@@ -118,37 +127,160 @@ impl Play {
 
     /// Checks the account may release `package`: opens an edit and discards it, changing nothing.
     pub fn check(&self, package: &str) -> Result<()> {
-        let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);
-        let auth = format!("Bearer {}", self.token);
-        let edit = read(
-            self.agent.post(&format!("{app}/edits")).header("Authorization", &auth).send_empty(),
-            "start an edit",
-        )?;
-        if let Some(id) = edit["id"].as_str() {
-            read(
-                self.agent.delete(&format!("{app}/edits/{id}")).header("Authorization", &auth).call(),
-                "discard the edit",
-            )
-            .ok();
-        }
+        let edit = self.start_edit(package)?;
+        self.discard(package, &edit);
         Ok(())
     }
 
-    /// Uploads `bundle` and releases it on `track`, all in one edit that Play applies at once.
-    pub fn upload(&self, package: &str, bundle: &Path, track: &str, options: &Release) -> Result<Upload> {
-        let app = format!("{}/androidpublisher/v3/applications/{package}", self.base);
-        let auth = format!("Bearer {}", self.token);
+    fn app_url(&self, package: &str) -> String {
+        format!("{}/androidpublisher/v3/applications/{package}", self.base)
+    }
 
-        let edit = read(
-            self.agent.post(&format!("{app}/edits")).header("Authorization", &auth).send_empty(),
+    fn auth(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+
+    fn start_edit(&self, package: &str) -> Result<String> {
+        let url = format!("{}/edits", self.app_url(package));
+        let edit = check(
+            http::retry(|| self.agent.post(&url).header("Authorization", &self.auth()).send_empty()),
             "start an edit",
         )?;
-        let edit = edit["id"]
+        edit["id"]
             .as_str()
-            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no edit ID"))?
-            .to_owned();
+            .map(str::to_owned)
+            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no edit ID"))
+    }
 
-        let file = std::fs::File::open(bundle).map_err(|error| {
+    /// Deletes an edit that will not be committed. If that fails, Google drops the edit later.
+    fn discard(&self, package: &str, edit: &str) {
+        let url = format!("{}/edits/{edit}", self.app_url(package));
+        let _ = self.agent.delete(&url).header("Authorization", &self.auth()).call();
+    }
+
+    /// Sends `file` in parts, and returns Google's answer about the bundle. After an error it asks
+    /// Google how much arrived and goes on from there.
+    /// https://developers.google.com/android-publisher/upload#resumable
+    fn send_bundle(&self, package: &str, edit: &str, bundle: &Path, file: &File) -> Result<Value> {
+        const ACTION: &str = "upload the bundle";
+        let size = file.metadata().map_err(cannot_read(bundle))?.len();
+        // Google processes the bundle before it answers the last part.
+        let agent = http::agent_waiting(Duration::from_secs(600));
+        let url = format!(
+            "{}/upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=resumable",
+            self.base
+        );
+        let started = http::retry(|| {
+            self.agent
+                .post(&url)
+                .header("Authorization", &self.auth())
+                .header("X-Upload-Content-Type", "application/octet-stream")
+                .header("X-Upload-Content-Length", size)
+                .send_empty()
+        });
+        let session = started.as_ref().ok().and_then(|answer| answer.headers().get("location")?.to_str().ok());
+        let session = session.map(str::to_owned);
+        check(started, ACTION)?;
+        let session = session.ok_or_else(|| {
+            miette!(
+                code = "play::unexpected_answer",
+                help = "run the same command again; nothing was released",
+                "Google Play's answer has no address to upload the bundle to"
+            )
+        })?;
+
+        let progress = http::Progress::new(size);
+        // How much Google has, and the failures since that last grew.
+        let (mut arrived, mut failures) = (0, 0);
+        let mut ask = false;
+        loop {
+            let asked = ask || arrived >= size;
+            let length = if asked { 0 } else { PART.min(size - arrived) };
+            let range = match asked {
+                true => format!("bytes */{size}"),
+                false => format!("bytes {arrived}-{}/{size}", arrived + length - 1),
+            };
+            let mut from = file;
+            from.seek(SeekFrom::Start(arrived)).map_err(cannot_read(bundle))?;
+            let mut part = progress.reader(from.take(length));
+            let answer = agent
+                .put(&session)
+                // Google's 308 says how much arrived; it isn't a redirect.
+                .config()
+                .max_redirects(0)
+                .build()
+                .header("Content-Type", "application/octet-stream")
+                .header("Content-Range", range)
+                .header("Content-Length", length)
+                .send(SendBody::from_reader(&mut part));
+            let why = match answer {
+                Ok(answer) if answer.status() == 308 => {
+                    let now = received(&answer);
+                    progress.set(now);
+                    ask = false;
+                    let grew = now > arrived;
+                    arrived = now;
+                    if grew {
+                        failures = 0;
+                        continue;
+                    }
+                    if asked && now < size {
+                        continue;
+                    }
+                    "Google Play took none of the last part".to_owned()
+                }
+                Ok(answer) if cloud::transient(answer.status().as_u16()) => {
+                    format!("Google Play answered {}", answer.status())
+                }
+                Ok(mut answer) if answer.status().is_success() => match answer.body_mut().read_to_string() {
+                    Ok(text) => return Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
+                    Err(error) => error.to_string(),
+                },
+                // Google forgot this upload.
+                Ok(answer) if matches!(answer.status().as_u16(), 404 | 410) => {
+                    return Err(upload_stopped(&format!("Google Play answered {}", answer.status())));
+                }
+                Ok(answer) => return read(Ok(answer), ACTION),
+                Err(error) => error.to_string(),
+            };
+            failures += 1;
+            if failures == http::TRIES {
+                return Err(upload_stopped(&why));
+            }
+            cloud::pause(failures);
+            ask = true;
+        }
+    }
+
+    /// Uploads `bundle` to `edit`, and returns its version code and the release notes in the store
+    /// listing's own language.
+    fn prepare(
+        &self,
+        package: &str,
+        edit: &str,
+        bundle: &Path,
+        file: &File,
+        options: &Release,
+    ) -> Result<(u64, Option<Value>)> {
+        let uploaded = self.send_bundle(package, edit, bundle, file)?;
+        let version_code = uploaded["versionCode"]
+            .as_u64()
+            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no versionCode"))?;
+        let Some(text) = &options.notes else { return Ok((version_code, None)) };
+        let url = format!("{}/edits/{edit}/details", self.app_url(package));
+        let details = check(
+            http::retry(|| self.agent.get(&url).header("Authorization", &self.auth()).call()),
+            "read the app's default language",
+        )?;
+        let language = details["defaultLanguage"].as_str().unwrap_or("en-US");
+        Ok((version_code, Some(json!([{ "language": language, "text": text }]))))
+    }
+
+    /// Uploads `bundle` and releases it on `track`, all in one edit that Play applies at once. An
+    /// edit that fails before its commit is deleted. A commit is never sent again on a guess: when
+    /// its answer is lost, the release may be out.
+    pub fn upload(&self, package: &str, bundle: &Path, track: &str, options: &Release) -> Result<Upload> {
+        let file = File::open(bundle).map_err(|error| {
             miette!(
                 code = "play::cannot_read_bundle",
                 help = "build it again with `lairport build android --release`",
@@ -156,34 +288,10 @@ impl Play {
                 bundle.display()
             )
         })?;
-        // Google processes the bundle before it answers.
-        let uploaded = read(
-            http::agent_waiting(Duration::from_secs(600))
-                .post(&format!(
-                    "{}/upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media",
-                    self.base
-                ))
-                .header("Authorization", &auth)
-                .header("Content-Type", "application/octet-stream")
-                .send(ureq::SendBody::from_owned_reader(file)),
-            "upload the bundle",
-        )?;
-        let version_code = uploaded["versionCode"]
-            .as_u64()
-            .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no versionCode"))?;
-
-        // Release notes are written in the store listing's own language.
-        let notes = match &options.notes {
-            Some(text) => {
-                let details = read(
-                    self.agent.get(&format!("{app}/edits/{edit}/details")).header("Authorization", &auth).call(),
-                    "read the app's default language",
-                )?;
-                let language = details["defaultLanguage"].as_str().unwrap_or("en-US").to_owned();
-                Some(json!([{ "language": language, "text": text }]))
-            }
-            None => None,
-        };
+        let (app, auth) = (self.app_url(package), self.auth());
+        let edit = self.start_edit(package)?;
+        let discard = |_: &miette::Report| self.discard(package, &edit);
+        let (version_code, notes) = self.prepare(package, &edit, bundle, &file, options).inspect_err(discard)?;
         let release = |status: &str| {
             let mut release = json!({ "versionCodes": [version_code.to_string()], "status": status });
             if status == "inProgress" {
@@ -197,14 +305,18 @@ impl Play {
         let status = if options.rollout.is_some() { "inProgress" } else { "completed" };
         let tracks = format!("{app}/edits/{edit}/tracks/{track}");
         let commit = format!("{app}/edits/{edit}:commit");
-        read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release(status)), "release it")?;
+        let set_track = |status: &str| {
+            read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release(status)), "release it")
+                .inspect_err(discard)
+        };
+        set_track(status)?;
         let commit_edit =
             || read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release");
         match commit_edit() {
             Ok(_) => Ok(Upload { version_code, status, sent_for_review: true }),
             // An app that has never been released only takes draft releases.
             Err(error) if error.to_string().contains("draft") => {
-                read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release("draft")), "release it")?;
+                set_track("draft")?;
                 commit_edit()?;
                 Ok(Upload { version_code, status: "draft", sent_for_review: true })
             }
@@ -225,13 +337,33 @@ impl Play {
     }
 }
 
+/// How much of the bundle Google has, from the `Range: bytes=0-<last>` of its 308; without that
+/// header, nothing.
+fn received(answer: &Response<Body>) -> u64 {
+    let range = answer.headers().get("range").and_then(|range| range.to_str().ok());
+    range.and_then(|range| range.rsplit_once('-')?.1.parse::<u64>().ok()).map_or(0, |last| last + 1)
+}
+
+fn upload_stopped(why: &str) -> miette::Report {
+    miette!(
+        code = "play::upload_stopped",
+        help = "check your internet connection, then run the same command again; nothing was released",
+        "the upload to Google Play stopped: {why}"
+    )
+}
+
+/// Reads the response to a request that is sent once, then [`check`]s it.
+fn read(response: Result<Response<Body>, ureq::Error>, action: &str) -> Result<Value> {
+    check(response.map(http::text), action)
+}
+
 /// The JSON body of a successful response, or an error that says what Google Play answered.
-fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, action: &str) -> Result<Value> {
-    let mut response = response.map_err(|error| {
+fn check(response: Result<Response<String>, ureq::Error>, action: &str) -> Result<Value> {
+    let response = response.map_err(|error| {
         miette!(code = "submit::network", help = "check your internet connection", "cannot {action}: {error}")
     })?;
     let status = response.status();
-    let body: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+    let body: Value = serde_json::from_str(response.body()).unwrap_or(Value::Null);
     if status.is_success() {
         return Ok(body);
     }
