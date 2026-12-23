@@ -207,7 +207,7 @@ fn a_missing_required_key_is_reported() {
 
     assert_eq!(error.issues()[0].code(), "lairport_toml::invalid_type");
     let missing = |path: &str, line, help: &str| (path.into(), line, format!("`{path}` is missing"), Some(help.into()));
-    assert_eq!(summary(&error), [missing("app.id", Some(1), "add it, such as `id = \"com.acme.app\"`")]);
+    assert_eq!(summary(&error), [missing("app.id", Some(1), "add it, such as `id = \"com.acme.receipts\"`")]);
 
     // Each missing key is listed, and one that is only misspelled is listed once.
     let error = errors("[app]\nnme = \"Acme\"\n\n[[tabs]]\ntitle = \"Home\"\nicon = \"home\"\n");
@@ -215,7 +215,7 @@ fn a_missing_required_key_is_reported() {
         summary(&error),
         [
             ("app.nme".into(), Some(2), "unknown key `app.nme`".into(), Some("did you mean `name`?".into())),
-            missing("app.id", Some(1), "add it, such as `id = \"com.acme.app\"`"),
+            missing("app.id", Some(1), "add it, such as `id = \"com.acme.receipts\"`"),
             missing("tabs[0].path", Some(4), "add it, such as `path = \"/dashboard\"`"),
             missing("server", None, "add `[server]` to lairport.toml"),
         ]
@@ -416,7 +416,7 @@ fn every_broken_rule_is_reported_at_once() {
             (
                 "app.version".into(),
                 Some(4),
-                "`1.0` is not a valid version".into(),
+                "`1.0` is not a version".into(),
                 Some("use three numbers, such as `1.2.0`".into())
             ),
             (
@@ -1679,6 +1679,66 @@ fn the_android_manifest_gets_one_permission_block_that_follows_lairport_toml() {
                 "    <application\n        android:fullBackupContent=\"@xml/lairport_backup_rules\"\n        android:dataExtractionRules=\"@xml/lairport_data_extraction_rules\"\n        android:supportsRtl=\"true\"\n        android:enableOnBackInvokedCallback=\"true\"\n"
             )
     );
+}
+
+/// Google Play restricts these permissions, so the reason that iOS shows must not add them.
+#[test]
+fn only_photo_library_asks_android_for_the_users_photos() {
+    const READS: [&str; 2] = [
+        r#"<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />"#,
+        r#"<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />"#,
+    ];
+    let photos = format!("{MINIMAL}\n[permissions]\nphotos = \"Attach photos to expenses.\"\n");
+    let config = Config::parse(&photos, "lairport.toml").unwrap();
+    assert!(config.info_plist().contains("<key>NSPhotoLibraryUsageDescription</key>"));
+    assert_eq!(config.android_permissions(), [""; 0]);
+
+    let config = Config::parse(&format!("{MINIMAL}\n[android]\nphoto_library = true\n"), "lairport.toml").unwrap();
+    assert_eq!(config.android_permissions(), READS);
+    assert!(!config.info_plist().contains("NSPhotoLibraryUsageDescription"));
+}
+
+#[test]
+fn versions_are_semver() {
+    let numbers = "use three numbers, such as `1.2.0`";
+    for (version, help) in [
+        ("01.2.0", "use `1.2.0`"),
+        ("2026.01.05", "use `2026.1.5`"),
+        ("1.00.0", "use `1.0.0`"),
+        ("1.2", numbers),
+        ("1.2.0-beta", numbers),
+        ("1.2.0+7", numbers),
+        ("01.2.0-beta", numbers),
+        ("99999999999999999999.0.0", numbers),
+        ("099999999999999999999.0.0", numbers),
+        ("+1.2.0", numbers),
+        ("١.٢.٠", numbers),
+    ] {
+        let app = MINIMAL.replacen("[app]\n", &format!("[app]\nversion = \"{version}\"\n"), 1);
+        let minimum = MINIMAL.replacen("[app]\n", &format!("[app]\nminimum_version = \"{version}\"\n"), 1);
+        let rule = format!("{MINIMAL}\n[[rules]]\npatterns = [\"^/notes$\"]\nminimum_version = \"{version}\"\n");
+        for (key, source) in
+            [("app.version", app), ("app.minimum_version", minimum), ("rules[0].minimum_version", rule)]
+        {
+            let error = errors(&source);
+            let (path, _, message, found) = summary(&error).remove(0);
+            assert_eq!(path, key);
+            assert_eq!(message, format!("`{version}` is not a version"));
+            assert_eq!(found.as_deref(), Some(help), "{key} = {version}");
+        }
+    }
+
+    for version in ["2026.1.5", "0.0.0", "10.20.30"] {
+        let app = MINIMAL.replacen("[app]\n", &format!("[app]\nversion = \"{version}\"\n"), 1);
+        Config::parse(&app, "lairport.toml").unwrap();
+    }
+
+    // Editors use the schema's pattern, and agree.
+    let schema = lairport_config::json_schema();
+    let pattern =
+        regex::Regex::new(schema["$defs"]["App"]["properties"]["version"]["pattern"].as_str().unwrap()).unwrap();
+    assert!(["2026.1.5", "0.0.0", "10.20.30"].iter().all(|version| pattern.is_match(version)));
+    assert!(!["2026.01.05", "1.2", "1.2.0-beta", "١.٢.٠"].iter().any(|version| pattern.is_match(version)));
 }
 
 #[test]

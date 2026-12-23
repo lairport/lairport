@@ -6,7 +6,7 @@
 //!     r#"
 //!     [app]
 //!     name = "Acme"
-//!     id = "com.acme.app"
+//!     id = "com.acme.receipts"
 //!
 //!     [server]
 //!     url = "https://acme.com"

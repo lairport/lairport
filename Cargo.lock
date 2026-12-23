@@ -2186,6 +2186,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "strsim",

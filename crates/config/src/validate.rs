@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use semver::Version;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
@@ -18,7 +19,7 @@ fn re(pattern: &str) -> Regex {
 
 // The patterns below also go in the JSON Schema, so editors flag a bad value as it is typed.
 pub(crate) const APP_ID_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$";
-pub(crate) const SEMVER_PATTERN: &str = r"^\d+\.\d+\.\d+$";
+pub(crate) const SEMVER_PATTERN: &str = r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$";
 pub(crate) const MAJOR_MINOR_PATTERN: &str = r"^(\d+)\.(\d+)$";
 pub(crate) const TEAM_ID_PATTERN: &str = r"^[A-Z0-9]{10}$";
 pub(crate) const APP_STORE_ID_PATTERN: &str = r"^[0-9]+$";
@@ -45,7 +46,6 @@ pub(crate) const FEATURE_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]
 pub(crate) const VARIABLE_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$";
 
 static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_ID_PATTERN));
-static SEMVER: LazyLock<Regex> = LazyLock::new(|| re(SEMVER_PATTERN));
 static MAJOR_MINOR: LazyLock<Regex> = LazyLock::new(|| re(MAJOR_MINOR_PATTERN));
 static TEAM_ID: LazyLock<Regex> = LazyLock::new(|| re(TEAM_ID_PATTERN));
 static APP_STORE_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_STORE_ID_PATTERN));
@@ -141,14 +141,14 @@ const JAVA_KEYWORDS: [&str; 53] = [
 /// ```
 /// let problem = lairport_config::app_id_problem("com.new.app").unwrap();
 /// assert_eq!(problem, "`new` is a Java keyword, which Android rejects in app IDs; try `com.newapp.app`");
-/// assert_eq!(lairport_config::app_id_problem("com.acme.app"), None);
+/// assert_eq!(lairport_config::app_id_problem("com.acme.receipts"), None);
 /// ```
 pub fn app_id_problem(id: &str) -> Option<String> {
     // Android rejects `-` and Tauri rejects `_`, so an ID that builds everywhere has neither.
     let plain = id.replace(['-', '_'], "");
     if !APP_ID.is_match(&plain) {
         return Some(
-            "use reverse-DNS form with at least two segments, such as `com.acme.app`; each segment starts with a \
+            "use reverse-DNS form with at least two segments, such as `com.acme.receipts`; each segment starts with a \
              letter and uses only letters and digits"
                 .into(),
         );
@@ -290,14 +290,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         invalid(path("app.id"), format!("`{}` is not a valid app ID", app.id), "invalid app ID", Some(help));
     }
 
-    if !SEMVER.is_match(&app.version) {
-        invalid(
-            path("app.version"),
-            format!("`{}` is not a valid version", app.version),
-            "expected MAJOR.MINOR.PATCH",
-            Some("use three numbers, such as `1.2.0`".into()),
-        );
-    }
+    check_version(&app.version, path("app.version"), &mut invalid);
 
     if let Some(minimum) = &app.minimum_version {
         let at = path("app.minimum_version");
@@ -840,15 +833,23 @@ fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue>
     Some(Issue::new("lairport_toml::plugin_built_in", entry.clone(), message).label("built in").help(help))
 }
 
+/// Refuses what Tauri's own check would, and a suffix, which the App Store doesn't take.
 fn check_version(version: &str, at: KeyPath, invalid: &mut Report<'_>) {
-    if !SEMVER.is_match(version) {
-        invalid(
-            at,
-            format!("`{version}` is not a version"),
-            "expected MAJOR.MINOR.PATCH",
-            Some("use three numbers, such as `1.2.0`".into()),
-        );
+    let is_plain = |version: &str| Version::parse(version).is_ok_and(|v| v.pre.is_empty() && v.build.is_empty());
+    if is_plain(version) {
+        return;
     }
+    // A date such as `2026.01.05`.
+    let parts = version.split('.').map(|part| match part.trim_start_matches('0') {
+        "" if !part.is_empty() => "0",
+        number => number,
+    });
+    let without_zeros = parts.collect::<Vec<_>>().join(".");
+    let help = match is_plain(&without_zeros) {
+        true => format!("use `{without_zeros}`"),
+        false => "use three numbers, such as `1.2.0`".into(),
+    };
+    invalid(at, format!("`{version}` is not a version"), "expected MAJOR.MINOR.PATCH", Some(help));
 }
 
 fn validate_server(config: &Config, invalid: &mut Report<'_>) {

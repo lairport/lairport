@@ -163,11 +163,11 @@ pub struct App {
     /// The name shown under the app icon, 1 to 30 characters.
     #[schemars(extend("examples" = ["Acme"]))]
     pub name: String,
-    /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment
-    /// starts with a letter and uses only letters and digits, because Android rejects `-` and
-    /// Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in
-    /// `java` or `kotlin`.
-    #[schemars(regex(pattern = APP_ID_PATTERN), extend("examples" = ["com.acme.app"]))]
+    /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.receipts`. Each
+    /// segment starts with a letter and uses only letters and digits, because Android rejects `-`
+    /// and Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end
+    /// in `java` or `kotlin`.
+    #[schemars(regex(pattern = APP_ID_PATTERN), extend("examples" = ["com.acme.receipts"]))]
     pub id: String,
     /// The version users see, as `MAJOR.MINOR.PATCH`.
     #[serde(default = "default_version")]
@@ -353,7 +353,7 @@ pub struct Ios {
     #[serde(default = "default_ipad")]
     pub ipad: bool,
     /// Extra entitlements, such as
-    /// `"com.apple.security.application-groups" = ["group.com.acme.app"]`. Strings, numbers,
+    /// `"com.apple.security.application-groups" = ["group.com.acme.receipts"]`. Strings, numbers,
     /// booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts`
     /// set their own. Turn on the matching capability for your App ID at
     /// <https://developer.apple.com/account>.
@@ -446,6 +446,12 @@ pub struct Android {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(inner(regex(pattern = FEATURE_PATTERN)), extend("examples" = [["android.hardware.camera"]]))]
     pub required_features: Vec<String>,
+    /// Whether the app may ask to read every photo on the phone, for a plugin of your own that lists
+    /// them. Google Play allows it only for an app whose main purpose needs it often, such as a
+    /// photo editor, and asks you to declare why. Picking photos with `native.gallery` or a file
+    /// input needs no permission.
+    #[serde(default)]
+    pub photo_library: bool,
     /// `<meta-data>` entries for the app's manifest, such as
     /// `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the
     /// environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`,
@@ -461,6 +467,7 @@ impl Default for Android {
             target_sdk: None,
             compile_sdk: None,
             required_features: Vec::new(),
+            photo_library: false,
             meta_data: Default::default(),
         }
     }
@@ -593,7 +600,8 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["Record voice notes."]))]
     pub microphone: Option<String>,
-    /// Why the app reads the photo library.
+    /// Why the app reads the photo library, which iOS shows. An app that only lets the user pick
+    /// photos needs no permission. On Android, set `android.photo_library` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("examples" = ["Attach photos to expenses."]))]
     pub photos: Option<String>,
@@ -759,7 +767,9 @@ pub struct Plugins {
     #[serde(default)]
     pub review: bool,
     /// Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for
-    /// `native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.
+    /// `native.secureStorage`. Any script on your app's pages can read a plain secret, so keep
+    /// long-lived tokens on your server where you can. A paid plugin, from the `lairport` Cargo
+    /// registry.
     #[serde(default)]
     pub secure_storage: bool,
     /// The system share sheet for text, links, and files, for `native.share`. Without it,

@@ -32,7 +32,8 @@
       "$ref": "#/$defs/Android",
       "description": "Android settings.",
       "default": {
-        "min_sdk": 24
+        "min_sdk": 24,
+        "photo_library": false
       }
     },
     "desktop": {
@@ -233,16 +234,16 @@
         },
         "id": {
           "type": "string",
-          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`.",
+          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.receipts`. Each\nsegment starts with a letter and uses only letters and digits, because Android rejects `-`\nand Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end\nin `java` or `kotlin`.",
           "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$",
           "examples": [
-            "com.acme.app"
+            "com.acme.receipts"
           ]
         },
         "version": {
           "type": "string",
           "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
-          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
           "default": "1.0.0"
         },
         "minimum_version": {
@@ -251,7 +252,7 @@
             "null"
           ],
           "description": "The oldest version of the app your server still serves, such as `1.2.0`, on routes with the\n`lairport::minimum_version` middleware. Older apps get a page that asks the user to update.\nA deploy changes it. Raise it only when every store offers that version to everyone, staged\nrollouts included. Without it, your server serves every version. For the oldest iOS version,\nuse `[ios] minimum_version`.",
-          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
           "examples": [
             "1.2.0"
           ]
@@ -499,7 +500,7 @@
         "entitlements": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Extra entitlements, such as\n`\"com.apple.security.application-groups\" = [\"group.com.acme.app\"]`. Strings, numbers,\nbooleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts`\nset their own. Turn on the matching capability for your App ID at\n<https://developer.apple.com/account>."
+          "description": "Extra entitlements, such as\n`\"com.apple.security.application-groups\" = [\"group.com.acme.receipts\"]`. Strings, numbers,\nbooleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts`\nset their own. Turn on the matching capability for your App ID at\n<https://developer.apple.com/account>."
         },
         "privacy": {
           "$ref": "#/$defs/Privacy",
@@ -630,6 +631,11 @@
               "android.hardware.camera"
             ]
           ]
+        },
+        "photo_library": {
+          "type": "boolean",
+          "description": "Whether the app may ask to read every photo on the phone, for a plugin of your own that lists\nthem. Google Play allows it only for an app whose main purpose needs it often, such as a\nphoto editor, and asks you to declare why. Picking photos with `native.gallery` or a file\ninput needs no permission.",
+          "default": false
         },
         "meta_data": {
           "type": "object",
@@ -823,7 +829,7 @@
             "string",
             "null"
           ],
-          "description": "Why the app reads the photo library.",
+          "description": "Why the app reads the photo library, which iOS shows. An app that only lets the user pick\nphotos needs no permission. On Android, set `android.photo_library` too.",
           "examples": [
             "Attach photos to expenses."
           ]
@@ -1052,7 +1058,7 @@
         },
         "secure-storage": {
           "type": "boolean",
-          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`native.secureStorage`. A paid plugin, from the `lairport` Cargo registry.",
+          "description": "Secrets such as API tokens, kept in the iOS Keychain and the Android Keystore for\n`native.secureStorage`. Any script on your app's pages can read a plain secret, so keep\nlong-lived tokens on your server where you can. A paid plugin, from the `lairport` Cargo\nregistry.",
           "default": false
         },
         "share": {
@@ -1595,7 +1601,7 @@
             "null"
           ],
           "description": "The oldest version of the app that gets this rule, such as `1.2.0`, for a page that needs\nsomething new in the app, such as a native screen. Your server leaves the rule out for older\nversions. Without it, every version gets the rule.",
-          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
           "examples": [
             "1.2.0"
           ]
@@ -1881,16 +1887,16 @@
             },
             "id": {
               "type": "string",
-              "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`.",
+              "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.receipts`. Each\nsegment starts with a letter and uses only letters and digits, because Android rejects `-`\nand Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end\nin `java` or `kotlin`.",
               "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$",
               "examples": [
-                "com.acme.app"
+                "com.acme.receipts"
               ]
             },
             "version": {
               "type": "string",
               "description": "The version users see, as `MAJOR.MINOR.PATCH`.",
-              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
               "default": "1.0.0"
             },
             "minimum_version": {
@@ -1899,7 +1905,7 @@
                 "null"
               ],
               "description": "The oldest version of the app your server still serves, such as `1.2.0`, on routes with the\n`lairport::minimum_version` middleware. Older apps get a page that asks the user to update.\nA deploy changes it. Raise it only when every store offers that version to everyone, staged\nrollouts included. Without it, your server serves every version. For the oldest iOS version,\nuse `[ios] minimum_version`.",
-              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
               "examples": [
                 "1.2.0"
               ]
@@ -2028,7 +2034,8 @@
           "$ref": "#/$defs/Android",
           "description": "Android settings.",
           "default": {
-            "min_sdk": 24
+            "min_sdk": 24,
+            "photo_library": false
           }
         },
         "desktop": {
