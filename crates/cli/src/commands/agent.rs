@@ -84,14 +84,10 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
     }
 
     if dry_run {
-        if !ui::json() {
-            for path in &written {
-                println!("{} {path}", if root.join(path).exists() { "changed" } else { "added  " });
-            }
-            for path in &deleted {
-                println!("deleted {path}");
-            }
-        }
+        let write = |path: &String| format!("{} {path}", if root.join(path).exists() { "change" } else { "create" });
+        let mut steps: Vec<String> = written.iter().map(write).collect();
+        steps.extend(deleted.iter().map(|path| format!("delete {path}")));
+        ui::plan("lairport agent pull would:", &steps);
         ui::info(format!(
             "{name} would write {} and delete {}. Nothing was written.",
             files(written.len()),

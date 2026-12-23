@@ -246,7 +246,7 @@ fn list(cloud: &Cloud, project: &Project, config: &Config, profiles: &Value, env
     let width = rows.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
     for (name, from, keys) in &rows {
         let environment = if paired(name) { format!("  + the {name} environment") } else { String::new() };
-        println!("{name:<width$}  {from:<13}  {}{environment}", keys.join(", "));
+        ui::out_line(format!("{name:<width$}  {from:<13}  {}{environment}", keys.join(", ")));
     }
     if rows.len() <= 3 {
         ui::next_steps(&[(

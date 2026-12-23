@@ -54,12 +54,12 @@ fn outdated(project: &Project, config: &Config, platform: Platform) -> Option<&'
 }
 
 /// The commands `prepare` runs, in order.
-pub fn steps(project: &Project, config: &Config, platform: Platform) -> Vec<Process> {
-    let mut steps = Vec::new();
+fn commands(project: &Project, config: &Config, platform: Platform) -> Vec<Process> {
+    let mut commands = Vec::new();
     if let Some(dir) = gen_dir(platform)
         && (!project.native_dir().join(dir).exists() || outdated(project, config, platform).is_some())
     {
-        steps.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
+        commands.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
     }
     let icon = project.path(&config.icon.source);
     if icon.exists() {
@@ -69,19 +69,19 @@ pub fn steps(project: &Project, config: &Config, platform: Platform) -> Vec<Proc
         let mut step = tauri::process(project, "icon", &["icon", &icon, "--output", "icons"]);
         // It also writes desktop and other-platform icons, one line each; show its output only on failure.
         step.quiet = true;
-        steps.push(step);
+        commands.push(step);
         // Linux menus use 256 and 512 px icons, which `tauri icon` writes only when asked.
         if platform == Platform::Desktop {
             let sizes = ["icon", &icon, "--output", "icons", "--png", "256", "--png", "512"];
             let mut step = tauri::process(project, "icon", &sizes);
             step.quiet = true;
-            steps.push(step);
+            commands.push(step);
         }
     }
-    steps
+    commands
 }
 
-/// Checks the toolchain `platform` needs, runs [`steps`], and syncs again so the new native
+/// Checks the toolchain `platform` needs, runs [`commands`], and syncs again so the new native
 /// project gets `lairport.toml`'s permissions and `icons/icon.png` stays the 1024px source.
 pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result<()> {
     check_toolchain(project, platform)?;
@@ -101,8 +101,8 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
         std::fs::remove_dir_all(&dir)
             .map_err(|error| miette!(code = "native::cannot_remove", "cannot remove {}: {error}", dir.display()))?;
     }
-    for step in steps(project, config, platform) {
-        step.run(project)?;
+    for command in commands(project, config, platform) {
+        command.run(project)?;
     }
     if platform == Platform::Ios {
         flatten_ios_icons(project, config)?;
@@ -226,18 +226,18 @@ pub fn needs_llvm_tools() -> bool {
     !objcopy.is_some_and(|path| path.exists())
 }
 
-/// Prints the prepare steps for `--dry-run`.
-pub fn print_steps(project: &Project, config: &Config, platform: Platform) {
+/// What [`prepare`] would do, for `--dry-run`.
+pub fn steps(project: &Project, config: &Config, platform: Platform) -> Vec<String> {
+    let mut steps = Vec::new();
     if let (Some(reason), Some(dir)) = (outdated(project, config, platform), gen_dir(platform)) {
-        eprintln!("  remove {}/{dir}, which {reason}", project.native_dir_name());
+        steps.push(format!("remove {}/{dir}, which {reason}", project.native_dir_name()));
     }
     if platform == Platform::Ios && needs_llvm_tools() {
-        eprintln!("  rustup component add llvm-tools");
+        steps.push("rustup component add llvm-tools".to_owned());
     }
-    for step in steps(project, config, platform) {
-        eprintln!("  {}", step.display());
-    }
-    eprintln!("  {}", ui::dim("lairport sync"));
+    steps.extend(commands(project, config, platform).iter().map(Process::display));
+    steps.push("lairport sync".to_owned());
+    steps
 }
 
 #[cfg(test)]

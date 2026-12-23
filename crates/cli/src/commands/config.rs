@@ -14,12 +14,12 @@ use crate::ui;
 pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
     match command {
         ConfigCommand::Schema if ui::json() => ui::data("schema", lairport_config::json_schema()),
-        ConfigCommand::Schema => println!("{}", pretty(&lairport_config::json_schema())),
+        ConfigCommand::Schema => ui::out_line(pretty(&lairport_config::json_schema())),
         ConfigCommand::PathConfig => {
             let config = Project::find(cwd)?.config()?;
             match ui::json() {
                 true => ui::data("path_configuration", config.path_configuration()),
-                false => println!("{}", pretty(&config.path_configuration())),
+                false => ui::out_line(pretty(&config.path_configuration())),
             }
         }
         ConfigCommand::Set { key, value } => set(&Project::find(cwd)?, &key, &value)?,

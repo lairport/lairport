@@ -527,14 +527,16 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             }
         }
     }
+    // The emulator or simulator a dry run would start.
+    let mut steps = Vec::new();
     // Started before the plan, so it is connected when dev picks a device, and stopped when dev
     // ends, on Ctrl+C too, as it is dropped.
     let _emulator = match args.platform {
-        Some(Platform::Android) => start_emulator(&config, &mut args)?,
+        Some(Platform::Android) => start_emulator(&config, &mut args, &mut steps)?,
         _ => None,
     };
     let ios = match args.platform {
-        Some(Platform::Ios) => pick_ios_device(&mut args)?,
+        Some(Platform::Ios) => pick_ios_device(&mut args, &mut steps)?,
         _ => None,
     };
     // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
@@ -563,13 +565,12 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
 
     if args.dry_run {
-        ui::heading("lairport dev would run:");
         if let Some(platform) = args.platform {
-            crate::native::print_steps(&project, &config, platform);
+            steps.extend(crate::native::steps(&project, &config, platform));
         }
-        for process in reverse(&endpoints, false).iter().chain(&processes) {
-            eprintln!("  {}", process.display());
-        }
+        steps.extend(reverse(&endpoints, false).iter().chain(&processes).map(Process::display));
+        ui::plan("lairport dev would run:", &steps);
+        ui::data("app_url", &open);
         eprintln!("  App URL: {open}");
         return Ok(0);
     }
@@ -903,8 +904,13 @@ fn port_owner(port: u16) -> Option<String> {
 }
 
 /// For `dev android`: starts the emulator `--device` asks for, by AVD name or as `emulator`, or,
-/// with nothing connected, offers to start one. Points `--device` at the running emulator.
-fn start_emulator(config: &Config, args: &mut DevArgs) -> Result<Option<android::StartedEmulator>> {
+/// with nothing connected, offers to start one. Points `--device` at the running emulator. A dry
+/// run only adds the start to `steps`.
+fn start_emulator(
+    config: &Config,
+    args: &mut DevArgs,
+    steps: &mut Vec<String>,
+) -> Result<Option<android::StartedEmulator>> {
     let connected = android::devices();
     let avds = android::avd_names();
     let wanted = args.device.clone();
@@ -936,7 +942,7 @@ fn start_emulator(config: &Config, args: &mut DevArgs) -> Result<Option<android:
         _ => return Ok(None),
     };
     if args.dry_run {
-        ui::info(format!("dev would start the {avd} emulator first."));
+        steps.push(format!("start the {avd} emulator"));
         args.device = None;
         return Ok(None);
     }
@@ -988,8 +994,8 @@ fn choose_avd(config: &Config, avds: &[String]) -> Result<String> {
 
 /// For `dev ios`: the iPhone or simulator `--device` names, else the connected iPhone, else a
 /// simulator, which it starts. Points `--device` at its whole name, so Tauri never asks. `None`
-/// without Xcode.
-fn pick_ios_device(args: &mut DevArgs) -> Result<Option<devices::Device>> {
+/// without Xcode. A dry run only adds the start to `steps`.
+fn pick_ios_device(args: &mut DevArgs, steps: &mut Vec<String>) -> Result<Option<devices::Device>> {
     if ios::xcrun().is_none() {
         return Ok(None);
     }
@@ -1047,7 +1053,10 @@ fn pick_ios_device(args: &mut DevArgs) -> Result<Option<devices::Device>> {
     }
     // Tauri starts a simulator that --device names.
     if wanted.is_none() && !picked.running() {
-        start_simulator(&picked, args.dry_run);
+        match args.dry_run {
+            true => steps.push(format!("start the {} simulator", picked.name)),
+            false => start_simulator(&picked),
+        }
     }
     args.device = Some(picked.name.clone());
     Ok(Some(picked))
@@ -1078,11 +1087,7 @@ fn choose_simulator(simulators: &[devices::Device]) -> Result<devices::Device> {
 }
 
 /// Boots the simulator and opens Simulator.
-fn start_simulator(simulator: &devices::Device, dry_run: bool) {
-    if dry_run {
-        ui::info(format!("dev would start the {} simulator first.", simulator.name));
-        return;
-    }
+fn start_simulator(simulator: &devices::Device) {
     ui::step(format!("Starting the {} simulator...", simulator.name));
     if let Some(xcrun) = ios::xcrun() {
         let _ = output_within(Command::new(xcrun).args(["simctl", "boot", &simulator.id]), Duration::from_secs(120));

@@ -7,7 +7,7 @@
 //! command's own data from [`data`], every message it showed, and its next steps.
 
 use std::fmt::Display;
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal, Write as _};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,8 +61,42 @@ pub fn json_output(ok: bool, error: Option<Value>) -> Value {
 
 /// Prints the command's JSON document to stdout.
 pub fn print_json(ok: bool, error: Option<Value>) {
-    let text = serde_json::to_string_pretty(&json_output(ok, error)).expect("JSON values always serialize");
-    println!("{text}");
+    print_document(&json_output(ok, error));
+}
+
+/// Prints one JSON document to stdout. A reader that closed the pipe leaves the command its own
+/// exit code, unlike [`out`].
+pub fn print_document(document: &Value) {
+    match write_stdout(&format!("{document:#}\n")) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => stdout_failed(&error),
+        _ => {}
+    }
+}
+
+/// Prints data to stdout as it is. Ends the command when the reader has read enough and closed the
+/// pipe, as `head` does; `print!` would panic.
+pub fn out(text: impl Display) {
+    match write_stdout(&text.to_string()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => std::process::exit(0),
+        Err(error) => stdout_failed(&error),
+    }
+}
+
+/// Prints one line of data to stdout, like [`out`].
+pub fn out_line(text: impl Display) {
+    out(format_args!("{text}\n"));
+}
+
+fn write_stdout(text: &str) -> std::io::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()
+}
+
+fn stdout_failed(why: &std::io::Error) -> ! {
+    error(format!("Cannot write the output: {why}. Check where stdout goes, such as a file on a full disk."));
+    std::process::exit(1)
 }
 
 fn marked(level: &str, marker: &str, color: AnsiColors, message: impl Display) {
@@ -111,6 +145,19 @@ pub fn dim(message: impl Display) -> String {
 
 pub fn cyan(message: impl Display) -> String {
     message.if_supports_color(Stderr, |t| t.cyan()).to_string()
+}
+
+/// Prints what `--dry-run` would do, one step per line, and records it for `--json`.
+pub fn plan(title: &str, steps: &[String]) {
+    data("dry_run", true);
+    data("steps", steps);
+    if steps.is_empty() {
+        return;
+    }
+    heading(title);
+    for step in steps {
+        eprintln!("  {step}");
+    }
 }
 
 /// Prints numbered next steps, such as the commands to run after `init`.

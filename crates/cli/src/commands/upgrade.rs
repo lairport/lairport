@@ -594,6 +594,10 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     ui::data("commands", &commands);
     let old_names = old_names(&project, &changes);
     ui::data("old_names", &old_names);
+    if args.dry_run {
+        let commands = commands.iter().map(|command| format!("run {command}"));
+        ui::plan("lairport upgrade would:", &summary.iter().cloned().chain(commands).collect::<Vec<_>>());
+    }
 
     if summary.is_empty() && commands.is_empty() {
         if installs {
@@ -614,13 +618,6 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         return Ok(list_old_names(&old_names));
     }
     if args.dry_run {
-        ui::heading("lairport upgrade would:");
-        for line in &summary {
-            eprintln!("  {line}");
-        }
-        for command in &commands {
-            eprintln!("  run {command}");
-        }
         return Ok(list_old_names(&old_names));
     }
 

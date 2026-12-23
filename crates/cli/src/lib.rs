@@ -1,6 +1,9 @@
 //! The `lairport` CLI. [`main`] parses arguments and renders errors; every command lives in
 //! [`commands`]. The `lairport` binary, and `lairport-cli`'s, only call [`main`].
 
+// `print!` panics when the reader closes the pipe, as `head` does. Use `ui::out` or `ui::out_line`.
+#![deny(clippy::print_stdout)]
+
 mod android;
 mod app_store;
 mod artifact;
@@ -1291,7 +1294,7 @@ pub fn main() -> ExitCode {
                 "messages": [],
                 "next_steps": [],
             });
-            println!("{output:#}");
+            ui::print_document(&output);
             return ExitCode::from(2);
         }
         Err(error) => {

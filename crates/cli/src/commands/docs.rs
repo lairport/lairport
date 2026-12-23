@@ -25,7 +25,7 @@ pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
             ui::data("url", &url);
             ui::info("You're not in a Laravel Rust app, so here are the docs online.");
             if !ui::json() {
-                println!("{url}");
+                ui::out_line(url);
             }
             return Ok(0);
         }
@@ -35,7 +35,7 @@ pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
     ui::data("path", dir.display().to_string());
     if args.path {
         if !ui::json() {
-            println!("{}", dir.display());
+            ui::out_line(dir.display());
         }
         return Ok(0);
     }
@@ -48,7 +48,7 @@ pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
         if !ui::json() {
             let width = pages.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
             for (name, title) in &pages {
-                println!("{name:<width$}  {title}");
+                ui::out_line(format!("{name:<width$}  {title}"));
             }
         }
         ui::info("Run `lairport docs <topic>` to read one, such as `lairport docs push-notifications`.");
@@ -70,7 +70,7 @@ pub fn run(cwd: &Path, args: DocsArgs) -> Result<u8> {
     ui::data("topic", &topic);
     ui::data("markdown", &text);
     if !ui::json() {
-        print!("{text}");
+        ui::out(text);
     }
     Ok(0)
 }

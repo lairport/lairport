@@ -159,9 +159,8 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     );
 
     if dry_run {
-        ui::heading("lairport credentials android create would:");
-        eprintln!("  {}", process.display());
-        eprintln!("  write {} with a new random password", shown(&properties));
+        let steps = [process.display(), format!("write {} with a new random password", shown(&properties))];
+        ui::plan("lairport credentials android create would:", &steps);
         return Ok(0);
     }
 

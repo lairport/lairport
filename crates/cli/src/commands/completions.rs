@@ -25,7 +25,7 @@ pub fn run(shell: Shell) -> Result<u8> {
     if !output.status.success() || output.stdout.is_empty() {
         return Err(miette!(code = "completions::failed", "cannot write the {name} completion script"));
     }
-    print!("{}", String::from_utf8_lossy(&output.stdout));
+    ui::out(String::from_utf8_lossy(&output.stdout));
     ui::data("shell", name);
     Ok(0)
 }

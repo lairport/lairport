@@ -396,9 +396,9 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     let build = tauri_build(&project, &config, &args)?;
 
     if args.dry_run {
-        ui::heading("lairport build would run:");
-        native::print_steps(&project, &config, args.platform);
-        eprintln!("  {}", build.display());
+        let mut steps = native::steps(&project, &config, args.platform);
+        steps.push(build.display());
+        ui::plan("lairport build would run:", &steps);
         return Ok(0);
     }
 

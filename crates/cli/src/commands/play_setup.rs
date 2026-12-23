@@ -55,11 +55,12 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
                     "gcloud is not on your PATH, so these commands won't run yet. Install it from https://cloud.google.com/sdk/docs/install, or add its bin folder to PATH.",
                 );
             }
-            ui::heading("lairport credentials android setup would:");
-            for step in steps.iter().chain([&key_step]) {
-                eprintln!("  {}", shown(step));
-            }
-            eprintln!("  wait for you to invite {email} in Play Console, then check it can reach {}", config.app.id);
+            let mut would: Vec<String> = steps.iter().chain([&key_step]).map(|step| shown(step)).collect();
+            would.push(format!(
+                "wait for you to invite {email} in Play Console, then check it can reach {}",
+                config.app.id
+            ));
+            ui::plan("lairport credentials android setup would:", &would);
             return Ok(0);
         }
         signed_in_to_gcloud()?;
@@ -92,8 +93,8 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
     } else {
         ui::info(format!("Using the service account key in {}.", key_path.display()));
         if dry_run {
-            ui::heading("lairport credentials android setup would:");
-            eprintln!("  check the service account in {} can reach {}", key_path.display(), config.app.id);
+            let step = format!("check the service account in {} can reach {}", key_path.display(), config.app.id);
+            ui::plan("lairport credentials android setup would:", &[step]);
             return Ok(0);
         }
     }

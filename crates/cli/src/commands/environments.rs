@@ -127,10 +127,10 @@ fn list(cloud: &Cloud, app: &str, environments: &Value) -> Result<u8> {
     for row in &rows {
         ui::heading(row["name"].as_str().unwrap_or_default());
         for (key, value) in row["variables"].as_object().into_iter().flatten() {
-            println!("  {key}={}", value.as_str().unwrap_or_default());
+            ui::out_line(format!("  {key}={}", value.as_str().unwrap_or_default()));
         }
         for key in row["secrets"].as_array().into_iter().flatten() {
-            println!("  {}  (secret)", key.as_str().unwrap_or_default());
+            ui::out_line(format!("  {}  (secret)", key.as_str().unwrap_or_default()));
         }
     }
     ui::info(format!("Manage them in the dashboard too, at {}.", cloud.app_url(app, "/environments")));

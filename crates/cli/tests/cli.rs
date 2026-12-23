@@ -1830,7 +1830,7 @@ const SIMULATORS: [(&str, &str, &str); 3] =
 fn dev_ios_starts_a_simulator_when_no_iphone_is_connected() {
     let (_app, one) = dev_ios(&[], &[("iPhone 17", "SIM-1", "Shutdown")], &[]);
     one.success()
-        .stderr(predicate::str::contains("dev would start the iPhone 17 simulator first."))
+        .stderr(predicate::str::contains("  start the iPhone 17 simulator\n"))
         .stderr(predicate::str::contains("tauri ios dev 'iPhone 17' --config"))
         .stderr(predicate::str::contains("App URL: http://127.0.0.1:8080"));
     // Without a terminal, the newest iPhone. Tauri would ask, and dev cannot answer it.
@@ -1843,7 +1843,7 @@ fn dev_ios_starts_a_simulator_when_no_iphone_is_connected() {
     running
         .success()
         .stderr(predicate::str::contains("tauri ios dev 'iPhone 17' --config"))
-        .stderr(predicate::str::contains("would start").not());
+        .stderr(predicate::str::contains("start the").not());
     let (_app, none) = dev_ios(&[], &[], &[]);
     none.code(1).stderr(predicate::str::contains("dev::no_simulator"));
 }
@@ -4444,6 +4444,21 @@ fn agent_pull_writes_the_runs_changes_without_losing_uncommitted_work() {
     assert!(root.join("resources/views/old.html").exists());
 
     git(&["checkout", "README.md"]);
+    let output = lairport(&["agent", "pull", "2", "--dry-run", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(
+        report["steps"],
+        serde_json::json!([
+            "change README.md",
+            "create resources/native/offline.html",
+            "delete resources/views/old.html"
+        ])
+    );
+    assert_eq!(report["written"], serde_json::json!(["README.md", "resources/native/offline.html"]));
+    assert_eq!(report["deleted"], serde_json::json!(["resources/views/old.html"]));
+    assert!(!root.join("resources/native/offline.html").exists(), "--dry-run writes nothing");
+
     lairport(&["agent", "pull", "2"])
         .assert()
         .success()
@@ -5542,6 +5557,84 @@ fn init_in_a_nested_workspace_member_and_without_package_json() {
         .find(|c| c["name"] == "Cargo workspace")
         .expect("Cargo workspace check");
     assert_eq!(workspace_check["status"], "ok", "{workspace_check}");
+}
+
+#[test]
+fn every_dry_run_lists_its_steps_as_json() {
+    let new = laravel_app();
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    kept_build(root, 7, b"bundle", |_| {});
+    let key = root.join("google-play.json");
+    std::fs::write(
+        &key,
+        r#"{ "client_email": "a@b.iam.gserviceaccount.com", "private_key": "key", "token_uri": "https://example.com" }"#,
+    )
+    .unwrap();
+    let report = |dir: &Path, args: &[&str]| -> serde_json::Value {
+        let mut command = cli(dir);
+        // Elsewhere it would be the key `credentials android setup` finds instead of making one.
+        if args[0] == "submit" {
+            command.env("GOOGLE_APPLICATION_CREDENTIALS", &key);
+        }
+        let output = command.args(args).args(["--dry-run", "--json"]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        for step in report["steps"].as_array().unwrap_or_else(|| panic!("{args:?} has no steps: {report}")) {
+            assert!(stderr.contains(&format!("  {}\n", step.as_str().unwrap())), "{args:?} prints {step}: {stderr}");
+        }
+        assert_eq!(report["dry_run"], true, "{args:?}");
+        report
+    };
+
+    // An app that is up to date has nothing to upgrade, and says so with an empty list.
+    assert_eq!(report(root, &["upgrade", "--no-install"])["steps"], serde_json::json!([]));
+    age(root, &library("0.9"), "^0.9.1");
+    for (dir, args, step) in [
+        (new.path(), &["init", "--yes", "--no-install", "--url", "https://acme.com"][..], "create lairport.toml"),
+        (root, &["install", "tabs"], "run lairport sync"),
+        (root, &["upgrade", "--no-install"], "update Cargo.toml"),
+        (root, &["dev", "--host", "192.168.1.20"], "npm run dev:vite"),
+        (root, &["build", "android"], "lairport sync"),
+        (root, &["submit", "android"], "to the internal track of com.acme.app on Google Play"),
+        (root, &["credentials", "android", "create"], "keytool -genkeypair"),
+        (root, &["credentials", "android", "setup", "--project", "acme"], "gcloud services enable"),
+    ] {
+        let report = report(dir, args);
+        let steps = report["steps"].as_array().unwrap();
+        assert!(steps.iter().any(|each| each.as_str().unwrap().contains(step)), "{args:?}: {steps:?}");
+        if args[0] == "dev" {
+            assert_eq!(report["app_url"], "http://192.168.1.20:8080");
+        }
+    }
+}
+
+#[test]
+fn a_closed_pipe_is_not_a_crash() {
+    let empty = tempfile::tempdir().unwrap();
+    for (args, code) in [
+        (&["config", "schema"][..], 0),
+        (&["docs"], 0),
+        // With --json, a command keeps its own exit code.
+        (&["config", "schema", "--json"], 0),
+        (&["config", "check", "--json"], 1),
+        (&["config", "chek", "--json"], 2),
+    ] {
+        // The reader is gone before lairport starts, as `head` is once it has its lines.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("lairport"))
+            .args(args)
+            .current_dir(empty.path())
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
+    }
 }
 
 #[test]

@@ -82,17 +82,13 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     if let Some(record) = &record {
         check(record, &build, &config, profile, args.platform)?;
     }
-    let print_build = || {
-        eprintln!("  app ID {}", config.app.id);
-        if let Some(record) = &record {
-            eprintln!("  profile {}", record.profile);
-            eprintln!("  server {}", record.server_url);
-            eprintln!("  version {} (build {})", record.version, record.build);
-            if let Some(commit) = &record.commit {
-                eprintln!("  commit {commit}");
-            }
-        }
-    };
+    let mut about = vec![format!("app ID {}", config.app.id)];
+    if let Some(record) = &record {
+        about.push(format!("profile {}", record.profile));
+        about.push(format!("server {}", record.server_url));
+        about.push(format!("version {} (build {})", record.version, record.build));
+        about.extend(record.commit.as_ref().map(|commit| format!("commit {commit}")));
+    }
     if let Some(record) = &record {
         ui::data("bundle", record);
         warn_about_commit(record, &project.root);
@@ -110,15 +106,18 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             let key = play_key(&config.app.id)?;
             let account = ServiceAccount::read(&key)?;
             if args.dry_run {
-                ui::heading("lairport submit android would:");
-                eprintln!("  upload {shown} to the {track} track of {} on Google Play", config.app.id);
-                print_build();
-                print_release(&release);
-                eprintln!("  signed in as {} from {}", account.client_email, key.display());
+                let mut steps =
+                    vec![format!("upload {shown} to the {track} track of {} on Google Play", config.app.id)];
+                steps.extend(about);
+                steps.extend(release_steps(&release));
+                steps.push(format!("signed in as {} from {}", account.client_email, key.display()));
+                ui::plan("lairport submit android would:", &steps);
                 return Ok(0);
             }
             ui::info(format!("Submitting {shown}."));
-            print_build();
+            for line in &about {
+                eprintln!("  {line}");
+            }
             ui::step(format!("Signing in to Google Play as {}...", account.client_email));
             let play = Play::sign_in(&account)?;
             ui::step(format!("Uploading {shown} to the {track} track..."));
@@ -190,9 +189,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 altool.env.push(("API_PRIVATE_KEYS_DIR".into(), dir.display().to_string()));
             }
             if args.dry_run {
-                ui::heading("lairport submit ios would:");
-                eprintln!("  {}", altool.display());
-                print_build();
+                let mut steps = vec![altool.display()];
+                steps.extend(about);
+                ui::plan("lairport submit ios would:", &steps);
                 return Ok(0);
             }
             if !cfg!(target_os = "macos") {
@@ -203,7 +202,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 ));
             }
             ui::info(format!("Submitting {shown}."));
-            print_build();
+            for line in &about {
+                eprintln!("  {line}");
+            }
             // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
             ui::step(format!("Running {}...", ui::cyan(altool.display())));
             let output = altool
@@ -332,13 +333,10 @@ fn warn_about_commit(record: &BuildRecord, root: &Path) {
 }
 
 /// The rollout and release notes a dry run would send.
-pub(crate) fn print_release(release: &Release) {
-    if let Some(percent) = release.rollout {
-        eprintln!("  roll it out to {percent}% of users first");
-    }
-    if let Some(notes) = &release.notes {
-        eprintln!("  with the release notes \"{notes}\"");
-    }
+pub(crate) fn release_steps(release: &Release) -> Vec<String> {
+    let rollout = release.rollout.map(|percent| format!("roll it out to {percent}% of users first"));
+    let notes = release.notes.as_ref().map(|notes| format!("with the release notes \"{notes}\""));
+    rollout.into_iter().chain(notes).collect()
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.

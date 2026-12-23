@@ -137,7 +137,7 @@ pub fn registry_token() -> Result<u8> {
             "you are not signed in to the cloud account that paid plugins download from"
         )
     })?;
-    println!("{token}");
+    ui::out_line(token);
     Ok(0)
 }
 

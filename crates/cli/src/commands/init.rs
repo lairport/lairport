@@ -185,41 +185,43 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
 
     if args.dry_run {
-        ui::heading("lairport init would:");
+        let mut steps = Vec::new();
         if let Some(kit) = starter_kit {
-            eprintln!(
-                "  add the {} starter kit: {} files, and its packages in package.json",
+            steps.push(format!(
+                "add the {} starter kit: {} files, and its packages in package.json",
                 kit.name(),
                 kit.paths().len()
-            );
+            ));
         }
         for (path, _) in &writes {
-            eprintln!("  create {path}");
+            steps.push(format!("create {path}"));
         }
         if new_cargo != cargo {
             if parent_ws.is_some() {
-                eprintln!("  update Cargo.toml: add {PACKAGE}");
+                steps.push(format!("update Cargo.toml: add {PACKAGE}"));
             } else {
-                eprintln!("  update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}");
+                steps.push(format!(
+                    "update Cargo.toml: add {NATIVE_DIR} and {SHARED_DIR} to [workspace], and {PACKAGE}"
+                ));
             }
         }
         if let Some((ws_path, _)) = &parent_ws {
-            eprintln!("  update {}: add {NATIVE_DIR} and {SHARED_DIR} to [workspace]", ws_path.display());
+            steps.push(format!("update {}: add {NATIVE_DIR} and {SHARED_DIR} to [workspace]", ws_path.display()));
         }
         if server_cargo.is_some() {
-            eprintln!("  update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace");
+            steps.push(format!("update {server_dir}/Cargo.toml: use {PACKAGE} from the workspace"));
         }
         if new_app_rs.is_some() {
-            eprintln!("  update {app_path}: add NativeServiceProvider");
+            steps.push(format!("update {app_path}: add NativeServiceProvider"));
         }
         if new_inertia_rs.is_some() {
-            eprintln!("  update {inertia_path}: share the native prop");
+            steps.push(format!("update {inertia_path}: share the native prop"));
         }
         if new_package.is_some() {
             let verb = if package.is_some() { "update" } else { "create" };
-            eprintln!("  {verb} package.json: add {added}");
+            steps.push(format!("{verb} package.json: add {added}"));
             if !args.no_install {
-                eprintln!("  run {}", manager.install());
+                steps.push(format!("run {}", manager.install()));
             }
         }
         if std::fs::read_to_string(project.path("AGENTS.md"))
@@ -227,18 +229,19 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             .and_then(|agents| skill::list_in_agents(&agents))
             .is_some()
         {
-            eprintln!("  update AGENTS.md: list the building-native-apps and releasing-to-the-stores skills");
+            steps.push("update AGENTS.md: list the building-native-apps and releasing-to-the-stores skills".to_owned());
         }
         let config = Config::parse(&answers.render(), FILE_NAME)?;
         for file in config.generated_files(&[]) {
-            eprintln!("  generate {NATIVE_DIR}/{}", file.path);
+            steps.push(format!("generate {NATIVE_DIR}/{}", file.path));
         }
         for feature in &features {
-            eprintln!("  install {}", feature.name());
+            steps.push(format!("install {}", feature.name()));
         }
         if let Some(repair) = upgrade::lock_repair(&project) {
-            eprintln!("  run {}", repair.display());
+            steps.push(format!("run {}", repair.display()));
         }
+        ui::plan("lairport init would:", &steps);
         return Ok(0);
     }
 

@@ -60,12 +60,12 @@ fn list(cloud: &Cloud, app: &str, destinations: &Value) -> Result<u8> {
         } else {
             format!("last sent #{} ({})", last["build_number"], last["state"].as_str().unwrap_or_default())
         };
-        println!(
+        ui::out_line(format!(
             "  {}  {}  {}",
             row["name"].as_str().unwrap_or_default(),
             ui::dim(format!("{} track", row["track"].as_str().unwrap_or_default())),
             ui::dim(sent)
-        );
+        ));
     }
     ui::info(format!("See what was sent to each at {}.", cloud.app_url(app, "/submissions")));
     Ok(0)

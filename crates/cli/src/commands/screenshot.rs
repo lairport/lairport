@@ -46,7 +46,7 @@ pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
     ui::data("device", &device);
     ui::success(format!("Saved a screenshot of {} to {}.", device.name, file.display()));
     if !ui::json() {
-        println!("{}", file.display());
+        ui::out_line(file.display());
     }
     Ok(0)
 }

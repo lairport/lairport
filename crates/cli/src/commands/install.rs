@@ -271,23 +271,21 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     ui::data("dry_run", dry_run);
 
     if dry_run {
+        let mut steps = Vec::new();
         for (_, installed) in &results {
             if !installed.added {
-                eprintln!("  skip {}: this app already has it", installed.feature);
+                steps.push(format!("skip {}: this app already has it", installed.feature));
             }
-            for change in &installed.changes {
-                eprintln!("  update {config_file}: {change}");
-            }
-            for file in &installed.files {
-                eprintln!("  create {file}");
-            }
+            steps.extend(installed.changes.iter().map(|change| format!("update {config_file}: {change}")));
+            steps.extend(installed.files.iter().map(|file| format!("create {file}")));
         }
         if results.iter().any(|(_, installed)| installed.added) {
-            eprintln!("  run lairport sync");
+            steps.push("run lairport sync".to_owned());
             if split::due(project, &new_config) {
-                eprintln!("  move {NATIVE_DIR} to its own Cargo workspace");
+                steps.push(format!("move {NATIVE_DIR} to its own Cargo workspace"));
             }
         }
+        ui::plan("lairport install would:", &steps);
         return Ok(());
     }
 

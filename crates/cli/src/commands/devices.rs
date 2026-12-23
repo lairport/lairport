@@ -57,12 +57,12 @@ pub fn run() -> Result<u8> {
     // Headings only for people: a script reading the list gets the rows alone.
     if !devices.is_empty() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         let heading = format!("{:<8} {:<width$}  {:<9}  {:<10}  ID", "PLATFORM", "NAME", "STATE", "TYPE");
-        println!("{}", ui::dim(heading));
+        ui::out_line(ui::dim(heading));
     }
     for device in &devices {
         let about = device.os.clone().unwrap_or_else(|| device.kind.to_owned());
         let id = if device.id == device.name { String::new() } else { device.id.clone() };
-        println!("{:<8} {:<width$}  {:<9}  {about:<10}  {id}", device.platform, device.name, device.state);
+        ui::out_line(format!("{:<8} {:<width$}  {:<9}  {about:<10}  {id}", device.platform, device.name, device.state));
     }
     if !devices.iter().any(|device| device.running() && device.platform != "desktop") {
         ui::info(

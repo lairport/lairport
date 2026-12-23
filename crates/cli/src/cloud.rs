@@ -490,16 +490,13 @@ pub(crate) fn submit_build(config: &Config, number: u32, to: &str, release: &Rel
         )
     })?;
     if dry_run {
-        ui::heading("lairport submit android would:");
-        eprintln!("  send cloud build {number} of {} to {to} on Google Play", config.app.id);
-        if let Some(code) = build["build_number"].as_u64() {
-            eprintln!("  version code {code}");
-        }
-        eprintln!("  profile {}", build["settings"]["profile"].as_str().unwrap_or(crate::project::PRODUCTION));
-        if let Some(sha) = build["git"]["sha"].as_str() {
-            eprintln!("  commit {sha}");
-        }
-        crate::commands::submit::print_release(release);
+        let mut steps = vec![format!("send cloud build {number} of {} to {to} on Google Play", config.app.id)];
+        steps.extend(build["build_number"].as_u64().map(|code| format!("version code {code}")));
+        let profile = build["settings"]["profile"].as_str().unwrap_or(crate::project::PRODUCTION);
+        steps.push(format!("profile {profile}"));
+        steps.extend(build["git"]["sha"].as_str().map(|sha| format!("commit {sha}")));
+        steps.extend(crate::commands::submit::release_steps(release));
+        ui::plan("lairport submit android would:", &steps);
         return Ok(0);
     }
     let id = build["id"].as_str().unwrap_or_default().to_owned();
@@ -843,8 +840,8 @@ fn follow(cloud: &Cloud, project: &Project, id: &str, kind: &Kind, submitting: b
         let state = header("x-build-state").unwrap_or_default();
         let mut bytes = Vec::new();
         response.body_mut().as_reader().read_to_end(&mut bytes).into_diagnostic()?;
-        log.write_all(&bytes).into_diagnostic()?;
-        log.flush().into_diagnostic()?;
+        // A closed pipe doesn't stop the build, so follow it to the end and download what it made.
+        let _ = log.write_all(&bytes).and_then(|()| log.flush());
         offset = next;
         if ["succeeded", "failed", "canceled"].contains(&state.as_str()) {
             break state;
