@@ -2554,8 +2554,10 @@ let loginsRunning = 0;
 let awaitingUser = false;
 /** Whether to sync once nothing pauses it. */
 let syncAgain = false;
-/** Whether `sync()` was called since the running sync last read the queue. */
+/** Whether a sync was asked for since the running one last read the queue. */
 let syncAsked = false;
+/** Whether the page itself called `sync()`, so `onSync()` hears of it even when it did nothing. */
+let syncReported = false;
 
 /** Whether the session's cookie may already belong to another user than the page knows. */
 function syncPaused(): boolean {
@@ -2566,7 +2568,7 @@ function syncPaused(): boolean {
 function resumeSync(): void {
     if (syncAgain && !syncing && !syncPaused()) {
         syncAgain = false;
-        offline.sync().catch(() => {});
+        runSync().catch(() => {});
     }
 }
 
@@ -2579,7 +2581,7 @@ function keepSyncing(): void {
     listening = true;
     const back = () => {
         retryDelay = FIRST_RETRY;
-        offline.sync().catch(() => {});
+        runSync().catch(() => {});
     };
     window.addEventListener('online', back);
     onLifecycle('resume', back);
@@ -2597,8 +2599,27 @@ async function startSyncing(): Promise<void> {
     const listed = appDetails()?.plugins?.includes('offline');
 
     if (listed ?? (await orElse(callPaid('Offline support', 'plugin:offline|entries').then(() => true), () => false))) {
-        await offline.sync();
+        await runSync();
     }
+}
+
+/** Starts a sync, or joins the running one. */
+function runSync(): Promise<SyncSummary> {
+    keepSyncing();
+    syncAsked = true;
+    syncing ??= flush()
+        .catch((error) => {
+            retryLater();
+
+            throw error;
+        })
+        .finally(() => {
+            syncing = undefined;
+            syncReported = false;
+            resumeSync();
+        });
+
+    return syncing;
 }
 
 /** How long to wait before requests that still wait are sent again, in milliseconds. It doubles each time. */
@@ -2867,7 +2888,7 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
     }
 
     if (result.status === 'queued' && result.reason === 'waiting') {
-        offline.sync().catch(() => {});
+        runSync().catch(() => {});
     }
 
     return result;
@@ -3050,7 +3071,11 @@ async function flush(): Promise<SyncSummary> {
     }
 
     const summary = { sent, failed, pending, blocked };
-    syncListeners.forEach((callback) => callback(summary));
+
+    // A page often reloads after a sync, and a reload without a connection shows the offline page.
+    if (syncReported || sent > 0 || failed > 0) {
+        syncListeners.forEach((callback) => callback(summary));
+    }
 
     return summary;
 }
@@ -4306,23 +4331,15 @@ const offline = {
             return { sent: 0, failed: 0, pending: 0, blocked: null };
         }
 
-        keepSyncing();
-        syncAsked = true;
-        syncing ??= flush()
-            .catch((error) => {
-                retryLater();
+        syncReported = true;
 
-                throw error;
-            })
-            .finally(() => {
-                syncing = undefined;
-                resumeSync();
-            });
-
-        return syncing;
+        return runSync();
     },
 
-    /** Calls `callback` after every sync. Returns a function that stops listening. */
+    /**
+     * Calls `callback` after each `sync()`, and after each sync that ran by itself and sent a
+     * request or marked one `failed`. Returns a function that stops listening.
+     */
     onSync(callback: (summary: SyncSummary) => void): () => void {
         keepSyncing();
         syncListeners.add(callback);

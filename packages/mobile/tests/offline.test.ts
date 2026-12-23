@@ -1077,6 +1077,26 @@ describe.each([
             expect(fetch).toHaveBeenCalledOnce();
         });
 
+        it('tells onSync() of a sync by itself only when it did something', async () => {
+            let answer: () => Response = down;
+            const { outbox, page } = listeningApp(() => answer());
+            const synced = vi.fn();
+            native.offline.as(1);
+            native.offline.onSync(synced);
+            await native.offline.post('/drafts', {});
+            await wait(minute);
+            page.online();
+            await wait(0);
+            expect(synced).not.toHaveBeenCalled();
+
+            // The page asked for this one.
+            await native.offline.sync();
+            expect(synced.mock.calls).toMatchObject([[{ sent: 0, pending: 1, blocked: { id: outbox[0].id } }]]);
+            answer = ok;
+            await wait(minute);
+            expect(synced.mock.calls.slice(1)).toEqual([[{ sent: 1, failed: 0, pending: 0, blocked: null }]]);
+        });
+
         it('goes on after the outbox fails to answer', async () => {
             const { outbox, fetch, invoke } = offlineApp(ok);
             native.offline.as(1);
