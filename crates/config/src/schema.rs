@@ -218,7 +218,9 @@ pub struct Server {
     /// Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or
     /// `*.acme.com` for every subdomain. Links to every other host open in the system browser,
     /// and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also
-    /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
+    /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a
+    /// form posts to another host, such as a payment page, list that host too, because the browser
+    /// opens the address without what the form sent.
     #[serde(default)]
     #[schemars(inner(regex(pattern = HOST_PATTERN)), extend("examples" = [["auth.acme.com"]]))]
     pub allowed_hosts: Vec<String>,
@@ -369,7 +371,9 @@ pub struct CollectedData {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Android {
-    /// The oldest Android API level the app runs on, at least 24.
+    /// The oldest Android API level the app runs on, at least 24. Device features also need a recent
+    /// Android System WebView. On a phone with an old one your pages still work, and the app asks the
+    /// user to update it.
     #[serde(default = "default_min_sdk")]
     #[schemars(range(min = LOWEST_MIN_SDK))]
     pub min_sdk: u32,

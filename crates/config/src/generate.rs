@@ -2531,6 +2531,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -2881,12 +2883,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Wraps the WebView in pull to refresh, and puts the tab bar under it.
     override fun load(webView: WebView) {
         this.webView = webView
+        dropUnsafeBridge(webView)
         pageQueue.execute { runCatching { dropOldPages() } }
         // Added after Tauri's own, so it handles Back first.
         val owner = activity as AppCompatActivity
         owner.onBackPressedDispatcher.addCallback(owner, back)
         takeRememberedPage()
         webView.post {
+            dropUnsafeBridge(webView)
+            askForWebViewUpdate()
             // Tauri's client has no answer for a renderer Android stopped, so Android would end the
             // whole app. This one forwards everything else to Tauri's.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) webView.webViewClient = Survivor(webView.webViewClient)
@@ -2959,6 +2964,34 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             paint(activity.resources.configuration)
             follow(webView)
         }
+    }
+
+    // A WebView without message listeners can't tell which page calls native code, so an iframe of
+    // another host would call it as the app's own page. There, no page can. Removing the bridge
+    // counts from the next page. The first WebView has the bridge when `load` runs, and that of a
+    // recreated activity gets it just after, so it's removed at both times, before the first page.
+    private fun dropUnsafeBridge(webView: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        webView.removeJavascriptInterface("ipc")
+    }
+
+    // Once a launch. On some phones Chrome draws the pages, so this names the app to update.
+    private var askedForWebView = false
+    private fun askForWebViewUpdate() {
+        if (askedForWebView || WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        askedForWebView = true
+        val chrome = "com.android.chrome"
+        val app = WebViewCompat.getCurrentWebViewPackage(activity)?.packageName ?: "com.google.android.webview"
+        val name = if (app == chrome) "Chrome" else "Android System WebView"
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setMessage("Update $name to use this app's features.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Update") { _, _ ->
+                // A phone without the Play Store opens its web page.
+                val addresses = listOf("market://details?id=$app", "https://play.google.com/store/apps/details?id=$app")
+                addresses.any { runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }.isSuccess }
+            }
+            .show()
     }
 
     // `native.setTheme`: the app's own Appearance setting, kept for the next launch, which the
@@ -7278,10 +7311,16 @@ static SHOWN: AtomicUsize = AtomicUsize::new(0);
 /// sooner than the WebView's own time limit. It acts only while that load is still the present
 /// one and has shown no page, so it never takes a page away.
 fn check_server<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) {
+    use tauri::Manager as _;
+
     let load = LOAD.fetch_add(1, Ordering::SeqCst) + 1;
     // Behind a proxy, the WebView reaches the server where a direct connection can't, so once the
     // offline page has seen it answer, the WebView's own error handling decides.
     if !on_a_server(url) || WEBVIEW_REACHES_SERVER.load(Ordering::Relaxed) {
+        return;
+    }
+    // The browser opens this one, and the app stays on the page before it.
+    if !stays_in_app(webview.config(), url) {
         return;
     }
     // A link to a place on the same page is a navigation too on the desktop, but loads nothing.
@@ -7471,7 +7510,6 @@ const COMMANDS: &[&str] = &[
 /// on Android and `ios/LairportPlugin.swift` on iOS.
 fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     use tauri::Manager as _;
-    use tauri_plugin_opener::OpenerExt as _;
 
     let builder = tauri::plugin::Builder::new("lairport").setup(|_app, _api| {
         #[cfg(target_os = "android")]
@@ -7502,6 +7540,18 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             .replace("DESKTOP", if cfg!(desktop) { "true" } else { "false" })
             .replace("DEBUG", if cfg!(debug_assertions) { "true" } else { "false" }),
     );
+    // Android asks about links, but not about a form that posts, so its page has started by now.
+    #[cfg(target_os = "android")]
+    let builder = builder.on_page_load(|webview, payload| {
+        let url = payload.url();
+        let is_web = matches!(url.scheme(), "http" | "https");
+        if payload.event() != tauri::webview::PageLoadEvent::Started || !is_web {
+            return;
+        }
+        if !stays_in_app(webview.config(), url) {
+            leave_page(webview, url);
+        }
+    });
     builder
         .on_navigation(|webview, url| {
             if stays_in_app(webview.config(), url) {
@@ -7530,14 +7580,44 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
                 return false;
             }
-            // Opening waits on the native side, which runs on this thread, so ask from another.
-            let (app, url) = (webview.app_handle().clone(), url.to_string());
-            std::thread::spawn(move || {
-                let _ = app.opener().open_url(url, None::<&str>);
-            });
+            open_with_system(webview, url);
             false
         })
         .build()
+}
+
+fn open_with_system<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) {
+    use tauri::Manager as _;
+    use tauri_plugin_opener::OpenerExt as _;
+
+    // Opening waits on the native side, which runs on this thread, so ask from another.
+    let (app, url) = (webview.app_handle().clone(), url.to_string());
+    std::thread::spawn(move || {
+        let _ = app.opener().open_url(url, None::<&str>);
+    });
+}
+
+/// Goes back from another website's page, which a form posted to, and opens its address with the
+/// system. What the form sent has reached that website, but the browser doesn't send it again.
+#[cfg(target_os = "android")]
+fn leave_page<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) {
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    // Back can lead to a page that posts its form by itself, which would open the browser again and
+    // again. So a host that comes back within 10 seconds stays in the app.
+    static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let host = url.host_str().unwrap_or_default().to_owned();
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = last.replace((host.clone(), Instant::now()));
+    if last.is_some_and(|(left, at)| left == host && at.elapsed() < Duration::from_secs(10)) {
+        return;
+    }
+    // An older WebView says so while the form's page still shows, and then stopping is enough.
+    let origin = serde_json::Value::from(url.origin().ascii_serialization());
+    let back = format!("if (location.origin === {origin}) history.back();");
+    let _ = webview.eval(format!("window.stop(); {back}"));
+    open_with_system(webview, url);
 }
 
 /// `target="_blank"` links, which Android hands to the browser without a navigation the plugin

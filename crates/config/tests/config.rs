@@ -3534,6 +3534,58 @@ fn the_direct_check_leaves_only_a_load_that_showed_no_page() {
     assert!(offline.contains("PageLoadEvent::Started if cfg!(mobile) => check_server("), "{offline}");
 }
 
+/// An old WebView names the main page as the sender of an iframe's calls, so an iframe of any host
+/// could call native code.
+#[test]
+fn an_old_android_webview_gets_no_bridge() {
+    let android = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    let guard = between(&android, "    private fun dropUnsafeBridge(", "\n    }\n");
+    let steps = [
+        "if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return",
+        r#"webView.removeJavascriptInterface("ipc")"#,
+    ];
+    assert!(steps.map(|step| guard.find(step).expect(step)).is_sorted(), "{guard}");
+    // The first WebView has the bridge by now, and a recreated activity's gets it just after. Both
+    // calls come before the first page.
+    let load = between(&android, "    override fun load(webView: WebView) {", "\n    }\n");
+    let (now, posted) = load.split_once("webView.post {").unwrap();
+    assert!(now.contains("dropUnsafeBridge(webView)"), "{now}");
+    assert!(posted.trim_start().starts_with("dropUnsafeBridge(webView)"), "{posted}");
+
+    let ask = between(&android, "    private fun askForWebViewUpdate() {", "\n    }\n");
+    assert!(ask.contains("if (askedForWebView || WebViewFeature.isFeatureSupported("), "{ask}");
+    assert!(ask.contains("askedForWebView = true"), "{ask}");
+    assert!(ask.contains("to use this app's features."), "{ask}");
+    assert!(ask.contains("market://details?id="), "{ask}");
+}
+
+/// Android asks the app about links, but not about a form that posts, so a payment page opened
+/// inside the app.
+#[test]
+fn a_form_that_posts_to_another_host_opens_the_browser() {
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    let lairport = between(&plugins, "fn lairport<", "\n}\n");
+    let hook = between(
+        lairport,
+        "    #[cfg(target_os = \"android\")]\n    let builder = builder.on_page_load(",
+        "\n    });\n",
+    );
+    assert!(hook.contains("PageLoadEvent::Started"), "{hook}");
+    assert!(hook.contains("!stays_in_app(webview.config(), url)"), "{hook}");
+    assert!(hook.contains("leave_page(webview, url)"), "{hook}");
+    assert_eq!(lairport.matches(".on_page_load(").count(), 1, "{lairport}");
+
+    let (before, leave) = plugins.split_once("fn leave_page<").unwrap();
+    assert!(before.ends_with("#[cfg(target_os = \"android\")]\n"));
+    let leave = leave.split_once("\n}\n").unwrap().0;
+    // A page that posts by itself would come straight back, so a second time in a row does nothing.
+    let steps = ["static LAST", "return;", "history.back()", "window.stop();", "open_with_system(webview, url)"];
+    assert!(steps.map(|step| leave.find(step).expect(step)).is_sorted(), "{leave}");
+    // The offline page must not take the form's place because the other host can't be reached.
+    let check = between(&plugins, "fn check_server<", "\n}\n");
+    assert!(check.contains("!stays_in_app(webview.config(), url)"), "{check}");
+}
+
 /// A tab tapped on the offline page opened an address on the offline page's own host, and that
 /// address became the tab's last page.
 #[test]

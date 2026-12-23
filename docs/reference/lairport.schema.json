@@ -356,7 +356,7 @@
             "type": "string",
             "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
           },
-          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
+          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent.",
           "default": [],
           "examples": [
             [
@@ -562,7 +562,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 24,
-          "description": "The oldest Android API level the app runs on, at least 24.",
+          "description": "The oldest Android API level the app runs on, at least 24. Device features also need a recent\nAndroid System WebView. On a phone with an old one your pages still work, and the app asks the\nuser to update it.",
           "default": 24
         },
         "target_sdk": {
@@ -1876,7 +1876,7 @@
                 "type": "string",
                 "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
               },
-              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.",
+              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent.",
               "default": [],
               "examples": [
                 [
