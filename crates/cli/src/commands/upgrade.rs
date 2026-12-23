@@ -7,12 +7,14 @@
 use std::path::Path;
 
 use miette::{IntoDiagnostic, Result, miette};
+use semver::Version;
 use toml_edit::{DocumentMut, Item, value};
 
 use crate::UpgradeArgs;
 use crate::commands::init::{PACKAGE_NAME, package, package_version};
-use crate::project::{NATIVE_DIR, Project, RENAMED};
-use crate::tauri::CORE_VERSION;
+use crate::commands::sync::{plugin_item, requirement, wanted_version};
+use crate::project::{NATIVE_DIR, Project, RENAMED, cli_version, lowest_version};
+use crate::tauri::{CORE_PACKAGE, CORE_VERSION};
 use crate::ui;
 
 /// One line when the app depends on the `lairport` crate, the library's name before 0.6, or
@@ -36,6 +38,139 @@ fn cargo_files(project: &Project) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|path| Some((path.clone(), std::fs::read_to_string(project.path(&path)).ok()?)))
         .collect()
+}
+
+/// A part of the app that is at another version than this CLI goes with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Skew {
+    /// The crate or npm package, or the CLI in a workflow: `lairport in .github/workflows/lairport.yml`.
+    pub name: String,
+    pub found: Version,
+    pub wanted: Version,
+    /// Whether the major or minor version differs, not only the patch.
+    pub minor_differs: bool,
+}
+
+impl Skew {
+    fn new(name: impl Into<String>, found: Version, wanted: Version) -> Self {
+        let minor_differs = (found.major, found.minor) != (wanted.major, wanted.minor);
+        Self { name: name.into(), found, wanted, minor_differs }
+    }
+}
+
+/// Every part of the app that is older than this CLI needs: `lairport-laravel`, `@lairport/core`,
+/// the CLI its workflows install, and the crates of the enabled plugins. The first three are
+/// released with the CLI, so a newer minor version counts too. A `path`, `git`, `file:` or
+/// `workspace` dependency is the developer's own and is left out.
+pub fn version_skew(project: &Project) -> Vec<Skew> {
+    let cli = cli_version();
+    let mut skews: Vec<Skew> = library(project)
+        .map(|found| (PACKAGE_NAME.to_owned(), found))
+        .into_iter()
+        .chain(core(project).map(|found| (CORE_PACKAGE.to_owned(), found)))
+        .chain(workflow_installs(project))
+        .map(|(name, found)| Skew::new(name, found, cli.clone()))
+        .filter(|skew| skew.minor_differs || skew.found < skew.wanted)
+        .collect();
+
+    let manifest = std::fs::read_to_string(project.native_dir().join("Cargo.toml")).unwrap_or_default();
+    if let (Ok(manifest), Ok(config)) = (manifest.parse::<DocumentMut>(), project.config()) {
+        skews.extend(config.enabled_plugins().into_iter().filter_map(|plugin| {
+            let requirement = requirement(plugin_item(&manifest, plugin.crate_name)?)?;
+            let found = version_in_use(project, plugin.crate_name, requirement)?;
+            let wanted = lowest_version(wanted_version(plugin))?;
+            (found < wanted).then(|| Skew::new(plugin.crate_name, found, wanted))
+        }));
+    }
+    skews
+}
+
+/// The oldest version of a crate in `Cargo.lock`, else the lowest its requirement names. `None`
+/// when a `[patch]` replaces it, or when the requirement names no version, such as `*`.
+fn version_in_use(project: &Project, crate_name: &str, requirement: &str) -> Option<Version> {
+    let locked = project.locked(crate_name);
+    if locked.is_empty() {
+        return named_version(requirement);
+    }
+    locked.into_iter().filter(|(_, registry)| *registry).filter_map(|(version, _)| Version::parse(&version).ok()).min()
+}
+
+/// The lowest version a requirement names, or `None` for one without a lowest, such as `*`.
+fn named_version(requirement: &str) -> Option<Version> {
+    lowest_version(requirement).filter(|version| *version > Version::new(0, 0, 0))
+}
+
+/// The version of the library in the server, under its name today or `lairport`, its name before
+/// 0.6. `init` asks for a minor version, so without a `Cargo.lock` this CLI's own counts as current.
+fn library(project: &Project) -> Option<Version> {
+    let mut texts: Vec<String> = cargo_files(project).into_iter().map(|(_, text)| text).collect();
+    texts.extend(project.enclosing_workspace().and_then(|(manifest, _)| std::fs::read_to_string(manifest).ok()));
+    let versions = texts.iter().filter_map(|text| text.parse::<DocumentMut>().ok()).flat_map(|doc| {
+        let tables = [doc.get("dependencies"), doc.get("workspace").and_then(|w| w.get("dependencies"))];
+        let dependencies = tables.into_iter().flatten().filter_map(Item::as_table_like).flat_map(|table| table.iter());
+        dependencies
+            .filter_map(|(key, item)| {
+                let name = item.get("package").and_then(Item::as_str).unwrap_or(key);
+                if ![PACKAGE_NAME, "lairport"].contains(&name) {
+                    return None;
+                }
+                let requirement = requirement(item)?;
+                if requirement == package_version() && project.locked(name).is_empty() {
+                    return Some(cli_version());
+                }
+                version_in_use(project, name, requirement)
+            })
+            .collect::<Vec<_>>()
+    });
+    versions.min()
+}
+
+/// The `@lairport/core` version `package.json` asks for.
+fn core(project: &Project) -> Option<Version> {
+    let text = std::fs::read_to_string(project.path("package.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let version = ["dependencies", "devDependencies"].iter().find_map(|table| json.get(table)?.get(CORE_PACKAGE))?;
+    named_version(version.as_str()?)
+}
+
+/// Each workflow that installs a set version of the CLI from crates.io, and that version. The
+/// workflows are at the root of the repository, which can be above the app.
+fn workflow_installs(project: &Project) -> Vec<(String, Version)> {
+    let root = project.root.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&project.root);
+    let mut files: Vec<_> =
+        std::fs::read_dir(root.join(".github/workflows")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    files.retain(|path| path.extension().is_some_and(|extension| extension == "yml" || extension == "yaml"));
+    files.sort();
+    let mut installs = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let name = format!("lairport in {}", ui::relative(&path, root));
+        installs.extend(text.lines().filter_map(installed_version).map(|version| (name.clone(), version)));
+    }
+    installs
+}
+
+/// The version in a workflow's `cargo install lairport --version 0.12.0`, or `None` for any other
+/// line, a `--git` or `--path` install, and one that reads the recorded version.
+fn installed_version(line: &str) -> Option<Version> {
+    if line.trim_start().starts_with('#') {
+        return None;
+    }
+    let command = line.split_once("cargo install ")?.1.split(['&', ';', '|']).next()?;
+    let command = command.replace(['"', '\''], "");
+    let words: Vec<&str> = command.split_whitespace().collect();
+    if words.iter().any(|word| word.starts_with("--git") || word.starts_with("--path")) {
+        return None;
+    }
+    let (_, at) = words
+        .iter()
+        .map(|word| word.split_once('@').map_or((*word, None), |(name, version)| (name, Some(version))))
+        .find(|(name, _)| ["lairport", "lairport-cli"].contains(name))?;
+    let flag = words.iter().enumerate().find_map(|(index, word)| match word.strip_prefix("--version")? {
+        "" => words.get(index + 1).copied(),
+        value => value.strip_prefix('='),
+    });
+    named_version(at.or(flag)?)
 }
 
 /// A change `upgrade` makes, as `--dry-run` prints it.
@@ -245,6 +380,102 @@ mod tests {
     fn current(text: &str) -> String {
         text.replace("^0.6.0", CORE_VERSION)
             .replace("version = \"0.6\"", &format!("version = \"{}\"", package_version()))
+    }
+
+    /// An app at `dir` whose files name `library`, `core`, `camera` and `cli` as their versions.
+    fn app(dir: &Path, library: &str, core: &str, camera: &str, cli: &str) -> Project {
+        let write = |path: &str, text: String| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            format!(
+                "[package]\nname = \"acme\"\n\n[dependencies]\nlaravel-rust = \"0.5\"\nlairport = {{ package = \"lairport-laravel\", {library} }}\n"
+            ),
+        );
+        write("package.json", format!("{{ \"dependencies\": {{ \"@lairport/core\": \"{core}\" }} }}"));
+        write("lairport.toml", "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[permissions]\ncamera = \"Scans receipts.\"\n[plugins]\ncamera = true\n".to_owned());
+        write(
+            "apps/native/Cargo.toml",
+            format!("[target.'{}'.dependencies]\nlairport-camera = {camera}\n", crate::commands::sync::MOBILE_TARGET),
+        );
+        write(
+            ".github/workflows/lairport.yml",
+            format!("      run: cargo install lairport --version {cli} --locked\n"),
+        );
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        Project::find(dir).unwrap()
+    }
+
+    /// The camera crate's version in the registry.
+    fn camera() -> Version {
+        let plugin = lairport_config::PLUGINS.iter().find(|plugin| plugin.key == "camera").unwrap();
+        lowest_version(plugin.version).unwrap()
+    }
+
+    #[test]
+    fn version_skew_lists_each_part_from_another_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = |text: &str| Version::parse(text).unwrap();
+        let project = app(dir.path(), "version = \"0.9\"", "^0.9.1", "\"0.1.0-alpha.1\"", "0.9.1");
+        let expected = |library: &str| {
+            [
+                Skew::new("lairport-laravel", version(library), cli_version()),
+                Skew::new("@lairport/core", version("0.9.1"), cli_version()),
+                Skew::new("lairport in .github/workflows/lairport.yml", version("0.9.1"), cli_version()),
+                Skew::new("lairport-camera", version("0.1.0-alpha.1"), camera()),
+            ]
+        };
+        let skews = version_skew(&project);
+        assert_eq!(skews, expected("0.9.0"));
+        assert_eq!(skews.iter().map(|skew| skew.minor_differs).collect::<Vec<_>>(), [true, true, true, false]);
+
+        // Cargo.lock says what the app builds with.
+        let source = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        let lock = format!("version = 4\n\n[[package]]\nname = \"lairport-laravel\"\nversion = \"0.9.3\"\n{source}");
+        std::fs::write(dir.path().join("Cargo.lock"), &lock).unwrap();
+        assert_eq!(version_skew(&project), expected("0.9.3"));
+        // A `[patch]` to a folder has no source there.
+        std::fs::write(dir.path().join("Cargo.lock"), lock.replace(source, "")).unwrap();
+        assert_eq!(version_skew(&project), expected("0.9.3")[1..]);
+    }
+
+    #[test]
+    fn version_skew_is_empty_for_current_and_own_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = format!("version = \"{}\"", package_version());
+        let (camera, cli) = (format!("\"{}\"", camera()), cli_version().to_string());
+        assert_eq!(version_skew(&app(dir.path(), &library, CORE_VERSION, &camera, &cli)), []);
+        let recorded = "\"$(cat apps/native/.lairport-version)\"";
+        let own = "{ path = \"../camera\", version = \"0.1.0-alpha.1\" }";
+        for core in ["file:../core", "workspace:^", "latest"] {
+            let project = app(dir.path(), "path = \"../laravel\", version = \"0.9\"", core, own, recorded);
+            assert_eq!(version_skew(&project), [], "{core}");
+        }
+    }
+
+    #[test]
+    fn the_cli_version_a_workflow_installs() {
+        let version = Some(Version::new(0, 12, 0));
+        for line in [
+            "run: cargo install lairport --version 0.12.0 --locked",
+            "    cargo install --locked --version=\"0.12.0\" lairport-cli && lairport sync --check",
+            "- run: cargo install lairport@0.12.0",
+        ] {
+            assert_eq!(installed_version(line), version, "{line}");
+        }
+        for line in [
+            "run: cargo install lairport --version \"$(cat apps/native/.lairport-version)\" --locked",
+            "run: cargo install lairport --git https://github.com/acme/lairport --version 0.12.0",
+            "run: cargo install --path ../lairport lairport --version 0.12.0",
+            "run: cargo install lairport --locked",
+            "run: cargo install tauri-cli --version 2.0.0",
+            "# run: cargo install lairport --version 0.12.0",
+        ] {
+            assert_eq!(installed_version(line), None, "{line}");
+        }
     }
 
     #[test]

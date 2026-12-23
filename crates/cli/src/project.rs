@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
 use miette::{IntoDiagnostic, Result, miette};
-use semver::Version;
+use semver::{Version, VersionReq};
 use toml_edit::DocumentMut;
 use url::Url;
 
@@ -67,6 +67,22 @@ pub fn cli_version() -> Version {
 /// Whether to leave the recorded version alone: neither compare it nor write it.
 pub fn skips_version_check() -> bool {
     std::env::var(SKIP_VERSION_CHECK_VAR).is_ok_and(|value| value == "1")
+}
+
+/// The lowest version a Cargo or npm requirement allows, such as `0.12.0` for `^0.12`, or `0.0.0`
+/// for `*`. `None` for anything else, such as `latest` or `file:../core`.
+pub fn lowest_version(requirement: &str) -> Option<Version> {
+    use semver::Op;
+    let requirement = VersionReq::parse(requirement).ok()?;
+    let floors = requirement.comparators.iter().filter(|part| !matches!(part.op, Op::Less | Op::LessEq));
+    let lowest = floors.map(|part| Version {
+        major: part.major,
+        minor: part.minor.unwrap_or(0),
+        patch: part.patch.unwrap_or(0),
+        pre: part.pre.clone(),
+        build: semver::BuildMetadata::EMPTY,
+    });
+    Some(lowest.max().unwrap_or(Version::new(0, 0, 0)))
 }
 
 /// Refuses to go on when a newer CLI made the native files, as this one would undo its changes.
@@ -489,8 +505,14 @@ impl Project {
     }
 
     /// Every `laravel-rust` version in `Cargo.lock`. Two mean the server builds two `laravel`
-    /// crates and stops compiling. An app inside a parent workspace shares the parent's lock.
+    /// crates and stops compiling.
     pub fn locked_laravel_rust(&self) -> Vec<String> {
+        self.locked("laravel-rust").into_iter().map(|(version, _)| version).collect()
+    }
+
+    /// Every version of `crate_name` in `Cargo.lock`, and whether it comes from a registry rather
+    /// than a folder or Git. An app inside a parent workspace shares the parent's lock.
+    pub fn locked(&self, crate_name: &str) -> Vec<(String, bool)> {
         std::fs::read_to_string(self.path("Cargo.lock"))
             .ok()
             .or_else(|| {
@@ -503,8 +525,12 @@ impl Project {
                 Some(
                     packages
                         .iter()
-                        .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some("laravel-rust"))
-                        .filter_map(|package| package.get("version")?.as_str().map(str::to_owned))
+                        .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some(crate_name))
+                        .filter_map(|package| {
+                            let source = package.get("source").and_then(|source| source.as_str()).unwrap_or_default();
+                            let registry = ["registry+", "sparse+"].iter().any(|kind| source.starts_with(kind));
+                            Some((package.get("version")?.as_str()?.to_owned(), registry))
+                        })
                         .collect(),
                 )
             })
@@ -641,6 +667,24 @@ fn depends_on_laravel(doc: &DocumentMut) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lowest_version_of_a_requirement() {
+        for (requirement, lowest) in [
+            ("2", "2.0.0"),
+            ("^0.12", "0.12.0"),
+            ("=0.1.0-alpha.2", "0.1.0-alpha.2"),
+            (">=0.2, <0.6", "0.2.0"),
+            ("~1.4.2", "1.4.2"),
+            ("*", "0.0.0"),
+            ("<3", "0.0.0"),
+        ] {
+            assert_eq!(lowest_version(requirement), Some(Version::parse(lowest).unwrap()), "{requirement}");
+        }
+        for other in ["latest", "file:../core", "workspace:*", "$(cat apps/native/.lairport-version)", ""] {
+            assert_eq!(lowest_version(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn local_urls_are_the_ones_a_built_app_cannot_reach() {

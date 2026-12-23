@@ -12,7 +12,9 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::SyncArgs;
 use crate::paid;
-use crate::project::{Project, VERSION_FILE, cli_version, refuse_older_cli, skips_version_check};
+use crate::project::{
+    NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check,
+};
 use crate::ui;
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
@@ -63,6 +65,8 @@ pub struct Plan {
     /// Files `sync` copied earlier whose source is gone. Each removal comes with a write of the
     /// record of copied assets, so a plan with removals is never empty.
     pub removals: Vec<PathBuf>,
+    /// What the plan changes in the app's plugin crates, which `write` prints.
+    pub changes: Vec<String>,
     pub warnings: Vec<String>,
     /// The older version that made the files, when this plan moves the app to this CLI's.
     pub moved_from: Option<Version>,
@@ -114,7 +118,9 @@ fn plan_with(
             _ => (dir.join(file.path), file.contents.into_bytes()),
         })
         .collect();
-    files.push((manifest, update_manifest(&text, config)?.into_bytes()));
+    let plugins_rs = std::fs::read_to_string(dir.join("src/plugins.rs")).unwrap_or_default();
+    let Manifest { text, changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
+    files.push((manifest, text.into_bytes()));
 
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
     let manifest = dir.join(ANDROID_MANIFEST);
@@ -218,7 +224,6 @@ fn plan_with(
         files.extend(copied.into_iter().map(|(name, bytes)| (target.join(name), bytes)));
     }
 
-    let mut warnings = Vec::new();
     if config.push_notifications() {
         let google_services = project.resource(GOOGLE_SERVICES);
         match std::fs::read_to_string(project.path(&google_services)) {
@@ -272,7 +277,7 @@ fn plan_with(
         writes.push((project.path(VERSION_FILE), format!("{version}\n").into_bytes()));
         moved_from = recorded;
     }
-    Ok(Plan { writes, removals, warnings, moved_from })
+    Ok(Plan { writes, removals, changes, warnings, moved_from })
 }
 
 /// Whether `path` already holds `contents`. Git for Windows checks text files out with CRLF line
@@ -341,6 +346,9 @@ pub fn write(plan: &Plan) -> Result<()> {
         std::fs::write(path, contents)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
     }
+    for change in &plan.changes {
+        ui::info(change);
+    }
     if let Some(from) = &plan.moved_from {
         ui::info(format!(
             "This app moved from Lairport {from} to {}. Run `lairport upgrade` to move its packages too.",
@@ -350,9 +358,25 @@ pub fn write(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-/// Adds the enabled plugin crates to `apps/native/Cargo.toml` and removes disabled ones,
-/// keeping the rest of the file and any version a developer pinned.
-pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
+/// The app's `apps/native/Cargo.toml` as `sync` writes it, and what to tell the developer.
+pub struct Manifest {
+    pub text: String,
+    /// A sentence for each plugin crate raised or removed.
+    pub changes: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Whether the `src/plugins.rs` text registers `plugin`, which means `sync` added its crate.
+fn registers(plugins_rs: &str, plugin: &Plugin) -> bool {
+    let path = format!("{}::", plugin.crate_name.replace('-', "_"));
+    plugins_rs.lines().any(|line| line.contains(".plugin(") && line.contains(&path))
+}
+
+/// Adds the enabled plugin crates to `apps/native/Cargo.toml`, raises those older than this CLI
+/// needs, and removes disabled ones, keeping the rest of the file. `plugins_rs` is the app's
+/// `src/plugins.rs` before this sync: a disabled plugin's crate it doesn't register is the
+/// developer's own, and stays.
+pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<Manifest> {
     let mut doc: DocumentMut = text.parse().map_err(|error| {
         miette!(code = "sync::invalid_cargo_toml", "the native app's Cargo.toml is not valid TOML: {error}")
     })?;
@@ -381,16 +405,20 @@ pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
     }
 
     // Plugins that also run on the desktop go in [dependencies], phone-only ones in the phone
-    // table, and desktop-only ones in the desktop table. A plugin moves between them with the
-    // version a developer pinned, as apps made before the desktop app had every plugin in the
-    // phone table.
+    // table, and desktop-only ones in the desktop table. A plugin moves between them with its
+    // version and features, as apps made before the desktop app had every plugin in the phone
+    // table.
     let table = |plugin: &Plugin| match (config.on_phones(plugin), plugin.desktop) {
         (true, true) => None,
         (true, false) => Some(MOBILE_TARGET),
         (false, _) => Some(DESKTOP_TARGET),
     };
+    let is_enabled = |plugin: &Plugin| enabled.contains(&plugin.crate_name);
+    let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) =
+        PLUGINS.iter().partition(|plugin| is_enabled(plugin) || registers(plugins_rs, plugin));
+    let (mut changes, mut warnings) = (Vec::new(), Vec::new());
     let mut moving: Vec<(&str, Item)> = Vec::new();
-    for plugin in PLUGINS {
+    for plugin in &managed {
         for elsewhere in [None, Some(MOBILE_TARGET), Some(DESKTOP_TARGET)] {
             if elsewhere == table(plugin) {
                 continue;
@@ -404,16 +432,34 @@ pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
             }
         }
     }
-    for plugin in PLUGINS {
+    for plugin in &managed {
+        let name = plugin.crate_name;
         let deps = match table(plugin) {
             None => regular_dependencies(&mut doc)?,
             Some(target) => target_dependencies(&mut doc, target)?,
         };
-        if !enabled.contains(&plugin.crate_name) {
-            deps.remove(plugin.crate_name);
-        } else if !deps.contains_key(plugin.crate_name) {
-            let moved = moving.iter().position(|(name, _)| *name == plugin.crate_name).map(|at| moving.remove(at).1);
-            deps.insert(plugin.crate_name, moved.unwrap_or_else(|| dependency(plugin)));
+        let moved = moving.iter().position(|(moved, _)| *moved == name).map(|at| moving.remove(at).1);
+        if !is_enabled(plugin) {
+            if deps.remove(name).or(moved).is_some() {
+                changes.push(format!(
+                    "Removed `{name}` from {NATIVE_DIR}/Cargo.toml, because `{}` is off in lairport.toml.",
+                    plugin.key
+                ));
+            }
+            continue;
+        }
+        let item = deps.entry(name).or_insert_with(|| moved.unwrap_or_else(|| dependency(plugin)));
+        let wanted = wanted_version(plugin);
+        if let Some(old) = raise(item, wanted) {
+            changes.push(format!("Raised `{name}` from {old} to {wanted} in {NATIVE_DIR}/Cargo.toml."));
+        }
+    }
+    for plugin in own {
+        if plugin_item(&doc, plugin.crate_name).is_some() {
+            warnings.push(format!(
+                "{NATIVE_DIR}/Cargo.toml has `{}`, which you added. To use it from pages, run `lairport install {}`.",
+                plugin.crate_name, plugin.key
+            ));
         }
     }
 
@@ -440,7 +486,46 @@ pub fn update_manifest(text: &str, config: &Config) -> Result<String> {
         };
         desktop.insert(SINGLE_INSTANCE, item);
     }
-    Ok(doc.to_string())
+    Ok(Manifest { text: doc.to_string(), changes, warnings })
+}
+
+/// The version of a plugin's crate this CLI's generated files need, as a Cargo requirement.
+pub fn wanted_version(plugin: &Plugin) -> &'static str {
+    if plugin.registry.is_some() { paid::VERSION } else { plugin.version }
+}
+
+/// Raises a dependency that allows a version below `wanted`, a `=` pin included, and returns the
+/// requirement it had. A `path`, `git` or `workspace` dependency is the developer's own.
+fn raise(item: &mut Item, wanted: &str) -> Option<String> {
+    requirement(item)?;
+    let version = if item.is_str() { item } else { item.as_table_like_mut()?.get_mut("version")? };
+    let old = version.as_str()?.to_owned();
+    if lowest_version(&old)? >= lowest_version(wanted)? {
+        return None;
+    }
+    let version = version.as_value_mut()?;
+    let decor = version.decor().clone();
+    *version = wanted.into();
+    *version.decor_mut() = decor;
+    Some(old)
+}
+
+/// The version a dependency asks a registry for, or `None` for a `path`, `git` or `workspace` one.
+pub fn requirement(item: &Item) -> Option<&str> {
+    let Some(table) = item.as_table_like() else { return item.as_str() };
+    if ["path", "git", "workspace"].iter().any(|key| table.contains_key(key)) {
+        return None;
+    }
+    table.get("version")?.as_str()
+}
+
+/// A plugin's dependency in the native app's `Cargo.toml`, in whichever table it is.
+pub fn plugin_item<'a>(doc: &'a DocumentMut, crate_name: &str) -> Option<&'a Item> {
+    let target = |cfg| doc.get("target")?.get(cfg)?.get("dependencies");
+    [doc.get("dependencies"), target(MOBILE_TARGET), target(DESKTOP_TARGET)]
+        .into_iter()
+        .flatten()
+        .find_map(|dependencies| dependencies.get(crate_name))
 }
 
 /// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry.
@@ -569,9 +654,97 @@ mod tests {
     use toml_edit::{DocumentMut, Item};
 
     use super::{
-        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_native_in_vite, regular_dependencies,
-        target_dependencies, update_manifest,
+        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_native_in_vite, plugin_item, regular_dependencies,
+        target_dependencies, update_manifest, wanted_version,
     };
+
+    /// An app's config with `plugins` in its `[plugins]` table.
+    fn config(plugins: &str) -> lairport_config::Config {
+        let toml = format!(
+            "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[permissions]\ncamera = \"Scans receipts.\"\nnotifications = true\n[plugins]\n{plugins}"
+        );
+        lairport_config::Config::parse(&toml, "lairport.toml").unwrap()
+    }
+
+    /// The version this CLI wants of the plugin with this `[plugins]` key.
+    fn wanted(key: &str) -> &'static str {
+        wanted_version(lairport_config::PLUGINS.iter().find(|plugin| plugin.key == key).unwrap())
+    }
+
+    #[test]
+    fn an_older_plugin_requirement_is_raised() {
+        let config = config("camera = true\nsecure-storage = true\npush-notifications = true\n");
+        let start = format!(
+            "[target.'{MOBILE_TARGET}'.dependencies]\nlairport-camera = \"0.1.0-alpha.1\" # Photos.\ntauri-plugin-notifications = {{ version = \"0.4.0\", default-features = false, features = [\"mine\"] }}\n\n[target.'{MOBILE_TARGET}'.dependencies.lairport-secure-storage]\nversion = \"0.1\"\nregistry = \"lairport\"\n"
+        );
+        let manifest = update_manifest(&start, &config, "").unwrap();
+        let (camera, push, storage) = (wanted("camera"), wanted("push-notifications"), wanted("secure-storage"));
+        assert!(manifest.text.contains(&format!("lairport-camera = \"{camera}\" # Photos.\n")), "{}", manifest.text);
+        let line = format!("{{ version = \"{push}\", default-features = false, features = [\"mine\"] }}");
+        assert!(manifest.text.contains(&line), "{}", manifest.text);
+        let table = format!("version = \"{storage}\"\nregistry = \"lairport\"\n");
+        assert!(manifest.text.contains(&table), "{}", manifest.text);
+        let raised = format!("Raised `lairport-camera` from 0.1.0-alpha.1 to {camera} in apps/native/Cargo.toml.");
+        assert!(manifest.changes.contains(&raised), "{:?}", manifest.changes);
+        assert_eq!(manifest.changes.len(), 3, "{:?}", manifest.changes);
+
+        let again = update_manifest(&manifest.text, &config, "").unwrap();
+        assert_eq!((again.text, again.changes.len()), (manifest.text, 0));
+    }
+
+    #[test]
+    fn a_pin_is_raised_too() {
+        let config = config("camera = true\n");
+        let start = format!("[target.'{MOBILE_TARGET}'.dependencies]\nlairport-camera = \"=0.1.0-alpha.1\"\n");
+        let manifest = update_manifest(&start, &config, "").unwrap().text;
+        assert!(manifest.contains(&format!("lairport-camera = \"{}\"", wanted("camera"))), "{manifest}");
+        // A version is never lowered.
+        let newer = start.replace("=0.1.0-alpha.1", "=9.0.0");
+        assert!(update_manifest(&newer, &config, "").unwrap().text.contains("lairport-camera = \"=9.0.0\""));
+    }
+
+    #[test]
+    fn a_git_plugin_is_left_alone() {
+        let config = config("camera = true\n");
+        for own in [
+            "{ git = \"https://github.com/acme/camera\", version = \"0.1.0-alpha.1\" }",
+            "{ path = \"../camera\", version = \"0.1.0-alpha.1\" }",
+            "{ workspace = true }",
+        ] {
+            let line = format!("lairport-camera = {own}\n");
+            let start = format!("[target.'{MOBILE_TARGET}'.dependencies]\n{line}");
+            let manifest = update_manifest(&start, &config, "").unwrap();
+            assert!(manifest.text.contains(&line), "{}", manifest.text);
+            assert!(manifest.changes.is_empty(), "{:?}", manifest.changes);
+        }
+    }
+
+    #[test]
+    fn a_plugin_crate_added_by_hand_is_kept() {
+        let off = config("store = false\n");
+        // In the phone table, where `sync` would not put it.
+        let start = format!("[target.'{MOBILE_TARGET}'.dependencies]\ntauri-plugin-store = \"2.1\"\n");
+        let kept = update_manifest(&start, &off, &off.plugins_rs()).unwrap();
+        assert!(kept.text.contains(&start), "{}", kept.text);
+        assert!(kept.changes.is_empty(), "{:?}", kept.changes);
+        assert_eq!(
+            kept.warnings,
+            [
+                "apps/native/Cargo.toml has `tauri-plugin-store`, which you added. To use it from pages, run `lairport install store`."
+            ]
+        );
+
+        // `sync` registered this one, so turning it off removes it, whichever table it is in.
+        let on = config("store = true\n");
+        let removed = update_manifest(&start, &off, &on.plugins_rs()).unwrap();
+        let doc: DocumentMut = removed.text.parse().unwrap();
+        assert!(plugin_item(&doc, "tauri-plugin-store").is_none(), "{}", removed.text);
+        assert_eq!(
+            removed.changes,
+            ["Removed `tauri-plugin-store` from apps/native/Cargo.toml, because `store` is off in lairport.toml."]
+        );
+        assert!(removed.warnings.is_empty(), "{:?}", removed.warnings);
+    }
 
     #[test]
     fn app_commands_are_named_as_pages_invoke_them() {
@@ -592,13 +765,13 @@ mod tests {
     fn paid_plugins_come_from_their_registry() {
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nsecure-storage = true\nhaptics = true\n";
         let config = lairport_config::Config::parse(toml, "lairport.toml").unwrap();
-        let manifest = update_manifest("[dependencies]\ntauri = \"2\"\n", &config).unwrap();
+        let manifest = update_manifest("[dependencies]\ntauri = \"2\"\n", &config, "").unwrap().text;
         assert!(
-            manifest.contains("lairport-secure-storage = { version = \"0.1\", registry = \"lairport\" }"),
+            manifest.contains("lairport-secure-storage = { version = \"0.2\", registry = \"lairport\" }"),
             "{manifest}"
         );
         assert!(manifest.contains("tauri-plugin-haptics = \"2\""), "{manifest}");
-        assert_eq!(update_manifest(&manifest, &config).unwrap(), manifest);
+        assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
     }
 
     #[test]
@@ -606,14 +779,14 @@ mod tests {
         // Both plugins declare the Android namespace app.tauri.notification, so Gradle refuses both.
         let toml = "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[plugins]\nnotification = true\npush-notifications = true\n[permissions]\nnotifications = true\n";
         let config = lairport_config::Config::parse(toml, "lairport.toml").unwrap();
-        let start = "[dependencies]\ntauri = \"2\"\ntauri-plugin-notification = \"2.1\"\n";
-        let manifest = update_manifest(start, &config).unwrap();
+        let start = "[dependencies]\ntauri = \"2\"\ntauri-plugin-notification = \"2.99\"\n";
+        let manifest = update_manifest(start, &config, "").unwrap().text;
         let mut doc: DocumentMut = manifest.parse().unwrap();
         assert!(regular_dependencies(&mut doc).unwrap().get("tauri-plugin-notification").is_none(), "{manifest}");
         assert!(target_dependencies(&mut doc, MOBILE_TARGET).unwrap().contains_key("tauri-plugin-notifications"));
         let desktop = target_dependencies(&mut doc, DESKTOP_TARGET).unwrap();
-        assert_eq!(desktop.get("tauri-plugin-notification").and_then(Item::as_str), Some("2.1"), "keeps the pin");
-        assert_eq!(update_manifest(&manifest, &config).unwrap(), manifest);
+        assert_eq!(desktop.get("tauri-plugin-notification").and_then(Item::as_str), Some("2.99"), "keeps the version");
+        assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
 
         let plugins = config.plugins_rs();
         assert!(

@@ -13,7 +13,7 @@ use crate::project::Project;
 use crate::ui;
 
 /// The version of the paid plugins this CLI installs.
-const VERSION: &str = "0.1";
+pub const VERSION: &str = "0.2";
 
 /// The app's Cargo settings, where the registry is named.
 const CARGO_CONFIG: &str = ".cargo/config.toml";

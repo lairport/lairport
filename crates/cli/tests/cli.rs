@@ -346,6 +346,42 @@ fn syncing_twice_changes_no_file() {
     assert!(snapshot(root, &["apps", "lairport.toml"]) == synced, "the second sync changed a file");
 }
 
+#[test]
+fn sync_raises_an_older_plugin_and_removes_one_you_turn_off() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "camera"]).assert().success();
+    let manifest = root.join("apps/native/Cargo.toml");
+    let synced = std::fs::read_to_string(&manifest).unwrap();
+    let wanted = lairport_config::PLUGINS.iter().find(|plugin| plugin.key == "camera").unwrap().version;
+    let line = format!("lairport-camera = \"{wanted}\"");
+    assert!(synced.contains(&line), "{synced}");
+
+    std::fs::write(&manifest, synced.replace(&line, "lairport-camera = \"0.1.0-alpha.1\"")).unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("apps/native/Cargo.toml"));
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(format!(
+        "Raised `lairport-camera` from 0.1.0-alpha.1 to {wanted} in apps/native/Cargo.toml."
+    )));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), synced);
+
+    let toml = root.join("lairport.toml");
+    let edited = std::fs::read_to_string(&toml).unwrap().replace("haptics = true", "haptics = false");
+    std::fs::write(&toml, edited).unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(
+        "Removed `tauri-plugin-haptics` from apps/native/Cargo.toml, because `haptics` is off in lairport.toml.",
+    ));
+    assert!(!std::fs::read_to_string(&manifest).unwrap().contains("tauri-plugin-haptics"));
+
+    // The same crate, added back by hand for the app's own Rust, stays.
+    let own = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("[dependencies]\n", "[dependencies]\ntauri-plugin-haptics = \"2\"\n");
+    std::fs::write(&manifest, &own).unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("run `lairport install haptics`"));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), own);
+}
+
 /// The record of the CLI that made the native files.
 const VERSION_FILE: &str = "apps/native/.lairport-version";
 
@@ -1556,12 +1592,12 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    // An app made before the desktop app had every plugin in the phone table, with a pinned version.
+    // An app made before the desktop app had every plugin in the phone table, with a version of its own.
     let manifest = root.join("apps/native/Cargo.toml");
     let old = std::fs::read_to_string(&manifest)
         .unwrap()
         .replace("tauri-plugin-opener = \"2\"\n", "")
-        .replace("tauri-plugin-haptics = \"2\"\n", "tauri-plugin-haptics = \"2\"\ntauri-plugin-opener = \"=2.4.0\"\n");
+        .replace("tauri-plugin-haptics = \"2\"\n", "tauri-plugin-haptics = \"2\"\ntauri-plugin-opener = \"=2.99.0\"\n");
     std::fs::write(&manifest, &old).unwrap();
 
     cli(root).args(["sync"]).assert().success();
@@ -1570,7 +1606,7 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
     let everywhere = section("\n[dependencies]\n");
     let phones = section("[target.'cfg(any(target_os = \"android\", target_os = \"ios\"))'.dependencies]");
     let desktop = section("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]");
-    assert!(everywhere.contains("tauri-plugin-opener = \"=2.4.0\""), "keeps the pinned version: {synced}");
+    assert!(everywhere.contains("tauri-plugin-opener = \"=2.99.0\""), "keeps a newer version: {synced}");
     assert!(phones.contains("tauri-plugin-haptics = \"2\"") && !phones.contains("opener"), "{synced}");
     assert!(desktop.contains("tauri-plugin-single-instance = \"2\""), "{synced}");
     cli(root).args(["sync", "--check"]).assert().success();
