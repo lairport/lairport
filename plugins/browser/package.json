@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-browser",
-    "version": "0.1.0-alpha.3",
+    "version": "0.2.0-alpha.1",
     "description": "An in-app browser for Tauri apps: a web page over the app, in a Custom Tab on Android and a Safari view on iOS.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

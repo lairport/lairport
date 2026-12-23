@@ -27,7 +27,7 @@ Read the [Camera and Photos](https://docs.lairport.app/camera/) guide.
 The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-camera@0.1.0-alpha.4
+cargo add lairport-camera@0.2.0-alpha.1
 npm install @lairport/plugin-camera
 ```
 

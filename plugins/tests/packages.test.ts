@@ -466,7 +466,8 @@ describe('every plugin goes by one name, and one version', () => {
     );
     const folders = Object.keys(files).filter((file) => file.endsWith('/Cargo.toml')).map((file) => file.split('/')[1]);
     const read = (plugin: string, file: string) => files[`../${plugin}/${file}`];
-    const names = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))];
+    // A new plugin's folder may not have the file yet. Its own tests fail then, not the whole file.
+    const names = (text: string | undefined, pattern: RegExp) => [...new Set([...(text ?? '').matchAll(pattern)].map((match) => match[1]))];
 
     // Tauri names the permissions after `links`, and a page's calls after the builder. A community
     // plugin may have the short name, such as tauri-plugin-camera, so ours all start with `lairport-`.
@@ -487,7 +488,7 @@ describe('every plugin goes by one name, and one version', () => {
     });
 
     // Two libraries with the same C name don't link into one iOS app.
-    it.each(folders.filter((plugin) => read(plugin, 'src/lib.rs').includes('ios_plugin_binding!')))('gives %s its own name on iOS', (plugin) => {
+    it.each(folders.filter((plugin) => read(plugin, 'src/lib.rs')?.includes('ios_plugin_binding!')))('gives %s its own name on iOS', (plugin) => {
         const [swift] = Object.entries(files).filter(([file]) => file.startsWith(`../${plugin}/ios/`)).map(([, source]) => source);
 
         expect(names(read(plugin, 'src/lib.rs'), /\b(init_plugin_\w+)/g)).toEqual([`init_plugin_lairport_${plugin}`]);
@@ -502,5 +503,14 @@ describe('every plugin goes by one name, and one version', () => {
         if (manifest) {
             expect(JSON.parse(manifest).version).toBe(version);
         }
+    });
+
+    // Lairport 0.13 asks for `lairport-camera = "0.1.0-alpha.3"`, which also takes every later 0.1,
+    // and grants `camera:default`, which the renamed plugins don't have.
+    it.each(['browser', 'camera', 'device', 'keyboard', 'media', 'microphone', 'review', 'share'])('keeps the renamed %s out of apps made by Lairport 0.13', (plugin) => {
+        const [version] = names(read(plugin, 'Cargo.toml'), /^version = "(.+)"$/gm);
+
+        expect(version).toMatch(/^\d+\.\d+\.\d+/);
+        expect(version).not.toMatch(/^0\.[01]\./);
     });
 });

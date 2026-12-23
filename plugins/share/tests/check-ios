@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The share check on an iPhone and an iPad simulator, where the sheet is a popover: shares a link
-# with a space in it, checks that the sheet is open, and closes it with a tap beside it, through AXe
-# (https://github.com/cameroncooke/AXe). Without axe it checks only that the sheet opens, and says
-# so. Writes each run's server log and screenshots to out/, and exits non-zero unless every check
-# passes. Runs on macOS with Xcode.
+# The share check on an iPhone and an iPad simulator, where the sheet is a popover: opens the sheet
+# for a link with a space in it, and closes it with a tap beside it, through AXe
+# (https://github.com/cameroncooke/AXe). Without axe it checks only that the sheet opens. It never
+# checks which link the sheet shares. It prints what it did not check. Writes each run's server log
+# and screenshots to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode.
 #
 #   plugins/share/tests/check-ios
 set -uo pipefail
@@ -36,7 +36,7 @@ screenshot() { xcrun simctl io "$device" screenshot "$out/$name-$1.png" > /dev/n
 
 # The page's steps, from its launch to its last result.
 steps() {
-    wait_for '^(PASS|FAIL) open a link with a space' || { screenshot stuck; echo 'The page never opened the sheet.'; return 1; }
+    wait_for '^(PASS|FAIL) open the sheet' || { screenshot stuck; echo 'The page never opened the sheet.'; return 1; }
     screenshot sheet
     $taps || return 0
     # Near the top left, which neither the iPhone's sheet nor the iPad's popover covers.
@@ -80,11 +80,12 @@ run() {
 
     echo "== $name"
     cat "$log"
-    $passed && grep -q '^PASS open a link with a space' "$log" && ! grep -q '^FAIL' "$log"
+    $passed && grep -q '^PASS open the sheet' "$log" && ! grep -q '^FAIL' "$log"
 }
 
 failures=0
 run iPhone || failures=$((failures + 1))
 run iPad || failures=$((failures + 1))
+echo 'Not checked: the link that the sheet shares.'
 $taps || echo 'Not checked: closing the sheet, which needs axe. Install it from https://github.com/cameroncooke/AXe.'
 [[ "$failures" == 0 ]]

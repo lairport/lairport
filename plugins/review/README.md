@@ -24,7 +24,7 @@ The stores limit how often the prompt shows and never say whether it did, so the
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
-cargo add lairport-review@0.1.0-alpha.2
+cargo add lairport-review@0.2.0-alpha.1
 npm install @lairport/plugin-review
 ```
 

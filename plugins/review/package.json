@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-review",
-    "version": "0.1.0-alpha.2",
+    "version": "0.2.0-alpha.1",
     "description": "The store's review prompt for Tauri apps: Google Play's in-app review card on Android, and StoreKit's prompt on iOS.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

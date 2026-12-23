@@ -1,6 +1,6 @@
 {
     "name": "@lairport/plugin-media",
-    "version": "0.1.0-alpha.2",
+    "version": "0.2.0-alpha.1",
     "description": "Audio that keeps playing in the background for Tauri apps, with play, pause, and seek on the lock screen and in the notification.",
     "license": "MIT OR Apache-2.0",
     "type": "module",

@@ -109,8 +109,9 @@ async function sharesOnAndroid() {
 async function opensOnIos() {
     let closed;
 
-    // A second call is refused with `busy` only while the first one's sheet is open.
-    await step('open a link with a space', async () => {
+    // A second call is refused with `busy` only while the first one's sheet is open. That doesn't show
+    // what the sheet shares, so check-ios says that the link is not checked.
+    await step('open the sheet', async () => {
         closed = share({ title: 'Acme', url: 'https://acme.com/receipts/May 2026' });
         const refused = closed.then(() => 'the sheet closed by itself', (error) => String(error?.message ?? error));
         const early = await Promise.race([refused, new Promise((resolve) => setTimeout(resolve, 3000))]);

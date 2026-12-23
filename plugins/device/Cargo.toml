@@ -1,7 +1,7 @@
 [package]
 name = "lairport-device"
 description = "The device for Lairport apps: an install ID, the model, the battery, the flashlight, and the app's settings page."
-version = "0.1.0-alpha.2"
+version = "0.2.0-alpha.1"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
