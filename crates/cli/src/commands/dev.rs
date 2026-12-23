@@ -20,7 +20,7 @@ use crate::android::{self, Device};
 use crate::commands::{devices, sync};
 use crate::http::agent_waiting;
 use crate::process::{Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
-use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
+use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, host, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
 use crate::tunnel::{Provider, Tunnel};
 use crate::{DevArgs, Platform, ios, signals, ui};
@@ -69,14 +69,15 @@ impl Endpoints {
         format!("http://{host}:{}", self.port)
     }
 
+    /// Whether only this machine reaches the servers. A tunnel and `adb reverse` connect from it.
+    fn private(&self) -> bool {
+        self.public_url.is_some() || [LOOPBACK, "localhost", "::1"].contains(&self.host.as_str())
+    }
+
     /// The address the servers listen on: only this machine's own, unless a device reaches them
-    /// over the network. A tunnel and `adb reverse` connect from this machine.
+    /// over the network.
     fn bind_host(&self) -> &'static str {
-        if self.public_url.is_some() || [LOOPBACK, "localhost", "::1"].contains(&self.host.as_str()) {
-            LOOPBACK
-        } else {
-            "0.0.0.0"
-        }
+        if self.private() { LOOPBACK } else { "0.0.0.0" }
     }
 }
 
@@ -330,9 +331,15 @@ fn plan(
         let ours = |script: &str| {
             ["dev:server", "dev:queue", "dev:vite"].contains(&script) || (reverb_started && script == "dev:reverb")
         };
+        // One of them may run a Reverb that dev doesn't count as local, which would listen on every
+        // interface. One that pages reach over the network keeps the address it has.
+        let mut script_env = server_env.clone();
+        if !reverb_on_network(&env) {
+            script_env.insert(0, ("REVERB_SERVER_HOST".to_owned(), endpoints.bind_host().to_owned()));
+        }
         for script in dev_scripts(project).into_iter().filter(|script| !ours(script)) {
             let name: &'static str = Box::leak(script.trim_start_matches("dev:").to_owned().into_boxed_str());
-            processes.push(npm(name, &script, vec![], server_env.clone(), AnsiColors::BrightBlue));
+            processes.push(npm(name, &script, vec![], script_env.clone(), AnsiColors::BrightBlue));
         }
         let mut vite_env = vec![("APP_URL".to_owned(), url.clone())];
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
@@ -492,6 +499,15 @@ fn reverb(project: &Project, env: &HashMap<String, String>, no_server: bool) -> 
         return Ok(None);
     }
     Ok(Some(reverb))
+}
+
+/// Whether `REVERB_HOST` is an address or `.local` name on the network, where pages connect to it.
+fn reverb_on_network(env: &HashMap<String, String>) -> bool {
+    let reverb = std::env::var("REVERB_HOST").ok().or_else(|| env.get("REVERB_HOST").cloned()).unwrap_or_default();
+    host(&reverb).is_some_and(|(name, address)| match address {
+        Some(address) => !address.is_loopback() && !address.is_unspecified(),
+        None => name.ends_with(".local"),
+    })
 }
 
 /// Whether the app trusts a proxy's `X-Forwarded-Proto`. A tunnel forwards https from this
@@ -1065,13 +1081,18 @@ fn check_own_tunnel(url: &str, port: u16) {
 fn tunnel_problem(url: &str) -> Option<String> {
     // Not followed to where the app redirects: any answer from the app will do.
     let request = agent_waiting(Duration::from_secs(30)).get(url).config().max_redirects(0).build();
-    match request.call().map(|answer| answer.status()) {
+    let answer = match request.call() {
+        Ok(answer) => answer,
+        Err(error) => return Some(format!("did not answer ({error})")),
+    };
+    // ngrok's own answer, such as a 404 with ERR_NGROK_3200 while its agent is stopped.
+    if let Some(code) = answer.headers().get("ngrok-error-code") {
+        return Some(format!("answered with {}", code.to_str().unwrap_or("an ngrok error")));
+    }
+    match answer.status() {
         // What tunnels answer when they can't reach this machine; 520 to 530 are Cloudflare's own.
-        Ok(status) if matches!(status.as_u16(), 502..=504 | 520..=530) => {
-            Some(format!("answered with status {status}"))
-        }
-        Ok(_) => None,
-        Err(error) => Some(format!("did not answer ({error})")),
+        status if matches!(status.as_u16(), 502..=504 | 520..=530) => Some(format!("answered with status {status}")),
+        _ => None,
     }
 }
 
@@ -1549,7 +1570,7 @@ impl Banner {
                 format!("{name} is running on the {} emulator.", device.name)
             }
             (Some(device), ..) => format!("{name} is running on {} over USB.", device.name),
-            _ if endpoints.host == LOOPBACK => format!("{name} is running on this computer."),
+            _ if endpoints.private() => format!("{name} is running on this computer."),
             (.., Some(interface)) => format!(
                 "{name} is running on your network at {} ({interface}). Pass --host if your phone cannot reach it.",
                 endpoints.host
@@ -1590,7 +1611,7 @@ impl Banner {
         if let Some(reverb) = &endpoints.reverb {
             ui::err_line(format_args!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port));
         }
-        if endpoints.usb.is_none() && endpoints.host != LOOPBACK {
+        if endpoints.usb.is_none() && !endpoints.private() {
             // Without a place, the banner's first line says this.
             if let (Some(_), Some(interface)) = (&self.place, &endpoints.interface) {
                 let network = format!("Pages load over {interface}. Pass --host if your phone cannot reach it.");
@@ -1622,7 +1643,8 @@ impl Banner {
                 ))
             ));
         }
-        if self.browser {
+        // A phone can't open this machine's own address.
+        if self.browser && !endpoints.private() {
             print_qr_code(open);
             ui::err_line(format_args!(
                 "  {}",
@@ -1907,6 +1929,11 @@ mod tests {
         };
         assert_eq!(problem("502 Bad Gateway").as_deref(), Some("answered with status 502 Bad Gateway"));
         assert!(problem("530 Origin Error").is_some());
+        // ngrok answers with its own 404 while its agent is stopped.
+        assert_eq!(
+            problem("404 Not Found\r\nngrok-error-code: ERR_NGROK_3200").as_deref(),
+            Some("answered with ERR_NGROK_3200")
+        );
         // The app's own answers, a redirect to nowhere included.
         for answer in ["200 OK", "302 Found\r\nLocation: http://127.0.0.1:1/login", "404 Not Found", "500 Oops"] {
             assert_eq!(problem(answer), None, "{answer}");

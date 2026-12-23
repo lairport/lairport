@@ -135,15 +135,16 @@ fn open_with(provider: Provider, port: u16, http2: bool, marker: &DevMarker) -> 
         .spawn()
         .map_err(|error| miette!(code = "dev::tunnel_failed", "cannot start `{}`: {error}", provider.program()))?;
     let group = child.id();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let child = Arc::new(Mutex::new(child));
+    let stopped = child.clone();
+    // Before anything slower: Ctrl+C doesn't reach the program in its own process group.
+    let stop = signals::finally(move || stop([&mut *stopped.lock().unwrap_or_else(PoisonError::into_inner)]))?;
     marker.record(&[group]);
 
     let (tx, rx) = mpsc::channel::<String>();
-    for stream in [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as _),
-    ]
-    .into_iter()
-    .flatten()
+    for stream in
+        [stdout.map(|s| Box::new(s) as Box<dyn Read + Send>), stderr.map(|s| Box::new(s) as _)].into_iter().flatten()
     {
         let tx = tx.clone();
         // Keep reading after the address arrives, so the tunnel never blocks on a full pipe.
@@ -155,9 +156,6 @@ fn open_with(provider: Provider, port: u16, http2: bool, marker: &DevMarker) -> 
         });
     }
     drop(tx);
-    let child = Arc::new(Mutex::new(child));
-    let stopped = child.clone();
-    let stop = signals::finally(move || stop([&mut *stopped.lock().unwrap_or_else(PoisonError::into_inner)]))?;
     let tunnel = |url| Tunnel { url, program: provider.program(), group, child, _stop: stop };
 
     let deadline = Instant::now() + Duration::from_secs(45);

@@ -2011,6 +2011,26 @@ esac
         .success()
         .stderr(predicate::str::contains("reverb").not())
         .stderr(predicate::str::contains("tcp:6001").not());
+
+    // The app's `dev` script may still start one here, which listens as widely as the server does,
+    // unless pages connect to it over the network.
+    with_reverb["scripts"]["dev"] = r#"concurrently "npm run dev:server" "npm run dev:reverb""#.into();
+    std::fs::write(root.join("package.json"), with_reverb.to_string()).unwrap();
+    for (reverb_host, extra, listens_on) in [
+        ("acme.test", &[][..], Some("127.0.0.1")),
+        ("acme.test", &["--host", "192.168.1.20"], Some("0.0.0.0")),
+        ("192.168.1.20", &[], None),
+        ("studio.local", &[], None),
+    ] {
+        std::fs::write(root.join(".env"), format!("{env}{}", reverb.replace("localhost", reverb_host))).unwrap();
+        let output = dev(extra).assert().success().get_output().stderr.clone();
+        let output = String::from_utf8(output).unwrap();
+        let script = output.lines().find(|line| line.contains("npm run dev:reverb")).expect("dev runs the script");
+        match listens_on {
+            Some(address) => assert!(script.contains(&format!("REVERB_SERVER_HOST={address} ")), "{script}"),
+            None => assert!(!script.contains("REVERB_SERVER_HOST"), "{script}"),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -4665,14 +4685,30 @@ fn dev_on_the_network_says_who_can_open_the_app() {
 
 #[cfg(unix)]
 #[test]
+fn dev_says_that_a_loopback_host_is_only_on_this_computer() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    for host in ["127.0.0.1", "localhost", "::1"] {
+        let mut dev = cli(root);
+        dev.args(["dev", "--no-server", "--host", host, "--port", "18094"]);
+        let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+        assert!(output.contains("is running on this computer."), "{host}: {output}");
+        for network in ["on your network", "Anyone on this network", "firewall", "the same network", "Scan with"] {
+            assert!(!output.contains(network), "{host}: {output}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_prints_one_qr_code_and_a_link_for_preview_testers() {
     let app = laravel_app();
     let root = app.path();
     init(root);
     let mut dev = cli(root);
-    dev.args(["dev", "--no-server", "--host", "127.0.0.1", "--port", "18087"]);
+    dev.args(["dev", "--no-server", "--host", "192.168.1.20", "--port", "18087"]);
     let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
-    assert!(!output.contains("Anyone on this network"), "only this computer opens it: {output}");
     let blocks = |line: &str| line.contains(['\u{2580}', '\u{2584}', '\u{2588}']);
     let lines: Vec<&str> = output.lines().collect();
     let codes = lines.iter().enumerate().filter(|(at, line)| blocks(line) && !blocks(lines[at - 1])).count();
@@ -4680,7 +4716,7 @@ fn dev_prints_one_qr_code_and_a_link_for_preview_testers() {
     assert!(
         output.contains(
             "invited tester of Lairport Preview, open this link on your Android phone: \
-             https://preview.lairport.app/open?url=http%3A%2F%2F127.0.0.1%3A18087"
+             https://preview.lairport.app/open?url=http%3A%2F%2F192.168.1.20%3A18087"
         ),
         "{output}"
     );
