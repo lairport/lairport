@@ -2750,14 +2750,43 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
     // A white background gets dark text, and dark mode's near-black background light text.
     assert!(page.contains("--background: #FFFFFF; --text: #18181B;"), "{page}");
     assert!(page.contains("--background: #0B0B0F; --text: #FAFAFA;"), "{page}");
-    assert!(page.contains("Acme can't reach its server."));
+    assert!(page.contains("<title>Acme</title>"), "{page}");
+    let texts = between(&page, "window.lairportStrings = ", ";\n</script>");
+    let texts: serde_json::Value = serde_json::from_str(texts).expect(texts);
+    let expected = [
+        ("offline", "You're offline", "Acme will continue when you're connected again."),
+        ("busy", "Acme is not answering", "It may be updating. This page will continue by itself."),
+        ("secure", "No secure connection", "Check the date and time on this device, and the network you're on."),
+    ];
+    for (reason, title, message) in expected {
+        assert_eq!(texts[reason], serde_json::json!({ "title": title, "message": message }));
+    }
+    assert_eq!(texts["try_again"], "Try again");
 
     let named = Config::parse(&FULL.replace("name = \"Acme\"", "name = \"Tom & <Jerry>\""), "lairport.toml").unwrap();
-    assert!(named.offline_page().contains("Tom &amp; &lt;Jerry&gt; can't reach"));
+    let page = named.offline_page();
+    assert!(page.contains("<title>Tom &amp; &lt;Jerry&gt;</title>"), "{page}");
+    // In a script, `<` in a name would let `</script>` end it.
+    assert!(page.contains(r"Tom & \u003cJerry> will continue"), "{page}");
+
+    // The app's own page gets the same texts, before its own scripts.
+    let own = named.own_offline_page("<head><script>own()</script></head>");
+    let strings = own.find(r#"window.lairportStrings = {"offline":{"title":"You're offline""#).expect(&own);
+    assert!(strings < own.find("own()").unwrap() && own.contains(r"Tom & \u003cJerry> is not answering"), "{own}");
 
     let plugins = config.plugins_rs();
     assert!(plugins.contains("let builder = builder.plugin(offline());"), "{plugins}");
     assert!(plugins.contains(r#"include_bytes!("../offline.html")"#));
+}
+
+/// What the script does runs in `tests/page`. This is how it reaches the app.
+#[test]
+fn the_page_script_is_in_the_app() {
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    let script = include_str!("../src/offline.js");
+    assert!(plugins.contains(&format!("const OFFLINE_SCRIPT: &str = r#\"\n{script}\"#;\n")), "{plugins}");
+    assert!(!script.contains("\"#"), "it would end the string in plugins.rs");
+    assert_eq!(script.matches("OFFLINE_PAGE").count(), 1);
 }
 
 #[test]

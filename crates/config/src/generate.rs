@@ -4720,34 +4720,59 @@ dependencies {{
     pub fn offline_page(&self) -> String {
         let light = &self.splash.background;
         let dark = self.splash.dark_background.as_ref().unwrap_or(light);
-        let escaped = xml_escape(&self.app.name);
+        let texts = serde_json::to_string_pretty(&self.offline_strings()).expect("texts serialize");
         OFFLINE_HTML
             .replace("LIGHT_BACKGROUND", light)
             .replace("LIGHT_TEXT", text_on(light))
             .replace("DARK_BACKGROUND", dark)
             .replace("DARK_TEXT", text_on(dark))
-            .replace("APP_NAME", &escaped)
+            .replace("APP_NAME", &xml_escape(&self.app.name))
+            .replace("OFFLINE_STRINGS", &in_a_script(&texts).replace('\n', "\n    "))
+    }
+
+    /// The offline page's texts, which it reads as `window.lairportStrings`: a title and a message
+    /// for each `reason` it opens with, and its button.
+    fn offline_strings(&self) -> Value {
+        let app = &self.app.name;
+        json!({
+            "offline": {
+                "title": "You're offline",
+                "message": format!("{app} will continue when you're connected again."),
+            },
+            "busy": {
+                "title": format!("{app} is not answering"),
+                "message": "It may be updating. This page will continue by itself.",
+            },
+            "secure": {
+                "title": "No secure connection",
+                "message": "Check the date and time on this device, and the network you're on.",
+            },
+            "try_again": "Try again",
+        })
     }
 
     /// Your own `offline.html`, with the `[splash]` colors as CSS variables at the start of its
     /// `<head>`, so it sets its colors once in lairport.toml: `--lairport-background`,
-    /// `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`. Your page's own
-    /// styles come after, so they can still override them.
+    /// `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`. The generated
+    /// page's texts come with them, as `window.lairportStrings`. Your page's own styles and scripts
+    /// come after, so they can still override both.
     pub fn own_offline_page(&self, page: &str) -> String {
         let light = &self.splash.background;
         let dark = self.splash.dark_background.as_ref().unwrap_or(light);
-        let style = format!(
-            "<style id=\"lairport-colors\">:root {{ --lairport-background: {light}; --lairport-text: {}; --lairport-dark-background: {dark}; --lairport-dark-text: {}; }}</style>",
+        let added = format!(
+            "<style id=\"lairport-colors\">:root {{ --lairport-background: {light}; --lairport-text: {}; --lairport-dark-background: {dark}; --lairport-dark-text: {}; }}</style>\n\
+             <script id=\"lairport-strings\">window.lairportStrings = {};</script>",
             text_on(light),
-            text_on(dark)
+            text_on(dark),
+            in_a_script(&self.offline_strings().to_string())
         );
         let head = page
             .to_ascii_lowercase()
             .find("<head")
             .and_then(|start| page[start..].find('>').map(|end| start + end + 1));
         match head {
-            Some(at) => format!("{}\n{style}{}", &page[..at], &page[at..]),
-            None => format!("{style}\n{page}"),
+            Some(at) => format!("{}\n{added}{}", &page[..at], &page[at..]),
+            None => format!("{added}\n{page}"),
         }
     }
 
@@ -5000,7 +5025,7 @@ dependencies {{
         if self.plugins.stronghold {
             source.push_str(VAULTS_RS);
         }
-        source.push_str(OFFLINE_RS);
+        source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")));
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
@@ -5691,7 +5716,7 @@ mod vaults {
 "#;
 
 /// The offline page in `src/plugins.rs`.
-const OFFLINE_RS: &str = r#"
+const OFFLINE_RS: &str = r##"
 /// Shows `offline.html`, bundled in the app, instead of the system's error page when a page of the
 /// app can't load because the device is offline or the server can't be reached. The page tries
 /// again when asked, and on its own as soon as the server answers. Inertia visits that fail the
@@ -5884,22 +5909,11 @@ fn connect_page() -> tauri::Url {
     tauri::Url::parse(page).expect("a valid address")
 }
 
-/// Sends an Inertia visit that fails because the server can't be reached to the offline page,
-/// which returns to it once the server answers. Inertia keeps the page as it is otherwise, so the
-/// tap looks like it did nothing. Only GET visits go, so a form keeps what was typed into it.
-const OFFLINE_SCRIPT: &str = r"
-(() => {
-    let visit = null;
-    document.addEventListener('inertia:start', (event) => { visit = event.detail.visit; });
-    document.addEventListener('inertia:finish', () => { visit = null; });
-    document.addEventListener('inertia:networkError', (event) => {
-        if (!visit || String(visit.method).toLowerCase() !== 'get') return;
-        event.preventDefault();
-        const to = new URL(visit.url, location.href).href;
-        location.href = 'OFFLINE_PAGE?to=' + encodeURIComponent(to);
-    });
-})();
-";
+/// Sends a page the user asked for to the offline page when the server can't be reached or a proxy
+/// answers for it. A form that fails stays as it is, with a message, and a failed refresh in the
+/// background changes nothing.
+const OFFLINE_SCRIPT: &str = r#"
+OFFLINE_JS"#;
 
 /// Whether the server behind `url` accepts a connection within a few seconds.
 fn reachable(url: &tauri::Url) -> bool {
@@ -5914,69 +5928,9 @@ fn reachable(url: &tauri::Url) -> bool {
     let timeout = std::time::Duration::from_secs(5);
     addresses.into_iter().any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
 }
-"#;
+"##;
 
-const OFFLINE_HTML: &str = r#"<!doctype html>
-<!-- @generated by `lairport sync` from lairport.toml. Put your own page at resources/native/offline.html. -->
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>You're offline</title>
-<style>
-    :root { color-scheme: light dark; --background: LIGHT_BACKGROUND; --text: LIGHT_TEXT; }
-    @media (prefers-color-scheme: dark) { :root { --background: DARK_BACKGROUND; --text: DARK_TEXT; } }
-    html, body { height: 100%; margin: 0; }
-    body {
-        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-        padding: 24px; box-sizing: border-box; text-align: center;
-        background: var(--background); color: var(--text);
-        font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    h1 { margin: 0; font-size: 22px; font-weight: 600; }
-    p { margin: 0; max-width: 320px; opacity: 0.7; }
-    button {
-        margin-top: 12px; padding: 12px 28px; border: 0; border-radius: 10px;
-        background: var(--text); color: var(--background); font: inherit; font-weight: 600;
-    }
-</style>
-</head>
-<body>
-<h1>You're offline</h1>
-<p>APP_NAME can't reach its server. Check your connection, then try again.</p>
-<button id="retry" type="button">Try again</button>
-<script>
-    const to = new URLSearchParams(location.search).get('to');
-    const retry = () => {
-        if (to && /^https?:/.test(to)) location.href = to;
-    };
-    // Asks the server for headers only, every two seconds, and goes back as soon as it answers, such as once
-    // `dev` has finished compiling it or the phone is back online. A failed connection is the
-    // only thing that rejects, so any answer counts, even an error page.
-    const check = async () => {
-        try {
-            await fetch(to, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(4000) });
-            // Tells the app the server answers, so a proxy that blocks its direct check can't
-            // send the page straight back here.
-            await fetch('reachable?to=' + encodeURIComponent(to), { cache: 'no-store' }).catch(() => {});
-            retry();
-        } catch {
-            timer = setTimeout(check, 2000);
-        }
-    };
-    let timer;
-    if (to && /^https?:/.test(to)) timer = setTimeout(check, 2000);
-    document.getElementById('retry').addEventListener('click', retry);
-    // A connection coming back doesn't mean the server answers, as on a network with no data,
-    // so it checks at once rather than leaving.
-    addEventListener('online', () => {
-        clearTimeout(timer);
-        if (to && /^https?:/.test(to)) check();
-    });
-</script>
-</body>
-</html>
-"#;
+const OFFLINE_HTML: &str = include_str!("offline.html");
 
 /// Android tells only Tauri when a page's title changes, and Inertia changes it after each visit,
 /// so each page sends its title to the native header, or to a sheet's bar. Every app sends it: the
@@ -6312,6 +6266,11 @@ fn plist_value(plist: &mut String, value: &serde_json::Value, depth: usize) {
             plist.push_str(&format!("{indent}</dict>\n"));
         }
     }
+}
+
+/// JSON as it can stand in a page's `<script>`, where `</script>` in a text would end it.
+fn in_a_script(json: &str) -> String {
+    json.replace('<', "\\u003c")
 }
 
 fn xml_escape(text: &str) -> String {
