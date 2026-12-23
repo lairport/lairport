@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Once;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::commands::devices::Device;
-use crate::process::{QUERY_LIMIT, output_within};
-use crate::ui;
+use crate::process::{QUERY_LIMIT, found_or_warn, output_within};
 
 /// Xcode's `xcrun`, or `None` off a Mac. `LAIRPORT_XCRUN` names a stand-in for the CLI's own tests.
 pub fn xcrun() -> Option<PathBuf> {
@@ -17,21 +17,29 @@ pub fn xcrun() -> Option<PathBuf> {
         .or_else(|| cfg!(target_os = "macos").then(|| PathBuf::from("xcrun")))
 }
 
-/// The iPhones and iPads this Mac can reach, over a cable or the network, from `devicectl`.
+/// How long Xcode's lists may take. devicectl also looks for devices on the network, and the first
+/// simctl after a restart waits for the simulators' service to start.
+pub const XCODE_LIMIT: Duration = Duration::from_secs(30);
+
+/// The iPhones and iPads this Mac can reach, over a cable or the network, from `devicectl`, the
+/// unpaired ones included.
 pub fn phones() -> Vec<Device> {
-    let Some(xcrun) = xcrun() else { return Vec::new() };
+    static WARNED: Once = Once::new();
+    found_or_warn(phones_within(XCODE_LIMIT), &WARNED, || {
+        "Xcode is not answering, so connected iPhones are not listed. Run `xcrun devicectl list devices` to see why."
+            .to_owned()
+    })
+}
+
+/// Like [`phones`], with another limit, and without a warning when Xcode doesn't answer.
+pub fn phones_within(limit: Duration) -> std::io::Result<Vec<Device>> {
+    let Some(xcrun) = xcrun() else { return Ok(Vec::new()) };
     // devicectl writes JSON only to a file.
-    let Ok(file) = tempfile::NamedTempFile::new() else { return Vec::new() };
+    let file = tempfile::NamedTempFile::new()?;
     let mut devicectl = Command::new(xcrun);
     devicectl.args(["devicectl", "list", "devices", "--json-output"]).arg(file.path());
-    // Slower than simctl: it also looks for devices on the network.
-    let output = output_within(&mut devicectl, Duration::from_secs(30));
-    if output.is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut) {
-        ui::warn(
-            "Xcode is not answering, so connected iPhones are not listed. Run `xcrun devicectl list devices` to see why.",
-        );
-    }
-    phones_in(&std::fs::read_to_string(file.path()).unwrap_or_default())
+    output_within(&mut devicectl, limit)?;
+    Ok(phones_in(&std::fs::read_to_string(file.path()).unwrap_or_default()))
 }
 
 /// The devices in devicectl's JSON. Xcode 27 moved what it says about each one under `properties`.
@@ -51,7 +59,7 @@ fn phones_in(json: &str) -> Vec<Device> {
             text("/connectionProperties/pairingState", "/properties/connection/pairingState") == Some("paired");
         let ios = text("/hardwareProperties/platform", "/properties/hardware/platform") == Some("iOS");
         // Xcode 27 lists simulators here as well.
-        if !reachable || !paired || !ios || device["visibilityClass"] == "simulators" {
+        if !reachable || !ios || device["visibilityClass"] == "simulators" {
             continue;
         }
         let name = text("/deviceProperties/name", "/properties/state/name");
@@ -62,7 +70,8 @@ fn phones_in(json: &str) -> Vec<Device> {
             id: udid.to_owned(),
             name: name.to_owned(),
             kind: "phone",
-            state: "connected",
+            // Tauri pairs such a phone itself, so it can take one.
+            state: if paired { "connected" } else { "unpaired" },
             os: device["deviceProperties"]["osVersionNumber"].as_str().map(|version| format!("iOS {version}")),
         });
     }
@@ -107,6 +116,19 @@ pub fn mistaken_for<'a>(picked: &Device, phones: &'a [Device]) -> Option<&'a Dev
     })
 }
 
+/// The simulator Tauri would open the app in instead of `picked`, as it gets only a name. Of the
+/// simulators whose names contain it, Tauri takes the first by name, then by ID.
+pub fn taken_instead<'a>(picked: &Device, simulators: &'a [Device]) -> Option<&'a Device> {
+    if picked.is_iphone() {
+        return None;
+    }
+    simulators
+        .iter()
+        .filter(|simulator| simulator.name.contains(&picked.name))
+        .min_by_key(|simulator| (&simulator.name, &simulator.id))
+        .filter(|taken| taken.id != picked.id)
+}
+
 /// The ID of `app_id`'s process on a booted simulator, or `None` when it doesn't run there.
 pub fn app_process(udid: &str, app_id: &str) -> Option<u32> {
     let mut simctl = Command::new(xcrun()?);
@@ -132,23 +154,24 @@ fn plain(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Device, mistaken_for, phones_in, pick, process_in};
+    use super::{Device, mistaken_for, phones_in, pick, process_in, taken_instead};
 
     fn device(kind: &'static str, name: &str, id: &str) -> Device {
         Device { platform: "ios", id: id.into(), name: name.into(), kind, state: "connected", os: None }
     }
 
-    /// The name and ID of each phone.
-    fn seen(json: &str) -> Vec<(String, String)> {
-        phones_in(json).into_iter().map(|phone| (phone.name, phone.id)).collect()
+    /// The name, ID and state of each phone.
+    fn seen(json: &str) -> Vec<(String, String, &'static str)> {
+        phones_in(json).into_iter().map(|phone| (phone.name, phone.id, phone.state)).collect()
     }
 
-    /// Both files also list an unpaired, an unreachable, and a simulated iPhone, and a watch.
+    /// Both files also list an unreachable and a simulated iPhone, and a watch.
     #[test]
     fn phones_are_read_from_both_shapes_of_devicectls_json() {
         let expected = [
-            ("Jane\u{2019}s iPhone".to_owned(), "00008110-000A1C2E3F4A801E".to_owned()),
-            ("Jane's iPad".to_owned(), "00008120-001122334455667E".to_owned()),
+            ("Jane\u{2019}s iPhone".to_owned(), "00008110-000A1C2E3F4A801E".to_owned(), "connected"),
+            ("Jane's iPad".to_owned(), "00008120-001122334455667E".to_owned(), "connected"),
+            ("New iPhone".to_owned(), "00008130-000000000000001E".to_owned(), "unpaired"),
         ];
         assert_eq!(seen(include_str!("../tests/devicectl/xcode-26.json")), expected);
         assert_eq!(seen(include_str!("../tests/devicectl/xcode-27.json")), expected);
@@ -203,5 +226,21 @@ mod tests {
         assert!(mistaken_for(&picked, &phones("iPhone 2")).is_some());
         assert!(mistaken_for(&picked, &phones("Jane's iPad")).is_none());
         assert!(mistaken_for(&picked, std::slice::from_ref(&picked)).is_none());
+    }
+
+    #[test]
+    fn tauri_takes_the_simulator_with_the_first_name_and_id() {
+        let simulators = [
+            device("simulator", "iPhone 17 Pro", "SIM-2"),
+            device("simulator", "iPhone 17 Pro", "SIM-1"),
+            device("simulator", "iPhone 17", "SIM-3"),
+            device("simulator", "Work iPhone 17e", "SIM-4"),
+            device("simulator", "iPhone 17e", "SIM-0"),
+        ];
+        let taken = |at: usize| taken_instead(&simulators[at], &simulators).map(|taken| taken.id.as_str());
+        assert_eq!(taken(0), Some("SIM-1"));
+        assert_eq!(taken(1), None);
+        assert_eq!(taken(4), Some("SIM-4"), "capitals sort first");
+        assert_eq!(taken_instead(&device("phone", "iPhone", "PHONE"), &simulators), None);
     }
 }

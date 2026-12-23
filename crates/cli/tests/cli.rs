@@ -2039,6 +2039,41 @@ fn a_stuck_adb_does_not_hang_devices() {
 
 #[cfg(unix)]
 #[test]
+fn a_stuck_simctl_is_said_once() {
+    let app = tempfile::tempdir().unwrap();
+    let xcrun = app.path().join("xcrun");
+    fake_program(&xcrun, "case \"$1\" in simctl) exec sleep 90 ;; esac\n");
+    cli(app.path())
+        .arg("devices")
+        .env("ANDROID_HOME", app.path().join("sdk"))
+        .env("LAIRPORT_XCRUN", &xcrun)
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Xcode is not answering, so simulators are not listed.").count(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn completing_a_device_prints_no_warning_when_adb_and_xcode_are_stuck() {
+    let app = tempfile::tempdir().unwrap();
+    let xcrun = app.path().join("xcrun");
+    fake_program(&xcrun, "exec sleep 90\n");
+    fake_program(&app.path().join("sdk/platform-tools/adb"), "exec sleep 90\n");
+    cli(app.path())
+        .args(["--", "lairport", "dev", "android", "--device", ""])
+        .envs([("COMPLETE", "bash"), ("_CLAP_COMPLETE_INDEX", "4"), ("_CLAP_COMPLETE_COMP_TYPE", "9")])
+        .env("ANDROID_HOME", app.path().join("sdk"))
+        .env("LAIRPORT_XCRUN", &xcrun)
+        .timeout(std::time::Duration::from_secs(40))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("emulator"))
+        .stderr("");
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_shows_the_lines_after_one_that_is_not_utf8() {
     let app = laravel_app();
     let root = app.path();
@@ -2164,7 +2199,8 @@ esac
 }
 
 /// Writes a stand-in for Xcode's `xcrun`, for `LAIRPORT_XCRUN`, which lists these connected iPhones
-/// and these simulators, by name, UDID, and state. It notes each call in `xcrun.log` beside it.
+/// and these simulators, by name, UDID, and state. An iPhone isn't paired when its UDID starts with
+/// `UNPAIRED`. It notes each call in `xcrun.log` beside it.
 #[cfg(unix)]
 fn fake_xcrun(root: &Path, phones: &[(&str, &str)], simulators: &[(&str, &str, &str)]) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -2173,7 +2209,10 @@ fn fake_xcrun(root: &Path, phones: &[(&str, &str)], simulators: &[(&str, &str, &
         .iter()
         .map(|(name, udid)| {
             serde_json::json!({
-                "connectionProperties": { "pairingState": "paired", "tunnelState": "connected" },
+                "connectionProperties": {
+                    "pairingState": if udid.starts_with("UNPAIRED") { "unpaired" } else { "paired" },
+                    "tunnelState": "connected",
+                },
                 "deviceProperties": { "name": name, "osVersionNumber": "26.1" },
                 "hardwareProperties": { "platform": "iOS", "udid": udid },
                 "visibilityClass": "default",
@@ -2324,6 +2363,66 @@ fn dev_ios_finds_a_device_by_part_of_its_name_in_any_case() {
 fn dev_ios_stops_when_tauri_would_take_an_iphone_for_the_simulator() {
     let (_app, taken) = dev_ios(&[("Jane's iPhone 17", "00008110-AA")], &SIMULATORS, &["--device", "iPhone 17"]);
     taken.code(1).stderr(predicate::str::contains("dev::devices_share_a_name"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_uses_the_simulator_tauri_takes_when_two_share_a_name() {
+    // One model on two iOS versions. Tauri takes the lower UDID, and dev starts and watches the same one.
+    let twins = [("iPhone 17 Pro", "SIM-1", "Shutdown"), ("iPhone 17 Pro", "SIM-2", "Booted")];
+    let warning =
+        "Tauri gets only a name, and opens iPhone 17 Pro (iOS 26.1, SIM-1) rather than iPhone 17 Pro (iOS 26.1, SIM-2)";
+    let (_app, plain) = dev_ios(&[], &twins, &[]);
+    plain
+        .success()
+        .stderr(predicate::str::contains(warning))
+        .stderr(predicate::str::contains("  start the iPhone 17 Pro simulator\n"))
+        .stderr(predicate::str::contains("tauri ios dev 'iPhone 17 Pro' --config"));
+    let (_app, first) = dev_ios(&[], &twins, &["--device", "SIM-1"]);
+    first.success().stderr(predicate::str::contains("Tauri gets only a name").not());
+    let (_app, second) = dev_ios(&[], &twins, &["--device", "SIM-2"]);
+    second
+        .code(1)
+        .stderr(predicate::str::contains("dev::devices_share_a_name"))
+        .stderr(predicate::str::contains("xcrun simctl rename SIM-2 \"iPhone 17 Pro iOS 26.1\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_says_when_an_iphone_is_not_paired() {
+    let new = ("New iPhone", "UNPAIRED-1");
+    let (_app, named) = dev_ios(&[new], &SIMULATORS, &["--device", "New iPhone"]);
+    named
+        .code(1)
+        .stderr(predicate::str::contains("dev::iphone_not_paired"))
+        .stderr(predicate::str::contains("tap Trust"));
+    // Tauri would pair and take this one for the simulator.
+    let jane = ("Jane's iPhone 17", "UNPAIRED-2");
+    let (_app, taken) = dev_ios(&[jane], &SIMULATORS, &["--device", "iPhone 17"]);
+    taken.code(1).stderr(predicate::str::contains("dev::devices_share_a_name"));
+    let (_app, unknown) = dev_ios(&[new], &SIMULATORS, &["--device", "Pixel 9"]);
+    unknown
+        .code(1)
+        .stderr(predicate::str::contains("dev::unknown_device"))
+        .stderr(predicate::str::contains("New iPhone").not());
+    let (_app, plain) = dev_ios(&[new], &SIMULATORS, &[]);
+    plain.success().stderr(predicate::str::contains("tauri ios dev 'iPhone 17 Pro' --config"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_suggests_only_a_device_that_works() {
+    // Every new iPhone is called iPhone, and Tauri can't tell two of them apart by ID either.
+    let twins = [("iPhone", "00008110-AA"), ("iPhone", "00008110-BB")];
+    for (extra, code) in [(&[][..], "dev::several_devices"), (&["--device", "iPhone"], "dev::ambiguous_device")] {
+        let (_app, same) = dev_ios(&twins, &[], extra);
+        same.code(1)
+            .stderr(predicate::str::contains(code))
+            .stderr(predicate::str::contains("disconnect the others"))
+            .stderr(predicate::str::contains("--device").not());
+    }
+    let (_app, one) = dev_ios(&[("iPhone", "00008110-AA"), ("Jane's iPhone", "00008110-BB")], &[], &[]);
+    one.code(1).stderr(predicate::str::contains("such as `--device \"Jane's iPhone\"`"));
 }
 
 #[cfg(unix)]
@@ -5331,6 +5430,48 @@ fn a_cloud_submit_from_a_dirty_checkout_needs_allow_dirty() {
     // A build that goes to no store only warns.
     build(&[]).assert().code(1).stderr(predicate::str::contains(warning)).stderr(arrived);
     dirty.assert();
+}
+
+#[test]
+fn a_cloud_submit_needs_allow_dirty_when_git_cannot_read_the_checkout() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    // Git refuses this folder, as it does a checkout that another user owns.
+    std::fs::write(root.join(".git"), "gitdir: /nonexistent\n").unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(
+            r#"[{"app_id":"com.acme.app","credentials":[{"kind":"android-upload-key"},{"kind":"play-service-account"}]}]"#,
+        )
+        .create();
+    let builds = server
+        .mock("POST", "/v1/builds")
+        .with_status(422)
+        .with_body(r#"{"error":"test","message":"The request arrived."}"#)
+        .expect(2)
+        .create();
+    let build = |args: &[&str]| {
+        cli(root)
+            .args(["build", "android", "--cloud"])
+            .args(args)
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .assert()
+            .code(1)
+    };
+    let warning = "so this build may not match its commit. It says: fatal: ";
+    build(&["--submit"])
+        .stderr(predicate::str::contains("cloud::git_failed"))
+        .stderr(predicate::str::contains("have uncommitted changes: fatal: "))
+        .stderr(predicate::str::contains("pass `--allow-dirty`"))
+        .stderr(predicate::str::contains("The request arrived.").not());
+    for args in [&["--submit", "--allow-dirty"][..], &[]] {
+        build(args).stderr(predicate::str::contains(warning)).stderr(predicate::str::contains("The request arrived."));
+    }
+    builds.assert();
 }
 
 #[test]

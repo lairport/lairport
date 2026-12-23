@@ -1,6 +1,8 @@
 //! `lairport completions`: shell completion through clap's dynamic engine. The shell calls back
 //! into lairport for each Tab, so `--device` completes the devices connected right now.
 
+use std::time::Duration;
+
 use clap::ValueEnum;
 use clap_complete::engine::CompletionCandidate;
 use miette::{Result, miette};
@@ -53,8 +55,12 @@ pub fn install_line(shell: Shell) -> (&'static str, &'static str) {
     }
 }
 
+/// How long each list of devices may take while someone waits for Tab.
+const TAB_LIMIT: Duration = Duration::from_secs(5);
+
 /// What `--device` can be: `emulator`, the connected Android devices by name and serial, the
-/// emulators that can start, and connected iPhones and iOS simulators on a Mac.
+/// emulators that can start, and connected iPhones and iOS simulators on a Mac. Says nothing about a
+/// list that doesn't answer: bash would print it into the command being typed.
 pub fn devices() -> Vec<CompletionCandidate> {
     // Bash inserts a candidate as it is, so spaces and apostrophes in a name are escaped there. Only its
     // script sets this; clap has already cleared `COMPLETE`.
@@ -63,7 +69,7 @@ pub fn devices() -> Vec<CompletionCandidate> {
     let candidate = |text: &str, help: String| CompletionCandidate::new(value(text)).help(Some(help.into()));
 
     let mut candidates = vec![candidate("emulator", "a running emulator, or start one".to_owned())];
-    let connected = android::devices();
+    let connected = android::devices_within(TAB_LIMIT).unwrap_or_default();
     for device in &connected {
         candidates.push(candidate(&device.name, format!("Android, {}", device.serial)));
         if device.name != device.serial {
@@ -75,7 +81,7 @@ pub fn devices() -> Vec<CompletionCandidate> {
             candidates.push(candidate(&avd, "Android emulator, starts it".to_owned()));
         }
     }
-    for device in commands::devices::ios() {
+    for device in commands::devices::ios_within(TAB_LIMIT) {
         candidates.push(candidate(&device.name, device.os.unwrap_or_else(|| "iOS".to_owned())));
     }
     candidates

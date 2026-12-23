@@ -2,13 +2,14 @@
 
 use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write as _};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Mutex, Once, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
 use owo_colors::AnsiColors;
 
 use crate::project::Project;
+use crate::ui;
 
 mod failure;
 pub use failure::Log;
@@ -292,6 +293,15 @@ pub fn stop<'a>(children: impl IntoIterator<Item = &'a mut Child>) {
 
 /// How long adb, simctl, and the emulator get to answer a question, such as which devices there are.
 pub const QUERY_LIMIT: Duration = Duration::from_secs(10);
+
+/// What a query found, or nothing when it failed. One that got no answer in time says so with
+/// `warning`, once.
+pub fn found_or_warn<T: Default>(found: std::io::Result<T>, warned: &Once, warning: impl FnOnce() -> String) -> T {
+    if found.as_ref().is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
+        warned.call_once(|| ui::warn(warning()));
+    }
+    found.unwrap_or_default()
+}
 
 /// Runs `command` without input and returns its output, like [`Command::output`], but stops it
 /// and fails with [`ErrorKind::TimedOut`] when it takes longer than `limit`.

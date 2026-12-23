@@ -2,12 +2,14 @@
 //! agent knows what `dev`, `screenshot`, and `verify` will use before it runs them.
 
 use std::process::Command;
+use std::sync::Once;
+use std::time::Duration;
 
 use miette::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::process::{QUERY_LIMIT, output_within};
+use crate::process::{QUERY_LIMIT, found_or_warn, output_within};
 use crate::{Platform, android, ios, ui};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -21,7 +23,7 @@ pub struct Device {
     /// `simulator`, `emulator`, `phone`, or `computer`.
     pub kind: &'static str,
     /// Whether the app can run on it now: `booted` and `connected` are running, `shutdown` and
-    /// `available` need starting first.
+    /// `available` need starting first. Only [`apple`] has `unpaired` iPhones.
     pub state: &'static str,
     /// Such as `iOS 26.1`, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,6 +38,11 @@ impl Device {
     /// Whether this is an iPhone or iPad rather than a simulator.
     pub fn is_iphone(&self) -> bool {
         self.platform == "ios" && self.kind == "phone"
+    }
+
+    /// Whether this is an iPhone that doesn't trust this Mac yet.
+    pub fn unpaired(&self) -> bool {
+        self.state == "unpaired"
     }
 
     pub fn platform(&self) -> Platform {
@@ -111,21 +118,39 @@ pub fn pick(platform: Option<Platform>, wanted: Option<&str>) -> std::result::Re
 
 /// Connected iPhones and the iOS simulators, on a Mac.
 pub fn ios() -> Vec<Device> {
+    apple().into_iter().filter(|device| !device.unpaired()).collect()
+}
+
+/// Like [`ios`], with the iPhones that aren't paired with this Mac, which Tauri can take too.
+pub fn apple() -> Vec<Device> {
     let mut devices = ios::phones();
     devices.extend(simulators());
     devices
 }
 
+/// Like [`ios`], with a limit for each of Xcode's lists, and without a warning when it doesn't answer.
+pub fn ios_within(limit: Duration) -> Vec<Device> {
+    let mut devices = ios::phones_within(limit).unwrap_or_default();
+    devices.retain(|device| !device.unpaired());
+    devices.extend(simulators_within(limit).unwrap_or_default());
+    devices
+}
+
 /// iOS simulators from `simctl`, the oldest iOS version first.
 fn simulators() -> Vec<Device> {
-    let Some(xcrun) = ios::xcrun() else { return Vec::new() };
+    static WARNED: Once = Once::new();
+    found_or_warn(simulators_within(ios::XCODE_LIMIT), &WARNED, || {
+        "Xcode is not answering, so simulators are not listed. Run `xcrun simctl list devices` to see why.".to_owned()
+    })
+}
+
+fn simulators_within(limit: Duration) -> std::io::Result<Vec<Device>> {
+    let Some(xcrun) = ios::xcrun() else { return Ok(Vec::new()) };
     let mut simctl = Command::new(xcrun);
     simctl.args(["simctl", "list", "devices", "available", "--json"]);
-    let Ok(output) = output_within(&mut simctl, QUERY_LIMIT) else {
-        return Vec::new();
-    };
+    let output = output_within(&mut simctl, limit)?;
     let list: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-    let Some(runtimes) = list["devices"].as_object() else { return Vec::new() };
+    let Some(runtimes) = list["devices"].as_object() else { return Ok(Vec::new()) };
     let mut devices: Vec<(Vec<u32>, Device)> = Vec::new();
     for (runtime, simulators) in runtimes {
         // com.apple.CoreSimulator.SimRuntime.iOS-26-1 is iOS 26.1, and iOS-27-2-iPhone19-4, a runtime
@@ -148,7 +173,7 @@ fn simulators() -> Vec<Device> {
     }
     // simctl lists the versions in no order.
     devices.sort_by(|(a, _), (b, _)| a.cmp(b));
-    devices.into_iter().map(|(_, device)| device).collect()
+    Ok(devices.into_iter().map(|(_, device)| device).collect())
 }
 
 /// Connected Android phones and emulators from adb, then the emulators that aren't running.

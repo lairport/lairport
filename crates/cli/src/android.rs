@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
+use std::time::Duration;
 
-use crate::process::{QUERY_LIMIT, output_within, shell_quote, stop};
+use crate::process::{QUERY_LIMIT, found_or_warn, output_within, shell_quote, stop};
 use crate::signals::{self, Finally};
 
 /// Where the SDK is, and whether `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) says so.
@@ -98,25 +99,32 @@ pub fn adb_path() -> PathBuf {
 
 /// Runs adb and returns its output. A stuck adb server or phone never answers, so it gets a limit.
 fn run_adb(args: &[&str]) -> std::io::Result<Output> {
-    output_within(std::process::Command::new(adb_path()).args(args), QUERY_LIMIT)
+    run_adb_within(args, QUERY_LIMIT)
+}
+
+fn run_adb_within(args: &[&str], limit: Duration) -> std::io::Result<Output> {
+    output_within(std::process::Command::new(adb_path()).args(args), limit)
 }
 
 /// Every device `adb devices` lists as ready, or none when adb is missing or not answering.
 pub fn devices() -> Vec<Device> {
-    let list = run_adb(&["devices"]);
-    if list.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut) {
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            let adb = shell_quote(&adb_path().display().to_string());
-            crate::ui::warn(format!("adb is not answering. Run `{adb} kill-server`, then try again."));
-        });
-    }
+    static WARNED: Once = Once::new();
+    found_or_warn(devices_within(QUERY_LIMIT), &WARNED, || {
+        let adb = shell_quote(&adb_path().display().to_string());
+        format!("adb is not answering. Run `{adb} kill-server`, then try again.")
+    })
+}
+
+/// Like [`devices`], with a limit for each adb call, and without a warning when adb doesn't answer.
+pub fn devices_within(limit: Duration) -> std::io::Result<Vec<Device>> {
+    let list = run_adb_within(&["devices"], limit)?;
     let text = |output: std::io::Result<Output>| {
         let output = output.ok().filter(|output| output.status.success())?;
         Some(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let Some(list) = text(list) else { return Vec::new() };
-    list.lines()
+    let Some(list) = text(Ok(list)) else { return Ok(Vec::new()) };
+    let devices = list
+        .lines()
         .skip(1)
         .filter_map(|line| {
             let mut words = line.split_whitespace();
@@ -125,9 +133,9 @@ pub fn devices() -> Vec<Device> {
         })
         .map(|serial| {
             let name = if serial.starts_with("emulator-") {
-                run_adb(&["-s", serial, "emu", "avd", "name"])
+                run_adb_within(&["-s", serial, "emu", "avd", "name"], limit)
             } else {
-                run_adb(&["-s", serial, "shell", "getprop", "ro.product.model"])
+                run_adb_within(&["-s", serial, "shell", "getprop", "ro.product.model"], limit)
             };
             let name = text(name);
             let name = name.as_deref().and_then(|name| name.lines().next()).map(str::trim).unwrap_or_default();
@@ -136,7 +144,8 @@ pub fn devices() -> Vec<Device> {
                 name: if name.is_empty() { serial.to_owned() } else { name.to_owned() },
             }
         })
-        .collect()
+        .collect();
+    Ok(devices)
 }
 
 /// The name Tauri gives `device`, which `tauri android dev [DEVICE]` fuzzy-matches against: an

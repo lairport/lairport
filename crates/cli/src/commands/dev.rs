@@ -121,7 +121,7 @@ fn wanted_devices(args: &DevArgs) -> Result<Wanted> {
         return Err(too_many(format!("--device is given {} times for {}", args.device.len(), names.join(" and "))));
     }
 
-    let (connected, avds, apple) = (android::devices(), android::avd_names(), devices::ios());
+    let (connected, avds, apple) = (android::devices(), android::avd_names(), devices::apple());
     let mut either = Vec::new();
     for device in &args.device {
         let on_android = device == "emulator"
@@ -1325,47 +1325,104 @@ fn pick_ios_device(
     if ios::xcrun().is_none() {
         return Ok(None);
     }
-    let devices = devices::ios();
-    let (phones, simulators): (Vec<_>, Vec<_>) = devices.iter().cloned().partition(devices::Device::is_iphone);
+    let devices = devices::apple();
+    let (iphones, simulators): (Vec<_>, Vec<_>) = devices.iter().cloned().partition(devices::Device::is_iphone);
+    // Tauri can take an unpaired iPhone by mistake. Dev doesn't choose one: pairing needs a tap on the phone.
+    let phones: Vec<_> = iphones.iter().filter(|phone| !phone.unpaired()).cloned().collect();
     let any_simulator = android::any_emulator(device.as_deref());
     let wanted = device.as_deref().filter(|_| !any_simulator);
     let label = |device: &devices::Device| format!("{} ({})", shell_quote(&device.name), device.id);
     let labels = |devices: &[devices::Device]| devices.iter().map(label).collect::<Vec<_>>().join(", ");
-    let picked = if let Some(wanted) = wanted {
+    // The first device that Tauri can tell from the others by its name.
+    let usable = |devices: &[devices::Device]| {
+        let usable = |device: &&devices::Device| {
+            !device.unpaired()
+                && ios::mistaken_for(device, &iphones).is_none()
+                && ios::taken_instead(device, &simulators).is_none()
+        };
+        devices.iter().find(usable).cloned()
+    };
+    let rename = "Tauri can't tell them apart by name, so disconnect the others while dev runs, or rename one in its \
+                  Settings under General, then About";
+    // Whether the developer chose this very simulator, rather than its name or none.
+    let mut chosen = wanted.is_some_and(|wanted| simulators.iter().any(|simulator| simulator.id == wanted));
+    let mut picked = if let Some(wanted) = wanted {
         let found = ios::pick(&devices, Some(wanted)).map_err(|matches| {
             miette!(
                 code = "dev::ambiguous_device",
-                help = format!("pass more of the name, or the ID, such as `--device {}`", matches[0].id),
+                help = match usable(&matches) {
+                    Some(device) => format!("pass more of the name, or the ID, such as `--device {}`", device.id),
+                    None => rename.to_owned(),
+                },
                 "`{wanted}` matches {} devices: {}",
                 matches.len(),
                 labels(&matches)
             )
         })?;
+        let listed: Vec<_> = devices.iter().filter(|device| !device.unpaired()).cloned().collect();
         found.ok_or_else(|| {
             miette!(
                 code = "dev::unknown_device",
-                help = if devices.is_empty() {
+                help = if listed.is_empty() {
                     "connect an iPhone, unlock it, and trust this Mac, or add a simulator in Xcode under Window, then Devices and Simulators".to_owned()
                 } else {
-                    format!("pass one of them: {}", labels(&devices))
+                    format!("pass one of them: {}", labels(&listed))
                 },
                 "no iPhone or simulator is called `{wanted}`"
             )
         })?
     } else if any_simulator || phones.is_empty() {
-        choose_simulator(&simulators)?
+        let (simulator, asked) = choose_simulator(&simulators)?;
+        chosen = asked;
+        simulator
     } else {
         ios::pick(&phones, None).ok().flatten().ok_or_else(|| {
             miette!(
                 code = "dev::several_devices",
-                help = format!("pass the one to use, such as `--device {}`", shell_quote(&phones[0].name)),
+                help = match usable(&phones) {
+                    Some(phone) => format!("pass the one to use, such as `--device {}`", shell_quote(&phone.name)),
+                    None => rename.to_owned(),
+                },
                 "{} iPhones are connected: {}",
                 phones.len(),
                 labels(&phones)
             )
         })?
     };
-    if let Some(phone) = ios::mistaken_for(&picked, &phones) {
+    if picked.unpaired() {
+        return Err(miette!(
+            code = "dev::iphone_not_paired",
+            help = "unlock it, tap Trust when it asks, then run the command again",
+            "{} is connected, but it isn't paired with this Mac",
+            label(&picked)
+        ));
+    }
+    if let Some(taken) = ios::taken_instead(&picked, &simulators) {
+        let label = |device: &devices::Device| {
+            format!("{} ({}, {})", device.name, device.os.as_deref().unwrap_or("iOS"), device.id)
+        };
+        if chosen || (wanted.is_some() && taken.name != picked.name) {
+            return Err(miette!(
+                code = "dev::devices_share_a_name",
+                help = format!(
+                    "give it a name of its own, such as `xcrun simctl rename {} \"{} {}\"`, then pass that name to --device",
+                    picked.id,
+                    picked.name,
+                    picked.os.as_deref().unwrap_or("iOS")
+                ),
+                "Tauri gets only a name, and would open {} instead of {}",
+                label(taken),
+                label(&picked)
+            ));
+        }
+        ui::warn(format!(
+            "Tauri gets only a name, and opens {} rather than {}, so dev uses that one.",
+            label(taken),
+            label(&picked)
+        ));
+        picked = taken.clone();
+    }
+    if let Some(phone) = ios::mistaken_for(&picked, &iphones) {
         return Err(miette!(
             code = "dev::devices_share_a_name",
             help = format!(
@@ -1388,10 +1445,11 @@ fn pick_ios_device(
     Ok(Some(picked))
 }
 
-/// The booted simulator, else the iPhone picked in a terminal, else the newest iPhone.
-fn choose_simulator(simulators: &[devices::Device]) -> Result<devices::Device> {
+/// The booted simulator, else the iPhone picked in a terminal, else the newest iPhone, and whether
+/// the developer picked it.
+fn choose_simulator(simulators: &[devices::Device]) -> Result<(devices::Device, bool)> {
     if let Some(booted) = simulators.iter().find(|device| device.running()) {
-        return Ok(booted.clone());
+        return Ok((booted.clone(), false));
     }
     let iphones: Vec<&devices::Device> = simulators.iter().filter(|device| device.name.starts_with("iPhone")).collect();
     let Some(newest) = iphones.last().copied() else {
@@ -1402,14 +1460,14 @@ fn choose_simulator(simulators: &[devices::Device]) -> Result<devices::Device> {
         ));
     };
     if !ui::interactive() || iphones.len() == 1 {
-        return Ok(newest.clone());
+        return Ok((newest.clone(), false));
     }
     let mut prompt = cliclack::select("Which simulator should dev start?").initial_value(newest.id.clone());
     for iphone in &iphones {
         prompt = prompt.item(iphone.id.clone(), &iphone.name, iphone.os.clone().unwrap_or_default());
     }
     let id = ui::answer(prompt.interact())?;
-    Ok(iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list").clone())
+    Ok((iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list").clone(), true))
 }
 
 /// Boots the simulator and opens Simulator.

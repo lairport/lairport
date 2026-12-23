@@ -648,19 +648,31 @@ fn charge(build: &Value) -> String {
 /// Warns when the upload won't match its commit. A build for Google Play then needs a yes, or
 /// --allow-dirty where nobody can answer. False when the developer says no.
 fn check_uncommitted(root: &Path, submit: bool, allow_dirty: bool) -> Result<bool> {
-    let count = uncommitted(root);
-    if count == 0 {
-        return Ok(true);
+    let stops = submit && !allow_dirty && !ui::interactive();
+    match uncommitted(root) {
+        Ok(0) => return Ok(true),
+        Ok(count) => {
+            let files = if count == 1 { "1 file has".to_owned() } else { format!("{count} files have") };
+            if stops {
+                return Err(miette!(
+                    code = "cloud::uncommitted_changes",
+                    help = "commit them, or pass `--allow-dirty` to submit them as they are",
+                    "{files} uncommitted changes"
+                ));
+            }
+            ui::warn(format!("{files} uncommitted changes, so this build won't match its commit."));
+        }
+        Err(why) if stops => {
+            return Err(miette!(
+                code = "cloud::git_failed",
+                help = "run `git status` to see how to fix it, or pass `--allow-dirty` to submit the files as they are",
+                "Git can't tell whether files have uncommitted changes: {why}"
+            ));
+        }
+        Err(why) => ui::warn(format!(
+            "Git can't tell whether files have uncommitted changes, so this build may not match its commit. It says: {why}"
+        )),
     }
-    let files = if count == 1 { "1 file has".to_owned() } else { format!("{count} files have") };
-    if submit && !allow_dirty && !ui::interactive() {
-        return Err(miette!(
-            code = "cloud::uncommitted_changes",
-            help = "commit them, or pass `--allow-dirty` to submit them as they are",
-            "{files} uncommitted changes"
-        ));
-    }
-    ui::warn(format!("{files} uncommitted changes, so this build won't match its commit."));
     if !submit || allow_dirty {
         return Ok(true);
     }
@@ -1458,16 +1470,19 @@ fn project_id(from_build: Option<&Value>, project: &Project) -> String {
 }
 
 /// How many of the app's files have changes that aren't committed, new files included. Zero outside
-/// a Git checkout.
-fn uncommitted(root: &Path) -> usize {
-    std::process::Command::new("git")
+/// a Git checkout. In one that Git can't read, such as another user's, the first line of its error.
+fn uncommitted(root: &Path) -> std::result::Result<usize, String> {
+    let status = std::process::Command::new("git")
         // Lists each new file, where Git shows only its folder by default.
         .args(["status", "--porcelain", "--untracked-files=all", "--", "."])
         .current_dir(root)
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map_or(0, |out| String::from_utf8_lossy(&out.stdout).lines().count())
+        .output();
+    let why = match status {
+        Ok(out) if out.status.success() => return Ok(String::from_utf8_lossy(&out.stdout).lines().count()),
+        Ok(out) => String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("it gave no reason").to_owned(),
+        Err(error) => format!("git did not start: {error}"),
+    };
+    if root.ancestors().any(|folder| folder.join(".git").exists()) { Err(why) } else { Ok(0) }
 }
 
 /// The commit the app is checked out at, and whether its files have changes since, for the build's
@@ -1489,7 +1504,7 @@ pub(crate) fn commit(root: &Path) -> Value {
         "ref": git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD"),
         "message": git(&["log", "-1", "--format=%s"]),
         "author": git(&["log", "-1", "--format=%an"]),
-        "dirty": uncommitted(root) > 0,
+        "dirty": uncommitted(root) != Ok(0),
     })
 }
 
