@@ -9,6 +9,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use regex::Regex;
 use regex_syntax::ast::{self, AssertionKind, Ast, ClassSetBinaryOpKind, ClassSetItem, ClassUnicodeKind, Flag};
 
+use crate::diagnostic::{Issue, path};
 use crate::{Config, Presentation, Rule};
 
 /// Which of the app's native bars a page has around it.
@@ -80,16 +81,22 @@ impl Config {
     /// The phones without screens of their own, when a rule opens pages in them. The pages still
     /// open there, as web pages, so this is no error.
     pub fn native_screen_warnings(&self) -> Vec<String> {
-        if !self.rules_for(Some(&self.app.version)).any(|rule| rule.presentation == Some(Presentation::Native)) {
-            return Vec::new();
-        }
+        messages(self.native_screen_issues())
+    }
+
+    pub(crate) fn native_screen_issues(&self) -> Vec<Issue> {
+        let native = |rule: &&Rule| rule.presentation == Some(Presentation::Native);
+        let Some(rule) = self.rules_for(Some(&self.app.version)).find(native) else { return Vec::new() };
+        let index = self.rules.iter().position(|other| std::ptr::eq(other, rule)).unwrap_or_default();
         [("iOS", self.native_screens.ios), ("Android", self.native_screens.android)]
             .into_iter()
             .filter(|(_, has_screens)| !has_screens)
             .map(|(phone, _)| {
-                format!(
+                let message = format!(
                     "The {phone} app has no native screens, so pages with `presentation = \"native\"` open there as web pages. Run `lairport install native-screens` to add them."
-                )
+                );
+                let at = path("rules").index(index).key("presentation");
+                Issue::new("lairport_toml::no_native_screens", at, message)
             })
             .collect()
     }
@@ -97,18 +104,33 @@ impl Config {
     /// Rule patterns that a phone may refuse or read in another way, and tab paths that can match
     /// the same page. The app still works, so these are no errors.
     pub fn navigation_warnings(&self) -> Vec<String> {
-        let patterns = self.rules.iter().flat_map(|rule| &rule.patterns).filter_map(|pattern| {
-            let fix = phone_fix(pattern)?;
-            Some(format!("`{pattern}` is not a pattern every phone can read. {fix}"))
+        messages(self.navigation_issues())
+    }
+
+    pub(crate) fn navigation_issues(&self) -> Vec<Issue> {
+        let patterns = self.rules.iter().enumerate().flat_map(|(rule, Rule { patterns, .. })| {
+            patterns.iter().enumerate().filter_map(move |(index, pattern)| {
+                let message = format!("`{pattern}` is not a pattern every phone can read. {}", phone_fix(pattern)?);
+                let at = path("rules").index(rule).key("patterns").index(index);
+                Some(Issue::new("lairport_toml::phone_pattern", at, message))
+            })
         });
         let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
         let tabs = paths.iter().enumerate().flat_map(|(index, first)| {
-            paths[index + 1..].iter().filter(|second| overlap(first, second)).map(move |second| {
-                format!("`{first}` and `{second}` can both match one page. The first one wins; make one path longer.")
+            let later = paths.iter().enumerate().skip(index + 1);
+            later.filter(|(_, second)| overlap(first, second)).map(move |(index, second)| {
+                let message = format!(
+                    "`{first}` and `{second}` can both match one page. The first one wins; make one path longer."
+                );
+                Issue::new("lairport_toml::overlapping_tabs", path("tabs").index(index).key("path"), message)
             })
         });
         patterns.chain(tabs).collect()
     }
+}
+
+fn messages(issues: Vec<Issue>) -> Vec<String> {
+    issues.into_iter().map(|issue| issue.message).collect()
 }
 
 /// The three numbers of a version such as `1.2.0-beta.1`.

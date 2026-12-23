@@ -165,6 +165,62 @@ pub fn app_id_problem(id: &str) -> Option<String> {
     reserved.map(|name| format!("Tauri rejects app IDs that end in `{name}`; try `{suggestion}`"))
 }
 
+impl Config {
+    /// What works but needs attention, with the key it is about. Each message is a full sentence
+    /// that ends with the fix. The app still builds, so these are no errors. They have no line,
+    /// because the config doesn't keep the file.
+    pub fn warnings(&self) -> Vec<Issue> {
+        let mut warnings = Vec::new();
+        if self.server.preview {
+            warnings.push(Issue::new(
+                "lairport_toml::opens_any_server",
+                path("server.preview"),
+                "`server.preview` lets this app open any server, over plain http too, and gives each one the user opens the app's plugins and commands. Remove it unless your app is for opening other servers.",
+            ));
+        }
+        for (index, host) in self.server.allowed_hosts.iter().enumerate() {
+            if covers(host, "accounts.google.com") {
+                let message = format!(
+                    "`{host}` in `server.allowed_hosts` keeps Google's sign-in page inside the app, where Google refuses it. Remove it, so that the page opens in the system browser, and send people back to the app with a deep link."
+                );
+                let at = path("server.allowed_hosts").index(index);
+                warnings.push(Issue::new("lairport_toml::google_sign_in", at, message));
+            }
+        }
+        warnings.extend(self.navigation_issues());
+        warnings.extend(self.native_screen_issues());
+        warnings
+    }
+}
+
+/// Whether `allowed`, a host or `*.` and a domain, matches `host`, as the app matches it.
+fn covers(allowed: &str, host: &str) -> bool {
+    let allowed = allowed.to_ascii_lowercase();
+    match allowed.strip_prefix("*.") {
+        Some(domain) => host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.')),
+        None => allowed == host,
+    }
+}
+
+/// Whether `url` names a user or a password. It reads the text, because a URL with another mistake
+/// may not parse, and that error would repeat the password.
+fn has_credentials(url: &str) -> bool {
+    let after_scheme = url.split_once(':').map_or(url, |(_, rest)| rest);
+    let server = after_scheme.trim_start_matches(['/', '\\']).split(['/', '\\', '?', '#']).next();
+    server.is_some_and(|server| server.contains('@'))
+}
+
+fn refuse_credentials(key: &str, invalid: &mut Report<'_>) {
+    invalid(
+        path(key),
+        format!("`{key}` cannot hold a user name or password"),
+        "has a user name or password",
+        Some(
+            "use the bare origin, such as `https://acme.com`; everything in lairport.toml ships inside the app".into(),
+        ),
+    );
+}
+
 pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
@@ -250,6 +306,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     if let Some(text) = &dev.url {
         let fix = |url: &Url| format!("set `url = \"{}\"` under [dev]", url.origin().ascii_serialization());
         match Url::parse(text) {
+            _ if has_credentials(text) => refuse_credentials("dev.url", &mut invalid),
             Err(error) => invalid(
                 path("dev.url"),
                 format!("`{text}` is not a URL: {error}"),
@@ -742,6 +799,7 @@ fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue>
 fn validate_server(config: &Config, invalid: &mut Report<'_>) {
     let server = &config.server;
     match Url::parse(&server.url) {
+        _ if has_credentials(&server.url) => refuse_credentials("server.url", invalid),
         Err(error) => invalid(
             path("server.url"),
             format!("`{}` is not a URL: {error}", server.url),

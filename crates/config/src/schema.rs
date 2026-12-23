@@ -222,14 +222,22 @@ pub struct Server {
     #[serde(default)]
     #[schemars(inner(regex(pattern = HOST_PATTERN)), extend("examples" = [["auth.acme.com"]]))]
     pub allowed_hosts: Vec<String>,
+    /// Your own commands, from `generate_handler!`, that pages may not call, such as
+    /// `reset_cache`. Pages can call every other one, so check its input as you would a request's.
+    /// Defaults to none.
+    #[serde(default)]
+    #[schemars(extend("examples" = [["reset_cache"]]))]
+    pub blocked_commands: Vec<String>,
     /// Set by the CLI for a build with the built-in `development` profile, never in the file: the
     /// app opens on a connect screen and picks its server on the phone, offering these first.
     #[serde(skip)]
     #[schemars(skip)]
     pub connect: Option<Vec<String>>,
-    /// Keeps the pages of any server the app opens inside it, with that server's own tabs and
-    /// `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, for an app such as
-    /// Lairport Preview that opens other developers' apps. Defaults to `false`.
+    /// Lets the app open any server, over plain http too, and gives each one the user opens the
+    /// app's plugins and commands. Leave it off in an app for your own server. It is for an app
+    /// such as Lairport Preview, which opens other developers' apps. The app takes the server's
+    /// `[[rules]]` from its `/.well-known/lairport/path-configuration.json`, but keeps its own tabs
+    /// and header. Defaults to `false`.
     #[serde(default)]
     pub preview: bool,
 }
@@ -464,7 +472,7 @@ impl Default for Splash {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct DeepLinks {
     /// Custom URL schemes, such as `acme` for `acme://` links. The app opens `acme://receipts/42`
     /// on `/receipts/42` of `server.url`.
@@ -479,9 +487,21 @@ pub struct DeepLinks {
     /// SHA-256 fingerprints of the keys that sign the Android app, such as `14:6D:E9:…`, from
     /// Play Console under Test and release, App integrity. The Laravel package serves them in
     /// `/.well-known/assetlinks.json`, which Android checks before `hosts` links open the app
-    /// and before the app's pages sign in with the site's passkeys.
+    /// and before the app's pages sign in with the site's passkeys. List only the keys of your
+    /// release builds: an app signed with any key here, such as a debug key, may use the site's
+    /// passkeys and saved passwords too.
     #[serde(default)]
     pub android_fingerprints: Vec<String>,
+    /// Lets the Android app use the site's passkeys and saved passwords. With `false`,
+    /// `/.well-known/assetlinks.json` only lets `hosts` links open the app. Defaults to `true`.
+    #[serde(default = "default_credentials")]
+    pub credentials: bool,
+}
+
+impl Default for DeepLinks {
+    fn default() -> Self {
+        Self { schemes: Vec::new(), hosts: Vec::new(), android_fingerprints: Vec::new(), credentials: true }
+    }
 }
 
 impl DeepLinks {
@@ -1286,6 +1306,9 @@ fn default_vite_port() -> u16 {
 }
 fn default_ios_minimum() -> String {
     "15.0".into()
+}
+fn default_credentials() -> bool {
+    true
 }
 fn default_ipad() -> bool {
     true

@@ -464,6 +464,43 @@ fn a_server_url_with_a_path_suggests_start_path() {
 }
 
 #[test]
+fn a_url_with_credentials_is_refused() {
+    let refused = |source: &str, profile: Option<&str>, at: &str| {
+        let error = Config::parse_profile(source, "lairport.toml", profile).unwrap_err();
+        let issue = &error.issues()[0];
+        assert_eq!((error.issues().len(), issue.path().as_str()), (1, at), "{source}");
+        let text = format!("{} {}", issue.message(), issue.help_text().unwrap());
+        assert!(text.contains("cannot hold a user name or password"), "{text}");
+        assert!(!text.contains("meir") && !text.contains("s3cret"), "{text}");
+    };
+    for url in [
+        "https://meir:s3cret@acme.com",
+        "https://meir@acme.com",
+        "https://:s3cret@acme.com",
+        // Broken in another way too, so the password can't come out in that message.
+        "https://meir:s3cret@acme.com/app",
+        "http://meir:s3cret@acme.com",
+        "https://meir:s3cret@acme.com:99999",
+        "https:meir:s3cret@acme.com",
+    ] {
+        refused(&MINIMAL.replace("https://acme.com", url), None, "server.url");
+        refused(&format!("{MINIMAL}\n[dev]\nurl = \"{url}\"\n"), None, "dev.url");
+        let staging = format!("{MINIMAL}\n[profiles.staging]\nserver.url = \"{url}\"\ndev.url = \"https://a.dev\"\n");
+        refused(&staging, Some("staging"), "profiles.staging.server.url");
+    }
+    let error = errors(&MINIMAL.replace("https://acme.com", "https://meir:s3cret@acme.com"));
+    assert_eq!(error.issues()[0].message(), "`server.url` cannot hold a user name or password");
+    assert_eq!(
+        error.issues()[0].help_text(),
+        Some("use the bare origin, such as `https://acme.com`; everything in lairport.toml ships inside the app")
+    );
+
+    // An `@` in the path is no user name.
+    let error = errors(&MINIMAL.replace("https://acme.com", "https://acme.com/@meir"));
+    assert_eq!(error.issues()[0].message(), "`server.url` must be the app's origin, without a path");
+}
+
+#[test]
 fn http_is_allowed_for_localhost_only() {
     assert!(Config::parse(&MINIMAL.replace("https://acme.com", "http://localhost:8000"), "m").is_ok());
     assert!(Config::parse(&MINIMAL.replace("https://acme.com", "http://127.0.0.1:8000"), "m").is_ok());
@@ -571,6 +608,64 @@ fn navigation_warnings_name_tabs_that_overlap() {
     assert!(warnings(&["/{team}", "/settings"]).is_empty(), "a plain segment wins");
     assert!(warnings(&["/{team}/lists", "/{team}/notes"]).is_empty());
     assert!(warnings(&["/", "/{team}", "/{team}/lists"]).is_empty(), "the longer path wins");
+}
+
+/// `(code, path, message)` of each of the config's warnings.
+fn warnings(source: &str) -> Vec<(&'static str, String, String)> {
+    let warnings = Config::parse(source, "lairport.toml").unwrap().warnings();
+    warnings.iter().map(|issue| (issue.code(), issue.path(), issue.message().to_owned())).collect()
+}
+
+#[test]
+fn preview_warns_that_every_page_can_call_native_code() {
+    assert_eq!(warnings(MINIMAL), []);
+    assert_eq!(
+        warnings(&format!("{MINIMAL}preview = true\n")),
+        [(
+            "lairport_toml::opens_any_server",
+            "server.preview".into(),
+            "`server.preview` lets this app open any server, over plain http too, and gives each one the user opens the app's plugins and commands. Remove it unless your app is for opening other servers.".into()
+        )]
+    );
+}
+
+#[test]
+fn an_allowed_host_that_covers_googles_sign_in_warns() {
+    let hosts = |hosts: &str| warnings(&format!("{MINIMAL}allowed_hosts = {hosts}\n"));
+    assert_eq!(
+        hosts(r#"["auth.acme.com", "accounts.google.com"]"#),
+        [(
+            "lairport_toml::google_sign_in",
+            "server.allowed_hosts[1]".into(),
+            "`accounts.google.com` in `server.allowed_hosts` keeps Google's sign-in page inside the app, where Google refuses it. Remove it, so that the page opens in the system browser, and send people back to the app with a deep link.".into()
+        )]
+    );
+    for covers in ["Accounts.Google.com", "*.google.com", "*.Google.com", "*.com"] {
+        assert_eq!(hosts(&format!("[{covers:?}]")).len(), 1, "{covers}");
+    }
+    assert_eq!(hosts(r#"["google.com", "maps.google.com", "*.accounts.google.com", "*.notgoogle.com"]"#), []);
+}
+
+#[test]
+fn warnings_hold_those_of_navigation_and_native_screens() {
+    let tab = |path: &str| format!("\n[[tabs]]\ntitle = \"T\"\npath = \"{path}\"\nicon = \"home\"\n");
+    let rules = "\n[[rules]]\npatterns = [\"^/a$\", \"/a}\"]\npresentation = \"native\"\n";
+    let source = format!("{MINIMAL}{}{}{rules}", tab("/{team}"), tab("/{user}"));
+    let config = Config::parse(&source, "lairport.toml").unwrap();
+    let all = warnings(&source);
+
+    let places: Vec<(&str, &str)> = all.iter().map(|(code, path, _)| (*code, path.as_str())).collect();
+    assert_eq!(
+        places,
+        [
+            ("lairport_toml::phone_pattern", "rules[0].patterns[1]"),
+            ("lairport_toml::overlapping_tabs", "tabs[1].path"),
+            ("lairport_toml::no_native_screens", "rules[0].presentation"),
+            ("lairport_toml::no_native_screens", "rules[0].presentation"),
+        ]
+    );
+    let messages: Vec<String> = all.into_iter().map(|(_, _, message)| message).collect();
+    assert_eq!(messages, [config.navigation_warnings(), config.native_screen_warnings()].concat());
 }
 
 #[test]
@@ -1413,6 +1508,13 @@ fn well_known_files_verify_app_links() {
         config.apple_app_site_association().unwrap()["applinks"]["details"][0]["appIDs"],
         json!(["ABCDE12345.com.acme.app"])
     );
+
+    // Passkeys and saved passwords go with the links, unless the app leaves them out.
+    let relations = |config: &Config| config.asset_links().unwrap()[0]["relation"].clone();
+    let handle_urls = "delegate_permission/common.handle_all_urls";
+    assert_eq!(relations(&config), json!([handle_urls, "delegate_permission/common.get_login_creds"]));
+    let links_only = FULL.replace("[deep_links]\n", "[deep_links]\ncredentials = false\n");
+    assert_eq!(relations(&Config::parse(&links_only, "lairport.toml").unwrap()), json!([handle_urls]));
 
     // Without app link hosts there is nothing for Android or iOS to verify.
     let minimal = Config::parse(MINIMAL, "lairport.toml").unwrap();
@@ -3764,6 +3866,27 @@ fn pages_learn_what_the_installed_app_has() {
         "    \"greet\",\n    #[cfg(desktop)]\n    \"open_window\",\n    #[cfg(mobile)]\n    \"open_window\",\n"
     );
     assert!(contents("permissions/app-commands.toml").contains(r#"commands.allow = ["greet", "open_window"]"#));
+}
+
+#[test]
+fn a_blocked_command_gets_no_permission() {
+    let commands = ["greet", "#[cfg(desktop)] reset_cache", "#[cfg(mobile)] reset_cache"].map(str::to_owned);
+    let written = |blocked: &str| {
+        let toml = format!("{MINIMAL}blocked_commands = {blocked}\n");
+        let files = Config::parse(&toml, "lairport.toml").unwrap().generated_files(&commands);
+        let contents = |path: &str| files.iter().find(|file| file.path == path).unwrap().contents.clone();
+        let listed = between(&contents("src/plugins.rs"), "const COMMANDS: &[&str] = &[\n", "];").to_owned();
+        (contents("permissions/app-commands.toml"), listed)
+    };
+
+    let (permission, listed) = written(r#"["reset_cache"]"#);
+    assert!(permission.contains(r#"commands.allow = ["greet"]"#), "{permission}");
+    assert_eq!(listed, "    \"greet\",\n");
+
+    // Without the file, Tauri would let pages of `server.url` call every command.
+    let (permission, listed) = written(r#"["greet", "reset_cache"]"#);
+    assert!(permission.contains("commands.allow = []"), "{permission}");
+    assert_eq!(listed, "");
 }
 
 /// Pages reach apps already in the stores, so a command that shipped keeps its name. Add the new
