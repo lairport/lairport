@@ -59,6 +59,29 @@ pub fn closing(text: &str, open: usize, quotes: &[u8]) -> Option<usize> {
     None
 }
 
+/// The offsets of the brackets still open at `at`, outermost first, or `None` when `at` is inside a
+/// string. Comments should already be blanked with [`without_comments`].
+pub fn open_brackets(text: &str, at: usize, quotes: &[u8]) -> Option<Vec<usize>> {
+    let bytes = text.as_bytes();
+    let mut open = Vec::new();
+    let mut from = 0;
+    while from < at {
+        match bytes[from] {
+            b'[' | b'(' | b'{' => open.push(from),
+            b']' | b')' | b'}' => {
+                open.pop();
+            }
+            quote if quotes.contains(&quote) => {
+                from = string_end(bytes, from);
+                continue;
+            }
+            _ => {}
+        }
+        from += 1;
+    }
+    (from == at).then_some(open)
+}
+
 /// The offset just past the string that starts with the quote at `at`.
 fn string_end(bytes: &[u8], at: usize) -> usize {
     let quote = bytes[at];
@@ -88,5 +111,12 @@ mod tests {
         let list = "[#[cfg(desktop)] open, ']', /a[b]/]";
         assert_eq!(closing(list, 0, b"'"), Some(list.len() - 1));
         assert_eq!(closing("[unclosed", 0, b"'"), None);
+    }
+
+    #[test]
+    fn open_brackets_are_the_ones_around_an_offset() {
+        let js = "f({ a: ['{', 1], b: { c } })";
+        assert_eq!(open_brackets(js, js.find('c').unwrap(), b"'"), Some(vec![1, 2, js.rfind('{').unwrap()]));
+        assert_eq!(open_brackets(js, js.find("', 1").unwrap(), b"'"), None);
     }
 }

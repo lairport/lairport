@@ -1,5 +1,6 @@
 //! `lairport sync`: writes the native files in `apps/native` from `lairport.toml`.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use lairport_config::{
@@ -17,7 +18,7 @@ use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cannot_write, cli_version, lowest_version, refuse_older_cli,
     skips_version_check, write_atomic,
 };
-use crate::{signals, split, ui};
+use crate::{signals, source, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -46,6 +47,28 @@ const ANDROID_ASSETS_RECORD: &str = "gen/android/app/lairport-assets.txt";
 
 /// The app's own offline page, in `resources/native`.
 pub const OWN_OFFLINE_PAGE: &str = "offline.html";
+
+/// What Vite's dev server refuses to serve. A list of your own replaces Vite's, so the first six
+/// repeat its defaults. The starter kit's `vite.config.ts` has the same list.
+pub const VITE_DENY: [&str; 14] = [
+    ".env",
+    ".env.*",
+    "*.{crt,pem,key,p12,pfx,cer,der}",
+    ".npmrc",
+    ".yarnrc.yml",
+    "**/.git/**",
+    "*.rs",
+    "Cargo.{toml,lock}",
+    "lairport.toml",
+    "*.{sqlite,sqlite3,db}",
+    "*.{jks,keystore,p8,mobileprovision}",
+    "google-services.json",
+    "GoogleService-Info.plist",
+    "**/storage/{app,logs,framework}/**",
+];
+
+/// The characters that start a string in JavaScript.
+const JS_QUOTES: &[u8] = b"'\"`";
 
 /// Every file under `dir`, in its folders too; none when it doesn't exist.
 fn files_under(dir: &Path) -> Vec<PathBuf> {
@@ -199,15 +222,11 @@ pub fn plan_with(
         }
     }
 
-    // Gradle writes HTML reports under apps/native/gen, and Vite reloads the page on any HTML change.
-    for name in ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"] {
-        let path = project.path(name);
-        if let Ok(current) = std::fs::read_to_string(&path) {
-            if let Some(updated) = ignore_native_in_vite(&current, project.native_dir_name()) {
-                files.push((path, updated.into_bytes()));
-            }
-            break;
-        }
+    if let Some((name, current)) = vite_config(project) {
+        // Gradle writes HTML reports under apps/native/gen, and Vite reloads the page on any HTML change.
+        let ignored = ignore_native_in_vite(&current, project.native_dir_name()).unwrap_or(current);
+        let updated = deny_project_files_in_vite(&ignored).unwrap_or(ignored);
+        files.push((project.path(name), updated.into_bytes()));
     }
 
     // Copied as they are into the Android project, which Gradle packs into the APK and AAB. A
@@ -691,8 +710,7 @@ fn target_dependencies<'a>(doc: &'a mut DocumentMut, cfg: &str) -> Result<&'a mu
 /// alone; `None` when nothing changes.
 fn ignore_native_in_vite(text: &str, dir: &str) -> Option<String> {
     let glob = format!("'**/{dir}/**'");
-    const QUOTES: &[u8] = b"'\"`";
-    let code = crate::source::without_comments(text, QUOTES);
+    let code = source::without_comments(text, JS_QUOTES);
     let mut out = String::with_capacity(text.len() + 64);
     let mut from = 0;
     let mut search = 0;
@@ -701,7 +719,7 @@ fn ignore_native_in_vite(text: &str, dir: &str) -> Option<String> {
         .filter_map(|key| code[search..].find(key).map(|at| search + at + key.len() - 1))
         .min()
     {
-        let Some(close) = crate::source::closing(&code, open, QUOTES) else { break };
+        let Some(close) = source::closing(&code, open, JS_QUOTES) else { break };
         let list = &text[open + 1..close];
         out.push_str(&text[from..=open]);
         if list.contains(dir) {
@@ -722,6 +740,126 @@ fn ignore_native_in_vite(text: &str, dir: &str) -> Option<String> {
     }
     out.push_str(&text[from..]);
     (out != text).then_some(out)
+}
+
+/// The name and text of the app's Vite config, when it has one.
+pub fn vite_config(project: &Project) -> Option<(&'static str, String)> {
+    ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]
+        .into_iter()
+        .find_map(|name| Some((name, std::fs::read_to_string(project.path(name)).ok()?)))
+}
+
+/// Adds [`VITE_DENY`] to the `server` options of a Vite config, because `lairport dev` serves Vite
+/// to the whole network. `None` when `server` has `fs` options of its own, or isn't written out
+/// in the config.
+pub fn deny_project_files_in_vite(text: &str) -> Option<String> {
+    let code = source::without_comments(text, JS_QUOTES);
+    let (open, close) = vite_server(&code)?;
+    if !properties(&code, "fs", open..close).is_empty() {
+        return None;
+    }
+    let line = &text[text[..open].rfind('\n').map_or(0, |at| at + 1)..open];
+    let indent = &line[..line.len() - line.trim_start().len()];
+    let step = code
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| &line[..line.len() - line.trim_start().len()])
+        .find(|space| !space.is_empty())
+        .unwrap_or("    ");
+    let entries: String = VITE_DENY.iter().map(|glob| format!("{indent}{step}{step}{step}'{glob}',\n")).collect();
+    // First in `server`, so options you spread into it still win.
+    let mut added = format!(
+        "\n{indent}{step}fs: {{
+{indent}{step}{step}// `lairport dev` serves Vite to your network, so keep server files and keys out of it.
+{indent}{step}{step}// Your list replaces Vite's own, so the first six entries repeat Vite's.
+{indent}{step}{step}deny: [\n{entries}{indent}{step}{step}],
+{indent}{step}}},"
+    );
+    let rest = &text[open + 1..close];
+    if rest.trim().is_empty() {
+        added.push_str(&format!("\n{indent}"));
+    } else if rest.contains('\n') {
+        // What follows the brace on its line, such as a comment, moves to a line of its own.
+        if !rest[..rest.find('\n').unwrap_or(0)].trim().is_empty() {
+            added.push_str(&format!("\n{indent}{step}"));
+            added.push_str(rest.trim_start());
+        } else {
+            added.push_str(rest);
+        }
+    } else {
+        let options = rest.trim().trim_end_matches(',');
+        added.push_str(&format!("\n{indent}{step}{options},\n{indent}"));
+    }
+    if text.contains("\r\n") {
+        added = added.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    Some(format!("{}{added}{}", &text[..=open], &text[close..]))
+}
+
+/// Whether a Vite config's `server.fs.deny` list names Rust files.
+pub fn vite_denies_rust(text: &str) -> bool {
+    let code = source::without_comments(text, JS_QUOTES);
+    let Some((open, close)) = vite_server(&code) else { return false };
+    let lists = properties(&code, "fs", open..close)
+        .into_iter()
+        .filter_map(|at| value_brackets(&code, at, '{'))
+        .flat_map(|(open, close)| {
+            properties(&code, "deny", open..close)
+                .into_iter()
+                .filter_map(|at| value_brackets(&code, at, '['))
+                .collect::<Vec<_>>()
+        });
+    lists.into_iter().any(|(open, close)| {
+        code[open..close].split(['\'', '"', '`']).any(|glob| {
+            glob.ends_with("*.rs")
+                || glob
+                    .rsplit_once("*.{")
+                    .and_then(|(_, group)| group.strip_suffix('}'))
+                    .is_some_and(|group| group.split(',').any(|extension| extension.trim() == "rs"))
+        })
+    })
+}
+
+/// The brackets around a Vite config's own `server` options, not those of a plugin or of
+/// Vitest's `test`. `None` when there are none, or several to choose from. `code` has no comments.
+fn vite_server(code: &str) -> Option<(usize, usize)> {
+    // `test: {`, unlike the `} : {` between two configs.
+    let is_property = |open: usize| {
+        let name = code[..open].trim_end().strip_suffix(':').map(str::trim_end);
+        name.is_some_and(|name| !name.ends_with(['}', ')']))
+    };
+    let own = |at: &usize| {
+        source::open_brackets(code, *at, JS_QUOTES)
+            .is_some_and(|brackets| brackets.iter().all(|&open| !code[open..].starts_with('[') && !is_property(open)))
+    };
+    let found: Vec<usize> = properties(code, "server", 0..code.len()).into_iter().filter(own).collect();
+    let [at] = found[..] else { return None };
+    value_brackets(code, at, '{')
+}
+
+/// The offsets in `range` of each property called `name`, with or without quotes, or shorthand.
+fn properties(code: &str, name: &str, range: Range<usize>) -> Vec<usize> {
+    const QUOTES: [char; 2] = ['\'', '"'];
+    code[range.clone()]
+        .match_indices(name)
+        .map(|(at, _)| range.start + at)
+        .filter_map(|at| {
+            let start = if code[..at].ends_with(QUOTES) { at - 1 } else { at };
+            let after = code[at + name.len()..].trim_start_matches(QUOTES).trim_start();
+            (code[..start].trim_end().ends_with(['{', ','])
+                && after.starts_with([':', ',', '}'])
+                && source::open_brackets(code, start, JS_QUOTES).is_some())
+            .then_some(start)
+        })
+        .collect()
+}
+
+/// The brackets around the value of the property at `at`, when it opens with `bracket`.
+fn value_brackets(code: &str, at: usize, bracket: char) -> Option<(usize, usize)> {
+    let colon = at + code[at..].find(':')?;
+    let open = code.len() - code[colon + 1..].trim_start().len();
+    let close = code[open..].starts_with(bracket).then(|| source::closing(code, open, JS_QUOTES))??;
+    Some((open, close))
 }
 
 fn implicit_table() -> Item {
@@ -788,8 +926,8 @@ mod tests {
     use toml_edit::{DocumentMut, Item};
 
     use super::{
-        DESKTOP_TARGET, MOBILE_TARGET, handler_commands, ignore_native_in_vite, plugin_item, regular_dependencies,
-        target_dependencies, update_manifest, wanted_version,
+        DESKTOP_TARGET, MOBILE_TARGET, VITE_DENY, deny_project_files_in_vite, handler_commands, ignore_native_in_vite,
+        plugin_item, regular_dependencies, target_dependencies, update_manifest, vite_denies_rust, wanted_version,
     };
 
     /// An app's config with `plugins` in its `[plugins]` table.
@@ -954,6 +1092,91 @@ mod tests {
             ignore_native_in_vite("ignored: [/[a-z]+\\.log/]", "apps/native").unwrap(),
             "ignored: [/[a-z]+\\.log/, '**/apps/native/**']"
         );
+    }
+
+    #[test]
+    fn vite_denies_project_files_when_the_config_has_no_fs_options() {
+        // The shape `laravel new --rust` writes.
+        let config = "export default defineConfig({
+    plugins: [laravel({ input: 'resources/js/app.tsx' })],
+    server: {
+        host: 'localhost',
+    },
+});
+";
+        let updated = deny_project_files_in_vite(config).unwrap();
+        let entries: String = VITE_DENY.iter().map(|glob| format!("                '{glob}',\n")).collect();
+        assert_eq!(
+            updated,
+            format!(
+                "export default defineConfig({{
+    plugins: [laravel({{ input: 'resources/js/app.tsx' }})],
+    server: {{
+        fs: {{
+            // `lairport dev` serves Vite to your network, so keep server files and keys out of it.
+            // Your list replaces Vite's own, so the first six entries repeat Vite's.
+            deny: [
+{entries}            ],
+        }},
+        host: 'localhost',
+    }},
+}});
+"
+            )
+        );
+        assert!(vite_denies_rust(&updated) && !vite_denies_rust(config));
+        assert_eq!(deny_project_files_in_vite(&updated), None);
+
+        let one_line = deny_project_files_in_vite("defineConfig({\n  server: { host: true },\n})").unwrap();
+        assert!(one_line.ends_with("      ],\n    },\n    host: true,\n  },\n})"), "{one_line}");
+        let empty = deny_project_files_in_vite("defineConfig({\n  server: {},\n})").unwrap();
+        assert!(empty.ends_with("      ],\n    },\n  },\n})"), "{empty}");
+        let comment = deny_project_files_in_vite("defineConfig({\n  server: { // LAN\n    port: 1,\n  },\n})").unwrap();
+        assert!(comment.ends_with("    },\n    // LAN\n    port: 1,\n  },\n})"), "{comment}");
+        let windows = deny_project_files_in_vite(&config.replace('\n', "\r\n")).unwrap();
+        assert_eq!(windows, updated.replace('\n', "\r\n"));
+
+        // `fs` elsewhere is Node's module or another package's option.
+        for other in
+            ["resolve: { alias: { fs: 'memfs' } }, server: {}", "server: { https: { key: fs.readFileSync('k') } }"]
+        {
+            assert!(deny_project_files_in_vite(&format!("defineConfig({{ {other} }})")).is_some(), "{other}");
+        }
+    }
+
+    #[test]
+    fn vite_keeps_fs_options_of_your_own() {
+        for fs in ["fs: { allow: ['..'] }", "fs: options", "fs", "'fs': {}", "host: true, fs: { deny: ['.env'] }"] {
+            let config = format!("defineConfig({{ server: {{ {fs} }} }})");
+            assert_eq!(deny_project_files_in_vite(&config), None, "{fs}");
+            assert!(!vite_denies_rust(&config), "{fs}");
+        }
+        for (deny, expected) in
+            [("'**/*.rs'", true), ("\"*.{toml,rs}\"", true), ("'*.{css,scss}'", false), ("/* '*.rs' */ '.env'", false)]
+        {
+            let config = format!("defineConfig({{ server: {{ fs: {{ deny: [{deny}] }} }} }})");
+            assert_eq!(vite_denies_rust(&config), expected, "{deny}");
+        }
+        // Files the watcher skips are still served.
+        assert!(!vite_denies_rust("defineConfig({ server: { watch: { ignored: ['**/*.rs'] } } })"));
+    }
+
+    #[test]
+    fn vite_configs_of_an_unknown_shape_are_left_alone() {
+        for config in [
+            "",
+            "export default defineConfig({ plugins: [] })",
+            "export default defineConfig({ server })",
+            "export default defineConfig({ server: options })",
+            "// server: {}\nexport default defineConfig({})",
+            "export default defineConfig({ test: { server: { deps: {} } } })",
+            "export default defineConfig({ plugins: [tool({ server: {} })] })",
+            "export default dev ? { server: {} } : { server: { port: 1 } }",
+            "export default defineConfig({ server: { host: true",
+        ] {
+            assert_eq!(deny_project_files_in_vite(config), None, "{config}");
+        }
+        assert!(deny_project_files_in_vite("defineConfig(({ mode }) => { return { server: {} } })").is_some());
     }
 
     #[test]

@@ -1525,6 +1525,10 @@ impl Banner {
                 let network = format!("Pages load over {interface}. Pass --host if your phone cannot reach it.");
                 ui::err_line(format_args!("  {}", ui::dim(network)));
             }
+            ui::err_line(format_args!(
+                "  {}",
+                ui::dim("Anyone on this network can open the app and its frontend files while dev runs.")
+            ));
             let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
             ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
             let last = ports.pop().expect("at least two ports");

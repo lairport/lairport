@@ -8,6 +8,7 @@ use lairport_config::Config;
 use miette::Result;
 use serde::Serialize;
 
+use crate::commands::sync;
 use crate::project::{Project, SHARED_DIR, local_url};
 use crate::tauri::{self, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
@@ -139,7 +140,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     if let Ok(config) = project.config()
         && project.native_dir().join("Cargo.toml").exists()
     {
-        match crate::commands::sync::plan(&project, &config) {
+        match sync::plan(&project, &config) {
             Ok(plan) if plan.writes.is_empty() => {
                 checks.push(Check::ok(G, "Native files", format!("up to date with {config_file}")))
             }
@@ -183,6 +184,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     } else {
         checks.push(Check::ok(G, "APP_KEY", "set"));
     }
+    checks.extend(vite_check(&project));
     let manager = PackageManager::detect(&project.root);
     if !project.path("node_modules").exists() {
         checks.push(Check::warn(G, "node_modules", "not installed").fix(manager.install()));
@@ -238,6 +240,29 @@ fn workspace_check(project: &Project) -> Check {
             false => format!("{native_dir} and {SHARED_DIR} are members"),
         },
     )
+}
+
+/// Whether Vite, which `lairport dev` serves to the whole network, keeps the server's files to
+/// itself. `None` without a Vite config.
+fn vite_check(project: &Project) -> Option<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Vite file access";
+    let (file, text) = sync::vite_config(project)?;
+    if sync::vite_denies_rust(&text) {
+        return Some(Check::ok(G, NAME, format!("{file} denies Rust files")));
+    }
+    let check = Check::warn(
+        G,
+        NAME,
+        format!("{file} doesn't deny *.rs, so `lairport dev` can serve project files to your network"),
+    );
+    Some(match sync::deny_project_files_in_vite(&text) {
+        Some(_) => check.fix("lairport sync"),
+        None => {
+            let globs = sync::VITE_DENY.map(|glob| format!("'{glob}'")).join(", ");
+            check.hint(format!("set `fs: {{ deny: [{globs}] }}` under `server` in {file}"))
+        }
+    })
 }
 
 /// Whether the server builds without Lairport's registry, which needs a token. Cargo reads the

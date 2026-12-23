@@ -357,6 +357,43 @@ fn syncing_twice_changes_no_file() {
 }
 
 #[test]
+fn sync_keeps_project_files_out_of_vite_and_doctor_checks_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let vite = root.join("vite.config.ts");
+    let check = || {
+        let output = cli(root).args(["doctor", "--json", "--platform", "android"]).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == "Vite file access").cloned()
+    };
+    assert_eq!(check(), None, "an app without Vite has nothing to check");
+
+    let config = "export default defineConfig({\n    server: {\n        host: 'localhost',\n        watch: { ignored: ['**/target/**'] },\n    },\n});\n";
+    std::fs::write(&vite, config).unwrap();
+    let before = check().unwrap();
+    assert_eq!(before["status"], "warn");
+    assert_eq!(before["fix"], "lairport sync");
+
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("Wrote vite.config.ts."));
+    let synced = std::fs::read_to_string(&vite).unwrap();
+    assert!(synced.contains("'*.rs',"), "{synced}");
+    assert!(synced.contains("watch: { ignored: ['**/target/**', '**/apps/native/**'] },"), "{synced}");
+    assert_eq!(check().unwrap()["status"], "ok");
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // Options of your own stay as they are, and doctor says what to add.
+    let own = "export default defineConfig({ server: { fs: { allow: ['..'] } } });\n";
+    std::fs::write(&vite, own).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(&vite).unwrap(), own);
+    let own = check().unwrap();
+    assert_eq!(own["status"], "warn");
+    let hint = own["hint"].as_str().unwrap();
+    assert!(hint.contains("'.env', '.env.*'") && hint.contains("'*.rs'"), "{hint}");
+}
+
+#[test]
 fn sync_raises_an_older_plugin_and_removes_one_you_turn_off() {
     let app = laravel_app();
     let root = app.path();
@@ -3874,6 +3911,21 @@ fn dev_desktop_says_the_app_runs_only_once_cargo_starts_it() {
 
 #[cfg(unix)]
 #[test]
+fn dev_on_the_network_says_who_can_open_the_app() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut dev = cli(root);
+    dev.args(["dev", "--no-server", "--host", "192.168.1.20", "--port", "18093"]);
+    let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+    assert!(
+        output.contains("Anyone on this network can open the app and its frontend files while dev runs."),
+        "{output}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn dev_prints_one_qr_code_and_a_link_for_preview_testers() {
     let app = laravel_app();
     let root = app.path();
@@ -3881,6 +3933,7 @@ fn dev_prints_one_qr_code_and_a_link_for_preview_testers() {
     let mut dev = cli(root);
     dev.args(["dev", "--no-server", "--host", "127.0.0.1", "--port", "18087"]);
     let output = dev_until(root, &dev, "Press Ctrl+C to stop.");
+    assert!(!output.contains("Anyone on this network"), "only this computer opens it: {output}");
     let blocks = |line: &str| line.contains(['\u{2580}', '\u{2584}', '\u{2588}']);
     let lines: Vec<&str> = output.lines().collect();
     let codes = lines.iter().enumerate().filter(|(at, line)| blocks(line) && !blocks(lines[at - 1])).count();
@@ -4703,6 +4756,292 @@ fn a_cloud_build_sends_its_lairport_version() {
     build(serde_json::Value::Null);
 }
 
+/// `lairport build android --cloud` against `url`, where a second of waiting takes a millisecond.
+fn cloud_build(root: &Path, url: &str) -> Command {
+    let mut command = cli(root);
+    command
+        .args(["build", "android", "--cloud"])
+        .env("LAIRPORT_CLOUD_URL", url)
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .env("LAIRPORT_CLOUD_SECOND_MS", "1");
+    command
+}
+
+/// A cloud that takes the build b1 and its upload. Each test adds how the build starts and ends.
+fn cloud_with_an_upload() -> mockito::ServerGuard {
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/projects")
+        .with_body(
+            r#"[{"app_id":"com.acme.app","credentials":[{"kind":"android-upload-key"},{"kind":"play-service-account"}]}]"#,
+        )
+        .create();
+    server
+        .mock("POST", "/v1/builds")
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .expect(1)
+        .create();
+    server.mock("PUT", "/v1/builds/b1/source/1").create();
+    server
+}
+
+/// Adds the log of the finished build b1.
+fn finished_log(server: &mut mockito::ServerGuard, state: &str) {
+    server
+        .mock("GET", "/v1/builds/b1/logs?from=0")
+        .with_header("x-build-state", state)
+        .with_header("x-next-offset", "5")
+        .with_body("Done\n")
+        .create();
+}
+
+/// A body whose connection drops after its first bytes.
+fn cut_short(body: &mut dyn std::io::Write) -> std::io::Result<()> {
+    body.write_all(b"Half of")?;
+    Err(std::io::Error::other("the connection dropped"))
+}
+
+#[test]
+fn a_lost_start_reply_follows_the_same_build() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects").with_body("[]").create();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+        .expect(1)
+        .create();
+    let part = server.mock("PUT", "/v1/builds/b1/source/1").expect(1).create();
+    let start = server.mock("POST", "/v1/builds/b1/start").with_chunked_body(cut_short).expect(1).create();
+
+    // The cloud stays out of reach after the reply is lost, so the first run ends without an answer.
+    let down = server.mock("GET", "/v1/builds/b1").with_status(503).create();
+    cloud_build(root, &server.url())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::unreachable"))
+        .stderr(predicate::str::contains("it answered 503"))
+        .stderr(predicate::str::contains("never starts a second one"));
+    down.remove();
+
+    // Still out of reach: a new build could be a second one, so none is made.
+    let down = server.mock("GET", "/v1/builds/b1/source").with_status(503).create();
+    cloud_build(root, &server.url()).assert().code(1).stderr(predicate::str::contains("cloud::unreachable"));
+    down.remove();
+
+    server
+        .mock("GET", "/v1/builds/b1/source")
+        .with_body(r#"{"state":"building","size":1,"part_size":104857600,"parts":1,"uploaded":[1]}"#)
+        .create();
+    finished_log(&mut server, "succeeded");
+    server.mock("GET", "/v1/builds/b1").with_body(r#"{"number":7,"signed":true,"signing":"upload_key"}"#).create();
+    server.mock("GET", "/v1/builds/b1/artifact").with_body("APK BYTES").create();
+    cloud_build(root, &server.url())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("An earlier run already started this cloud build"))
+        .stderr(predicate::str::contains("Uploading").not())
+        .stderr(predicate::str::contains("Built and signed target/mobile-cloud/build-7.apk"));
+    create.assert();
+    part.assert();
+    start.assert();
+    assert!(!root.join("target/mobile-cloud/pending.json").exists(), "the next run makes a new build");
+}
+
+#[test]
+fn a_start_is_sent_again_only_while_the_build_waits_for_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let build = |server: &mockito::ServerGuard| cloud_build(root, &server.url()).arg("--no-wait").assert();
+
+    // The first request never arrived, so the build still waits for it.
+    let mut server = cloud_with_an_upload();
+    server.mock("GET", "/v1/builds/b1").with_body(r#"{"state":"created"}"#).create();
+    let lost = server.mock("POST", "/v1/builds/b1/start").with_status(502).expect(1).create();
+    let again = server
+        .mock("POST", "/v1/builds/b1/start")
+        .with_body(r#"{"state":"queued","charged":[{"bucket":"pack","credits":1}]}"#)
+        .expect(1)
+        .create();
+    build(&server).success().stderr(predicate::str::contains("Queued the cloud build, using 1 credit."));
+    lost.assert();
+    again.assert();
+
+    // It did arrive, whether the lost reply or the next request says so.
+    let queued = r#"{"state":"queued","charged":[{"bucket":"pack","credits":2}]}"#;
+    for (status, body) in [(504, ""), (409, r#"{"error":"already_started","message":"The build is already queued."}"#)]
+    {
+        let mut server = cloud_with_an_upload();
+        server.mock("GET", "/v1/builds/b1").with_body(queued).create();
+        let start = server.mock("POST", "/v1/builds/b1/start").with_status(status).with_body(body).expect(1).create();
+        build(&server).success().stderr(predicate::str::contains("Queued the cloud build, using 2 credits."));
+        start.assert();
+    }
+
+    // The cloud couldn't queue it, so it ended the build.
+    let mut server = cloud_with_an_upload();
+    server
+        .mock("GET", "/v1/builds/b1")
+        .with_body(r#"{"state":"failed","error":"We couldn't queue the build. Start it again.","refunded":2}"#)
+        .create();
+    server.mock("POST", "/v1/builds/b1/start").with_status(503).expect(1).create();
+    build(&server)
+        .code(1)
+        .stderr(predicate::str::contains("cloud::build_failed"))
+        .stderr(predicate::str::contains("couldn't queue the build. Start it again. Its 2 credits were refunded."))
+        .stderr(predicate::str::contains("Queued the cloud build").not());
+}
+
+#[test]
+fn a_log_body_cut_short_is_read_again() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let mut server = cloud_with_an_upload();
+    server.mock("POST", "/v1/builds/b1/start").with_body(r#"{"state":"queued"}"#).create();
+    let cut = server
+        .mock("GET", "/v1/builds/b1/logs?from=0")
+        .with_header("x-build-state", "succeeded")
+        .with_header("x-next-offset", "5")
+        .with_chunked_body(cut_short)
+        .expect(1)
+        .create();
+    finished_log(&mut server, "succeeded");
+    // The last read of the finished build survives a busy server too.
+    server.mock("GET", "/v1/builds/b1").with_status(503).expect(1).create();
+    server.mock("GET", "/v1/builds/b1").with_body(r#"{"number":7,"signed":true,"signing":"upload_key"}"#).create();
+    server.mock("GET", "/v1/builds/b1/artifact").with_body("APK BYTES").create();
+
+    cloud_build(root, &server.url())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Done\n"))
+        .stdout(predicate::str::contains("Half of").not());
+    cut.assert();
+}
+
+#[test]
+fn a_failed_cloud_build_says_refunded_only_when_it_was() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    for (refunded, sentence) in
+        [(0, None), (1, Some("Its 1 credit was refunded.")), (2, Some("Its 2 credits were refunded."))]
+    {
+        let mut server = cloud_with_an_upload();
+        server
+            .mock("POST", "/v1/builds/b1/start")
+            .with_body(r#"{"state":"queued","charged":[{"bucket":"pack","credits":1}]}"#)
+            .create();
+        finished_log(&mut server, "failed");
+        server
+            .mock("GET", "/v1/builds/b1")
+            .with_body(
+                serde_json::json!({ "number": 7, "error": "The build exited with code 1.", "refunded": refunded })
+                    .to_string(),
+            )
+            .create();
+        let output = cloud_build(root, &server.url())
+            .arg("--json")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("Queued the cloud build, using 1 credit."))
+            .get_output()
+            .stdout
+            .clone();
+        let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(report["build"]["refunded"], refunded);
+        let message = report["error"]["message"].as_str().unwrap();
+        let ending = sentence.map(|sentence| format!(" {sentence}")).unwrap_or_default();
+        assert_eq!(message, format!("the cloud build failed: The build exited with code 1.{ending}"));
+        assert!(!report["messages"].to_string().contains("refund"), "{report}");
+    }
+}
+
+/// `lairport submit android --build 8` against a cloud that takes the submission.
+fn cloud_submission(root: &Path, server: &mut mockito::ServerGuard) -> Command {
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"[{"id":"b8","number":8}]"#)
+        .create();
+    server.mock("POST", "/v1/builds/b8/submit").with_status(202).with_body("{}").expect(1).create();
+    let mut command = cli(root);
+    command
+        .args(["submit", "android", "--build", "8"])
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .env("LAIRPORT_CLOUD_SECOND_MS", "1");
+    command
+}
+
+#[test]
+fn a_submission_poll_survives_a_503() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = mockito::Server::new();
+    let mut submit = cloud_submission(root, &mut server);
+    let busy = server.mock("GET", "/v1/builds/b8").with_status(503).expect(1).create();
+    let cut = server.mock("GET", "/v1/builds/b8").with_chunked_body(cut_short).expect(1).create();
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(r#"{"submissions":[{"state":"succeeded","track":"internal","version_code":8}]}"#)
+        .create();
+    submit.assert().success().stderr(predicate::str::contains("Sent Acme version code 8 to the internal track"));
+    busy.assert();
+    cut.assert();
+
+    // A refusal ends it at once.
+    let mut server = mockito::Server::new();
+    let mut submit = cloud_submission(root, &mut server);
+    let refused = server.mock("GET", "/v1/builds/b8").with_status(401).expect(1).create();
+    submit.assert().code(1).stderr(predicate::str::contains("cloud::not_signed_in"));
+    refused.assert();
+
+    // A cloud that stays away doesn't stop the submission, so the error names its page.
+    let mut server = mockito::Server::new();
+    let mut submit = cloud_submission(root, &mut server);
+    server.mock("GET", "/v1/builds/b8").with_status(503).create();
+    submit
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::unreachable"))
+        .stderr(predicate::str::contains("the submission goes on without you"))
+        .stderr(predicate::str::contains("/apps/com.acme.app/submissions"));
+}
+
+#[test]
+fn a_submission_still_pending_exits_with_3() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut server = mockito::Server::new();
+    let mut submit = cloud_submission(root, &mut server);
+    server
+        .mock("GET", "/v1/builds/b8")
+        .with_body(r#"{"submissions":[{"state":"uploading","track":"internal"}]}"#)
+        .create();
+    let output = submit
+        .arg("--json")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("/apps/com.acme.app/submissions"))
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["submission"]["state"], "uploading");
+}
+
 #[test]
 fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
     let app = laravel_app();
@@ -4987,6 +5326,74 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     revoke.assert();
     assert!(!saved.exists());
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
+}
+
+/// `lairport login` against `server`, which hands out the code dev-1.
+fn login(home: &Path, server: &mut mockito::ServerGuard) -> Command {
+    server
+        .mock("POST", "/v1/auth/device")
+        .with_body(r#"{"device_code":"dev-1","user_code":"ABCD-EFGH","verification_uri":"https://app.test/device","interval":0,"expires_in":60}"#)
+        .create();
+    let mut command = lairport();
+    crate::home(command.arg("login"), home).env("LAIRPORT_CLOUD_URL", server.url());
+    command
+}
+
+#[test]
+fn login_survives_a_server_error_while_it_waits() {
+    let home = TempDir::new().unwrap();
+    let saved = home.path().join(".lairport/cloud.json");
+    let mut server = mockito::Server::new();
+    let mut command = login(home.path(), &mut server);
+    let busy = server.mock("POST", "/v1/auth/device/token").with_status(503).expect(2).create();
+    let cut = server.mock("POST", "/v1/auth/device/token").with_chunked_body(cut_short).expect(1).create();
+    let pending = server
+        .mock("POST", "/v1/auth/device/token")
+        .with_status(400)
+        .with_body(r#"{"error":"authorization_pending"}"#)
+        .expect(1)
+        .create();
+    server.mock("POST", "/v1/auth/device/token").with_body(r#"{"token":"lp_live_123","account":"Acme"}"#).create();
+    command
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Still waiting for you to approve the code...").count(1))
+        .stderr(predicate::str::contains("Signed in to Acme"));
+    for mock in [busy, cut, pending] {
+        mock.assert();
+    }
+    assert!(std::fs::read_to_string(&saved).unwrap().contains("lp_live_123"));
+    std::fs::remove_file(&saved).unwrap();
+
+    // Answers that end the sign-in, and what they save: nothing.
+    for (status, body, code, text) in [
+        (200, r#"{"token":""}"#, "login::no_token", "Lairport Cloud sent no token"),
+        (200, r#"{"account":"Acme"}"#, "login::no_token", "Lairport Cloud sent no token"),
+        (422, r#"{"error":"bad","message":"This CLI is too old."}"#, "login::refused", "This CLI is too old"),
+        (400, r#"{"error":"expired_token"}"#, "login::expired", "expired before it was approved"),
+    ] {
+        let mut server = mockito::Server::new();
+        let mut command = login(home.path(), &mut server);
+        server.mock("POST", "/v1/auth/device/token").with_status(status).with_body(body).create();
+        command
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(code))
+            .stderr(predicate::str::contains(text))
+            .stderr(predicate::str::contains("run `lairport login` again"));
+        assert!(!saved.exists(), "{body}");
+    }
+
+    // The cloud gives the token out once, so a lost answer can use the approval up.
+    let mut server = mockito::Server::new();
+    let mut command = login(home.path(), &mut server);
+    server.mock("POST", "/v1/auth/device/token").with_chunked_body(cut_short).expect(1).create();
+    server.mock("POST", "/v1/auth/device/token").with_status(400).with_body(r#"{"error":"expired_token"}"#).create();
+    command
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("login::expired"))
+        .stderr(predicate::str::contains("your approval may have been used"));
 }
 
 #[test]
