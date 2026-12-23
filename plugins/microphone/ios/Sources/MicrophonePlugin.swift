@@ -9,6 +9,14 @@ struct FolderArgs: Decodable {
   let folder: String
 }
 
+/// The media plugin has these names too. The two share iOS's one audio session, but no code.
+private extension Notification.Name {
+  /// Asks who uses the audio. Each plugin answers in the dictionary that comes as the object.
+  static let audioInUse = Notification.Name("app.lairport.audio.inUse")
+  /// A recording is about to start.
+  static let audioRecording = Notification.Name("app.lairport.audio.recording")
+}
+
 class MicrophonePlugin: Plugin {
   /// Finishes recordings one at a time, so `stop` and `recordings` never work on the same file.
   private let worker = DispatchQueue(label: "app.lairport.microphone")
@@ -23,6 +31,7 @@ class MicrophonePlugin: Plugin {
     // An app without background audio can't record off screen, so the recording pauses there.
     center.addObserver(
       self, selector: #selector(leftScreen), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    center.addObserver(self, selector: #selector(answerInUse(_:)), name: .audioInUse, object: nil)
   }
 
   @objc func start(_ invoke: Invoke) throws {
@@ -150,8 +159,10 @@ class MicrophonePlugin: Plugin {
           AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
         ])
       recorder.isMeteringEnabled = true
+      // The media plugin pauses before this returns, so the recording doesn't hear it.
+      NotificationCenter.default.post(name: .audioRecording, object: nil)
       guard recorder.record() else {
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        giveBackAudio()
         return invoke.reject(
           "The microphone could not start, as another app or a phone call is using it.", code: "unavailable")
       }
@@ -160,6 +171,7 @@ class MicrophonePlugin: Plugin {
       levels = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.reportLevel() }
       invoke.resolve()
     } catch {
+      giveBackAudio()
       invoke.reject("The microphone could not start: \(error.localizedDescription)", code: "unavailable")
     }
   }
@@ -198,7 +210,26 @@ class MicrophonePlugin: Plugin {
     levels = nil
     recorder = nil
     paused = false
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    giveBackAudio()
+  }
+
+  /// Leaves the audio session to the media plugin when it has something to play, and otherwise to
+  /// other apps. Call it on the main thread, where the answer is read.
+  private func giveBackAudio() {
+    let session = AVAudioSession.sharedInstance()
+    let answers = NSMutableDictionary()
+    NotificationCenter.default.post(name: .audioInUse, object: answers)
+    if answers["playing"] != nil {
+      try? session.setCategory(.playback, mode: .default)
+    } else {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+
+  /// A paused recording counts too, as `resume` needs the session.
+  @objc private func answerInUse(_ notification: Notification) {
+    guard recorder != nil, let answers = notification.object as? NSMutableDictionary else { return }
+    answers["recording"] = true
   }
 
   private func refused(_ invoke: Invoke) {

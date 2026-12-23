@@ -22,7 +22,8 @@ export type MediaErrorCode = 'notAllowed' | 'notPlaying' | 'unavailable';
 /**
  * The player refused. `code` says why: `notAllowed` for an address it won't play, such as plain
  * http:// to another server or a file outside the app's folders, `notPlaying` when nothing is
- * playing or paused, and `unavailable` while a phone call or another app holds the audio.
+ * playing or paused, and `unavailable` while a phone call or another app holds the audio, or on
+ * iOS during a recording with the microphone plugin.
  */
 export class MediaError extends Error {
     constructor(

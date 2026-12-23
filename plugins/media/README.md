@@ -27,14 +27,18 @@ await native.media.play({
 The player plays https:// addresses, http:// on localhost and on your app's own server, and files in these folders of your app:
 
 - The documents folder, where downloads go.
-- `lairport-files` in the app's data and cache folders.
-- `lairport-microphone`, where the microphone plugin records: in the cache folder on Android, and the temporary folder on iOS.
+- `lairport-files` in the app's data and cache folders. The microphone plugin keeps its recordings there.
+- `lairport-microphone`, where older versions of the microphone plugin recorded: in the cache folder on Android, and the temporary folder on iOS.
 
 The `artwork` follows the same rule. A file anywhere else in the app doesn't play, since the rest of the data and cache folders holds cookies, preferences, and databases.
 
 The player sends no session cookie, so a route behind a login refuses it. Play a signed URL instead, and let it last longer than the audio, since the player asks for more of the file as it plays. When the server answers 401 or 403, the `error` change's `message` says so.
 
 On Android, only your app chooses what plays. The system's own controls, Bluetooth, and apps the user gave access to notifications, such as a watch's app, can pause and seek. Any other app is refused.
+
+Recording with the microphone plugin while audio plays pauses the player, and your page hears an `interrupted` change. Once the recording stops, Android carries on by itself. On iOS, call `resume()`.
+
+Playing during a recording differs too. iOS refuses `play()` and `resume()` with the code `unavailable` until the recording stops, even while it is paused. Android plays, and pauses the recording. To do the same on both, stop the recording before you play.
 
 Read [Playing Media](https://docs.lairport.app/media/) guide.
 

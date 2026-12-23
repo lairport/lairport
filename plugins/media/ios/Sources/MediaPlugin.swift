@@ -20,6 +20,14 @@ struct SeekArgs: Decodable {
 /// How far the lock screen's skip buttons move, as on Android.
 private let skipSeconds = 15.0
 
+/// The microphone plugin has these names too. The two share iOS's one audio session, but no code.
+private extension Notification.Name {
+  /// Asks who uses the audio. Each plugin answers in the dictionary that comes as the object.
+  static let audioInUse = Notification.Name("app.lairport.audio.inUse")
+  /// A recording is about to start.
+  static let audioRecording = Notification.Name("app.lairport.audio.recording")
+}
+
 class MediaPlugin: Plugin {
   private let player = AVPlayer()
   /// The address of what is playing or paused, as the page gave it.
@@ -41,6 +49,8 @@ class MediaPlugin: Plugin {
       self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
     center.addObserver(
       self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+    center.addObserver(self, selector: #selector(answerInUse(_:)), name: .audioInUse, object: nil)
+    center.addObserver(self, selector: #selector(recordingStarts), name: .audioRecording, object: nil)
     playerStatus = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.statusChanged() }
     }
@@ -58,6 +68,7 @@ class MediaPlugin: Plugin {
       guard let address = URL(string: args.url) else {
         return invoke.reject("\"\(args.url)\" can't be played.", code: "notAllowed")
       }
+      guard !self.isRecording() else { return self.refusedByRecording(invoke) }
       do {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default)
@@ -115,6 +126,7 @@ class MediaPlugin: Plugin {
   @objc func resume(_ invoke: Invoke) {
     DispatchQueue.main.async {
       guard self.player.currentItem != nil else { return self.notPlaying(invoke) }
+      guard !self.isRecording() else { return self.refusedByRecording(invoke) }
       guard self.carryOn() else {
         return invoke.reject(
           "The audio can't play while a phone call or another app is using it. Try again once it ends.",
@@ -133,7 +145,9 @@ class MediaPlugin: Plugin {
       self.info = [:]
       self.playing = false
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      if !self.isRecording() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
       if had { self.report("stopped") }
       invoke.resolve()
     }
@@ -154,9 +168,10 @@ class MediaPlugin: Plugin {
     }
   }
 
-  /// Plays again after a pause, from the start once it ended. False while a call holds the audio.
+  /// Plays again after a pause, from the start once it ended. False during a recording, and while
+  /// a call holds the audio.
   private func carryOn() -> Bool {
-    guard (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { return false }
+    guard !isRecording(), (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { return false }
     if atEnd() { player.seek(to: .zero) }
     player.play()
     updateNowPlaying()
@@ -269,6 +284,30 @@ class MediaPlugin: Plugin {
     }
   }
 
+  /// Whether the microphone plugin has a recording, running or paused. It answers before `post`
+  /// returns. Call it on the main thread, where the answer is read.
+  private func isRecording() -> Bool {
+    let answers = NSMutableDictionary()
+    NotificationCenter.default.post(name: .audioInUse, object: answers)
+    return answers["recording"] != nil
+  }
+
+  /// Audio that is paused counts too, as `resume` needs the session.
+  @objc private func answerInUse(_ notification: Notification) {
+    guard player.currentItem != nil, let answers = notification.object as? NSMutableDictionary else { return }
+    answers["playing"] = true
+  }
+
+  /// Unlike after a phone call, the player stays paused once the recording ends.
+  @objc private func recordingStarts() {
+    interruptedWhilePlaying = false
+    // Audio that still loads would start in the middle of the recording, so it pauses too.
+    guard player.currentItem != nil, player.timeControlStatus != .paused else { return }
+    player.pause()
+    updateNowPlaying()
+    report("interrupted")
+  }
+
   private func loadArtwork(_ artwork: URL, for address: String) {
     URLSession.shared.dataTask(with: artwork) { [weak self] data, _, _ in
       guard let data = data, let image = UIImage(data: data) else { return }
@@ -351,6 +390,12 @@ class MediaPlugin: Plugin {
       error = current.userInfo[NSUnderlyingErrorKey] as? NSError
     }
     return nil
+  }
+
+  private func refusedByRecording(_ invoke: Invoke) {
+    invoke.reject(
+      "The audio can't play during a recording. Stop the recording with native.microphone.stop() first.",
+      code: "unavailable")
   }
 
   private func notPlaying(_ invoke: Invoke) {

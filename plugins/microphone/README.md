@@ -29,6 +29,8 @@ Read [The Microphone](https://docs.lairport.app/microphone/) guide.
 
 The app keeps each recording until you delete it. If the phone closes the app during a recording, or while it is paused, `native.microphone.recordings()` still lists the sound up to then.
 
+With the media plugin on as well, starting a recording pauses the audio that plays. Playing audio during a recording depends on the phone: iOS refuses until you stop the recording, and Android pauses the recording and calls `native.microphone.onInterrupt()`. The recording isn't lost, and `native.microphone.resume()` carries on.
+
 ## In Any Tauri App
 
 The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
