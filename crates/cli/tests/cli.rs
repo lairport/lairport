@@ -356,6 +356,108 @@ fn syncing_twice_changes_no_file() {
     assert!(snapshot(root, &["apps", "lairport.toml"]) == synced, "the second sync changed a file");
 }
 
+/// An app with Compose screens and an Android project, whose top-level Gradle file has `classpath`.
+fn app_with_compose_screens(classpath: &str) -> TempDir {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "native-screens"]).assert().success();
+    let android = root.join("apps/native/gen/android");
+    let activity = android.join("app/src/main/java/com/acme/app");
+    std::fs::create_dir_all(&activity).unwrap();
+    std::fs::write(activity.join("MainActivity.kt"), "class MainActivity : TauriActivity()\n").unwrap();
+    let gradle = format!("buildscript {{\n    dependencies {{\n        {classpath}\n    }}\n}}\n");
+    std::fs::write(android.join("build.gradle.kts"), gradle).unwrap();
+    app
+}
+
+#[test]
+fn sync_writes_the_navigator() {
+    let app = app_with_compose_screens(r#"classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")"#);
+    let root = app.path();
+    cli(root).arg("sync").assert().success();
+    let navigator = root.join("apps/native/gen/android/app/src/main/java/screens/NativeNavigator.kt");
+    let kotlin = std::fs::read_to_string(&navigator).unwrap();
+    assert!(kotlin.contains("\npackage screens\n") && kotlin.contains("class NativeNavigator"), "{kotlin}");
+    let synced = snapshot(root, &["apps"]);
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("Native files are already up to date."));
+    assert!(snapshot(root, &["apps"]) == synced, "the second sync changed a file");
+
+    // Without the screens nothing in it needs Compose.
+    std::fs::remove_dir_all(root.join("apps/native/android/screens")).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert!(std::fs::read_to_string(&navigator).unwrap().ends_with("\npackage screens\n"));
+}
+
+#[test]
+fn sync_stops_without_the_kotlin_plugin() {
+    let app = app_with_compose_screens(r#"classpath("com.android.tools.build:gradle:9.5.2")"#);
+    let root = app.path();
+    let before = snapshot(root, &["apps"]);
+    for args in [&["sync"][..], &["sync", "--check"]] {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("sync::no_kotlin_plugin"))
+            .stderr(predicate::str::contains("gen/android/build.gradle.kts has no kotlin-gradle-plugin line"))
+            .stderr(predicate::str::contains("lairport build android"));
+    }
+    assert!(snapshot(root, &["apps"]) == before, "sync wrote a file");
+
+    // An app without Compose screens doesn't need the line.
+    std::fs::remove_dir_all(root.join("apps/native/android/screens")).unwrap();
+    cli(root).arg("sync").assert().success();
+}
+
+#[test]
+fn sync_removes_an_old_capability_file() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let before = std::fs::read_to_string(&toml).unwrap();
+    // A plugin that only one desktop system has gets a file for that system.
+    let custom =
+        "\n[plugins.custom.hello]\nversion = \"=1.0.0\"\nplatforms = [\"macos\"]\npermissions = [\"hello:default\"]\n";
+    std::fs::write(&toml, format!("{before}{custom}")).unwrap();
+    cli(root).arg("sync").assert().success();
+    let macos = root.join("apps/native/capabilities/macos.json");
+    let generated = std::fs::read_to_string(&macos).unwrap();
+
+    std::fs::write(&toml, &before).unwrap();
+    cli(root)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("apps/native/capabilities/macos.json"));
+    assert!(macos.exists(), "--check removes nothing");
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Removed apps/native/capabilities/macos.json."));
+    assert!(!macos.exists());
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // Also when it is all that is left to do, as after a merge that brings the file back.
+    std::fs::write(&macos, generated).unwrap();
+    cli(root)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("1 generated file is out of date:"));
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("already up to date").not());
+    assert!(!macos.exists());
+
+    // One of your own stays.
+    let own = r#"{ "identifier": "macos", "windows": ["main"], "permissions": ["core:default"] }"#;
+    std::fs::write(&macos, own).unwrap();
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(&macos).unwrap(), own);
+}
+
 #[test]
 fn sync_keeps_project_files_out_of_vite_and_doctor_checks_it() {
     let app = laravel_app();

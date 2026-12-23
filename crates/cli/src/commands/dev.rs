@@ -826,7 +826,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
 
     let android = args.platforms.iter().copied().find(|platform| *platform == Platform::Android);
     let plan = sync::plan(&project, &config, android)?;
-    if !plan.writes.is_empty() {
+    if !plan.is_empty() {
         sync::write(&plan)?;
         ui::success(plan.updated(&project));
     }

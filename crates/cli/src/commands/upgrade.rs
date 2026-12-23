@@ -759,7 +759,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     let moves = changes.iter().any(|change| matches!(change, Change::Move(..)));
     // An app that moves to today's names has no apps/native to compare yet.
     let native = if moves { None } else { Some(native_files(&project)?) };
-    let syncs = native.as_ref().is_none_or(|plan| !plan.writes.is_empty());
+    let syncs = native.as_ref().is_none_or(|plan| !plan.is_empty());
     let splits = native.is_some_and(|plan| plan.split.is_some());
     let manager = PackageManager::detect(&project.root);
     let raises_core = changes.iter().any(|change| matches!(change, Change::Edit(path, _) if path == "package.json"));
@@ -844,8 +844,8 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         }
         sync::write(&plan)?;
         skill::remove_old_files(&project);
-        ui::data("files", plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect::<Vec<_>>());
-        if !plan.writes.is_empty() {
+        ui::data("files", plan.files(&project));
+        if !plan.is_empty() {
             ui::success(plan.updated(&project));
         }
     }
