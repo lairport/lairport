@@ -36,7 +36,10 @@ export class MediaError extends Error {
 
 /** What to play, and what the lock screen and notification show while it plays. */
 export interface MediaItem {
-    /** An https:// address, http:// on localhost, or the path of a file in the app's own folders. */
+    /**
+     * An https:// address, http:// on localhost, or the path of a file in the app's own folders. The
+     * player sends no session cookie, so play private audio from a signed URL.
+     */
     url: string;
     title: string;
     artist?: string;

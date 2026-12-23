@@ -10,6 +10,9 @@
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
 
+#[cfg(any(mobile, test))]
+mod folders;
+
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_media);
 
@@ -62,7 +65,8 @@ mod phone {
     #[tauri::command]
     pub async fn play<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, item: Item) -> Result<(), Value> {
         let page = webview.url().ok();
-        let folders = own_folders(&app);
+        let folders = own_folders(&app)
+            .map_err(|error| json!({ "message": format!("The app's folders could not be found: {error}") }))?;
         let refused = |message: String| json!({ "message": message, "code": "notAllowed" });
         let url = super::address::check(&item.url, page.as_ref(), &folders).map_err(refused)?;
         let artwork = match &item.artwork {
@@ -83,21 +87,17 @@ mod phone {
         Ok(())
     }
 
-    /// The app's own folders, where its recordings and downloads are. On iOS the temporary
-    /// folder is the app's too; on Android it is shared, so it is left out.
-    fn own_folders<R: Runtime>(app: &AppHandle<R>) -> Vec<std::path::PathBuf> {
+    /// The app's own folders that pages may play from.
+    fn own_folders<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Vec<std::path::PathBuf>> {
         let path = app.path();
-        let folders = [
-            path.app_data_dir(),
-            path.app_local_data_dir(),
-            path.app_cache_dir(),
-            path.app_config_dir(),
-            path.document_dir(),
-            #[cfg(target_os = "ios")]
-            path.temp_dir(),
-        ];
+        let cache = path.app_cache_dir()?;
+        // The microphone plugin records in the cache folder on Android, and the temporary one on iOS.
+        #[cfg(target_os = "ios")]
+        let recordings = path.temp_dir()?;
+        #[cfg(not(target_os = "ios"))]
+        let recordings = cache.clone();
 
-        folders.into_iter().filter_map(Result::ok).collect()
+        Ok(super::address::folders(path.document_dir()?, &path.app_data_dir()?, &cache, &recordings))
     }
 }
 
@@ -107,13 +107,27 @@ mod address {
 
     use tauri::Url;
 
+    use crate::folders::within;
+
+    /// The folders a page may play a file from: the documents folder, `lairport-files` in the data
+    /// and cache folders, and the microphone's recordings. The rest of the data and cache folders
+    /// holds cookies, preferences, and databases, so it is left out.
+    pub fn folders(documents: PathBuf, data: &Path, cache: &Path, recordings: &Path) -> Vec<PathBuf> {
+        vec![
+            documents,
+            data.join("lairport-files"),
+            cache.join("lairport-files"),
+            recordings.join("lairport-microphone"),
+        ]
+    }
+
     /// The URL to play `address` from, or why it may not be played. An address may be https://,
     /// http:// on localhost or the page's own server (such as `lairport dev` on the network), or a
     /// file in one of `folders`, by its path or a file:// URL. Any other path is relative to
     /// `page`, such as `/storage/episodes/1.mp3`.
     pub fn check(address: &str, page: Option<&Url>, folders: &[PathBuf]) -> Result<Url, String> {
         if address.starts_with('/') {
-            if let Some(file) = in_folders(Path::new(address), folders) {
+            if let Some(file) = within(Path::new(address), folders) {
                 return Url::from_file_path(file).map_err(|_| not_playable(address));
             }
         }
@@ -132,7 +146,7 @@ mod address {
             "file" => url
                 .to_file_path()
                 .ok()
-                .and_then(|path| in_folders(&path, folders))
+                .and_then(|path| within(&path, folders))
                 .and_then(|file| Url::from_file_path(file).ok())
                 .ok_or_else(|| {
                     format!(
@@ -153,17 +167,6 @@ mod address {
 
     fn is_same_server(url: &Url, page: Option<&Url>) -> bool {
         page.is_some_and(|page| matches!(page.scheme(), "http" | "https") && page.host_str() == url.host_str())
-    }
-
-    /// The file at `path`, with `..` and links resolved, when it is in one of `folders`.
-    fn in_folders(path: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
-        let file = path.canonicalize().ok().filter(|file| file.is_file())?;
-
-        folders
-            .iter()
-            .filter_map(|folder| folder.canonicalize().ok())
-            .any(|folder| file.starts_with(folder))
-            .then_some(file)
     }
 
     #[cfg(test)]
@@ -213,6 +216,37 @@ mod address {
             assert!(check(&escape, None, &folders).is_err());
             let outside = Url::from_file_path(other.join("b.m4a")).unwrap();
             assert!(check(outside.as_str(), None, &folders).unwrap_err().contains("the app's own folders"));
+
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn the_rest_of_the_data_and_cache_folders_is_refused() {
+            let root = std::env::temp_dir().join(format!("lairport-media-folders-{}", std::process::id()));
+            let save = |path: &str| {
+                let file = root.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, b"a").unwrap();
+                file
+            };
+            let folders = folders(root.join("documents"), &root.join("data"), &root.join("cache"), &root.join("cache"));
+
+            for path in [
+                "documents/1.mp3",
+                "data/lairport-files/2.mp3",
+                "data/lairport-files/recordings/3.m4a",
+                "cache/lairport-files/4.mp3",
+                "cache/lairport-microphone/5.m4a",
+            ] {
+                let file = save(path);
+                assert!(check(file.to_str().unwrap(), None, &folders).is_ok(), "{path}");
+                assert!(check(Url::from_file_path(&file).unwrap().as_str(), None, &folders).is_ok(), "{path}");
+            }
+            for path in ["data/shared_prefs/app.xml", "data/lairport.json", "cache/1.mp3", "cache/WebView/Cookies"] {
+                let file = save(path);
+                assert!(check(file.to_str().unwrap(), None, &folders).is_err(), "{path}");
+                assert!(check(Url::from_file_path(&file).unwrap().as_str(), None, &folders).is_err(), "{path}");
+            }
 
             std::fs::remove_dir_all(root).unwrap();
         }

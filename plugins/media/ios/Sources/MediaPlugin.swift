@@ -75,9 +75,7 @@ class MediaPlugin: Plugin {
         DispatchQueue.main.async {
           guard let self = self, item === self.player.currentItem else { return }
           if item.status == .failed {
-            self.report(
-              "error",
-              message: "The audio could not play: \(item.error?.localizedDescription ?? "unknown error")")
+            self.report("error", message: self.failure(of: item))
           } else if item.status == .readyToPlay {
             self.updateNowPlaying()
           }
@@ -328,6 +326,31 @@ class MediaPlugin: Plugin {
     change["event"] = event
     if let message = message { change["message"] = message }
     trigger("change", data: change)
+  }
+
+  private func failure(of item: AVPlayerItem) -> String {
+    if let status = refusedStatus(of: item) {
+      return "The server refused the audio with \(status). The player sends no session cookie, so play a signed URL."
+    }
+    return "The audio could not play: \(item.error?.localizedDescription ?? "unknown error")"
+  }
+
+  /// 401 or 403 when the server refused the audio, or nil when something else went wrong.
+  private func refusedStatus(of item: AVPlayerItem) -> Int? {
+    if let asset = item.asset as? AVURLAsset, asset.url.isFileURL { return nil }
+    if let status = item.errorLog()?.events.last?.errorStatusCode, status == 401 || status == 403 {
+      return status
+    }
+    // The log is for streams. A plain file fails with the URL error that stands for the status.
+    var error = item.error as NSError?
+    while let current = error {
+      if current.domain == NSURLErrorDomain {
+        if current.code == NSURLErrorUserAuthenticationRequired { return 401 }
+        if current.code == NSURLErrorNoPermissionsToReadFile { return 403 }
+      }
+      error = current.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return nil
   }
 
   private func notPlaying(_ invoke: Invoke) {

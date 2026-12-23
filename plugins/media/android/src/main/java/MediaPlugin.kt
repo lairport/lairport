@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.tauri.annotation.Command
@@ -19,6 +20,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.UUID
 import java.util.concurrent.Executor
 
 @InvokeArg
@@ -92,7 +94,15 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
 
         override fun onPlayerError(error: PlaybackException) {
             val player = connecting?.get() ?: return
-            report(player, "error", "The audio could not play: ${error.message ?: error.errorCodeName}")
+            val status = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()?.responseCode
+            val message = if (status == 401 || status == 403) {
+                "The server refused the audio with $status. The player sends no session cookie, so play a signed URL."
+            } else {
+                "The audio could not play: ${error.message ?: error.errorCodeName}"
+            }
+            report(player, "error", message)
         }
     }
 
@@ -107,13 +117,16 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 .setArtworkUri(args.artwork?.let { Uri.parse(it) })
                 .build()
             val uri = Uri.parse(args.url)
+            // The system and other media apps can read the ID, so it is not the address.
+            val id = UUID.randomUUID().toString()
             val item = MediaItem.Builder()
-                .setMediaId(args.url)
+                .setMediaId(id)
                 .setUri(uri)
                 // A controller's items reach the session without their address, so it travels here too.
                 .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
                 .setMediaMetadata(metadata)
                 .build()
+            MediaPlaybackService.current = id to args.url
             player.setMediaItem(item)
             player.prepare()
             player.play()
@@ -228,6 +241,6 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             .put("playing", player.isPlaying)
             .put("position", if (item == null) 0.0 else player.currentPosition / 1000.0)
             .put("duration", if (item == null || duration == C.TIME_UNSET) null else duration / 1000.0)
-            .put("url", item?.mediaId)
+            .put("url", MediaPlaybackService.current?.takeIf { (id, _) -> id == item?.mediaId }?.second)
     }
 }

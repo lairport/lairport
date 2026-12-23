@@ -24,7 +24,17 @@ await native.media.play({
 });
 ```
 
-The player plays https:// addresses, http:// on localhost and on your app's own server, and files in the app's own folders, such as a recording or a download.
+The player plays https:// addresses, http:// on localhost and on your app's own server, and files in these folders of your app:
+
+- The documents folder, where downloads go.
+- `lairport-files` in the app's data and cache folders.
+- `lairport-microphone`, where the microphone plugin records: in the cache folder on Android, and the temporary folder on iOS.
+
+The `artwork` follows the same rule. A file anywhere else in the app doesn't play, since the rest of the data and cache folders holds cookies, preferences, and databases.
+
+The player sends no session cookie, so a route behind a login refuses it. Play a signed URL instead, and let it last longer than the audio, since the player asks for more of the file as it plays. When the server answers 401 or 403, the `error` change's `message` says so.
+
+On Android, only your app chooses what plays. The system's own controls, Bluetooth, and apps the user gave access to notifications, such as a watch's app, can pause and seek. Any other app is refused.
 
 Read [Playing Media](https://docs.lairport.app/media/) guide.
 
@@ -43,7 +53,9 @@ Register the plugin with your app's builder:
 tauri::Builder::default().plugin(lairport_media::init())
 ```
 
-Then grant `media:default` in your capability, such as `src-tauri/capabilities/default.json`, and add `audio` to `UIBackgroundModes` in iOS's `Info.plist`, so the audio keeps playing with the app in the background. Android needs nothing more: the plugin's own manifest adds the foreground service. Now call it from your frontend:
+Then grant `media:default` in your capability, such as `src-tauri/capabilities/default.json`, and add `audio` to `UIBackgroundModes` in iOS's `Info.plist`, so the audio keeps playing with the app in the background. On Android, the plugin's own manifest adds the foreground service.
+
+Now call it from your frontend:
 
 ```js
 import { onChange, play, seek } from '@lairport/plugin-media';
@@ -53,6 +65,12 @@ await play({ url: 'https://cdn.acme.com/episodes/42.mp3', title: 'Episode 42' })
 await seek(90);
 await listener.unregister();
 ```
+
+### Releasing to Google Play
+
+Google Play asks about the foreground service before it accepts your app. In Play Console, open **App content**, then **Foreground service permissions**, choose the use case **Media Playback**, and add a link to a video. In the video, start the audio in your app, leave the app, and lock the phone while it plays.
+
+### Errors
 
 A refusal throws a `MediaError` whose `code` says why, such as `notAllowed`. The plugin runs on iOS and Android only. On the desktop it has no commands, and outside Tauri, such as in a browser, there's no app to call, so each call rejects there. A Lairport app calls it through `@lairport/core` instead, where the web and the desktop app play with an `<audio>` element and the Media Session API.
 

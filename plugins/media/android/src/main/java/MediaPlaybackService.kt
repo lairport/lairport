@@ -2,9 +2,12 @@ package app.lairport.media
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Process
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -44,7 +47,14 @@ class MediaPlaybackService : MediaSessionService() {
         session = builder.build()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    /**
+     * Any app can bind to the service, which is exported for the system's controls. Media3 knows
+     * System UI only by the package name a caller gives, and lets it in without asking `Callback`,
+     * so other apps are refused here too. A negative user ID is Media3 asking on the system's behalf,
+     * such as for a headphone button.
+     */
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+        session.takeIf { controllerInfo.uid < 0 || mayControl(controllerInfo) }
 
     /** Swiping the app away keeps the audio playing, as podcast apps do, and ends a paused player. */
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -63,20 +73,52 @@ class MediaPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    /** A controller's items arrive without their address, which travels in the request instead. */
     private object Callback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult =
+            if (mayControl(controller)) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
+
+        /**
+         * A controller's items arrive without their address, which travels in the request instead.
+         * The session publishes the request to the system, so it is cleared here: a signed URL is
+         * for this app only.
+         */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
-        ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(
-                mediaItems.map { item -> item.buildUpon().setUri(item.requestMetadata.mediaUri).build() }.toMutableList()
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (!isOwn(controller)) {
+                return Futures.immediateFailedFuture(UnsupportedOperationException("Only the app itself chooses what plays."))
+            }
+            return Futures.immediateFuture(
+                mediaItems.map { item ->
+                    item.buildUpon()
+                        .setUri(item.requestMetadata.mediaUri)
+                        .setRequestMetadata(MediaItem.RequestMetadata.EMPTY)
+                        .build()
+                }.toMutableList()
             )
+        }
     }
 
     companion object {
         /** How far the lock screen's and notification's skip buttons move. */
         const val SKIP_MS = 15_000L
+
+        /**
+         * The media ID and address of the last item played. The session shows other apps only the ID,
+         * and this outlives the activity, so `state` still knows the address after it is made again.
+         */
+        var current: Pair<String, String>? = null
+
+        /** By user ID, which the system vouches for. A caller chooses the package name it gives. */
+        private fun isOwn(controller: MediaSession.ControllerInfo) = controller.uid == Process.myUid()
+
+        /** This app, or one the system trusts with media, such as System UI, Bluetooth, and a watch's app. */
+        @OptIn(UnstableApi::class)
+        private fun mayControl(controller: MediaSession.ControllerInfo) = isOwn(controller) || controller.isTrusted
     }
 }
