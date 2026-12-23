@@ -165,21 +165,6 @@ impl StarterKit {
             write_atomic(&full, contents)
                 .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
         }
-        // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root
-        // view sets it from the `native` prop, so a page rendered on the server has them too.
-        let view_path = project.path("resources/views/app.html");
-        if let Ok(view) = std::fs::read_to_string(&view_path) {
-            let mut updated = view.clone();
-            if !updated.contains(" data-app")
-                && let Some(at) = updated.find("<html").map(|at| at + "<html".len())
-            {
-                updated.insert_str(at, APP_ATTRIBUTE);
-            }
-            updated = load_fonts_later(&updated);
-            if updated != view {
-                write_atomic(&view_path, updated).map_err(cannot_write(&view_path))?;
-            }
-        }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)
             && let Some((updated, _)) = tauri::add_packages(&text, self.packages())?
@@ -189,6 +174,31 @@ impl StarterKit {
         Ok(files.len())
     }
 }
+
+/// The root view of a `laravel new` app, made to fit the kit: marked in the app, with fonts that
+/// load later and a nonce on its inline scripts, which the content security policy asks for. `None`
+/// when it already fits, or when it isn't a whole page.
+pub fn fit_view(view: &str) -> Option<String> {
+    let html = view.find("<html")? + "<html".len();
+    let mut updated = view.to_owned();
+    // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root view
+    // sets it from the `native` prop, so a page rendered on the server has them too.
+    if !view.contains(" data-app") {
+        updated.insert_str(html, APP_ATTRIBUTE);
+    }
+    let updated = add_nonces(&load_fonts_later(&updated));
+    (updated != view).then_some(updated)
+}
+
+/// Applies the stylesheet right before it once that has loaded. A stylesheet from the cache can be
+/// there before the script runs.
+const SHOW_FONT: &str = r#"<script nonce="{{ csp_nonce() }}">
+    (() => {
+        const font = document.currentScript.previousElementSibling;
+        const show = () => { font.media = 'all'; };
+        font.sheet ? show() : font.addEventListener('load', show, { once: true });
+    })();
+</script>"#;
 
 /// `view` with its web font stylesheets loading without blocking the page, so a slow or captive
 /// network shows the page in the system font at once instead of a blank app for half a minute.
@@ -200,14 +210,41 @@ fn load_fonts_later(view: &str) -> String {
         let Some(len) = rest[start..].find('>') else { break };
         let tag = &rest[start..start + len];
         out.push_str(&rest[..start]);
+        rest = &rest[start + len..];
         if tag.contains("fonts.bunny.net") && tag.contains(r#"rel="stylesheet""#) && !tag.contains("media=") {
-            let tag = tag.trim_end_matches('/').trim_end();
-            out.push_str(tag);
-            out.push_str(r#" media="print" onload="this.media='all'""#);
+            let line = out.rsplit('\n').next().unwrap_or_default();
+            let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            out.push_str(tag.trim_end_matches('/').trim_end());
+            out.push_str(r#" media="print">"#);
+            for line in SHOW_FONT.lines() {
+                out.push_str(&format!("\n{indent}{line}"));
+            }
+            rest = &rest[1..];
         } else {
             out.push_str(tag);
         }
-        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `view` with the request's nonce on each inline script that has none.
+fn add_nonces(view: &str) -> String {
+    let mut out = String::with_capacity(view.len());
+    let mut rest = view;
+    while let Some(start) = rest.find("<script") {
+        let after = start + "<script".len();
+        let Some(len) = rest[after..].find('>') else { break };
+        let attributes = &rest[after..after + len];
+        out.push_str(&rest[..after]);
+        let has = |name: &str| attributes.split_whitespace().any(|attribute| attribute.starts_with(name));
+        if !has("src=") && !has("nonce") {
+            out.push_str(r#" nonce="{{ csp_nonce() }}""#);
+        }
+        // Past the script's own text, which can hold "<script" in a string.
+        let end = rest[after..].find("</script").map_or(rest.len(), |end| after + end);
+        out.push_str(&rest[after..end]);
+        rest = &rest[end..];
     }
     out.push_str(rest);
     out
@@ -234,18 +271,62 @@ fn collect(dir: &'static Dir<'static>, files: &mut Vec<(String, &'static [u8])>)
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn web_fonts_stop_blocking_the_page() {
-        let view = r#"<link rel="preconnect" href="https://fonts.bunny.net">
-<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
-<link rel="stylesheet" href="/build/app.css">"#;
-        let updated = super::load_fonts_later(view);
+    fn the_kits_font_link_has_no_inline_handler() {
+        let view = r#"<head>
+    <link rel="preconnect" href="https://fonts.bunny.net">
+    <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" />
+    <link rel="stylesheet" href="/build/app.css">"#;
+        let updated = load_fonts_later(view);
         assert_eq!(
             updated,
-            r#"<link rel="preconnect" href="https://fonts.bunny.net">
-<link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="/build/app.css">"#
+            r#"<head>
+    <link rel="preconnect" href="https://fonts.bunny.net">
+    <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600" rel="stylesheet" media="print">
+    <script nonce="{{ csp_nonce() }}">
+        (() => {
+            const font = document.currentScript.previousElementSibling;
+            const show = () => { font.media = 'all'; };
+            font.sheet ? show() : font.addEventListener('load', show, { once: true });
+        })();
+    </script>
+    <link rel="stylesheet" href="/build/app.css">"#
         );
-        assert_eq!(super::load_fonts_later(&updated), updated, "a second run changes nothing");
+        assert!(!updated.contains("onload="), "the content security policy blocks inline handlers");
+        assert_eq!(load_fonts_later(&updated), updated, "a second run changes nothing");
+    }
+
+    #[test]
+    fn inline_scripts_get_the_nonce_once() {
+        let view = r#"<html>
+<script>document.write('<script>1<\/script>')</script>
+<script type="module">let a;</script>
+<script data-src="x">let b;</script>
+<script nonce="{{ csp_nonce() }}">let c;</script>
+<script src="/build/app.js"></script>
+</html>"#;
+        let updated = add_nonces(view);
+        assert_eq!(
+            updated,
+            r#"<html>
+<script nonce="{{ csp_nonce() }}">document.write('<script>1<\/script>')</script>
+<script nonce="{{ csp_nonce() }}" type="module">let a;</script>
+<script nonce="{{ csp_nonce() }}" data-src="x">let b;</script>
+<script nonce="{{ csp_nonce() }}">let c;</script>
+<script src="/build/app.js"></script>
+</html>"#
+        );
+        assert_eq!(add_nonces(&updated), updated, "a second run changes nothing");
+    }
+
+    #[test]
+    fn a_view_that_is_not_a_whole_page_stays_as_it_is() {
+        assert_eq!(fit_view(""), None);
+        assert_eq!(fit_view("{% extends \"base.html\" %}\n<script>let a;</script>\n"), None);
+        let fitted = fit_view("<html lang=\"en\">\n<script>let a;</script>\n</html>\n").unwrap();
+        assert!(fitted.contains(" data-app") && fitted.contains("<script nonce="), "{fitted}");
+        assert_eq!(fit_view(&fitted), None);
     }
 }

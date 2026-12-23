@@ -7971,6 +7971,76 @@ fn init_trusts_the_local_proxy_so_forms_work_through_a_tunnel() {
 }
 
 #[test]
+fn init_starter_kit_adds_the_content_security_policy() {
+    // The font link of a `laravel new --rust` app, and an inline script of the developer's.
+    let view = "<!DOCTYPE html>
+<html lang=\"en\">
+    <head>
+        <link rel=\"stylesheet\" href=\"https://fonts.bunny.net/css?family=instrument-sans:400\">
+        <script>let mine;</script>
+    </head>
+    <body>{{ inertia }}</body>
+</html>
+";
+    let app_with = |app_rs: &str, view: &str| {
+        let app = laravel_app();
+        std::fs::create_dir_all(app.path().join("resources/views")).unwrap();
+        std::fs::write(app.path().join("src/app.rs"), app_rs).unwrap();
+        std::fs::write(app.path().join("resources/views/app.html"), view).unwrap();
+        app
+    };
+    let files = |app: &TempDir| {
+        ["src/app.rs", "resources/views/app.html"].map(|path| std::fs::read_to_string(app.path().join(path)).unwrap())
+    };
+    let init = |app: &TempDir, more: &[&str]| {
+        cli(app.path()).args(["init", "--yes", "--no-install"]).args(more).assert().success()
+    };
+
+    for kit in ["--starter-kit=hybrid", "--starter-kit=native"] {
+        let app = app_with(SKELETON_APP, view);
+        init(&app, &[kit, "--dry-run"])
+            .stderr(predicate::str::contains("update src/app.rs: send a content security policy"))
+            .stderr(predicate::str::contains("update resources/views/app.html: fit it to the kit"));
+        assert_eq!(files(&app), [SKELETON_APP, view]);
+
+        init(&app, &[kit])
+            .stderr(predicate::str::contains("Added a content security policy in src/app.rs"))
+            .stderr(predicate::str::contains("src/app.rs did not match").not())
+            .stderr(predicate::str::contains("app.html did not match").not());
+        let written = files(&app);
+        let [app_rs, page] = &written;
+        let group = "middleware.web(|web| {\n                web.append(lairport::content_security_policy);\n                web.append(inertia";
+        assert!(app_rs.contains(group) && app_rs.contains("NativeServiceProvider"), "{app_rs}");
+        assert!(app_rs.contains("trust_proxies"), "{app_rs}");
+        assert!(page.contains("<script nonce=\"{{ csp_nonce() }}\">let mine;</script>"), "{page}");
+        assert_eq!(page.matches("<script").count(), page.matches("<script nonce=").count(), "{page}");
+        assert!(!page.contains("onload="), "{page}");
+
+        // Again with --force, both files stay as they are.
+        init(&app, &["--force"]);
+        assert_eq!(files(&app), written);
+    }
+
+    // Files of another shape stay as they are, and init prints what to add.
+    let own_app = "pub fn configure() -> ApplicationBuilder {\n    configure_with(middleware)\n}\n";
+    let own_view = "{% extends \"base.html\" %}\n<script>let mine;</script>\n";
+    let app = app_with(own_app, own_view);
+    init(&app, &["--starter-kit=hybrid"])
+        .stderr(predicate::str::contains(
+            "Add `web.append(lairport::content_security_policy);` to your `middleware.web(|web| ...)`",
+        ))
+        .stderr(predicate::str::contains("as `<script nonce=\"{{ csp_nonce() }}\">`"));
+    assert_eq!(files(&app), [own_app, own_view]);
+
+    // Without a kit, init leaves the policy to the developer.
+    let app = app_with(SKELETON_APP, view);
+    init(&app, &[]).stderr(predicate::str::contains("content security policy").not());
+    let [app_rs, page] = files(&app);
+    assert!(!app_rs.contains("content_security_policy"), "{app_rs}");
+    assert_eq!(page, view);
+}
+
+#[test]
 fn init_starter_kit_needs_laravel_rust_0_5() {
     let app = laravel_app();
     let root = app.path();

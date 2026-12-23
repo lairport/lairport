@@ -9,7 +9,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
-use crate::commands::starter_kit::StarterKit;
+use crate::commands::starter_kit::{self, StarterKit};
 use crate::commands::{sync, upgrade};
 use crate::process::Process;
 use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url, write_atomic};
@@ -48,6 +48,7 @@ pub fn package_version() -> String {
 }
 const APP_PATH: &str = "src/app.rs";
 const INERTIA_PATH: &str = "src/http/middleware/handle_inertia_requests.rs";
+const VIEW_PATH: &str = "resources/views/app.html";
 const PROVIDER: &str = "providers.add(lairport::NativeServiceProvider);";
 const NATIVE_PROP: &str = "native => lairport::Native::from(request),";
 
@@ -194,6 +195,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let app_rs = std::fs::read_to_string(project.path(&app_path)).unwrap_or_default();
     let with_provider = register_provider(&app_rs);
     let with_proxies = trust_local_proxies(with_provider.as_deref().unwrap_or(&app_rs));
+    // A kit's pages run no script that someone else put on them.
+    let with_policy = starter_kit.and_then(|_| {
+        send_content_security_policy(with_proxies.as_deref().or(with_provider.as_deref()).unwrap_or(&app_rs))
+    });
+    let view = std::fs::read_to_string(project.path(VIEW_PATH)).unwrap_or_default();
+    let new_view = starter_kit.and_then(|_| starter_kit::fit_view(&view));
     let inertia_rs = std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default();
     let new_inertia_rs = share_native_prop(&inertia_rs);
     let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
@@ -230,6 +237,12 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
         if with_proxies.is_some() {
             steps.push(format!("update {app_path}: trust this machine's proxies in local"));
+        }
+        if with_policy.is_some() {
+            steps.push(format!("update {app_path}: send a content security policy"));
+        }
+        if new_view.is_some() {
+            steps.push(format!("update {VIEW_PATH}: fit it to the kit and its content security policy"));
         }
         if new_inertia_rs.is_some() {
             steps.push(format!("update {inertia_path}: share the native prop"));
@@ -280,8 +293,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if let Some(server_cargo) = &server_cargo {
         write_atomic(&server_cargo_path, server_cargo).map_err(cannot_write(&server_cargo_path))?;
     }
-    if let Some(app_rs) = with_proxies.as_ref().or(with_provider.as_ref()) {
+    if let Some(app_rs) = with_policy.as_ref().or(with_proxies.as_ref()).or(with_provider.as_ref()) {
         project.write(&app_path, app_rs)?;
+    }
+    if let Some(view) = &new_view {
+        project.write(VIEW_PATH, view)?;
     }
     if let Some(inertia_rs) = &new_inertia_rs {
         project.write(&inertia_path, inertia_rs)?;
@@ -329,6 +345,23 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             trust_proxies_line("middleware", "config")
         )),
         None => {}
+    }
+    if starter_kit.is_some() {
+        match with_policy {
+            Some(_) => ui::success(format!(
+                "Added a content security policy in {app_path}, so a script that someone else puts on a page doesn't run."
+            )),
+            None if !sends_content_security_policy(&app_rs) => ui::warn(format!(
+                "Add `{}` to your `middleware.web(|web| ...)`, so a script that someone else puts on a page doesn't run; {app_path} did not match the skeleton's.",
+                policy_line("web")
+            )),
+            None => {}
+        }
+        if !view.contains("<html") {
+            ui::warn(format!(
+                "Write each inline script in your root view as `<script nonce=\"{{{{ csp_nonce() }}}}\">`, or the content security policy blocks it; {VIEW_PATH} did not match the skeleton's."
+            ));
+        }
     }
     match new_inertia_rs {
         Some(_) => ui::success(format!("Shared the native prop from {inertia_path}.")),
@@ -809,6 +842,34 @@ fn trust_proxies_line(middleware: &str, config: &str) -> String {
     format!(r#"if {config}.app.env.is_local() {{ {middleware}.trust_proxies(["127.0.0.1", "::1"]); }}"#)
 }
 
+/// Adds the `content_security_policy` middleware to the `web` group in the skeleton's `src/app.rs`.
+/// `None` when it is there, or when the file doesn't look like the skeleton's, so `init` says what to
+/// add instead.
+fn send_content_security_policy(app: &str) -> Option<String> {
+    if sends_content_security_policy(app) {
+        return None;
+    }
+    let code = crate::source::without_comments(app, b"\"");
+    let open = code.find(".with_middleware(")? + ".with_middleware".len();
+    let end = crate::source::closing(&code, open, b"\"")?;
+    let at = open + code[open..end].find(".web(|")?;
+    let arguments = at + ".web(|".len();
+    let (web, _) = code[arguments..end].split_once("| {")?;
+    if web == "_" || !web.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let block = arguments + web.len() + "| {".len();
+    Some(insert_after(app, block, &policy_line(web), &(indent_of(app, at) + "    ")))
+}
+
+fn sends_content_security_policy(app: &str) -> bool {
+    crate::source::without_comments(app, b"\"").contains("content_security_policy")
+}
+
+fn policy_line(web: &str) -> String {
+    format!("{web}.append(lairport::content_security_policy);")
+}
+
 /// Shares the `native` prop from the skeleton's `HandleInertiaRequests`, so every page knows
 /// whether it runs in the app. `None` when it already does, or when the file doesn't match.
 fn share_native_prop(middleware: &str) -> Option<String> {
@@ -988,6 +1049,37 @@ mod tests {
             "Application::configure().with_middleware(|_, _| {})\n",
         ] {
             assert_eq!(trust_local_proxies(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn the_web_group_sends_the_policy_once() {
+        let skeleton = |lines: &str| {
+            format!(
+                "    Application::configure()\n        .with_routing(|routing, _| {{\n            routing.web(routes::web::routes);\n        }})\n        .with_middleware(|middleware, _| {{\n            middleware.web(|web| {{\n{lines}                web.append(inertia::middleware(HandleInertiaRequests))\n                    .append(example_middleware);\n            }});\n        }})\n"
+            )
+        };
+        let added = skeleton("                web.append(lairport::content_security_policy);\n");
+        assert_eq!(send_content_security_policy(&skeleton("")).unwrap(), added);
+        assert_eq!(send_content_security_policy(&added), None);
+        // A name in a comment adds nothing.
+        assert!(send_content_security_policy(&skeleton("                // content_security_policy\n")).is_some());
+
+        // On one line, and with the developer's own name for the group.
+        assert_eq!(
+            send_content_security_policy("app.with_middleware(|m, _| { m.web(|group| {}); })\n").unwrap(),
+            "app.with_middleware(|m, _| { m.web(|group| { group.append(lairport::content_security_policy);}); })\n"
+        );
+
+        // Any other shape is left to the developer.
+        for unknown in [
+            "",
+            "Application::configure().create()\n",
+            "Application::configure().with_middleware(web_middleware)\n",
+            "Application::configure().with_middleware(|middleware, _| { middleware.web(|_| {}); })\n",
+            "Application::configure().with_middleware(|_, _| {}).with_groups(|g| { g.web(|web| {}); })\n",
+        ] {
+            assert_eq!(send_content_security_policy(unknown), None, "{unknown}");
         }
     }
 }
