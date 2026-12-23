@@ -231,7 +231,8 @@ impl Default for Dev {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Ios {
-    /// The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `15.0`, the oldest version current Xcode builds for.
+    /// The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest
+    /// version current Xcode builds for. Tailwind CSS 4 needs `16.4`.
     #[serde(default = "default_ios_minimum")]
     pub minimum_version: String,
     /// The 10-character Apple Developer team ID. Needed to run on a device.

@@ -353,7 +353,7 @@
       "properties": {
         "minimum_version": {
           "type": "string",
-          "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `15.0`, the oldest version current Xcode builds for.",
+          "description": "The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest\nversion current Xcode builds for. Tailwind CSS 4 needs `16.4`.",
           "default": "15.0"
         },
         "team_id": {

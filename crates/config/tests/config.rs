@@ -790,7 +790,6 @@ fn orientation_reaches_the_manifest_and_the_iphone_info_plist() {
     assert!(with("landscape").info_plist().contains(
         "<string>UIInterfaceOrientationLandscapeLeft</string>\n        <string>UIInterfaceOrientationLandscapeRight</string>"
     ));
-    assert!(!any.info_plist().contains("UISupportedInterfaceOrientations"));
     assert!(!portrait.info_plist().contains("~ipad"));
     // An app that already sets the key in [ios.info_plist] keeps its own.
     let own = Config::parse(
@@ -803,6 +802,167 @@ fn orientation_reaches_the_manifest_and_the_iphone_info_plist() {
     .unwrap();
     assert_eq!(own.info_plist().matches("UISupportedInterfaceOrientations").count(), 1);
     assert!(own.info_plist().contains("UIInterfaceOrientationPortraitUpsideDown"));
+}
+
+#[test]
+fn any_orientation_lists_every_way() {
+    // Tauri merges the file over the last build's, so leaving the key out would keep `portrait`.
+    let any = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert_eq!(
+        any.info_plist_entries()["UISupportedInterfaceOrientations"],
+        json!([
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight"
+        ])
+    );
+}
+
+#[test]
+fn deep_link_schemes_join_the_apps_own_url_types() {
+    let config = Config::parse(
+        &format!(
+            "{MINIMAL}\n[deep_links]\nschemes = [\"acme\", \"acme-beta\"]\n\n[ios.info_plist]\nCFBundleURLTypes = [{{ CFBundleURLSchemes = [\"fb123\"] }}]\n"
+        ),
+        "lairport.toml",
+    )
+    .unwrap();
+    // The deep-link plugin's build script writes the first entry the same way.
+    let types = json!([
+        { "CFBundleURLSchemes": ["acme", "acme-beta"], "CFBundleURLName": "$(PRODUCT_BUNDLE_IDENTIFIER).acme" },
+        { "CFBundleURLSchemes": ["fb123"] },
+    ]);
+    assert_eq!(config.info_plist_entries()["CFBundleURLTypes"], types);
+
+    let printed: serde_json::Value = plist::from_bytes(config.info_plist().as_bytes()).unwrap();
+    assert_eq!(printed, json!(config.info_plist_entries()));
+
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(!plain.info_plist_entries().contains_key("CFBundleURLTypes"));
+}
+
+#[test]
+fn ios_entitlements_join_push_link_hosts_and_the_apps_own() {
+    let plain = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(plain.ios_entitlements().is_empty());
+
+    let config = Config::parse(
+        &format!(
+            "{MINIMAL}{}",
+            indoc! {r#"
+                [permissions]
+                notifications = true
+
+                [plugins]
+                push-notifications = true
+
+                [deep_links]
+                hosts = ["acme.com", "*.acme.dev"]
+
+                [ios.entitlements]
+                "com.apple.security.application-groups" = ["group.com.acme.app"]
+                "com.apple.developer.associated-domains" = ["webcredentials:acme.com"]
+            "#}
+        ),
+        "lairport.toml",
+    )
+    .unwrap();
+    assert_eq!(
+        json!(config.ios_entitlements()),
+        json!({
+            "aps-environment": "development",
+            "com.apple.developer.associated-domains":
+                ["applinks:acme.com", "applinks:*.acme.dev", "webcredentials:acme.com"],
+            "com.apple.security.application-groups": ["group.com.acme.app"],
+        })
+    );
+}
+
+#[test]
+fn the_dev_plist_allows_local_networking_and_keeps_the_apps_keys() {
+    let dev = |toml: &str| -> serde_json::Value {
+        let config = Config::parse(&format!("{MINIMAL}{toml}"), "lairport.toml").unwrap();
+        plist::from_bytes(config.dev_info_plist().as_bytes()).unwrap()
+    };
+    assert_eq!(
+        dev(""),
+        json!({
+            "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+            "NSLocalNetworkUsageDescription": "Loads your app from lairport dev on your computer.",
+        })
+    );
+    assert_eq!(
+        dev(indoc! {r#"
+            [ios.info_plist]
+            NSLocalNetworkUsageDescription = "Finds your printer."
+            NSAppTransportSecurity = { NSExceptionDomains = { "cdn.acme.com" = { NSExceptionAllowsInsecureHTTPLoads = true } } }
+        "#}),
+        json!({
+            "NSAppTransportSecurity": {
+                "NSExceptionDomains": { "cdn.acme.com": { "NSExceptionAllowsInsecureHTTPLoads": true } },
+                "NSAllowsLocalNetworking": true,
+            },
+            "NSLocalNetworkUsageDescription": "Finds your printer.",
+        })
+    );
+    // iOS would ignore `NSAllowsArbitraryLoads` next to the local networking key.
+    let open = dev("[ios.info_plist]\nNSAppTransportSecurity = { NSAllowsArbitraryLoads = true }\n");
+    assert_eq!(open["NSAppTransportSecurity"], json!({ "NSAllowsArbitraryLoads": true }));
+    let media = dev(
+        "[ios.info_plist]\nNSAppTransportSecurity = { NSAllowsArbitraryLoads = true, NSAllowsArbitraryLoadsForMedia = true }\n",
+    );
+    assert_eq!(media["NSAppTransportSecurity"]["NSAllowsLocalNetworking"], true);
+}
+
+#[test]
+fn ios_ipad_false_builds_for_iphone_only() {
+    // The end of the `project.yml` that Tauri CLI 2.13 generates, with the parts that look alike.
+    let project = indoc! {r#"
+        name: app
+        settingGroups:
+          app:
+            base:
+              PRODUCT_NAME: Acme
+        targetTemplates:
+          app:
+            settings:
+              groups: [app]
+        targets:
+          app_iOS:
+            type: application
+            settings:
+              base:
+                ENABLE_BITCODE: false
+                ARCHS: [arm64]
+              groups: [app]
+            dependencies:
+              - sdk: UIKit.framework
+    "#};
+    let ipad = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let iphone = Config::parse(&format!("{MINIMAL}\n[ios]\nipad = false\n"), "lairport.toml").unwrap();
+    let with = |family: &str| {
+        project.replace(
+            "        ENABLE_BITCODE",
+            &format!("        TARGETED_DEVICE_FAMILY: \"{family}\"\n        ENABLE_BITCODE"),
+        )
+    };
+
+    assert_eq!(ipad.patch_ios_project(project), with("1,2"));
+    assert_eq!(iphone.patch_ios_project(project), with("1"));
+    assert_eq!(iphone.patch_ios_project(&with("1")), with("1"), "patching again changes nothing");
+    assert_eq!(iphone.patch_ios_project(&with("1,2")), with("1"));
+    assert_eq!(ipad.patch_ios_project("name: app\n"), "name: app\n");
+}
+
+#[test]
+fn the_generated_build_script_has_no_unwrap() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let files = config.generated_files(&[]);
+    let script = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
+    assert!(!script.contains(".unwrap()"), "{script}");
+    for file in ["LairportPlugin", "LairportScreens"] {
+        assert!(script.contains(&format!("cannot copy ios/{file}.swift; run `lairport sync` to write it again")));
+    }
 }
 
 #[test]

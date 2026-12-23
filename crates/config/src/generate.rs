@@ -157,6 +157,12 @@ fn main() {
     }
 }
 
+/// The result, or a build error that says what went wrong and with which file.
+#[cfg(target_os = "macos")]
+fn need<T, E: std::fmt::Display>(result: Result<T, E>, what: &str) -> T {
+    result.unwrap_or_else(|error| panic!("{what}: {error}"))
+}
+
 /// Builds `ios/LairportPlugin.swift` as a Swift package next to Tauri's own, as a Tauri
 /// plugin crate would, and links it into the app.
 #[cfg(target_os = "macos")]
@@ -165,16 +171,19 @@ fn link_ios_plugin() {
 
     fn copy(from: &Path, to: &Path) {
         let skipped = [".build", "Package.resolved", "Tests"];
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap().flatten() {
+        need(std::fs::create_dir_all(to), &format!("cannot create {}", to.display()));
+        let entries = std::fs::read_dir(from);
+        for entry in need(entries, &format!("cannot read {}", from.display())).flatten() {
             let name = entry.file_name();
             if skipped.iter().any(|skip| name == *skip) {
                 continue;
             }
-            if entry.file_type().unwrap().is_dir() {
-                copy(&entry.path(), &to.join(&name));
+            let path = entry.path();
+            if need(entry.file_type(), &format!("cannot read {}", path.display())).is_dir() {
+                copy(&path, &to.join(&name));
             } else {
-                std::fs::copy(entry.path(), to.join(&name)).unwrap();
+                let copied = std::fs::copy(&path, to.join(&name));
+                need(copied, &format!("cannot copy {}", path.display()));
             }
         }
     }
@@ -182,19 +191,28 @@ fn link_ios_plugin() {
     println!("cargo:rerun-if-changed=ios/LairportPlugin.swift");
     println!("cargo:rerun-if-changed=ios/LairportScreens.swift");
     println!("cargo:rerun-if-changed=ios/Screens");
-    let package = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lairport-ios");
-    let library = std::env::var("DEP_TAURI_IOS_LIBRARY_PATH").unwrap();
+    let out = need(std::env::var("OUT_DIR"), "Cargo did not set OUT_DIR for apps/native/build.rs");
+    let package = PathBuf::from(out).join("lairport-ios");
+    let library = need(
+        std::env::var("DEP_TAURI_IOS_LIBRARY_PATH"),
+        "this version of Tauri did not say where its iOS library is; run `cargo update -p tauri`, then `lairport doctor`",
+    );
     copy(Path::new(&library), &package.join("tauri-api"));
     let sources = package.join("Sources/lairport");
     let _ = std::fs::remove_dir_all(&sources);
-    std::fs::create_dir_all(&sources).unwrap();
-    let plugin = sources.join("LairportPlugin.swift");
-    std::fs::copy("ios/LairportPlugin.swift", plugin).unwrap();
+    need(std::fs::create_dir_all(&sources), &format!("cannot create {}", sources.display()));
+    need(
+        std::fs::copy("ios/LairportPlugin.swift", sources.join("LairportPlugin.swift")),
+        "cannot copy ios/LairportPlugin.swift; run `lairport sync` to write it again",
+    );
     // The app's own SwiftUI screens, for `presentation = "native"` pages, and their host. SwiftUI
     // as the screens use it needs iOS 15, which Swift tools 5.5 can name.
     let screens = Path::new("ios/Screens");
     if screens.is_dir() {
-        std::fs::copy("ios/LairportScreens.swift", sources.join("LairportScreens.swift")).unwrap();
+        need(
+            std::fs::copy("ios/LairportScreens.swift", sources.join("LairportScreens.swift")),
+            "cannot copy ios/LairportScreens.swift; run `lairport sync` to write it again",
+        );
         copy(screens, &sources.join("Screens"));
     }
     let mut manifest = PACKAGE_SWIFT.to_owned();
@@ -202,7 +220,8 @@ fn link_ios_plugin() {
         manifest = manifest.replace("swift-tools-version:5.3", "swift-tools-version:5.5");
         manifest = manifest.replace(".iOS(.v13)", ".iOS(.v15)");
     }
-    std::fs::write(package.join("Package.swift"), manifest).unwrap();
+    let path = package.join("Package.swift");
+    need(std::fs::write(&path, manifest), &format!("cannot write {}", path.display()));
     tauri_utils::build::link_apple_library("lairport", &package);
 }
 
@@ -2807,9 +2826,15 @@ impl Config {
         if name.is_empty() { self.app.id.rsplit('.').next().unwrap_or("app").to_owned() } else { name }
     }
 
+    /// `Info.ios.plist`, which Tauri merges into the iOS app's `Info.plist`.
     pub fn info_plist(&self) -> String {
+        plist_file("sync", &json!(self.info_plist_entries()))
+    }
+
+    /// The `Info.plist` keys and values that [`Self::info_plist`] prints.
+    pub fn info_plist_entries(&self) -> BTreeMap<String, Value> {
         let p = &self.permissions;
-        let entries = [
+        let reasons = [
             ("NSCameraUsageDescription", &p.camera),
             ("NSMicrophoneUsageDescription", &p.microphone),
             ("NSPhotoLibraryUsageDescription", &p.photos),
@@ -2818,68 +2843,96 @@ impl Config {
             ("NSContactsUsageDescription", &p.contacts),
             ("NSFaceIDUsageDescription", &p.biometrics),
         ];
-        let mut plist = String::from(concat!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-            "<!-- Generated by `lairport sync` from lairport.toml. Do not edit. -->\n",
-            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
-            "<plist version=\"1.0\">\n<dict>\n",
-        ));
-        plist.push_str(&format!(
-            "    <key>CFBundleDisplayName</key>\n    <string>{}</string>\n",
-            xml_escape(&self.app.name)
-        ));
-        for (key, reason) in entries {
-            if let Some(reason) = reason {
-                plist.push_str(&format!("    <key>{key}</key>\n    <string>{}</string>\n", xml_escape(reason)));
-            }
-        }
-        // The iPhone's ways; the iPad's own key keeps every way, as iPadOS expects.
+        let mut entries = BTreeMap::from([("CFBundleDisplayName".to_owned(), json!(self.app.name))]);
+        entries.extend(reasons.into_iter().filter_map(|(key, reason)| Some((key.to_owned(), json!(reason.as_ref()?)))));
+        // The iPhone's ways; the iPad's own key keeps every way, as iPadOS expects. `any` lists
+        // the three that Tauri's template does, because its merge would keep an earlier `portrait`.
         let orientations: &[&str] = match self.app.orientation {
             crate::Orientation::Portrait => &["UIInterfaceOrientationPortrait"],
             crate::Orientation::Landscape => {
                 &["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
             }
-            crate::Orientation::Any => &[],
+            crate::Orientation::Any => &[
+                "UIInterfaceOrientationPortrait",
+                "UIInterfaceOrientationLandscapeLeft",
+                "UIInterfaceOrientationLandscapeRight",
+            ],
         };
-        if !orientations.is_empty() && !self.ios.info_plist.contains_key("UISupportedInterfaceOrientations") {
-            plist.push_str("    <key>UISupportedInterfaceOrientations</key>\n    <array>\n");
-            for orientation in orientations {
-                plist.push_str(&format!("        <string>{orientation}</string>\n"));
-            }
-            plist.push_str("    </array>\n");
+        entries.insert("UISupportedInterfaceOrientations".into(), json!(orientations));
+        if self.picks_server() {
+            // `lairport dev` serves plain http on the local network, so a build that picks its server allows it.
+            entries.insert(
+                "NSAppTransportSecurity".into(),
+                json!({ "NSAllowsArbitraryLoads": true, "NSAllowsLocalNetworking": true }),
+            );
+            // iOS asks before the app first reaches this Wi-Fi, such as `lairport dev` on a
+            // computer, and shows this reason.
+            entries.insert(
+                "NSLocalNetworkUsageDescription".into(),
+                json!("Opens apps from servers on your Wi-Fi, such as lairport dev on your computer."),
+            );
         }
-        // `lairport dev` serves plain http on the local network, so a build that picks its server allows it.
-        if self.picks_server() && !self.ios.info_plist.contains_key("NSAppTransportSecurity") {
-            plist.push_str(concat!(
-                "    <key>NSAppTransportSecurity</key>\n    <dict>\n",
-                "        <key>NSAllowsArbitraryLoads</key>\n        <true/>\n",
-                "        <key>NSAllowsLocalNetworking</key>\n        <true/>\n",
-                "    </dict>\n",
-            ));
-        }
-        // iOS asks before the app first reaches this Wi-Fi, such as `lairport dev` on a computer,
-        // and shows this reason.
-        if self.picks_server() && !self.ios.info_plist.contains_key("NSLocalNetworkUsageDescription") {
-            plist.push_str(concat!(
-                "    <key>NSLocalNetworkUsageDescription</key>\n",
-                "    <string>Opens apps from servers on your Wi-Fi, such as lairport dev on your computer.</string>\n",
-            ));
-        }
+        entries.extend(self.ios.info_plist.clone());
         // `media` plays on with the app in the background, which iOS allows only in the `audio`
         // mode. It joins any modes the app sets itself.
-        let mut own = self.ios.info_plist.clone();
-        if self.plugins.media {
-            let modes = own.entry("UIBackgroundModes".to_owned()).or_insert_with(|| json!([]));
-            if let Some(modes) = modes.as_array_mut().filter(|modes| !modes.contains(&json!("audio"))) {
-                modes.push(json!("audio"));
-            }
+        if self.plugins.media
+            && let Some(modes) = list_in(&mut entries, "UIBackgroundModes")
+            && !modes.contains(&json!("audio"))
+        {
+            modes.push(json!("audio"));
         }
-        for (key, value) in &own {
-            plist.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
-            plist_value(&mut plist, value, 1);
+        // The same entry as the deep-link plugin's build script writes, so a build in which Cargo
+        // skips that script still opens the links.
+        if let Some(first) = self.deep_links.schemes.first()
+            && let Some(types) = list_in(&mut entries, "CFBundleURLTypes")
+        {
+            let ours = json!({
+                "CFBundleURLSchemes": self.deep_links.schemes,
+                "CFBundleURLName": format!("$(PRODUCT_BUNDLE_IDENTIFIER).{first}"),
+            });
+            types.insert(0, ours);
         }
-        plist.push_str("</dict>\n</plist>\n");
-        plist
+        entries
+    }
+
+    /// The `Info.plist` entries `lairport dev` adds when an iPhone loads the app from this
+    /// computer over plain http: local network access, which iOS 17 and later refuse for an IP
+    /// address by default, and the reason iOS shows. The app's own entries stay.
+    pub fn dev_info_plist(&self) -> String {
+        let mut entries = self.info_plist_entries();
+        let mut security = match entries.remove("NSAppTransportSecurity") {
+            Some(Value::Object(security)) => security,
+            _ => Default::default(),
+        };
+        // iOS ignores `NSAllowsArbitraryLoads` next to any of the narrower keys. Alone, it already
+        // allows this computer, and the app's other http addresses need it to keep working.
+        let allows_all = security.get("NSAllowsArbitraryLoads") == Some(&json!(true))
+            && !["NSAllowsArbitraryLoadsForMedia", "NSAllowsArbitraryLoadsInWebContent", "NSAllowsLocalNetworking"]
+                .iter()
+                .any(|key| security.contains_key(*key));
+        if !allows_all {
+            security.insert("NSAllowsLocalNetworking".into(), json!(true));
+        }
+        let reason = entries
+            .remove("NSLocalNetworkUsageDescription")
+            .unwrap_or_else(|| json!("Loads your app from lairport dev on your computer."));
+        plist_file("dev", &json!({ "NSAppTransportSecurity": security, "NSLocalNetworkUsageDescription": reason }))
+    }
+
+    /// Every entitlement the iOS app needs: `[ios.entitlements]`, push notifications, and the
+    /// `deep_links.hosts` whose links open the app.
+    pub fn ios_entitlements(&self) -> BTreeMap<String, Value> {
+        let mut entitlements = self.ios.entitlements.clone();
+        if self.push_notifications() {
+            // Xcode turns it into `production` when it signs a build for the App Store.
+            entitlements.insert("aps-environment".into(), json!("development"));
+        }
+        if !self.deep_links.hosts.is_empty()
+            && let Some(domains) = list_in(&mut entitlements, "com.apple.developer.associated-domains")
+        {
+            domains.splice(0..0, self.deep_links.hosts.iter().map(|host| json!(format!("applinks:{host}"))));
+        }
+        entitlements
     }
 
     /// `PrivacyInfo.xcprivacy`, the iOS app's privacy manifest: the reasons for the APIs Apple asks
@@ -2926,21 +2979,13 @@ impl Config {
                 })
             })
             .collect();
-        let mut plist = String::from(concat!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-            "<!-- Generated by `lairport sync` from lairport.toml. Do not edit. -->\n",
-            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
-            "<plist version=\"1.0\">\n",
-        ));
         let manifest = json!({
             "NSPrivacyTracking": privacy.tracking,
             "NSPrivacyTrackingDomains": privacy.tracking_domains,
             "NSPrivacyAccessedAPITypes": apis,
             "NSPrivacyCollectedDataTypes": collected,
         });
-        plist_value(&mut plist, &manifest, 0);
-        plist.push_str("</plist>\n");
-        plist
+        plist_file("sync", &manifest)
     }
 
     /// `Info.plist`, which Tauri merges into the macOS app's: the reasons macOS shows when a
@@ -3490,6 +3535,32 @@ dependencies {{
             patched.push('\n');
         }
         patched
+    }
+
+    /// `project_yml`, the `gen/apple/project.yml` that `cargo tauri ios init` generated, with the
+    /// devices the app's target builds for, from `ios.ipad`. Patching again changes nothing.
+    pub fn patch_ios_project(&self, project_yml: &str) -> String {
+        const KEY: &str = "TARGETED_DEVICE_FAMILY:";
+        let mut lines: Vec<String> = project_yml.lines().map(str::to_owned).collect();
+        let after = |from: usize, wanted: &str| {
+            lines[from..].iter().position(|line| line.trim_end() == wanted).map(|at| from + at + 1)
+        };
+        let Some(start) =
+            after(0, "targets:").and_then(|at| after(at, "    settings:")).and_then(|at| after(at, "      base:"))
+        else {
+            return project_yml.to_owned();
+        };
+        // Quoted, because YAML reads a bare `1,2` as the number 12.
+        let family = format!("        {KEY} \"{}\"", if self.ios.ipad { "1,2" } else { "1" });
+        let own = lines[start..]
+            .iter()
+            .take_while(|line| line.starts_with("        "))
+            .position(|line| line.trim_start().starts_with(KEY));
+        match own {
+            Some(at) => lines[start + at] = family,
+            None => lines.insert(start, family),
+        }
+        lines.join("\n") + "\n"
     }
 
     /// `entitlements`, the iOS app's `.entitlements` plist, with `aps-environment` when push
@@ -4717,6 +4788,27 @@ fn pretty(value: &Value) -> String {
     let mut text = serde_json::to_string_pretty(value).expect("JSON values always serialize");
     text.push('\n');
     text
+}
+
+/// The array under `key`, made when it is missing, or `None` when the app set another kind of value.
+fn list_in<'a>(entries: &'a mut BTreeMap<String, Value>, key: &str) -> Option<&'a mut Vec<Value>> {
+    entries.entry(key.to_owned()).or_insert_with(|| json!([])).as_array_mut()
+}
+
+/// A property list file for the iOS app, which `lairport <command>` writes.
+fn plist_file(command: &str, value: &Value) -> String {
+    let mut plist = format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!-- Generated by `lairport {}` from lairport.toml. Do not edit. -->\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\">\n",
+        ),
+        command
+    );
+    plist_value(&mut plist, value, 0);
+    plist.push_str("</plist>\n");
+    plist
 }
 
 /// Writes `value` as a plist value, indented `depth` levels.
