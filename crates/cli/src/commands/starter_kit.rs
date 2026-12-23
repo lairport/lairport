@@ -8,7 +8,7 @@ use miette::{Result, miette};
 use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::commands::sync;
-use crate::project::{Project, cannot_write, laravel_rust_upgrade, minor_version};
+use crate::project::{Project, cannot_write, laravel_rust_upgrade, minor_version, write_atomic};
 use crate::tauri;
 
 /// A starter kit `init` can add.
@@ -162,7 +162,7 @@ impl StarterKit {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
             }
-            std::fs::write(&full, contents)
+            write_atomic(&full, contents)
                 .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
         }
         // The kit's `app:` styles, such as larger touch targets, follow `<html data-app>`. The root
@@ -177,14 +177,14 @@ impl StarterKit {
             }
             updated = load_fonts_later(&updated);
             if updated != view {
-                std::fs::write(&view_path, updated).map_err(cannot_write(&view_path))?;
+                write_atomic(&view_path, updated).map_err(cannot_write(&view_path))?;
             }
         }
         let package_path = project.path("package.json");
         if let Ok(text) = std::fs::read_to_string(&package_path)
             && let Some((updated, _)) = tauri::add_packages(&text, self.packages())?
         {
-            std::fs::write(&package_path, updated).map_err(cannot_write(&package_path))?;
+            write_atomic(&package_path, updated).map_err(cannot_write(&package_path))?;
         }
         Ok(files.len())
     }

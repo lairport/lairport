@@ -134,21 +134,24 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
     let missing = result.as_ref().is_err_and(|error| error.to_string().contains("Package not found"));
     if missing {
         ui::warn(format!("Google Play has no app with the package name {} yet.", config.app.id));
-        eprintln!("  1. Open {PLAY_CONSOLE} and choose Create app.");
-        eprintln!("  2. Enter {} as its package name, exactly as app.id in lairport.toml.", ui::cyan(&config.app.id));
-        eprintln!("  3. Then invite {} as below, if you haven't.", account.client_email);
+        ui::err_line(format_args!("  1. Open {PLAY_CONSOLE} and choose Create app."));
+        ui::err_line(format_args!(
+            "  2. Enter {} as its package name, exactly as app.id in lairport.toml.",
+            ui::cyan(&config.app.id)
+        ));
+        ui::err_line(format_args!("  3. Then invite {} as below, if you haven't.", account.client_email));
     } else if result.is_err() {
         ui::warn(format!(
             "Google Play doesn't let {} release {} yet. Google lets only you invite it:",
             account.client_email, config.app.id
         ));
-        eprintln!("  1. {INVITE_STEP}, then Invite new users.");
-        eprintln!("  2. Paste {}.", ui::cyan(&account.client_email));
-        eprintln!(
+        ui::err_line(format_args!("  1. {INVITE_STEP}, then Invite new users."));
+        ui::err_line(format_args!("  2. Paste {}.", ui::cyan(&account.client_email)));
+        ui::err_line(format_args!(
             "  3. Under App permissions, add {} and tick Release to testing tracks, then Invite user.",
             config.app.name
-        );
-        eprintln!("  A new key or API can take a few minutes to work, too.");
+        ));
+        ui::err_line(format_args!("  A new key or API can take a few minutes to work, too."));
     }
     while let Err(error) = &result {
         if !ui::interactive() {
@@ -166,7 +169,7 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
                 "{error}"
             ));
         }
-        eprintln!("  {}", ui::dim(error.to_string()));
+        ui::err_line(format_args!("  {}", ui::dim(error.to_string())));
         let again = ui::answer(cliclack::confirm("Check again?").initial_value(true).interact())?;
         if !again {
             ui::info("Run `lairport credentials android setup` again once it's invited.");

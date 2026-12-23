@@ -9,7 +9,7 @@ use miette::{Result, miette};
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::sha256;
-use crate::project::Project;
+use crate::project::{Project, write_atomic};
 use crate::ui;
 
 /// Where finished phone builds go, relative to the project root, as `<profile>/<version>-<build>/`.
@@ -58,12 +58,12 @@ pub fn keep(project: &Project, outputs: &[&PathBuf], record: &BuildRecord) -> Re
         }
         std::fs::create_dir_all(&dir)?;
         // Not fs::copy, which keeps the original's time on some systems: `builds` sorts by it.
-        std::io::copy(&mut std::fs::File::open(output)?, &mut std::fs::File::create(dir.join(&file))?)?;
+        write_atomic(&dir.join(&file), std::fs::read(output)?)?;
         kept.retain(|other| other.file != file);
         kept.push(BuildRecord { sha256: sha256(output)?, file, ..record.clone() });
         Ok(())
     });
-    copied.and_then(|()| std::fs::write(dir.join(RECORDS_FILE), serde_json::to_string_pretty(&kept)? + "\n")).map_err(
+    copied.and_then(|()| write_atomic(&dir.join(RECORDS_FILE), serde_json::to_string_pretty(&kept)? + "\n")).map_err(
         |error: std::io::Error| {
             miette!(
                 code = "build::cannot_keep",

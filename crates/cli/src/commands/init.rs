@@ -12,7 +12,7 @@ use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::StarterKit;
 use crate::commands::{sync, upgrade};
 use crate::process::Process;
-use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url};
+use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url, write_atomic};
 use crate::tauri::{self, PackageManager};
 use crate::{paid, skill, ui};
 
@@ -267,7 +267,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
-        std::fs::write(&full, contents)
+        write_atomic(&full, contents)
             .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
     }
     ui::data("files", writes.iter().map(|(path, _)| path).collect::<Vec<_>>());
@@ -275,10 +275,10 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         project.write("Cargo.toml", &new_cargo)?;
     }
     if let Some((ws_path, new_ws)) = &parent_ws {
-        std::fs::write(ws_path, new_ws).map_err(cannot_write(ws_path))?;
+        write_atomic(ws_path, new_ws).map_err(cannot_write(ws_path))?;
     }
     if let Some(server_cargo) = &server_cargo {
-        std::fs::write(&server_cargo_path, server_cargo).map_err(cannot_write(&server_cargo_path))?;
+        write_atomic(&server_cargo_path, server_cargo).map_err(cannot_write(&server_cargo_path))?;
     }
     if let Some(app_rs) = with_proxies.as_ref().or(with_provider.as_ref()) {
         project.write(&app_path, app_rs)?;
@@ -421,10 +421,10 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             answer => answer?,
         };
     if review {
-        eprintln!();
+        ui::err_line("");
         ui::info("Paste this into Claude Code, Cursor, Amp, or any agent that reads .agents/skills:");
-        eprintln!();
-        eprintln!("  {}", ui::cyan(REVIEW_PROMPT));
+        ui::err_line("");
+        ui::err_line(format_args!("  {}", ui::cyan(REVIEW_PROMPT)));
     }
     if install_failed {
         return Err(miette!(

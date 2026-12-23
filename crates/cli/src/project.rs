@@ -168,6 +168,8 @@ pub(crate) fn host(url: &str) -> Option<(String, Option<IpAddr>)> {
     Some((host, address))
 }
 
+// `cloud/api/src/addresses.ts` has the same rules as the next two functions. Change them together.
+
 /// Whether `url` names this machine: localhost, a `.localhost` name, or a loopback address.
 pub fn on_this_machine(url: &str) -> bool {
     host(url).is_some_and(|(host, address)| {

@@ -8,6 +8,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use lairport_config::{Config, LEGACY_FILE_NAME};
 use miette::{Result, miette};
 use semver::{Version, VersionReq};
 use toml_edit::{DocumentMut, Item, TableLike, value};
@@ -25,6 +26,8 @@ use crate::{skill, ui};
 
 /// The library's crate name before Lairport 0.6, when `lairport` became the CLI.
 const OLD_PACKAGE_NAME: &str = "lairport";
+/// The native app's manifest before Lairport 0.5.
+const OLD_NATIVE_MANIFEST: &str = "apps/mobile/Cargo.toml";
 
 /// The library's crate name in `laravel-mobile-cli` 0.1, the CLI before Lairport.
 const FIRST_PACKAGE_NAME: &str = "laravel-rust-mobile";
@@ -109,8 +112,14 @@ pub fn version_skew(project: &Project) -> Vec<Skew> {
         .filter(|skew| skew.minor_differs || skew.found < skew.wanted)
         .collect();
 
-    let manifest = std::fs::read_to_string(project.native_dir().join("Cargo.toml")).unwrap_or_default();
-    if let (Ok(manifest), Ok(config)) = (manifest.parse::<DocumentMut>(), project.config()) {
+    // An app from before 0.5 has both under their old names until `upgrade` moves them.
+    let read = |name: &str| std::fs::read_to_string(project.path(name));
+    let manifest = read(&format!("{NATIVE_DIR}/Cargo.toml")).or_else(|_| read(OLD_NATIVE_MANIFEST));
+    let config = project.config().or_else(|error| match read(LEGACY_FILE_NAME) {
+        Ok(source) => Ok(Config::parse(&upgrade_config(&source), LEGACY_FILE_NAME)?),
+        Err(_) => Err(error),
+    });
+    if let (Ok(manifest), Ok(config)) = (manifest.unwrap_or_default().parse::<DocumentMut>(), config) {
         skews.extend(config.enabled_plugins().into_iter().filter_map(|plugin| {
             let requirement = requirement(plugin_item(&manifest, plugin.crate_name)?)?;
             let found = version_in_use(project, plugin.crate_name, requirement)?;
@@ -729,7 +738,7 @@ fn list_old_names(names: &[OldName]) -> u8 {
     }
     ui::warn("Lairport 0.9 removed these names. Rename them, then run `lairport upgrade` again:");
     for OldName { file, line, old, new } in names {
-        eprintln!("  {file}:{line}  `{old}` is now `{new}`");
+        ui::err_line(format_args!("  {file}:{line}  `{old}` is now `{new}`"));
     }
     1
 }

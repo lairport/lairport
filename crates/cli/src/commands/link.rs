@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use lairport_config::CloudSettings;
+use lairport_config::{CloudSettings, Config};
 use miette::{Result, miette};
 use serde_json::{Value, json};
 
@@ -150,11 +150,9 @@ fn write_settings(cloud: &Cloud, project: &Project, app: &str, repo: &str, branc
     let source = project.config_source()?;
     let comment = "# Lairport Cloud: the repo it builds, its automations, and the names of each environment's\n\
                    # variables. Values and secrets stay in Lairport Cloud.\n";
-    project.write(project.config_file(), &format!("{}\n\n{comment}{section}", source.trim_end()))?;
-    if let Err(error) = project.config() {
-        project.write(project.config_file(), &source)?;
-        return Err(error);
-    }
+    let text = format!("{}\n\n{comment}{section}", source.trim_end());
+    Config::parse(&text, project.config_file())?;
+    project.write(project.config_file(), &text)?;
     ui::success(format!(
         "Added [cloud] to {}. Commit it, and Lairport Cloud applies its changes on each push.",
         project.config_file()

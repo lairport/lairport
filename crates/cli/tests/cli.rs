@@ -2597,7 +2597,11 @@ fn a_connected_iphone_is_listed_and_refused_where_only_a_simulator_works() {
     let root = app.path();
     init(root);
     let xcrun = fake_xcrun(root, &[("Jane\u{2019}s iPhone", "00008110-AA")], &SIMULATORS);
-    let run = |args: &[&str]| cli(root).args(args).env("LAIRPORT_XCRUN", &xcrun).assert();
+    // An adb of its own, so a phone on the machine that runs the tests is left alone.
+    fake_program(&root.join("sdk/platform-tools/adb"), "echo 'List of devices attached'\n");
+    let run = |args: &[&str]| {
+        cli(root).args(args).env("LAIRPORT_XCRUN", &xcrun).env("ANDROID_HOME", root.join("sdk")).assert()
+    };
 
     let output = run(&["devices", "--json"]).success().get_output().stdout.clone();
     let listed: serde_json::Value = serde_json::from_slice(&output).unwrap();
@@ -2616,8 +2620,15 @@ fn a_connected_iphone_is_listed_and_refused_where_only_a_simulator_works() {
     ] {
         run(&args).code(1).stderr(predicate::str::contains(code));
     }
-    // With no --device, the iPhone is no choice for a screenshot.
-    run(&["screenshot", "ios"]).code(1).stderr(predicate::str::contains("screenshot::no_device"));
+    // With no --device, the iPhone is no choice for a screenshot, and it says so.
+    for args in [&["screenshot"][..], &["screenshot", "ios"]] {
+        run(args)
+            .code(1)
+            .stderr(predicate::str::contains("screenshot::needs_simulator"))
+            .stderr(predicate::str::contains("Jane\u{2019}s iPhone is not a simulator"))
+            .stderr(predicate::str::contains("lairport dev ios --device simulator"));
+    }
+    run(&["screenshot", "android"]).code(1).stderr(predicate::str::contains("screenshot::no_device"));
 }
 
 #[test]
@@ -3171,6 +3182,25 @@ fn verify_keeps_the_password_off_the_disk() {
     fake_program(&bin.join("node"), "exit 1\n");
     verify.assert().code(1).stderr(predicate::str::contains("verify::no_node"));
     assert!(!settings.exists(), "a password from an older version stayed");
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_browser_does_not_claim_header_actions() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let config = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    std::fs::write(root.join("lairport.toml"), format!("{config}\n[header]\n")).unwrap();
+    let (bin, seen) = (root.join("bin"), root.join("seen.json"));
+    fake_program(
+        &bin.join("node"),
+        &format!("[ \"$1\" = --version ] && {{ echo v22.0.0; exit; }}\ncp \"$2\" '{}'\nexit 1\n", seen.display()),
+    );
+    verify_with_login(root, &bin).assert().code(1);
+    let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap();
+    let agent = settings["userAgent"].as_str().unwrap();
+    assert!(agent.contains("(android; header; ") && !agent.contains("actions"), "{agent}");
 }
 
 /// The runner itself, on a real Node: an interrupt stops the build or the server it started, and
@@ -4592,6 +4622,37 @@ fn an_interrupt_while_ports_are_forwarded_removes_them() {
     assert!(within(30, || calls().contains("reverse tcp:5173 tcp:5173")), "no forward was set: {}", calls());
     assert_eq!(interrupt(&mut child, libc::SIGINT), Some(130));
     assert!(calls().contains("-s ZY22J64W7V reverse --remove tcp:8080"), "{}", calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stuck_or_refused_usb_forward_stops_dev_with_a_fix() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_program(&root.join("node_modules/.bin/tauri"), "echo 'tauri-cli 2.9.0'\n");
+    for (reverse, why) in [
+        ("exec sleep 300", "did not finish within 10 seconds"),
+        ("echo 'adb: error: more than one device' >&2; exit 1", "adb: error: more than one device"),
+    ] {
+        fake_program(
+            &root.join("sdk/platform-tools/adb"),
+            &format!(
+                "case \"$*\" in\n  devices) printf 'List of devices attached\\nZY22J64W7V\\tdevice\\n' ;;\n  \
+                 *' reverse --remove '*) ;;\n  *' reverse tcp:'*) {reverse} ;;\nesac\n"
+            ),
+        );
+        cli(root)
+            .args(["dev", "android", "--no-server"])
+            .env("ANDROID_HOME", root.join("sdk"))
+            .env_remove("BROADCAST_CONNECTION")
+            .timeout(std::time::Duration::from_secs(60))
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("dev::usb_forward_failed"))
+            .stderr(predicate::str::contains(why))
+            .stderr(predicate::str::contains("kill-server"));
+    }
 }
 
 #[cfg(unix)]
@@ -7207,6 +7268,68 @@ fn profiles_and_environments_are_managed_from_the_cli() {
 }
 
 #[test]
+fn profiles_set_keeps_text_values_as_text() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects/com.acme.app/profiles").with_body("[]").create();
+    // Text by the schema, however it looks, and a number where the schema has one.
+    let saved = server
+        .mock("PUT", "/v1/projects/com.acme.app/profiles/qa")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "overrides": [
+            { "key": "app.minimum_version", "value": "0.9.0" },
+            { "key": "ios.app_store_id", "value": "123456789" },
+            { "key": "server.next_url", "value": "https://next.acme.com" },
+            { "key": "app.description", "value": "2048" },
+            { "key": "ios.minimum_version", "value": "16.0" },
+            { "key": "app.build", "value": 7 },
+            { "key": "ios.ipad", "value": false }
+        ] })))
+        .create();
+    crate::home(cli(root).args(["profiles", "set", "qa"]), home.path())
+        .args(["app.minimum_version=0.9.0", "ios.app_store_id=123456789", "server.next_url=https://next.acme.com"])
+        .args(["app.description=2048", "ios.minimum_version=16.0", "app.build=7", "ios.ipad=false"])
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success();
+    saved.assert();
+}
+
+#[cfg(unix)]
+#[test]
+fn link_checks_lairport_toml_before_it_writes_it() {
+    use std::os::unix::fs::MetadataExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("PUT", "/v1/projects/com.acme.app/repo")
+        .with_body(r#"{"app_id":"com.acme.app","repo":"acme/notes","ref":"main"}"#)
+        .create();
+    // A repo that lairport.toml doesn't take.
+    server
+        .mock("GET", "/v1/projects/com.acme.app/settings")
+        .with_body(r#"{"cloud":{"repo":"not a repo","branch":"main"}}"#)
+        .create();
+    let file = root.join("lairport.toml");
+    let state = || (std::fs::read_to_string(&file).unwrap(), std::fs::metadata(&file).unwrap().ino());
+    let before = state();
+    crate::home(cli(root).args(["link", "acme/notes"]), home.path())
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not a repo"));
+    assert!(state() == before, "link wrote the file before it checked it");
+}
+
+#[test]
 fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
     let app = laravel_app();
     let root = app.path();
@@ -8024,6 +8147,27 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
         .stderr(predicate::str::contains("names from before").not());
     cli(root).args(["sync", "--check"]).assert().success();
     cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+}
+
+#[test]
+fn upgrade_dry_run_lists_the_plugin_crates_of_an_app_from_before_0_5() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "camera"]).assert().success();
+    std::fs::rename(root.join("lairport.toml"), root.join("mobile.toml")).unwrap();
+    std::fs::rename(root.join("apps/native"), root.join("apps/mobile")).unwrap();
+    std::fs::rename(root.join("resources/native"), root.join("resources/mobile")).unwrap();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        cargo.replace("apps/native", "apps/mobile").replace(&new_dependency(), "lairport = \"0.2\""),
+    )
+    .unwrap();
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-camera", "0.0.1")).unwrap();
+    let output = cli(root).args(["upgrade", "--dry-run", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["commands"].as_array().unwrap().contains(&"cargo update -p lairport-camera".into()), "{report:#}");
 }
 
 #[test]
@@ -9421,6 +9565,67 @@ fn a_closed_pipe_is_not_a_crash() {
         assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
         assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
     }
+}
+
+#[test]
+fn a_closed_stderr_does_not_panic() {
+    let empty = tempfile::tempdir().unwrap();
+    let app = laravel_app();
+    init(app.path());
+    for (dir, args, code) in [
+        (empty.path(), &["config", "check"][..], 1),
+        (app.path(), &["config", "check"], 0),
+        (app.path(), &["sync", "--check"], 0),
+        (app.path(), &["install"], 0),
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = std::process::Command::new(assert_cmd::cargo::cargo_bin("lairport"))
+            .args(args)
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(writer)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_stops_when_its_reader_has_read_enough() {
+    use std::io::{BufRead as _, BufReader};
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let pid = root.join("tauri.pid");
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        &format!(
+            "case \"$*\" in *dev*) echo $$ > '{}'; while :; do echo working; sleep 0.1; done ;; esac\n\
+             echo 'tauri-cli 2.9.0'\n",
+            pid.display()
+        ),
+    );
+    let mut dev = cli(root);
+    dev.args(["dev", "desktop", "--no-server"]).env_remove("BROADCAST_CONNECTION");
+    let (reader, writer) = std::io::pipe().unwrap();
+    let mut child = in_background(&dev).stderr(writer).spawn().unwrap();
+    let read = BufReader::new(reader).lines().map(Result::unwrap).any(|line| line.ends_with("working"));
+    let tauri = process_id(&pid);
+    // `any` dropped the reader, as `head` does after its last line.
+    let mut status = None;
+    let ended = within(20, || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    if !ended {
+        interrupt(&mut child, libc::SIGINT);
+    }
+    assert!(read && ended, "dev goes on with nobody reading its output");
+    assert_eq!(status.unwrap().code(), Some(0));
+    assert!(!runs(-tauri), "dev left Tauri running");
 }
 
 #[test]

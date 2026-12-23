@@ -54,7 +54,7 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
                 ("Tabs", if config.tabs.is_empty() { "none".into() } else { config.tabs.len().to_string() }),
             ];
             for (label, value) in rows {
-                eprintln!("  {}  {value}", ui::dim(format!("{label:<8}")));
+                ui::err_line(format_args!("  {}  {value}", ui::dim(format!("{label:<8}"))));
             }
         }
     }
@@ -129,7 +129,7 @@ fn set(project: &Project, key: &str, value: &str) -> Result<()> {
 }
 
 /// The JSON types lairport.toml's schema allows at `parts`: a profile's keys are the file's own.
-fn expected_types(parts: &[&str]) -> Vec<String> {
+pub fn expected_types(parts: &[&str]) -> Vec<String> {
     let schema = lairport_config::json_schema();
     let parts = match parts {
         ["profiles", _, rest @ ..] => rest,

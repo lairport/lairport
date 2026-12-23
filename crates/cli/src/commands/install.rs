@@ -199,10 +199,14 @@ fn list() {
     for feature in &shown {
         if feature.group() != group {
             group = feature.group();
-            eprintln!();
+            ui::err_line("");
             ui::heading(group);
         }
-        eprintln!("  {}  {}", ui::cyan(format!("{:<width$}", feature.name())), ui::dim(feature.about()));
+        ui::err_line(format_args!(
+            "  {}  {}",
+            ui::cyan(format!("{:<width$}", feature.name())),
+            ui::dim(feature.about())
+        ));
     }
     ui::next_steps(&[("lairport install <feature>...", "add one or more, such as `lairport install tabs camera`")]);
 }

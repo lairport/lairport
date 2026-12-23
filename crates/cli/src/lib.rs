@@ -1,8 +1,9 @@
 //! The `lairport` CLI. [`main`] parses arguments and renders errors; every command lives in
 //! [`commands`]. The `lairport` binary, and `lairport-cli`'s, only call [`main`].
 
-// `print!` panics when the reader closes the pipe, as `head` does. Use `ui::out` or `ui::out_line`.
-#![deny(clippy::print_stdout)]
+// `print!` and `eprint!` panic when the reader closes the pipe, as `head` does. Use `ui::out`,
+// `ui::out_line`, or `ui::err_line`.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 
 mod android;
 mod app_store;
@@ -1366,13 +1367,13 @@ pub fn report_error(report: &miette::Report) {
     };
     match config {
         Some(error) => {
-            eprintln!("{marker} {error}.\n");
+            ui::err_line(format_args!("{marker} {error}.\n"));
             for issue in error.issues() {
-                eprintln!("{:?}", miette::Report::new(issue.clone()));
+                ui::err_line(format_args!("{:?}", miette::Report::new(issue.clone())));
             }
         }
-        None if std::io::stderr().is_terminal() => eprintln!("{report:?}"),
-        None => eprintln!("{marker} {report:?}"),
+        None if std::io::stderr().is_terminal() => ui::err_line(format_args!("{report:?}")),
+        None => ui::err_line(format_args!("{marker} {report:?}")),
     }
 }
 

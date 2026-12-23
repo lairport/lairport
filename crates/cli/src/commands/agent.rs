@@ -9,7 +9,7 @@ use miette::{Report, Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
-use crate::project::{Project, cannot_remove, cannot_write};
+use crate::project::{Project, cannot_remove, cannot_write, write_atomic};
 use crate::ui;
 
 /// One run's changes: each added or changed file with its contents, and each deleted path.
@@ -141,7 +141,7 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
-        std::fs::write(&target, contents).map_err(cannot_write(&target))?;
+        write_atomic(&target, contents).map_err(cannot_write(&target))?;
         #[cfg(unix)]
         if mode & 0o111 != 0 {
             use std::os::unix::fs::PermissionsExt as _;

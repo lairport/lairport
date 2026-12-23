@@ -518,7 +518,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             found
         }
     };
-    eprintln!();
+    ui::err_line("");
     let number = args.build_number.unwrap_or(config.app.build);
     let system = built_for(&args);
     ui::success(match args.platform {
@@ -527,7 +527,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     });
     ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
     for output in &outputs {
-        eprintln!("  {}", ui::cyan(ui::relative(output, &project.root)));
+        ui::err_line(format_args!("  {}", ui::cyan(ui::relative(output, &project.root))));
     }
     let finished: Vec<&PathBuf> = outputs
         .iter()
@@ -560,25 +560,25 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         );
     }
     if args.platform == Platform::Ios && args.simulator {
-        eprintln!(
+        ui::err_line(format_args!(
             "  {}",
             ui::dim("Drag the .app onto a running simulator, or run `lairport dev ios` for live reload.")
-        );
+        ));
     }
     if let Some(pacman) = outputs.iter().find(|output| output.ends_with("PKGBUILD")).and_then(|path| path.parent()) {
-        eprintln!(
+        ui::err_line(format_args!(
             "  {}",
             ui::dim(format!(
                 "On Arch Linux, run `makepkg -si` in {} to install it.",
                 ui::relative(pacman, &project.root)
             ))
-        );
+        ));
     }
     if for_one_kind_of_mac(&system) {
-        eprintln!(
+        ui::err_line(format_args!(
             "  {}",
             ui::dim("To cover both kinds of Mac, run `lairport build desktop -- --target universal-apple-darwin`.")
-        );
+        ));
     }
     if let Some(warning) = replaced_server(&project, &config, &args) {
         ui::warn(warning);

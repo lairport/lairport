@@ -96,7 +96,7 @@ fn check_ios(cwd: &Path) -> Result<u8> {
 }
 
 fn hint(fix: &str) {
-    eprintln!("  {}", ui::dim(fix));
+    ui::err_line(format_args!("  {}", ui::dim(fix)));
 }
 
 /// Creates the Android upload key that release builds are signed with: a keystore and the
@@ -241,7 +241,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             },
         )?;
         if !output.status.success() {
-            eprint!("{}", String::from_utf8_lossy(&[output.stdout, output.stderr].concat()));
+            ui::err_line(String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).trim_end());
             return Err(miette!(
                 code = "credentials::keytool_failed",
                 help = "the output above shows why",

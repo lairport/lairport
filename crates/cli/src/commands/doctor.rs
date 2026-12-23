@@ -1094,7 +1094,7 @@ fn print(checks: &[Check]) {
     for check in checks {
         if check.group != group {
             group = check.group;
-            eprintln!();
+            ui::err_line("");
             ui::heading(group);
         }
         let line = format!("{}  {}", check.name, ui::dim(&check.detail));
@@ -1105,10 +1105,14 @@ fn print(checks: &[Check]) {
         }
         if check.status != Status::Ok {
             if let Some(fix) = &check.fix {
-                eprintln!("    {}: {}", if check.manual { "run yourself" } else { "fix" }, ui::cyan(fix));
+                ui::err_line(format_args!(
+                    "    {}: {}",
+                    if check.manual { "run yourself" } else { "fix" },
+                    ui::cyan(fix)
+                ));
             }
             if let Some(hint) = &check.hint {
-                eprintln!("    {}", ui::dim(hint));
+                ui::err_line(format_args!("    {}", ui::dim(hint)));
             }
         }
     }
@@ -1190,7 +1194,7 @@ fn report(results: &[Check], offer_fix: bool) {
         ui::data("checks", results);
     } else {
         print(results);
-        eprintln!();
+        ui::err_line("");
         if failed == 0 && warned == 0 {
             ui::success("No problems found.");
         } else if failed == 0 {
@@ -1211,13 +1215,13 @@ fn report(results: &[Check], offer_fix: bool) {
         }
         let fixes = fixes(results);
         if !fixes.is_empty() && offer_fix {
-            eprintln!(
+            ui::err_line(format_args!(
                 "  Run {} to run {}, asking before each:",
                 ui::cyan("lairport doctor --fix"),
                 if fixes.len() == 1 { "its fix".to_owned() } else { format!("these {} fixes", fixes.len()) }
-            );
+            ));
             for fix in fixes {
-                eprintln!("    {}", ui::cyan(fix));
+                ui::err_line(format_args!("    {}", ui::cyan(fix)));
             }
         }
     }

@@ -100,7 +100,7 @@ fn install() -> Result<()> {
                 // Locked until the exit, so the command can't go on in the meantime.
                 let mut cleanups = cleanups();
                 while let Some((_, cleanup)) = cleanups.pop() {
-                    // One that fails, such as on a message to a closed terminal, doesn't stop the rest.
+                    // One that panics doesn't stop the rest.
                     let _ = catch_unwind(AssertUnwindSafe(cleanup));
                 }
                 std::process::exit(130);

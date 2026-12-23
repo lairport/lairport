@@ -540,11 +540,27 @@ fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
             } else {
                 vec!["-s", &device.serial, "reverse", &phone, &here]
             };
-            let mut process = Process::new("adb", &adb, &args, "");
-            process.quiet = true;
-            process
+            Process::new("adb", &adb, &args, "")
         })
         .collect()
+}
+
+/// Runs one of the [`reverse`] commands, which adb answers at once unless it is stuck.
+fn set_forward(project: &Project, forward: &Process) -> Result<()> {
+    let why = match output_within(&mut forward.command(project), QUERY_LIMIT) {
+        Ok(output) if output.status.success() => return Ok(()),
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        Err(error) => error.to_string(),
+    };
+    Err(miette!(
+        code = "dev::usb_forward_failed",
+        help = format!(
+            "reconnect the phone, run `{} kill-server`, then run this command again; or pass --host with this machine's address to use Wi-Fi",
+            shell_quote(&forward.program)
+        ),
+        "cannot forward the phone's ports over USB with `{}`: {why}",
+        forward.display()
+    ))
 }
 
 /// Sets the forwards again when the phone lost them, as it does when its cable is unplugged, and
@@ -884,7 +900,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         }
     })?;
     for forward in reverse(&endpoints, false) {
-        forward.run(&project)?;
+        set_forward(&project, &forward)?;
     }
     // Dropped before the forwards, so it can't put them back once they are removed.
     let _usb = watch_usb(&project, &endpoints)?;
@@ -1827,7 +1843,8 @@ fn supervise(
     let mut code = 0;
     let mut last_exit_check = std::time::Instant::now();
     loop {
-        if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
+        // Nobody sees the output of `lairport dev 2>&1 | head` any more, so it ends as on Ctrl+C.
+        if interrupted.load(std::sync::atomic::Ordering::SeqCst) || ui::unread() {
             ui::err_line("");
             ui::info("Stopping...");
             break;

@@ -17,6 +17,9 @@ use serde_json::{Map, Value, json};
 
 static JSON: AtomicBool = AtomicBool::new(false);
 
+/// Whether the reader of stderr closed the pipe.
+static UNREAD: AtomicBool = AtomicBool::new(false);
+
 /// What `--json` prints when the command ends.
 static REPORT: Mutex<Report> = Mutex::new(Report { data: Vec::new(), messages: Vec::new(), next_steps: Vec::new() });
 
@@ -100,10 +103,17 @@ fn stdout_failed(why: &std::io::Error) -> ! {
     std::process::exit(1)
 }
 
-/// Prints one line to stderr. A terminal that was closed is no error, since `eprintln!` would panic
-/// and end the command before it has stopped what it started.
+/// Prints one line to stderr. A closed terminal or pipe is no error, since `eprintln!` would panic
+/// and end the command halfway through its work. A command without an end checks [`unread`].
 pub fn err_line(text: impl Display) {
-    let _ = writeln!(std::io::stderr(), "{text}");
+    if writeln!(std::io::stderr(), "{text}").is_err_and(|error| error.kind() == ErrorKind::BrokenPipe) {
+        UNREAD.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether the reader of stderr has read enough and closed the pipe, as in `lairport dev 2>&1 | head`.
+pub fn unread() -> bool {
+    UNREAD.load(Ordering::Relaxed)
 }
 
 fn marked(level: &str, marker: &str, color: AnsiColors, message: impl Display) {

@@ -23,12 +23,7 @@ pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
     let device =
         devices::pick(args.platform, args.device.as_deref()).map_err(|candidates| no_device(&args, &candidates))?;
     if device.is_iphone() {
-        return Err(miette!(
-            code = "screenshot::needs_simulator",
-            help = "start one with `lairport dev ios --device simulator`, then run `lairport screenshot ios`",
-            "{} is not a simulator, and on iOS screenshot captures only a simulator",
-            device.name
-        ));
+        return Err(needs_simulator(&device));
     }
     let file = match args.output {
         Some(file) => cwd.join(file),
@@ -84,12 +79,28 @@ pub fn capture(device: &Device, file: &PathBuf) -> Result<()> {
     Ok(())
 }
 
+fn needs_simulator(iphone: &Device) -> miette::Report {
+    miette!(
+        code = "screenshot::needs_simulator",
+        help = "start one with `lairport dev ios --device simulator`, then run `lairport screenshot ios`, or press the side button and volume up on the iPhone",
+        "{} is not a simulator, and on iOS screenshot captures only a simulator",
+        iphone.name
+    )
+}
+
 fn no_device(args: &ScreenshotArgs, candidates: &[Device]) -> miette::Report {
     let running: Vec<String> = candidates
         .iter()
         .filter(|device| device.running())
         .map(|device| format!("{} ({})", device.name, device.id))
         .collect();
+    if args.device.is_none()
+        && running.is_empty()
+        && args.platform != Some(Platform::Android)
+        && let Some(iphone) = devices::ios().iter().find(|device| device.is_iphone())
+    {
+        return needs_simulator(iphone);
+    }
     match (&args.device, running.as_slice()) {
         (Some(wanted), _) => miette!(
             code = "screenshot::unknown_device",

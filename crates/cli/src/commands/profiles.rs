@@ -8,6 +8,7 @@ use miette::{Result, miette};
 use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
+use crate::commands::config::expected_types;
 use crate::project::{DEV_URL_VAR, DEVELOPMENT, PRODUCTION, Project, local_url, refuse_credentials};
 use crate::{ProfilesCommand, ui};
 
@@ -15,9 +16,6 @@ use crate::{ProfilesCommand, ui};
 const STAGING: &str = "staging";
 /// Staging's name until 0.10. Lairport Cloud still takes it, and it now means staging.
 const STAGING_OLD_NAME: &str = "preview";
-
-/// Keys that are always text, even when they look like a number, such as a version of 1.4.
-const TEXT_KEYS: &[&str] = &["app.id", "app.name", "app.version", "server.url"];
 
 pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -269,9 +267,11 @@ fn dotted(prefix: &str, table: &toml::Table, out: &mut Vec<String>) {
     }
 }
 
-/// The value as lairport.toml would hold it: true and false, numbers, or text.
+/// The value as lairport.toml would hold it: true and false, numbers, or text. A key that the
+/// schema says is text stays text when it looks like a number, such as a version of 1.4.
 fn value(key: &str, text: &str) -> Value {
-    if TEXT_KEYS.contains(&key) {
+    let types = expected_types(&key.split('.').collect::<Vec<_>>());
+    if !types.is_empty() && types.iter().all(|each| each == "string" || each == "null") {
         return json!(text);
     }
     match text {

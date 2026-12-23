@@ -1041,9 +1041,9 @@ fn show_install_link(cloud: &Cloud, id: &str) {
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let hours = link["expires_at"].as_u64().unwrap_or(now).saturating_sub(now).div_ceil(3600);
-    eprintln!("\n  Scan with your Android phone's camera to install it:");
+    ui::err_line(format_args!("\n  Scan with your Android phone's camera to install it:"));
     ui::qr(url);
-    eprintln!("  {}", ui::dim(format!("The link works without signing in for {hours} hours: {url}")));
+    ui::err_line(format_args!("  {}", ui::dim(format!("The link works without signing in for {hours} hours: {url}"))));
 }
 
 /// The file's SHA-256, in hex.
@@ -1413,7 +1413,7 @@ fn download_installers(cloud: &Cloud, project: &Project, id: &str, build: &Value
     ui::data("artifacts", &shown);
     ui::success("Built the installers:");
     for path in &shown {
-        eprintln!("  {}", ui::cyan(path));
+        ui::err_line(format_args!("  {}", ui::cyan(path)));
     }
     // The cloud signs each system the app has a key for; a .asc beside a package is its signature.
     if unsigned_windows {

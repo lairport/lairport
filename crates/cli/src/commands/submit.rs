@@ -120,7 +120,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             about.extend(release_steps(&release));
             ui::info(format!("Submitting {shown}."));
             for line in &about {
-                eprintln!("  {line}");
+                ui::err_line(format_args!("  {line}"));
             }
             if track == PRODUCTION {
                 let what = match &record {
@@ -205,7 +205,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             }
             ui::info(format!("Submitting {shown}."));
             for line in &about {
-                eprintln!("  {line}");
+                ui::err_line(format_args!("  {line}"));
             }
             // altool can exit 0 when the upload failed, so its output decides (catalog SUB-05).
             let (status, text) = altool.run_captured(&project)?;

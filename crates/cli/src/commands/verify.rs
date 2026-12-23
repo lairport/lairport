@@ -157,7 +157,8 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "hasBuildScript": scripts.iter().any(|s| s == "build"),
         "userAgent": format!(
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 {}",
-            config.user_agent_marker(platform)
+            // Chrome draws none of a page's header buttons, so the page keeps its own.
+            config.user_agent_marker(platform).replace("; actions", "")
         ),
     });
     let _settings = signals::finally({
@@ -261,7 +262,7 @@ fn report(results: &Value, root: &Path) {
     for key in ["target", "device", "url", "out", "pages", "problems", "logs"] {
         ui::data(key, &results[key]);
     }
-    eprintln!();
+    ui::err_line("");
     for page in pages {
         let dark = if page["dark"] == true { " (dark)" } else { "" };
         let landed = page["landed"].as_str().unwrap_or("nothing");
@@ -285,7 +286,7 @@ fn report(results: &Value, root: &Path) {
         }
         let dialogs = page["dialogs"].as_array().unwrap_or(&empty).iter().map(|dialog| &dialog["screenshot"]);
         for file in std::iter::once(&page["screenshot"]).chain(dialogs).filter_map(Value::as_str) {
-            eprintln!("  {}", ui::dim(ui::relative(Path::new(file), root)));
+            ui::err_line(format_args!("  {}", ui::dim(ui::relative(Path::new(file), root))));
         }
     }
     let failed = pages
@@ -295,7 +296,7 @@ fn report(results: &Value, root: &Path) {
         })
         .count();
     let out = ui::relative(Path::new(results["out"].as_str().unwrap_or_default()), root);
-    eprintln!();
+    ui::err_line("");
     if results["ok"] == true {
         ui::success(format!(
             "Checked {} on {}. Screenshots and logs are in {out}.",

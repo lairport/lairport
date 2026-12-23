@@ -633,7 +633,6 @@ fn put_back(files: &[Kept], project: &Project) {
         ));
         false
     });
-    // Last, because a message to a closed terminal panics.
     if restored {
         ui::info("Put the native files back to lairport.toml's own values.");
     }
@@ -1098,19 +1097,19 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
             n => format!("{n} generated files are out of date:"),
         });
         for file in &files {
-            eprintln!("    {file}");
+            ui::err_line(format_args!("    {file}"));
         }
         if stale_lock.is_some() {
-            eprintln!(
+            ui::err_line(format_args!(
                 "  Your server's Cargo.lock still lists crates that only the native app uses, so `cargo build --locked` fails."
-            );
+            ));
         }
         if plan.split.is_some() {
-            eprintln!(
+            ui::err_line(format_args!(
                 "  {NATIVE_DIR} moves to its own Cargo workspace, so your server builds without the Lairport registry."
-            );
+            ));
         }
-        eprintln!("  Run {} to update them.", ui::cyan("lairport sync"));
+        ui::err_line(format_args!("  Run {} to update them.", ui::cyan("lairport sync")));
         return Ok(1);
     }
 
