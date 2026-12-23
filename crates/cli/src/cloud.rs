@@ -1446,7 +1446,7 @@ fn busy(status: u16, value: &Value) -> String {
 }
 
 /// Failed requests in a row before a command gives up, about a minute and a half of waiting.
-const RETRIES: u32 = 6;
+pub(crate) const RETRIES: u32 = 6;
 
 /// The help when a build may have started but the cloud can't say so.
 const SAME_BUILD: &str = "check your connection, then run the same command again; it goes on with this build and never \

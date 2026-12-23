@@ -2905,6 +2905,22 @@ fn credentials_android_create_never_leaves_half_a_key() {
         std::fs::remove_file(found).unwrap();
     }
 
+    // The key can be anywhere storeFile says, and is only half there when that file is missing.
+    let elsewhere = root.join("secure/upload.jks");
+    std::fs::write(&properties, format!("storeFile={}\n", elsewhere.display())).unwrap();
+    let says = |code: &str| {
+        let text = predicate::str::contains(code.to_owned());
+        create().assert().code(1).stderr(text.and(predicate::str::contains("secure/upload.jks")));
+    };
+    says("credentials::incomplete");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    std::fs::write(&elsewhere, "key").unwrap();
+    says("credentials::exists");
+    std::fs::write(&properties, "storeFile=../../../../../secure/upload.jks\n").unwrap();
+    std::fs::create_dir_all(root.join("apps/native/gen/android/app")).unwrap();
+    says("credentials::exists");
+    std::fs::remove_file(&properties).unwrap();
+
     // One a killed run left behind doesn't stop the next.
     std::fs::write(keys.join("com.acme.app.jks.tmp"), "old").unwrap();
     fake_program(&bin.join("keytool"), &write);
@@ -2980,6 +2996,12 @@ fn verify_keeps_the_password_off_the_disk() {
     verify.assert().code(1).stderr(predicate::str::contains("verify::runner_failed"));
     assert!(!out.join("old.png").exists());
     assert!(!settings.exists());
+
+    // So does one after an interrupted 0.13 run, which left files and no marker.
+    std::fs::remove_file(out.join(".lairport-verify")).unwrap();
+    std::fs::write(out.join("server.log"), "old").unwrap();
+    verify.assert().code(1).stderr(predicate::str::contains("verify::runner_failed"));
+    assert!(!out.join("server.log").exists());
 
     // Settings an older version left, with the password, go before anything can fail.
     std::fs::write(&settings, "correct-horse").unwrap();
@@ -3546,6 +3568,8 @@ fn submit_android_resumes_an_interrupted_upload() {
             .create(),
         part(&mut server, "0-8388607", 0..8388608).with_status(308).with_header("range", "bytes=0-8388607").create(),
         part(&mut server, "8388608-16777215", 8388608..16777216).with_status(503).create(),
+        // The network stays away for a while.
+        part(&mut server, "*", 0..0).with_status(503).expect(4).create(),
         // Half of the part that failed had arrived.
         part(&mut server, "*", 0..0).with_status(308).with_header("range", "bytes=0-12582911").create(),
         part(&mut server, "12582912-20971519", 12582912..20971520).with_body(r#"{"versionCode":7}"#).create(),
@@ -3572,7 +3596,7 @@ fn an_upload_that_cannot_go_on_deletes_the_edit() {
     let mut server = mockito::Server::new();
     let mut command = play_submission(app.path(), &mut server, b"signed bundle");
     play_upload(&mut server, "e");
-    let refused = server.mock("PUT", "/session").with_status(503).expect(3).create();
+    let refused = server.mock("PUT", "/session").with_status(503).expect(7).create();
     let deleted = server.mock("DELETE", "/androidpublisher/v3/applications/com.acme.app/edits/e").create();
     command
         .assert()
@@ -3613,6 +3637,7 @@ fn play_calls_are_tried_again_but_a_commit_is_not() {
     let busy = [
         server.mock("POST", "/token").with_status(503).expect(1).create(),
         server.mock("POST", "/androidpublisher/v3/applications/com.acme.app/edits").with_status(429).expect(2).create(),
+        server.mock("PUT", format!("{edit}/tracks/internal").as_str()).with_status(503).expect(2).create(),
     ];
     let mut command = play_submission(app.path(), &mut server, b"signed bundle");
     play_upload(&mut server, "e");
@@ -3621,12 +3646,47 @@ fn play_calls_are_tried_again_but_a_commit_is_not() {
     let commit = server.mock("POST", format!("{edit}:commit").as_str()).with_status(503).expect(1).create();
     // The release may be out, so its edit stays.
     let deleted = server.mock("DELETE", edit).expect(0).create();
-    command.assert().code(1).stderr(predicate::str::contains("Google Play could not commit the release (503"));
+    command
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("play::commit_unknown"))
+        .stderr(predicate::str::contains("Google Play did not say whether it took the release: it answered 503"))
+        .stderr(predicate::str::contains("the release may be out"));
     for mock in busy {
         mock.assert();
     }
     commit.assert();
     deleted.assert();
+}
+
+#[test]
+fn submit_android_signs_in_again_before_its_token_ends() {
+    let app = laravel_app();
+    let mut server = mockito::Server::new();
+    let edit = "/androidpublisher/v3/applications/com.acme.app/edits/e";
+    // Each token ends in a minute, so each request that needs one gets the next.
+    let signed_in = std::sync::atomic::AtomicU32::new(0);
+    server
+        .mock("POST", "/token")
+        .with_body_from_request(move |_| {
+            let token = signed_in.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            format!(r#"{{"access_token":"t{token}","expires_in":60}}"#).into()
+        })
+        .expect(5)
+        .create();
+    let mut command = play_submission(app.path(), &mut server, b"signed bundle");
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":7}"#).create();
+    // After the sign-in, the edit, and the start of the upload.
+    let after =
+        [("PUT", "/tracks/internal", "Bearer t4"), ("POST", ":commit", "Bearer t5")].map(|(method, to, token)| {
+            let path = format!("{edit}{to}");
+            server.mock(method, path.as_str()).match_header("authorization", token).with_body("{}").create()
+        });
+    command.assert().success();
+    for mock in after {
+        mock.assert();
+    }
 }
 
 #[test]

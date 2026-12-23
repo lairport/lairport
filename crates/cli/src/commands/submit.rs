@@ -13,7 +13,7 @@ use crate::commands::profiles::confirm_production;
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write, local_url};
-use crate::{Platform, SubmitArgs, ui};
+use crate::{Platform, SubmitArgs, signals, ui};
 
 /// release.play_track from lairport.toml, such as internal.
 pub(crate) fn play_track(config: &Config) -> String {
@@ -183,25 +183,11 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             // A key saved under another name is copied, for this upload only, to a private
             // folder under that name.
             let named = format!("AuthKey_{}.p8", key.id);
-            let staged = match key.path.file_name().is_some_and(|name| name == named.as_str()) {
+            let staged = match key.path.file_name().is_some_and(|name| name == named.as_str()) || args.dry_run {
                 true => None,
-                false if args.dry_run => None,
-                false => {
-                    let dir = tempfile::tempdir().map_err(cannot_write(&std::env::temp_dir()))?;
-                    std::fs::copy(&key.path, dir.path().join(&named)).map_err(|error| {
-                        miette!(
-                            code = "app_store::no_key_file",
-                            help = "set APPLE_API_KEY_PATH to the .p8 file App Store Connect downloaded",
-                            "cannot read the private key at {}: {error}",
-                            key.path.display()
-                        )
-                    })?;
-                    Some(dir)
-                }
+                false => Some(stage_key(&key.path, &named)?),
             };
-            if let Some(dir) =
-                staged.as_ref().map(|dir| dir.path().to_path_buf()).or_else(|| key.path.parent().map(Path::to_path_buf))
-            {
+            if let Some(dir) = staged.as_ref().map(|(dir, _)| dir.as_path()).or_else(|| key.path.parent()) {
                 altool.env.push(("API_PRIVATE_KEYS_DIR".into(), dir.display().to_string()));
             }
             if args.dry_run {
@@ -257,6 +243,23 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
     }
+}
+
+/// Copies the private key to a private folder as `name`. The copy goes when the returned guard is
+/// dropped, or when an interrupt ends the command.
+fn stage_key(key: &Path, name: &str) -> Result<(PathBuf, signals::Finally)> {
+    let folder = tempfile::tempdir().map_err(cannot_write(&std::env::temp_dir()))?;
+    let dir = folder.path().to_path_buf();
+    let remove = signals::finally(move || drop(folder))?;
+    std::fs::copy(key, dir.join(name)).map_err(|error| {
+        miette!(
+            code = "app_store::no_key_file",
+            help = "set APPLE_API_KEY_PATH to the .p8 file App Store Connect downloaded",
+            "cannot read the private key at {}: {error}",
+            key.display()
+        )
+    })?;
+    Ok((dir, remove))
 }
 
 /// The profile's newest store build in `target/lairport/builds`.
@@ -494,6 +497,47 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs itself again as the command that gets interrupted, since an interrupt ends the process.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupt_removes_the_copy_of_the_private_key() {
+        const KEY: &str = "LAIRPORT_TEST_STAGED_KEY";
+        if let Some(key) = std::env::var_os(KEY) {
+            let _staged = stage_key(Path::new(&key), "AuthKey_K1.p8").unwrap();
+            std::fs::write(Path::new(&key).with_extension("ready"), "").unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let (key, temp) = (root.path().join("key.p8"), root.path().join("temp"));
+        std::fs::write(&key, "private").unwrap();
+        std::fs::create_dir(&temp).unwrap();
+        let copies = || std::fs::read_dir(&temp).unwrap().count();
+
+        let (dir, staged) = stage_key(&key, "AuthKey_K1.p8").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("AuthKey_K1.p8")).unwrap(), "private");
+        drop(staged);
+        assert!(!dir.exists());
+
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "commands::submit::tests::an_interrupt_removes_the_copy_of_the_private_key"])
+            .env(KEY, &key)
+            .env("TMPDIR", &temp)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !key.with_extension("ready").exists() {
+            assert!(std::time::Instant::now() < deadline, "the key was never copied");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(copies(), 1);
+        // SAFETY: the child is not waited for yet, so its ID is its own.
+        unsafe { libc::kill(command.id() as i32, libc::SIGTERM) };
+        assert_eq!(command.wait().unwrap().code(), Some(130));
+        assert_eq!(copies(), 0, "an interrupt left the private key");
+    }
 
     #[test]
     fn altool_output_decides_whether_the_upload_worked() {

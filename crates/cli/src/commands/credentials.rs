@@ -107,10 +107,20 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     let home = home()?;
     let properties = home.join(config.android_key_file());
     let keystore = properties.with_extension("jks");
-    let shown = |path: &Path| format!("~/{}", path.strip_prefix(&home).unwrap_or(path).display());
+    let shown = |path: &Path| match path.strip_prefix(&home) {
+        Ok(path) => format!("~/{}", path.display()),
+        Err(_) => path.display().to_string(),
+    };
+
+    // Release builds sign with the keystore that storeFile names, which can be anywhere.
+    let store = std::fs::read_to_string(&properties)
+        .ok()
+        .and_then(|text| lairport_config::parse_properties(&text).into_iter().rfind(|(key, _)| key == "storeFile"))
+        // Gradle reads a relative path from the app module.
+        .map_or_else(|| keystore.clone(), |(_, file)| project.path("apps/native/gen/android/app").join(file));
 
     // Google Play pins the first upload key it sees; a new one needs a reset through Play support.
-    match (keystore.exists(), properties.exists()) {
+    match (store.exists(), properties.exists()) {
         (true, true) => {
             return Err(miette!(
                 code = "credentials::exists",
@@ -118,15 +128,18 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
                     "keep using it: `lairport build android --release` signs with it. To replace a key Google \
                      Play has never seen, move {} and {} somewhere safe first",
                     shown(&properties),
-                    shown(&keystore)
+                    shown(&store)
                 ),
                 "{} already has an upload key at {}",
                 config.app.id,
-                shown(&keystore)
+                shown(&store)
             ));
         }
-        (true, false) => return Err(incomplete(&config.app.id, &shown(&keystore), &shown(&properties))),
-        (false, true) => return Err(incomplete(&config.app.id, &shown(&properties), &shown(&keystore))),
+        (true, false) => return Err(incomplete(&config.app.id, &shown(&keystore), &shown(&properties), "")),
+        (false, true) => {
+            let moved = ", set storeFile to where the key is now";
+            return Err(incomplete(&config.app.id, &shown(&properties), &shown(&store), moved));
+        }
         (false, false) => {}
     }
 
@@ -260,12 +273,12 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
     Ok(0)
 }
 
-/// The error for an upload key with only one of its two files.
-fn incomplete(app: &str, found: &str, missing: &str) -> Report {
+/// The error for an upload key with only one of its two files. `or` is one more way to fix it.
+fn incomplete(app: &str, found: &str, missing: &str, or: &str) -> Report {
     miette!(
         code = "credentials::incomplete",
         help = format!(
-            "restore {missing} from a backup, or move {found} away if Google Play has never seen the key, \
+            "restore {missing} from a backup{or}, or move {found} away if Google Play has never seen the key, \
              then run `lairport credentials android create`"
         ),
         "{app} has {found} but not {missing}"

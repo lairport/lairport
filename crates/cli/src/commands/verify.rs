@@ -22,6 +22,9 @@ use crate::{Platform, VerifyArgs, android, ios, signals, ui};
 const RUNNER: &str = include_str!("../../verify/verify.mjs");
 const DRIVER: &str = include_str!("../../verify/driver.js");
 
+/// Where the screenshots go without `--output`.
+pub const OUTPUT: &str = "target/lairport/verify";
+
 /// Marks a folder of screenshots as `verify`'s own, which the next run replaces.
 const MARKER: &str = ".lairport-verify";
 
@@ -77,7 +80,10 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
 
     let (target, device) = pick(&args)?;
     let out = project.root.join(&args.output).join(target.name());
-    check_output(&out, &project.root)?;
+    // The default folder is always verify's own. An interrupted 0.13 run left files there and no marker.
+    if project.root.join(&args.output) != project.path(OUTPUT) {
+        check_output(&out, &project.root)?;
+    }
     let chrome = match target {
         Target::Browser => Some(chrome().ok_or_else(|| {
             miette!(
@@ -243,7 +249,7 @@ fn check_output(out: &Path, root: &Path) -> Result<()> {
     let shown = ui::relative(out, root);
     Err(miette!(
         code = "verify::output_not_empty",
-        help = "pass another folder, such as `--output target/lairport/verify`, or move this one away",
+        help = "leave --output out to use target/lairport/verify, pass another folder, or move this one away",
         "verify replaces {shown}, which holds files it didn't write"
     ))
 }

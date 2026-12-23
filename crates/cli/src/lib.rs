@@ -794,7 +794,7 @@ pub struct VerifyArgs {
 
     /// Where to write the screenshots and results.json, in a folder named after the target.
     /// Replaces the last run.
-    #[arg(long, value_name = "DIR", default_value = "target/lairport/verify")]
+    #[arg(long, value_name = "DIR", default_value = commands::verify::OUTPUT)]
     pub output: PathBuf,
 }
 

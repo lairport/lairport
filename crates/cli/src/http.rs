@@ -10,8 +10,8 @@ use ureq::http::Response;
 
 use crate::{cloud, ui};
 
-/// How often a request, or one part of an upload, is sent before the command gives up.
-pub const TRIES: u32 = 3;
+/// How often [`retry`] sends a request before the command gives up.
+const TRIES: u32 = 3;
 
 /// An agent that waits 2 minutes for an answer.
 pub fn agent() -> ureq::Agent {

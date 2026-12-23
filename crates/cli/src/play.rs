@@ -1,10 +1,11 @@
 //! A small Google Play Developer API client: it uploads an AAB to a track in one edit, signed in
 //! as a service account. https://developers.google.com/android-publisher/edits
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use miette::{Result, miette};
 use serde::Deserialize;
@@ -22,8 +23,11 @@ const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
 /// How much of a bundle one request sends. Google takes multiples of 256 KiB.
 const PART: u64 = 8 * 1024 * 1024;
 
+/// How long before its end an access token is replaced, in seconds.
+const TOKEN_MARGIN: u64 = 10 * 60;
+
 /// The fields of a service account's JSON key that sign in.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ServiceAccount {
     pub client_email: String,
     private_key: String,
@@ -88,7 +92,9 @@ pub struct Upload {
 
 pub struct Play {
     agent: Agent,
-    token: String,
+    account: ServiceAccount,
+    /// The last access token, and when it stops working, in seconds since 1970.
+    token: RefCell<Option<(u64, String)>>,
     base: String,
 }
 
@@ -97,13 +103,26 @@ impl Play {
     pub fn sign_in(account: &ServiceAccount) -> Result<Self> {
         let agent = http::agent();
         let base = std::env::var(API_ENV).unwrap_or_else(|_| "https://androidpublisher.googleapis.com".into());
-        let token_uri = match std::env::var(API_ENV) {
-            Ok(api) => format!("{api}/token"),
-            Err(_) => account.token_uri.clone(),
-        };
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        let claims = claims(account, now);
-        let key = jsonwebtoken::EncodingKey::from_rsa_pem(account.private_key.as_bytes()).map_err(|error| {
+        let mut account = account.clone();
+        if let Ok(api) = std::env::var(API_ENV) {
+            account.token_uri = format!("{api}/token");
+        }
+        let play = Self { agent, account, token: RefCell::default(), base };
+        play.auth()?;
+        Ok(play)
+    }
+
+    /// The `Authorization` header for a request. It signs in again when the last access token is
+    /// about to end, because a slow upload takes longer than the hour one lasts.
+    fn auth(&self) -> Result<String> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        if let Some((ends, token)) = &*self.token.borrow()
+            && now + TOKEN_MARGIN < *ends
+        {
+            return Ok(format!("Bearer {token}"));
+        }
+        let claims = claims(&self.account, now);
+        let key = jsonwebtoken::EncodingKey::from_rsa_pem(self.account.private_key.as_bytes()).map_err(|error| {
             miette!(
                 code = "submit::invalid_service_account",
                 "the service account's private_key is not usable: {error}"
@@ -118,8 +137,8 @@ impl Play {
                 )
             })?;
         let response = http::retry(|| {
-            agent
-                .post(&token_uri)
+            self.agent
+                .post(&self.account.token_uri)
                 .send_form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &assertion)])
         });
         let body = check(response, "sign in to Google")?;
@@ -130,7 +149,9 @@ impl Play {
                 "Google's sign-in answer has no access token"
             )
         })?;
-        Ok(Self { agent, token: token.to_owned(), base })
+        let ends = now + body["expires_in"].as_u64().unwrap_or(3600);
+        *self.token.borrow_mut() = Some((ends, token.to_owned()));
+        Ok(format!("Bearer {token}"))
     }
 
     /// Checks the account may release `package`: opens an edit and discards it, changing nothing.
@@ -144,16 +165,10 @@ impl Play {
         format!("{}/androidpublisher/v3/applications/{package}", self.base)
     }
 
-    fn auth(&self) -> String {
-        format!("Bearer {}", self.token)
-    }
-
     fn start_edit(&self, package: &str) -> Result<String> {
-        let url = format!("{}/edits", self.app_url(package));
-        let edit = check(
-            http::retry(|| self.agent.post(&url).header("Authorization", &self.auth()).send_empty()),
-            "start an edit",
-        )?;
+        let (url, auth) = (format!("{}/edits", self.app_url(package)), self.auth()?);
+        let edit =
+            check(http::retry(|| self.agent.post(&url).header("Authorization", &auth).send_empty()), "start an edit")?;
         edit["id"]
             .as_str()
             .map(str::to_owned)
@@ -163,7 +178,9 @@ impl Play {
     /// Deletes an edit that will not be committed. If that fails, Google drops the edit later.
     fn discard(&self, package: &str, edit: &str) {
         let url = format!("{}/edits/{edit}", self.app_url(package));
-        let _ = self.agent.delete(&url).header("Authorization", &self.auth()).call();
+        if let Ok(auth) = self.auth() {
+            let _ = self.agent.delete(&url).header("Authorization", &auth).call();
+        }
     }
 
     /// Sends `file` in parts, and returns Google's answer about the bundle. After an error it asks
@@ -178,10 +195,11 @@ impl Play {
             "{}/upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=resumable",
             self.base
         );
+        let auth = self.auth()?;
         let started = http::retry(|| {
             self.agent
                 .post(&url)
-                .header("Authorization", &self.auth())
+                .header("Authorization", &auth)
                 .header("X-Upload-Content-Type", "application/octet-stream")
                 .header("X-Upload-Content-Length", size)
                 .send_empty()
@@ -252,7 +270,7 @@ impl Play {
                 Err(error) => error.to_string(),
             };
             failures += 1;
-            if failures == http::TRIES {
+            if failures > cloud::RETRIES {
                 return Err(upload_stopped(&why));
             }
             cloud::pause(failures);
@@ -275,9 +293,9 @@ impl Play {
             .as_u64()
             .ok_or_else(|| miette!(code = "play::unexpected_answer", "Google Play's answer has no versionCode"))?;
         let Some(text) = &options.notes else { return Ok((version_code, None)) };
-        let url = format!("{}/edits/{edit}/details", self.app_url(package));
+        let (url, auth) = (format!("{}/edits/{edit}/details", self.app_url(package)), self.auth()?);
         let details = check(
-            http::retry(|| self.agent.get(&url).header("Authorization", &self.auth()).call()),
+            http::retry(|| self.agent.get(&url).header("Authorization", &auth).call()),
             "read the app's default language",
         )?;
         let language = details["defaultLanguage"].as_str().unwrap_or("en-US");
@@ -296,7 +314,6 @@ impl Play {
                 bundle.display()
             )
         })?;
-        let (app, auth) = (self.app_url(package), self.auth());
         let edit = self.start_edit(package)?;
         let discard = |_: &miette::Report| self.discard(package, &edit);
         let (version_code, notes) = self.prepare(package, &edit, bundle, &file, options).inspect_err(discard)?;
@@ -311,37 +328,52 @@ impl Play {
             json!({ "track": track, "releases": [release] })
         };
         let status = if options.rollout.is_some() { "inProgress" } else { "completed" };
-        let tracks = format!("{app}/edits/{edit}/tracks/{track}");
-        let commit = format!("{app}/edits/{edit}:commit");
+        let tracks = format!("{}/edits/{edit}/tracks/{track}", self.app_url(package));
         let set_track = |status: &str| {
-            read(self.agent.put(&tracks).header("Authorization", &auth).send_json(release(status)), "release it")
-                .inspect_err(discard)
+            let set = || {
+                let auth = self.auth()?;
+                let put = || self.agent.put(&tracks).header("Authorization", &auth).send_json(release(status));
+                check(http::retry(put), "release it")
+            };
+            set().inspect_err(discard)
         };
         set_track(status)?;
-        let commit_edit =
-            || read(self.agent.post(&commit).header("Authorization", &auth).send_empty(), "commit the release");
-        match commit_edit() {
-            Ok(_) => Ok(Upload { version_code, status, sent_for_review: true }),
+        match self.commit(package, &edit, track, "") {
+            Ok(()) => Ok(Upload { version_code, status, sent_for_review: true }),
             // An app that has never been released only takes draft releases.
             Err(error) if error.to_string().contains("draft") => {
                 set_track("draft")?;
-                commit_edit()?;
+                self.commit(package, &edit, track, "")?;
                 Ok(Upload { version_code, status: "draft", sent_for_review: true })
             }
             // After a rejected review, or with managed publishing on, Play will not send changes for
             // review from the API and asks for this flag instead (catalog SUB-08).
             Err(error) if error.to_string().contains("changesNotSentForReview") => {
-                read(
-                    self.agent
-                        .post(&format!("{commit}?changesNotSentForReview=true"))
-                        .header("Authorization", &auth)
-                        .send_empty(),
-                    "commit the release",
-                )?;
+                self.commit(package, &edit, track, "?changesNotSentForReview=true")?;
                 Ok(Upload { version_code, status, sent_for_review: false })
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Asks once for `edit` to go out. When Google's answer is lost, the error says that the release
+    /// may be out.
+    fn commit(&self, package: &str, edit: &str, track: &str, query: &str) -> Result<()> {
+        let url = format!("{}/edits/{edit}:commit{query}", self.app_url(package));
+        let auth = self.auth()?;
+        let answer = self.agent.post(&url).header("Authorization", &auth).send_empty();
+        let why = match &answer {
+            Ok(answer) if cloud::transient(answer.status().as_u16()) => format!("it answered {}", answer.status()),
+            Err(error) => error.to_string(),
+            Ok(_) => return read(answer, "commit the release").map(drop),
+        };
+        Err(miette!(
+            code = "play::commit_unknown",
+            help = format!(
+                "the release may be out: look at the {track} track in Play Console before you run this command again"
+            ),
+            "Google Play did not say whether it took the release: {why}"
+        ))
     }
 }
 
@@ -412,5 +444,17 @@ mod tests {
         };
         let claims = claims(&account, 1_800_000_000);
         assert_eq!((claims["iat"].as_u64(), claims["exp"].as_u64()), (Some(1_799_999_940), Some(1_800_003_540)));
+    }
+
+    #[test]
+    fn a_commit_that_loses_the_connection_says_the_release_may_be_out() {
+        let account =
+            ServiceAccount { client_email: String::new(), private_key: String::new(), token_uri: String::new() };
+        let token = RefCell::new(Some((u64::MAX, "t".to_owned())));
+        let play = Play { agent: http::agent(), account, token, base: "http://127.0.0.1:9".into() };
+        let error = play.commit("com.acme.app", "e", "production", "").unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "play::commit_unknown");
+        let help = error.help().unwrap().to_string();
+        assert!(help.contains("the release may be out") && help.contains("the production track"), "{help}");
     }
 }
