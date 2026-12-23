@@ -4289,7 +4289,7 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     // So does the next user, also one who signs out while the app is away or closed.
     assert!(between(&ios, "    private func forgetNavigation() {", "\n    }\n").contains("forgetPage()"));
     let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
-    let forgets = page.find("if signedOut && !self.guest { self.forgetPage() }").unwrap();
+    let forgets = page.find("if left { self.forgetPage() }").unwrap();
     assert!(forgets < page.find("guard screens != nil else { return }").unwrap(), "{page}");
 
     let android = config.android_plugin();
@@ -4328,7 +4328,7 @@ fn the_last_page_opens_again_after_the_system_closes_the_app() {
     assert!(!own.any(|line| line.contains("RenderProcessGoneDetail)")), "{android}");
     assert!(between(&android, "    private fun forgetNavigation() {", "\n    }\n").contains("forgetPage()"));
     let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
-    let forgets = page.find("if (args.signedOut && !guest) forgetPage()").unwrap();
+    let forgets = page.find("if (left) forgetPage()").unwrap();
     assert!(forgets < page.find("if (screens == null) return").unwrap(), "{page}");
 }
 
@@ -5806,7 +5806,10 @@ fn native_screens_and_their_forms_stay_on_the_apps_server() {
     let sent = form.find("window.__lairportPost").unwrap();
     assert!(form.find("!onServer(webView.url)) return hideScreen()").unwrap() < sent, "{form}");
     assert!(form.find("if (!onServer(resolve(webView.url, url))) {").unwrap() < sent, "{form}");
-    assert!(form.contains("location.origin === ${quote(server)} && window.__lairportPost"), "{form}");
+    // `java.net.URL` takes `/\\evil.com` for a path, and the page for another host.
+    let checks = "location.origin === ${quote(server)} && new URL(${quote(url)}, location.href).origin === location.origin \
+        && window.__lairportPost";
+    assert!(form.contains(checks), "{form}");
 
     let ios = config.ios_plugin();
     let show = between(&ios, "    private func showScreen() {", "\n    }\n");
@@ -5817,7 +5820,8 @@ fn native_screens_and_their_forms_stay_on_the_apps_server() {
     let sent = form.find("window.__lairportPost").unwrap();
     assert!(form.find("self.onServer(page) else { return self.hideScreen() }").unwrap() < sent, "{form}");
     assert!(form.find("guard self.onServer(self.resolve(url, on: page)) else {").unwrap() < sent, "{form}");
-    assert!(form.contains(r#"location.origin === \(quoted)[1] && window.__lairportPost"#), "{form}");
+    let checks = r"location.origin === \(quoted)[1] && new URL(\(quoted)[0], location.href).origin === location.origin";
+    assert!(form.contains(&format!("{checks} && window.__lairportPost")), "{form}");
 }
 
 /// Every native page's props stayed on the phone, with no limit.
@@ -5838,10 +5842,17 @@ fn only_save_offline_pages_are_kept() {
     assert!(between(&android, "    private fun dropOldPages() {", "\n    }\n").contains(".drop(50)"));
     assert!(between(&android, "    override fun load(webView: WebView) {", "\n    }\n").contains("dropOldPages()"));
     let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
-    assert!(
-        page.contains("if (args.signedOut || args.userChanged) activity.runOnUiThread { forgetPages() }"),
-        "{page}"
-    );
+    // A guest's own pages stay, also after a new start.
+    let steps = [
+        "val left = args.signedOut && !guest",
+        "if (left || args.userChanged) forgetPages()",
+        "if (args.signedOut != guest) rememberGuest(args.signedOut)",
+    ];
+    assert!(steps.map(|step| page.find(step).unwrap()).is_sorted(), "{page}");
+    let remember = between(&android, "    private fun rememberGuest(", "\n    }\n");
+    assert!(remember.contains("pageQueue.execute { preferences.edit().putBoolean(RESTORE_GUEST"), "{remember}");
+    assert!(android.contains("\n        guest = preferences.getBoolean(RESTORE_GUEST, false)"), "{android}");
+    assert!(!android.contains("remove(RESTORE_GUEST)"), "{android}");
 
     let ios = config.ios_plugin();
     let show = between(&ios, "    private func showScreen() {", "\n    }\n");
@@ -5859,8 +5870,16 @@ fn only_save_offline_pages_are_kept() {
     assert!(between(&ios, "    private func dropOldPages() {", "\n    }\n").contains(".prefix(50)"));
     assert!(between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n").contains("dropOldPages()"));
     let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
-    let forgets = page.find("if signedOut || args.userChanged == true {").unwrap();
-    assert!(forgets < page.find("self.forgetPages()").unwrap(), "{page}");
+    let steps = [
+        "let left = signedOut && !self.guest",
+        "if left || args.userChanged == true { self.forgetPages() }",
+        "if signedOut != self.guest { self.rememberGuest(signedOut) }",
+    ];
+    assert!(steps.map(|step| page.find(step).unwrap()).is_sorted(), "{page}");
+    let remember = between(&ios, "    private func rememberGuest(", "\n    }\n");
+    assert!(remember.contains("pageQueue.async { UserDefaults.standard.set(signedOut"), "{remember}");
+    assert!(ios.contains("\n        guest = saved.bool(forKey: \"lairport.pageGuest\")"), "{ios}");
+    assert!(ios.contains("for key in [\"lairport.page\", \"lairport.pageLeft\"] {"), "{ios}");
 }
 
 /// A second tap came before the page answered, and sent the form twice.
@@ -5941,7 +5960,6 @@ fn a_slow_native_page_shows_that_it_is_on_its_way() {
     for (shell, start) in [
         (&android, "    private fun coverPage("),
         (&android, "    private fun hideScreen() {"),
-        (&android, "    private val revealPage = "),
         (&ios, "    private func revealPage() {"),
     ] {
         assert!(between(shell, start, "\n    }\n").contains("endLoading()"), "{start}");
@@ -5954,14 +5972,22 @@ fn a_native_page_hides_until_its_screen_draws_or_none_can() {
     let config = with_screens("com.acme.app");
     let (android, ios) = (config.android_plugin(), config.ios_plugin());
     let question = "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', \
-        hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })";
+        inertia: !!document.querySelector('[data-page]'), hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })";
 
     let show = between(&android, "    private fun showScreen(", "\n    }\n");
-    let steps = ["webView.alpha = 0f", "postDelayed(revealPage, 3000)", "awaited = url", question];
+    let steps = ["webView.alpha = 0f", "limitWait(webView)", "awaited = url", question];
     assert!(steps.map(|step| show.find(step).unwrap()).is_sorted(), "{show}");
     let plain =
         between(show, r#"if (answer.getBoolean("loaded") && !answer.getBoolean("hooks")) {"#, "            }\n");
-    assert!(plain.contains(r#"if (decoded(answer.getString("at")) == decoded(url)) hideScreen()"#), "{plain}");
+    // A script that Vite loads for the page can run after `complete`, so an Inertia page gets the limit.
+    let steps = [
+        r#"if (decoded(answer.getString("at")) != decoded(url)) return@evaluateJavascript"#,
+        r#"if (!answer.getBoolean("inertia")) return@evaluateJavascript hideScreen()"#,
+        "if (screenShown) limitWait(webView)",
+    ];
+    assert!(steps.map(|step| plain.find(step).unwrap()).is_sorted(), "{plain}");
+    assert!(between(&android, "    private fun limitWait(", "\n    }\n").contains("postDelayed(revealPage, 3000)"));
+    assert!(between(&android, "    private val revealPage = ", "\n    }\n").contains("hideScreen()"), "{android}");
     // It asks again once the page's scripts have run.
     let finished = between(&android, "override fun onPageFinished(", "\n        }\n");
     assert_eq!(finished.matches("loaded(view, url)").count(), 2, "{finished}");
@@ -5971,10 +5997,18 @@ fn a_native_page_hides_until_its_screen_draws_or_none_can() {
     let show = between(&ios, "    private func showScreen() {", "\n    }\n");
     let steps = ["if !screenShown && url != awaited { awaitScreen(webview) }", "awaited = url", question];
     assert!(steps.map(|step| show.find(step).unwrap()).is_sorted(), "{show}");
-    let plain = between(show, r#"answer["hooks"] as? Bool != true {"#, "            }\n");
-    assert!(plain.find("self.decoded(at) == self.decoded(url)") < plain.find("self.hideScreen()"), "{plain}");
+    let plain = between(show, r#"answer["hooks"] as? Bool != true {"#, "\n            }\n");
+    let steps = [
+        "self.decoded(at) == self.decoded(url)",
+        r#"if answer["inertia"] as? Bool == true {"#,
+        "if self.screenShown { self.limitWait() }",
+        "self.hideScreen()",
+    ];
+    assert!(steps.map(|step| plain.find(step).unwrap()).is_sorted(), "{plain}");
     let hidden = between(&ios, "    private func awaitScreen(", "\n    }\n");
-    assert!(hidden.contains("webview.alpha = 0") && hidden.contains(".now() + 3, execute: limit"), "{hidden}");
+    assert!(hidden.contains("webview.alpha = 0") && hidden.contains("limitWait()"), "{hidden}");
+    let limit = between(&ios, "    private func limitWait() {", "\n    }\n");
+    assert!(limit.contains("self?.hideScreen()") && limit.contains(".now() + 3, execute: limit"), "{limit}");
     assert!(between(&ios, "    private func revealPage() {", "\n    }\n").contains("webview?.alpha = 1"));
     for start in ["    private func coverPage(", "    private func hideScreen() {"] {
         assert!(between(&ios, start, "\n    }\n").contains("revealPage()"), "{start}");
@@ -5995,6 +6029,9 @@ fn back_shows_a_native_screen_where_the_user_left_it() {
     assert!(holder < drawn.find("shown ?: return").unwrap(), "{drawn}");
     assert!(drawn.contains("dropped.forEach(states::removeState)"), "{drawn}");
     assert!(host.contains("ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed"), "{host}");
+    // Android would give the state to the next host, whose keys start again at 1.
+    let alone = "CompositionLocalProvider(LocalSaveableStateRegistry provides null) { ShownScreen() }";
+    assert!(host.contains(alone), "{host}");
     let key = between(&host, "    private fun stateKey(", "\n    }\n");
     let steps =
         ["before >= 0 -> visited[before].stateKey", "last.component == component -> last.stateKey", "++lastKey"];

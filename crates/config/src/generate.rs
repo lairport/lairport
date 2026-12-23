@@ -1509,12 +1509,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             tabs.isEmpty || currentTab != nil else { return forgetPage() }
         UserDefaults.standard.set(page.absoluteString, forKey: "lairport.page")
         UserDefaults.standard.set(Date(), forKey: "lairport.pageLeft")
-        UserDefaults.standard.set(guest, forKey: "lairport.pageGuest")
     }
 
     private func forgetPage() {
         pageToReopen = nil
-        for key in ["lairport.page", "lairport.pageLeft", "lairport.pageGuest"] {
+        for key in ["lairport.page", "lairport.pageLeft"] {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }
@@ -1523,7 +1522,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let saved = UserDefaults.standard
         let page = saved.string(forKey: "lairport.page").flatMap { resolve($0) }
         let left = saved.object(forKey: "lairport.pageLeft") as? Date ?? .distantPast
-        if page != nil { guest = saved.bool(forKey: "lairport.pageGuest") }
+        guest = saved.bool(forKey: "lairport.pageGuest")
         forgetPage()
         if (0..<30 * 60).contains(Date().timeIntervalSince(left)) { pageToReopen = page }
     }
@@ -1834,22 +1833,21 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
-    // A page for a signed-out user, such as after logging out, also forgets the pages kept for
-    // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
-    // another takes over. After a new start only `signedOut` tells that the last page's user is gone.
+    // The pages kept for offline show the last user's data, so they go once a user is gone, and a
+    // guest's own stay. `userChanged` comes once, when a user signs out or another takes over. After
+    // a new start only `signedOut` tells that the last page's user is gone.
     @objc public func page(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportPageArgs.self)
         invoke.resolve()
         let signedOut = args.signedOut == true
-        if signedOut || args.userChanged == true {
-            DispatchQueue.main.async { self.forgetPages() }
-        }
         if args.userChanged == true {
             DispatchQueue.main.async { self.forgetNavigation() }
         }
         DispatchQueue.main.async {
-            if signedOut && !self.guest { self.forgetPage() }
-            self.guest = signedOut
+            let left = signedOut && !self.guest
+            if left { self.forgetPage() }
+            if left || args.userChanged == true { self.forgetPages() }
+            if signedOut != self.guest { self.rememberGuest(signedOut) }
             // A native page has drawn once its screen shows.
             if let url = self.webview?.url, !self.hasScreen(url) { self.pageDrew() }
         }
@@ -1859,6 +1857,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private func hasScreen(_ url: URL) -> Bool {
         screens != nil && decoded(url) != webPage && onServer(url) && (rule(for: url.path)?.native ?? false)
+    }
+
+    // In the order of the kept pages: after the last user's are deleted, and before a new user's.
+    private func rememberGuest(_ signedOut: Bool) {
+        guest = signedOut
+        pageQueue.async { UserDefaults.standard.set(signedOut, forKey: "lairport.pageGuest") }
     }
 
     // `native.forgetPages`, for an app whose pages don't share who is signed in.
@@ -1903,14 +1907,20 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         awaited = url
         let forgotten = timesForgotten
         webview.evaluateJavaScript(
-            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })"
+            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', inertia: !!document.querySelector('[data-page]'), hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })"
         ) { [weak self] result, _ in
             guard let self = self, webview.url == url, let json = result as? String,
                 let answer = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
-            // A page without `@lairport/core`, or with an old one, never reports a page object, so it
-            // shows as it is. The page before can still answer for one on its way.
+            // A page without `@lairport/core` never reports a page object, so it shows as it is. An
+            // Inertia page can still load the script that has it, so it gets the 3 seconds. The page
+            // before can still answer for one on its way.
             if answer["loaded"] as? Bool == true, answer["hooks"] as? Bool != true {
                 guard let at = (answer["at"] as? String).flatMap({ self.resolve($0) }), self.decoded(at) == self.decoded(url) else { return }
+                if answer["inertia"] as? Bool == true {
+                    // The screen of the page before stays for as long.
+                    if self.screenShown { self.limitWait() }
+                    return
+                }
                 self.hideScreen()
                 return self.pageDrew()
             }
@@ -1955,14 +1965,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // its way then hides again as it arrives.
     private func awaitScreen(_ webview: WKWebView) {
         webview.alpha = 0
+        limitWait()
+        showLoading()
+    }
+
+    private func limitWait() {
         revealLimit?.cancel()
         let limit = DispatchWorkItem { [weak self] in
             self?.awaited = nil
-            self?.revealPage()
+            self?.hideScreen()
         }
         revealLimit = limit
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: limit)
-        showLoading()
     }
 
     private func revealPage() {
@@ -2084,10 +2098,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 return NSLog("%@", "The form for \(url) wasn't sent, because it isn't on the app's server. Use a path, such as `/login`.")
             }
             // The WebView gives the address of a page on its way while the last one still runs, so the
-            // script checks where it is too.
+            // script checks where it is too. It also reads the form's address as the page does, which
+            // takes `/\evil.com` for another host.
             let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, server.absoluteString]), encoding: .utf8)!
             self.webview?.evaluateJavaScript(
-                "location.origin === \(quoted)[1] && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))"
+                "location.origin === \(quoted)[1] && new URL(\(quoted)[0], location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))"
             ) { [weak self] started, _ in
                 // Without the page's hook, or when it refuses the form, nothing says that it ended.
                 if started as? Bool != true { self?.endVisit() }
@@ -3250,19 +3265,18 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // `commit`, because the app may end right after.
     private fun savePage(page: String) {
-        preferences.edit().putString(RESTORE_PAGE, page).putLong(RESTORE_LEFT, System.currentTimeMillis())
-            .putBoolean(RESTORE_GUEST, guest).commit()
+        preferences.edit().putString(RESTORE_PAGE, page).putLong(RESTORE_LEFT, System.currentTimeMillis()).commit()
     }
 
     private fun forgetPage() {
         restorePage = null
-        preferences.edit().remove(RESTORE_PAGE).remove(RESTORE_LEFT).remove(RESTORE_GUEST).apply()
+        preferences.edit().remove(RESTORE_PAGE).remove(RESTORE_LEFT).apply()
     }
 
     private fun takeRememberedPage() {
         val page = preferences.getString(RESTORE_PAGE, null)
         val age = System.currentTimeMillis() - preferences.getLong(RESTORE_LEFT, 0)
-        if (page != null) guest = preferences.getBoolean(RESTORE_GUEST, false)
+        guest = preferences.getBoolean(RESTORE_GUEST, false)
         forgetPage()
         if (age in 0 until 30 * 60_000 && !opensAPage(activity.intent)) restorePage = page
         pageCrashed = preferences.getBoolean(RESTORE_CRASHED, false)
@@ -4016,21 +4030,28 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // `@lairport/core` says each time Inertia has a new page object, such as a form that came back
     // with errors, which a native screen draws.
-    // A page for a signed-out user, such as after logging out, also forgets the pages kept for
-    // offline, which show the last user's data. `userChanged` comes once, when a user signs out or
-    // another takes over. After a new start only `signedOut` tells that the last page's user is gone.
+    // The pages kept for offline show the last user's data, so they go once a user is gone, and a
+    // guest's own stay. `userChanged` comes once, when a user signs out or another takes over. After
+    // a new start only `signedOut` tells that the last page's user is gone.
     @Command
     fun page(invoke: Invoke) {
         val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
-        if (args.signedOut || args.userChanged) activity.runOnUiThread { forgetPages() }
         if (args.userChanged) activity.runOnUiThread { forgetNavigation() }
         activity.runOnUiThread {
-            if (args.signedOut && !guest) forgetPage()
-            guest = args.signedOut
+            val left = args.signedOut && !guest
+            if (left) forgetPage()
+            if (left || args.userChanged) forgetPages()
+            if (args.signedOut != guest) rememberGuest(args.signedOut)
         }
         if (screens == null) return
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
+    }
+
+    // In the order of the kept pages: after the last user's are deleted, and before a new user's.
+    private fun rememberGuest(signedOut: Boolean) {
+        guest = signedOut
+        pageQueue.execute { preferences.edit().putBoolean(RESTORE_GUEST, signedOut).commit() }
     }
 
     // `native.forgetPages`, for an app whose pages don't share who is signed in.
@@ -4077,21 +4098,24 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // It shows after 3 seconds anyway, for a page that never reports its page object.
         if (!screenShown && url != awaited) {
             webView.alpha = 0f
-            webView.removeCallbacks(revealPage)
-            webView.postDelayed(revealPage, 3000)
+            limitWait(webView)
             showLoading()
         }
         awaited = url
         val timesForgotten = timesForgotten
         webView.evaluateJavascript(
-            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })",
+            "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', inertia: !!document.querySelector('[data-page]'), hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })",
         ) { result ->
             val answer = runCatching { org.json.JSONObject(org.json.JSONTokener(result).nextValue() as String) }.getOrNull()
             if (answer == null || webView.url != url) return@evaluateJavascript
-            // A page without `@lairport/core`, or with an old one, never reports a page object, so it
-            // shows as it is. The page before can still answer for one on its way.
+            // A page without `@lairport/core` never reports a page object, so it shows as it is. An
+            // Inertia page can still load the script that has it, so it gets the 3 seconds. The page
+            // before can still answer for one on its way.
             if (answer.getBoolean("loaded") && !answer.getBoolean("hooks")) {
-                if (decoded(answer.getString("at")) == decoded(url)) hideScreen()
+                if (decoded(answer.getString("at")) != decoded(url)) return@evaluateJavascript
+                if (!answer.getBoolean("inertia")) return@evaluateJavascript hideScreen()
+                // The screen of the page before stays for as long.
+                if (screenShown) limitWait(webView)
                 return@evaluateJavascript
             }
             // Inertia reports the page after the URL changes, so until then the page object is the
@@ -4131,11 +4155,13 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // A page still on its way then hides again as it arrives.
     private val revealPage = Runnable {
-        if (!screenShown) {
-            awaited = null
-            webView?.alpha = 1f
-            endLoading()
-        }
+        awaited = null
+        hideScreen()
+    }
+
+    private fun limitWait(webView: WebView) {
+        webView.removeCallbacks(revealPage)
+        webView.postDelayed(revealPage, 3000)
     }
 
     // `@lairport/core` says when a visit from a screen starts and ends, and how much of a form's files
@@ -4258,10 +4284,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             return
         }
         // The WebView can give the address of a page on its way while the last one still runs, so the
-        // script checks where it is too.
+        // script checks where it is too. It also reads the form's address as the page does, which
+        // takes `/\evil.com` for another host.
         val quote = org.json.JSONObject::quote
         webView.evaluateJavascript(
-            "location.origin === ${quote(server)} && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)"
+            "location.origin === ${quote(server)} && new URL(${quote(url)}, location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)"
         ) { started ->
             // Without the page's hook, or when it refuses the form, nothing says that it ended.
             if (started != "true") endVisit()

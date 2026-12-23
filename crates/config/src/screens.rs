@@ -327,9 +327,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -404,7 +406,9 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
         val view = view ?: ComposeView(activity).apply {
             // The page and its screens leave the window for a moment as a sheet opens or closes.
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { ShownScreen() }
+            // The state ends with this host. Android would otherwise give it to the next one, whose keys
+            // start again, so a page would show what the user typed on another.
+            setContent { CompositionLocalProvider(LocalSaveableStateRegistry provides null) { ShownScreen() } }
         }.also { view = it }
         if (view.parent !== frame) {
             (view.parent as? ViewGroup)?.removeView(view)
