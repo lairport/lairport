@@ -1,6 +1,8 @@
-# Checks the iOS, Android, and desktop apps on every push and pull request, without a phone
-# toolchain: the native files match lairport.toml, crates/shared passes its tests, and the app's
-# Rust compiles. Written by `lairport init`; change it as you like.
+# Checks the native apps on every push and pull request, without a phone toolchain: the native
+# files match lairport.toml, crates/shared passes its tests, and the app's Rust compiles for the
+# desktop. A change that touches no native file skips the check, and a required check still passes.
+# It does not compile Rust for phones, Kotlin or Swift, and it does not open the app.
+# lairport-android.yml builds the Android app. Written by `lairport init`; change it as you like.
 name: Lairport
 
 on:
@@ -11,43 +13,103 @@ on:
 permissions:
     contents: read
 
+# A new push to a pull request stops its older run. Each push to main keeps its own.
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
 
 jobs:
+    changes:
+        name: Native changes
+        runs-on: ubuntu-latest
+        outputs:
+            native: ${{ steps.diff.outputs.native }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            # Add the paths of other crates that apps/native uses. Without a commit to compare
+            # with, as on a first push, git fails and the check runs.
+            - name: Look for native changes
+              id: diff
+              env:
+                  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+              run: |
+                  if git diff --name-only --exit-code "$BASE" HEAD -- \
+                      lairport.toml apps/native/ crates/shared/ resources/native/ Cargo.toml Cargo.lock \
+                      .cargo/ .agents/ .claude/ 'vite.config.*' .github/workflows/lairport.yml
+                  then
+                      echo "native=false" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "native=true" >> "$GITHUB_OUTPUT"
+                  fi
+
     native:
         name: Lairport
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
         runs-on: ubuntu-latest
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            # Cargo downloads paid plugins with this; add it under Settings, Secrets if you use one.
-            LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+            CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
         steps:
             - uses: actions/checkout@v7
 
-            - uses: dtolnay/rust-toolchain@stable
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
 
-            - uses: Swatinem/rust-cache@v2
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   cache-on-failure: true
 
-            # The desktop app's WebView, which the app's Rust compiles against on Linux.
-            - name: Install the WebView
-              run: |
-                  sudo apt-get update -q
-                  sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-
+            # The version that wrote your native files, which `lairport sync` records.
             - name: Install lairport
-              run: cargo install lairport --version {{CLI_VERSION}} --locked
+              run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
 
             - name: Native files match lairport.toml
               run: lairport sync --check
 
+            # Pull requests from forks and Dependabot don't get your secrets.
+            - name: Look for paid plugins
+              id: plugins
+              env:
+                  HAS_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN != '' }}
+              run: |
+                  if [ "$HAS_TOKEN" = false ] && grep -Eq 'registry *= *"lairport"' apps/native/Cargo.toml; then
+                      echo "::notice title=Rust not checked::This app uses a paid plugin, and this run has no LAIRPORT_CLOUD_TOKEN to download it with. Add the secret under Settings, Secrets and variables, Actions."
+                      echo "compile=false" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "compile=true" >> "$GITHUB_OUTPUT"
+                  fi
+
+            # Paid plugins need a token: add a read-only one from your Lairport dashboard as the
+            # secret LAIRPORT_CLOUD_TOKEN. Only this step sees it, so the later ones run offline.
+            - name: Download crates
+              if: steps.plugins.outputs.compile == 'true'
+              env:
+                  LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+              run: |
+                  cargo fetch
+                  cd apps/native && cargo fetch
+
+            # The desktop app's WebView, which the app's Rust compiles against on Linux.
+            - name: Install the WebView
+              if: steps.plugins.outputs.compile == 'true'
+              run: |
+                  sudo apt-get update -q
+                  sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
             - name: Test crates/shared
+              if: steps.plugins.outputs.compile == 'true'
+              env:
+                  CARGO_NET_OFFLINE: 'true'
               run: cargo test -p shared
 
             - name: Check the app's Rust
-              run: cargo check -p native
+              if: steps.plugins.outputs.compile == 'true'
+              env:
+                  CARGO_NET_OFFLINE: 'true'
+              run: cd apps/native && cargo check
