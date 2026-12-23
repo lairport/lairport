@@ -50,6 +50,11 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The default features leave out `oauth`.
+      - name: Lint lairport-laravel with every feature
+        if: runner.os == 'Linux'
+        run: cargo clippy -p lairport-laravel --all-features --all-targets --locked -- -D warnings
+
       # lairport-cli, the CLI's name before 0.6, is outside the workspace: its `lairport` binary
       # would collide with crates/cli's.
       - name: Lint lairport-cli
@@ -70,6 +75,9 @@ jobs:
           env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u NDK_HOME -u ANDROID_NDK_HOME HOME="$home" USERPROFILE="$home" \
             LOCALAPPDATA="$home" cargo test --workspace --locked "${skip[@]}"
           [[ "$RUNNER_OS" != Windows ]] || cargo test -p lairport --locked --lib --bins
+
+      - name: Test lairport-laravel with every feature
+        run: cargo test -p lairport-laravel --all-features --locked
 
       - name: The CLI's end-to-end tests on Windows (alpha)
         if: runner.os == 'Windows'
@@ -192,6 +200,12 @@ jobs:
         run: node --test tests/visual/report.test.mjs
 
       - run: npm ci
+
+      # The script that every app puts in its pages, against the Inertia that `npm ci` installed.
+      - name: Test the app's page script
+        working-directory: .
+        run: node --test crates/config/tests/page/
+
       - run: npm test
       - run: npm run types:check
       - run: npm run build

@@ -58,11 +58,11 @@ export const plans = {
         { dark: false },
         // Native code answers the app's own pages, and nothing on another origin.
         { visit: '/dashboard' },
-        { invoke: 'plugin:app|version', allowed: true, label: "The app's own pages can call native code" },
+        { invoke: 'plugin:os|locale', allowed: true, label: "The app's own pages can call native code" },
         // A debug build loads the other origin in the app; a release build sends an http page on
         // another host to the browser instead, so there's nothing to check in the app.
         { debug: true, visit: '{other}/__lairport/insets', expect: '^/__lairport/insets$' },
-        { debug: true, invoke: 'plugin:app|version', allowed: false, label: 'A page on another origin cannot call native code' },
+        { debug: true, invoke: 'plugin:os|locale', allowed: false, label: 'A page on another origin cannot call native code' },
         // Safe areas and the keyboard: the page clears the system bars, 100vh is the window, and a
         // focused field at the bottom stays above the keyboard. Back on the app's own origin first,
         // where its session cookie is.
