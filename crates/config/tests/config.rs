@@ -3121,6 +3121,66 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
     assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; lairport/"));
 }
 
+/// iOS knew six errors, so a bad certificate left a blank page, and neither phone told a broken
+/// certificate or a server that is down from a phone that is offline.
+#[test]
+fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    let failures = between(&ios, "final class LairportLoadFailures", "\nclass LairportPlugin");
+    let failed = between(failures, "didFailProvisionalNavigation navigation: WKNavigation!, withError", "\n    }\n");
+    assert!(failed.contains("error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled,"), "{failed}");
+    assert!(!ios.contains("NSURLErrorNotConnectedToInternet"), "{failed}");
+    for code in ["SecureConnectionFailed", "ServerCertificateHasBadDate", "ServerCertificateUntrusted"] {
+        assert!(failed.contains(&format!("NSURLError{code}")), "{code} in {failed}");
+    }
+    assert!(failed.contains(r#"certificate.contains(error.code) ? "secure" : "offline""#), "{failed}");
+    // Tauri still decides about each answer, and the status waits for the page to finish.
+    let answer = between(failures, "decidePolicyFor navigationResponse", "\n    }\n");
+    assert!(answer.contains("!answersForm && (502...504).contains(status)"), "{answer}");
+    assert!(answer.contains("decidePolicyFor: navigationResponse, decisionHandler: decisionHandler)"), "{answer}");
+    let finished = between(failures, "didFinish navigation: WKNavigation!", "\n    }\n");
+    assert!(finished.contains("tauri?.webView?(webView, didFinish: navigation)"), "{finished}");
+    assert!(finished.contains("script[data-page]") && finished.contains(r#"reason: "busy""#), "{finished}");
+
+    let android = config.android_plugin();
+    let survivor = between(&android, "    private inner class Survivor(", "\n    }\n\n    @Command");
+    // Images fail here too, so only the page that is loading counts, and nothing proceeds.
+    let ssl = between(survivor, "override fun onReceivedSslError(", "\n        }\n");
+    let page_only = ssl.find("if (url != loading) return").unwrap();
+    assert!(page_only < ssl.find(r#"view.loadUrl(offlineAddress(url, "secure"))"#).unwrap(), "{ssl}");
+    assert!(!android.contains("handler.proceed"), "{ssl}");
+    let status = between(survivor, "override fun onReceivedHttpError(", "\n        }\n");
+    assert!(
+        status.contains(r#"request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504"#),
+        "{status}"
+    );
+    let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
+    assert!(finished.contains("script[data-page]"), "{finished}");
+    assert!(finished.contains(r#"offlineAddress(url, "busy")"#), "{finished}");
+}
+
+/// The direct check ran for up to 5 seconds and then left, whatever the page had done by then.
+#[test]
+fn the_direct_check_leaves_only_a_load_that_showed_no_page() {
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    let check = between(&plugins, "fn check_server<", "\n}\n");
+    assert!(check.contains("let load = LOAD.fetch_add(1, Ordering::SeqCst) + 1;"), "{check}");
+    let steps = [
+        "if reachable(&url) || LOAD.load(Ordering::SeqCst) != load {",
+        "if SHOWN.load(Ordering::SeqCst) == load {",
+        "webview.navigate(offline_page_for(&url))",
+    ];
+    let places: Vec<usize> = steps.iter().map(|step| check.find(step).expect(step)).collect();
+    assert!(places.is_sorted(), "{check}");
+    // On the desktop it starts with the navigation, as macOS and Linux name a load `Started` only
+    // once the server has answered.
+    let offline = between(&plugins, "fn offline<", "\n}\n");
+    let navigation = between(offline, ".on_navigation(", "        })\n");
+    assert!(navigation.contains("if cfg!(desktop) {\n                check_server(webview, url);"), "{navigation}");
+    assert!(offline.contains("PageLoadEvent::Started if cfg!(mobile) => check_server("), "{offline}");
+}
+
 /// A tab tapped on the offline page opened an address on the offline page's own host, and that
 /// address became the tab's last page.
 #[test]

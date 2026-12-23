@@ -444,22 +444,34 @@ class LairportKeepAwakeArgs: Decodable {
 // type is the SDK's.
 #if compiler(>=6.0)
 typealias LairportNavigationAnswer = @MainActor (WKNavigationActionPolicy) -> Void
+typealias LairportResponseAnswer = @MainActor (WKNavigationResponsePolicy) -> Void
 #else
 typealias LairportNavigationAnswer = (WKNavigationActionPolicy) -> Void
+typealias LairportResponseAnswer = (WKNavigationResponsePolicy) -> Void
 #endif
 
 /// Hears the WebView's failed loads and new pages alongside Tauri's own navigation handling, which
-/// it passes everything else to. A page that can't reach its server never starts, so this is where
-/// it fails.
+/// it passes everything else to. A page that can't load shows the offline page, which returns to it
+/// once its server answers.
 final class LairportLoadFailures: NSObject, WKNavigationDelegate {
     private let tauri: WKNavigationDelegate?
-    private let failed: (URL) -> Void
     private let started: () -> Void
+    // Whether the page that is loading answers a form, which can't be asked for again by its address.
+    private var answersForm = false
+    // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
+    private var busy: URL?
 
-    init(tauri: WKNavigationDelegate?, failed: @escaping (URL) -> Void, started: @escaping () -> Void) {
+    init(tauri: WKNavigationDelegate?, started: @escaping () -> Void) {
         self.tauri = tauri
-        self.failed = failed
         self.started = started
+    }
+
+    // The offline page's address, standing in for `url`. Its `reason` picks the text it shows.
+    private func offlinePage(for url: URL, reason: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let to = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        return "lairport://localhost/?to=\(to)&reason=\(reason)"
     }
 
     // Tauri hears only a load's address, not its frame, so it would open an iframe's page in the
@@ -471,10 +483,34 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
             ["http", "https", "about", "data", "blob"].contains(scheme) {
             return decisionHandler(.allow)
         }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            answersForm = (navigationAction.request.httpMethod ?? "GET") != "GET"
+            busy = nil
+        }
         let asked: Void? = tauri?.webView?(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
         if asked == nil {
             decisionHandler(.allow)
         }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping LairportResponseAnswer) {
+        if navigationResponse.isForMainFrame {
+            let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode ?? 200
+            busy = !answersForm && (502...504).contains(status) ? navigationResponse.response.url : nil
+        }
+        let asked: Void? = tauri?.webView?(webView, decidePolicyFor: navigationResponse, decisionHandler: decisionHandler)
+        if asked == nil {
+            decisionHandler(.allow)
+        }
+    }
+
+    // A 503 with an Inertia page is the app's own error page, so it stays.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tauri?.webView?(webView, didFinish: navigation)
+        guard let url = busy else { return }
+        busy = nil
+        let page = offlinePage(for: url, reason: "busy")
+        webView.evaluateJavaScript("if (!document.querySelector('script[data-page]')) location.replace('\(page)')")
     }
 
     // A full load replaced the page, which Inertia's visits don't.
@@ -493,15 +529,21 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         tauri?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+        // WebKit reports a download, or a link that opened in the browser, in its own domain, and a
+        // load another one replaced as cancelled. Neither is a page that failed.
         let error = error as NSError
-        let offline = [
-            NSURLErrorNotConnectedToInternet, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
-            NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
-        ]
-        guard error.domain == NSURLErrorDomain, offline.contains(error.code),
+        guard error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled,
             let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
             ["http", "https"].contains(url.scheme ?? "") else { return }
-        failed(url)
+        let certificate = [
+            NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+            NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
+        ]
+        let reason = certificate.contains(error.code) ? "secure" : "offline"
+        if let page = URL(string: offlinePage(for: url, reason: reason)) {
+            webView.load(URLRequest(url: page))
+        }
     }
 }
 
@@ -565,15 +607,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     override func load(webview: WKWebView) {
         self.webview = webview
-        // A page that can't reach the server shows the offline page, which returns once it answers.
-        loadFailures = LairportLoadFailures(tauri: webview.navigationDelegate, failed: { [weak webview] url in
-            var allowed = CharacterSet.alphanumerics
-            allowed.insert(charactersIn: "-._~")
-            let to = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-            if let page = URL(string: "lairport://localhost/?to=\(to)") {
-                webview?.load(URLRequest(url: page))
-            }
-        }, started: { [weak self] in
+        loadFailures = LairportLoadFailures(tauri: webview.navigationDelegate, started: { [weak self] in
             // The page that asked for these is gone, and the new one can't take them back.
             UIApplication.shared.isIdleTimerDisabled = false
             self?.hideScannerCancel()
@@ -2158,18 +2192,54 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
     }
 
-    // Tauri's own client, with the renderer's end handled and the saved page restored. Every other
+    // The offline page's address, standing in for `url`. Its `reason` picks the text it shows.
+    private fun offlineAddress(url: String, reason: String) = "http://lairport.localhost/?to=${Uri.encode(url)}&reason=$reason"
+
+    // Tauri's own client, with the renderer's end handled, the saved page restored, and the offline
+    // page in place of a page without a secure connection or from a server that is down. Every other
     // call goes to Tauri's, which serves the app's own pages and reports each visit.
     private inner class Survivor(private val tauri: WebViewClient) : WebViewClient() {
+        // The page that is loading, which Android asks for on another thread. Addresses here have
+        // no fragment, as the server never gets it.
+        @Volatile private var loading: String? = null
+        // The page whose certificate failed, until it loads again.
+        @Volatile private var insecure: String? = null
+        // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
+        @Volatile private var busy: String? = null
+
+        private fun loads(request: WebResourceRequest) {
+            if (!request.isForMainFrame) return
+            val url = request.url.toString().substringBefore('#')
+            loading = url
+            busy = null
+            if (insecure == url) insecure = null
+        }
+
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = renderProcessGone(view)
         override fun onPageFinished(view: WebView, url: String) {
+            val page = url.substringBefore('#')
+            // The offline page is already on its way. Tauri's report would send it there again,
+            // without the reason.
+            if (page == insecure) return
             tauri.onPageFinished(view, url)
-            restore(view, url)
+            if (page != busy) return restore(view, url)
+            busy = null
+            // A 503 with an Inertia page is the app's own error page, so it stays.
+            val offline = org.json.JSONObject.quote(offlineAddress(url, "busy"))
+            view.evaluateJavascript(
+                "(() => { if (document.querySelector('script[data-page]')) return false; location.replace($offline); return true; })()",
+            ) { left -> if (left != "true") restore(view, url) }
         }
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            tauri.shouldInterceptRequest(view, request)
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-            tauri.shouldOverrideUrlLoading(view, request)
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            loads(request)
+            return tauri.shouldInterceptRequest(view, request)
+        }
+        // Android asks here, and not above, for the address a page redirects to.
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val taken = tauri.shouldOverrideUrlLoading(view, request)
+            if (!taken) loads(request)
+            return taken
+        }
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = tauri.onPageStarted(view, url, favicon)
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
             tauri.doUpdateVisitedHistory(view, url, isReload)
@@ -2177,12 +2247,24 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         override fun onPageCommitVisible(view: WebView, url: String) = tauri.onPageCommitVisible(view, url)
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
             tauri.onReceivedError(view, request, error)
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             tauri.onReceivedHttpError(view, request, response)
+            // The answer to a form can't be asked for again by its address.
+            if (request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504) {
+                busy = request.url.toString().substringBefore('#')
+            }
+        }
         override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) =
             tauri.onFormResubmission(view, dontResend, resend)
-        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) =
+        // Tauri's client cancels the load, and nothing here offers a way past the certificate. An
+        // image or script from another server fails here too, which leaves the page as it is.
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
             tauri.onReceivedSslError(view, handler, error)
+            val url = error.url.substringBefore('#')
+            if (url != loading) return
+            insecure = url
+            view.loadUrl(offlineAddress(url, "secure"))
+        }
         override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) =
             tauri.onReceivedClientCertRequest(view, request)
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) =
@@ -5664,62 +5746,105 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 .expect("a static response");
             responder.respond(page);
         })
+        // On macOS and Linux a load is `Started` only once the server has answered, so on the desktop
+        // the check starts with the navigation.
+        .on_navigation(|webview, url| {
+            if cfg!(desktop) {
+                check_server(webview, url);
+            }
+            true
+        })
         .on_page_load(|webview, payload| {
-            let url = payload.url().clone();
-            let host = url.host_str().unwrap_or_default();
-            // On Android a page whose server accepts the connection but never answers, as on a
-            // network with no data, ends on Chromium's error page; it goes to the offline page.
-            if cfg!(target_os = "android")
-                && payload.event() == tauri::webview::PageLoadEvent::Finished
-                && matches!(url.scheme(), "http" | "https")
-                && !host.ends_with(".localhost")
-            {
-                if let Ok(mut page) = tauri::Url::parse(offline_page()) {
-                    page.query_pairs_mut().append_pair("to", url.as_str());
-                    let to = serde_json::Value::from(page.as_str());
-                    // Android WebView's error page is the only page served as `chrome-error:`.
-                    let script = format!("if (location.protocol === 'chrome-error:') location.replace({to});");
-                    // A script sent as the error page finishes is often dropped, so it goes again;
-                    // once the offline page shows, the later ones do nothing.
-                    let webview = webview.clone();
-                    std::thread::spawn(move || {
-                        for wait in [0, 250, 750] {
-                            std::thread::sleep(std::time::Duration::from_millis(wait));
-                            let _ = webview.eval(&script);
-                        }
-                    });
-                }
+            // On iOS the app's own plugin hears a page fail.
+            if cfg!(target_os = "ios") {
                 return;
             }
-            // On iOS a page that can't reach the server never starts; the app's own plugin hears it fail.
-            if cfg!(target_os = "ios")
-                || payload.event() != tauri::webview::PageLoadEvent::Started
-                || !matches!(url.scheme(), "http" | "https")
-                || host.ends_with(".localhost")
-            {
-                return;
-            }
-            // Behind a proxy, the WebView reaches the server where a direct connection can't, so
-            // once the offline page has seen it answer, the WebView's own error handling decides.
-            if WEBVIEW_REACHES_SERVER.load(Ordering::Relaxed) {
-                return;
-            }
-            // Checking waits on the network, so it happens off the main thread.
-            let webview = webview.clone();
-            std::thread::spawn(move || {
-                if reachable(&url) {
-                    return;
+            match payload.event() {
+                tauri::webview::PageLoadEvent::Started if cfg!(mobile) => check_server(webview, payload.url()),
+                tauri::webview::PageLoadEvent::Started => SHOWN.store(LOAD.load(Ordering::SeqCst), Ordering::SeqCst),
+                tauri::webview::PageLoadEvent::Finished => {
+                    if cfg!(mobile) {
+                        SHOWN.store(LOAD.load(Ordering::SeqCst), Ordering::SeqCst);
+                    }
+                    leave_error_page(webview, payload.url());
                 }
-                if let Ok(mut page) = tauri::Url::parse(offline_page()) {
-                    page.query_pairs_mut().append_pair("to", url.as_str());
-                    let _ = webview.navigate(page);
-                }
-            });
+            }
         })
         .build()
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
+/// Each full load gets the next number. `SHOWN` is the last one that put a page on screen.
+static LOAD: AtomicUsize = AtomicUsize::new(0);
+static SHOWN: AtomicUsize = AtomicUsize::new(0);
+
+/// Opens the offline page when a direct connection to the server behind `url` fails, which is
+/// sooner than the WebView's own time limit. It acts only while that load is still the present
+/// one and has shown no page, so it never takes a page away.
+fn check_server<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) {
+    let load = LOAD.fetch_add(1, Ordering::SeqCst) + 1;
+    // Behind a proxy, the WebView reaches the server where a direct connection can't, so once the
+    // offline page has seen it answer, the WebView's own error handling decides.
+    if !on_a_server(url) || WEBVIEW_REACHES_SERVER.load(Ordering::Relaxed) {
+        return;
+    }
+    // A link to a place on the same page is a navigation too on the desktop, but loads nothing.
+    if cfg!(desktop) && url.fragment().is_some() {
+        return;
+    }
+    // Checking waits on the network, so it happens off the main thread.
+    let (webview, url) = (webview.clone(), url.clone());
+    std::thread::spawn(move || {
+        if reachable(&url) || LOAD.load(Ordering::SeqCst) != load {
+            return;
+        }
+        if SHOWN.load(Ordering::SeqCst) == load {
+            return leave_error_page(&webview, &url);
+        }
+        // On macOS and Linux an iframe's page is a navigation too. It can fail only inside a page of
+        // a server, which then stays, unless the WebView says it is loading `url` itself.
+        let iframe = cfg!(any(target_os = "macos", target_os = "linux"))
+            && webview.url().is_ok_and(|page| on_a_server(&page) && page != url);
+        if !iframe {
+            let _ = webview.navigate(offline_page_for(&url));
+        }
+    });
+}
+
+/// Goes from the WebView's own error page to the offline page. Any other page stays.
+fn leave_error_page<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &tauri::Url) {
+    if !on_a_server(url) {
+        return;
+    }
+    let to = serde_json::Value::from(offline_page_for(url).as_str());
+    // Chromium's error page is the only page served as `chrome-error:`. WebKit's on Linux is an
+    // `about:` page.
+    let is_error = "['chrome-error:', 'about:'].includes(location.protocol)";
+    let script = format!("if ({is_error}) location.replace({to});");
+    // A script sent as the error page finishes is often dropped, so it goes again; once the
+    // offline page shows, the later ones do nothing.
+    let webview = webview.clone();
+    std::thread::spawn(move || {
+        for wait in [0, 250, 750] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let _ = webview.eval(&script);
+        }
+    });
+}
+
+/// Whether `url` is a server's page, not one the app serves itself.
+fn on_a_server(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    matches!(url.scheme(), "http" | "https") && !host.ends_with(".localhost")
+}
+
+/// The offline page's address, standing in for the page at `url`.
+fn offline_page_for(url: &tauri::Url) -> tauri::Url {
+    let mut page = tauri::Url::parse(offline_page()).expect("a valid address");
+    page.query_pairs_mut().append_pair("to", url.as_str());
+    page
+}
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Whether the offline page reached the server through the WebView while a direct connection
 /// couldn't, as on a network that only allows its HTTP proxy.
