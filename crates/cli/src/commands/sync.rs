@@ -77,7 +77,7 @@ pub fn plan(project: &Project, config: &Config) -> Result<Plan> {
 }
 
 /// The plan for an app whose files come from the `recorded` version, with `others` to write too.
-fn plan_with(
+pub fn plan_with(
     project: &Project,
     config: &Config,
     recorded: Option<Version>,
@@ -496,7 +496,7 @@ pub fn wanted_version(plugin: &Plugin) -> &'static str {
 
 /// Raises a dependency that allows a version below `wanted`, a `=` pin included, and returns the
 /// requirement it had. A `path`, `git` or `workspace` dependency is the developer's own.
-fn raise(item: &mut Item, wanted: &str) -> Option<String> {
+pub fn raise(item: &mut Item, wanted: &str) -> Option<String> {
     requirement(item)?;
     let version = if item.is_str() { item } else { item.as_table_like_mut()?.get_mut("version")? };
     let old = version.as_str()?.to_owned();

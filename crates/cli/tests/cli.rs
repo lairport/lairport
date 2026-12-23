@@ -3938,7 +3938,289 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
         .success()
         .stderr(predicate::str::contains("lairport.toml is valid."))
         .stderr(predicate::str::contains("names from before").not());
-    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains("already uses the Lairport 0.6 names"));
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("upgrade").assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+}
+
+/// What `upgrade` prints when there is nothing to do.
+const ALREADY_CURRENT: &str = concat!("This app already uses Lairport ", env!("CARGO_PKG_VERSION"), ".");
+
+/// The files `upgrade` may change.
+const UPGRADED: [&str; 7] =
+    ["apps", "crates", ".agents", "lairport.toml", "Cargo.toml", "package.json", ".github/workflows/lairport.yml"];
+
+/// Gives an app from `init` the versions an older `init` wrote, and no record of the CLI.
+fn age(root: &Path, library: &str, core: &str) {
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {text}");
+        std::fs::write(root.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("Cargo.toml", &new_dependency(), library);
+    edit("package.json", concat!("\"^", env!("CARGO_PKG_VERSION"), "\""), &format!("\"{core}\""));
+    std::fs::remove_file(root.join(VERSION_FILE)).unwrap();
+}
+
+/// The `lairport` dependency `init` wrote since 0.6.
+fn library(version: &str) -> String {
+    format!("lairport = {{ package = \"lairport-laravel\", version = \"{version}\" }}")
+}
+
+#[test]
+fn upgrade_moves_an_app_from_every_release_to_this_version() {
+    // The release, the version `init` gave the library, and the one it gave @lairport/core.
+    for (release, crate_version, core) in [
+        ("0.5.0", "", "^0.3.0"),
+        ("0.6.0-rc.1", "0.6.0-rc.1", "^0.6.0-rc.1"),
+        ("0.6.0-rc.2", "0.6.0-rc.2", "^0.6.0-rc.2"),
+        ("0.6.0", "0.6", "^0.6.0"),
+        ("0.6.1", "0.6", "^0.6.1"),
+        ("0.7.0", "0.7", "^0.7.0"),
+        ("0.8.0", "0.8", "^0.8.0"),
+        ("0.8.1", "0.8", "^0.8.1"),
+        ("0.9.0", "0.9", "^0.9.0"),
+        ("0.9.1", "0.9", "^0.9.1"),
+        ("0.10.0", "0.10", "^0.10.0"),
+        ("0.11.0", "0.11", "^0.11.0"),
+        ("0.11.1", "0.11", "^0.11.1"),
+        ("0.12.0", "0.12", "^0.12.0"),
+        ("0.12.1", "0.12", "^0.12.1"),
+        ("0.12.2", "0.12", "^0.12.2"),
+        ("0.13.0", "0.13", "^0.13.0"),
+        ("0.13.1", "0.13", "^0.13.1"),
+    ] {
+        let app = laravel_app();
+        let root = app.path();
+        init(root);
+        let line = if crate_version.is_empty() { "lairport = \"0.3\"".to_owned() } else { library(crate_version) };
+        age(root, &line, core);
+
+        cli(root)
+            .args(["upgrade", "--no-install"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("Upgraded this app"))
+            .stderr(
+                predicate::str::contains(concat!("to ", env!("CARGO_PKG_VERSION"), "."))
+                    .or(predicate::str::contains(concat!("to Lairport ", env!("CARGO_PKG_VERSION"), "."))),
+            )
+            .stderr(predicate::str::contains("moved from").not());
+        let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains(&new_dependency()), "{release}: {cargo}");
+        let package = std::fs::read_to_string(root.join("package.json")).unwrap();
+        let wanted = concat!("\"@lairport/core\": \"^", env!("CARGO_PKG_VERSION"), "\"");
+        assert!(package.contains(wanted), "{release}: {package}");
+        assert_eq!(std::fs::read_to_string(root.join(VERSION_FILE)).unwrap(), RECORD);
+        cli(root).args(["sync", "--check"]).assert().success();
+
+        let upgraded = snapshot(root, &UPGRADED);
+        cli(root)
+            .args(["upgrade", "--no-install"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(ALREADY_CURRENT));
+        assert!(snapshot(root, &UPGRADED) == upgraded, "{release}: the second run changed a file");
+    }
+}
+
+#[test]
+fn upgrade_names_the_release_and_lists_its_commands_in_a_dry_run() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    age(root, &library("0.9"), "^0.9.1");
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.9.1")).unwrap();
+    let before = snapshot(root, &UPGRADED);
+    let output = cli(root).args(["upgrade", "--dry-run", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["changes"], serde_json::json!(["update Cargo.toml", "update package.json"]));
+    assert_eq!(
+        report["commands"],
+        serde_json::json!(["lairport sync", "cargo update -p lairport-laravel", "npm install"])
+    );
+    cli(root)
+        .args(["upgrade", "--dry-run", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  run cargo update -p lairport-laravel"))
+        .stderr(predicate::str::contains("npm install").not());
+    assert!(snapshot(root, &UPGRADED) == before, "--dry-run writes nothing");
+
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(concat!(
+            "Upgraded this app from Lairport 0.9 to ",
+            env!("CARGO_PKG_VERSION"),
+            "."
+        )))
+        .stderr(predicate::str::contains("npm install"))
+        .stderr(predicate::str::contains("git diff"));
+}
+
+/// A `Cargo.lock` that holds one crate from crates.io.
+fn locked(name: &str, version: &str) -> String {
+    format!(
+        "version = 4\n\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    )
+}
+
+#[test]
+fn upgrade_refuses_an_app_newer_than_the_cli() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join(VERSION_FILE), "99.0.0\n").unwrap();
+    let refuse = |message: &str| {
+        let before = snapshot(root, &UPGRADED);
+        cli(root)
+            .arg("upgrade")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("project::older_cli"))
+            .stderr(predicate::str::contains(message))
+            .stderr(predicate::str::contains("cargo install lairport --version 99.0.0 --locked"));
+        assert!(snapshot(root, &UPGRADED) == before, "upgrade changed a file");
+    };
+    refuse("this app's native files come from Lairport 99.0.0");
+    // Without a record, the packages say it.
+    std::fs::write(root.join(VERSION_FILE), RECORD).unwrap();
+    age(root, &library("99.0"), "^99.0.0");
+    refuse("this app uses lairport-laravel 99.0.0, and this is Lairport");
+}
+
+#[test]
+fn upgrade_refuses_an_app_it_cannot_move() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    for (from, to, code) in [
+        (new_dependency(), "mobile = { package = \"laravel-rust-mobile\", version = \"0.1\" }", "upgrade::too_old"),
+        ("version = \"0.5\"".to_owned(), "version = \"0.1.4\"", "upgrade::laravel_rust_outdated"),
+    ] {
+        assert!(cargo.contains(&from), "{cargo}");
+        std::fs::write(root.join("Cargo.toml"), cargo.replace(&from, to)).unwrap();
+        cli(root).arg("upgrade").assert().code(1).stderr(predicate::str::contains(code));
+    }
+}
+
+#[test]
+fn upgrade_keeps_path_and_exact_pins() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    age(root, &library("=0.9.1"), "0.9.1");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let (cargo, package) = (read("Cargo.toml"), read("package.json"));
+    let kept = |assert: assert_cmd::assert::Assert| {
+        assert
+            .success()
+            .stderr(predicate::str::contains("Kept `lairport-laravel` at `=0.9.1` in Cargo.toml"))
+            .stderr(predicate::str::contains("Kept `@lairport/core` at `0.9.1` in package.json"))
+            .stderr(predicate::str::contains(ALREADY_CURRENT).not());
+        assert_eq!((read("Cargo.toml"), read("package.json")), (cargo.clone(), package.clone()));
+    };
+    kept(cli(root).arg("upgrade").assert());
+    // Cargo cannot move a pinned crate, so it does not run.
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.9.1")).unwrap();
+    kept(cli(root).arg("upgrade").assert());
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+
+    let own = "lairport = { package = \"lairport-laravel\", path = \"../laravel\", version = \"0.9\" }";
+    std::fs::write(root.join("Cargo.toml"), cargo.replace(&library("=0.9.1"), own)).unwrap();
+    std::fs::write(root.join("package.json"), package.replace("\"0.9.1\"", "\"file:../core\"")).unwrap();
+    let before = snapshot(root, &UPGRADED);
+    cli(root)
+        .arg("upgrade")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Kept").not())
+        .stderr(predicate::str::contains(ALREADY_CURRENT));
+    assert!(snapshot(root, &UPGRADED) == before);
+}
+
+#[test]
+fn upgrade_raises_the_workspace_around_the_app() {
+    let parent = tempfile::tempdir().unwrap();
+    let app = laravel_app();
+    let shop = parent.path().join("examples/shop");
+    std::fs::create_dir_all(shop.parent().unwrap()).unwrap();
+    std::fs::rename(app.path(), &shop).unwrap();
+    let workspace = parent.path().join("Cargo.toml");
+    std::fs::write(&workspace, "[workspace]\nmembers = [\"examples/shop\", \"apps/mobile\"]\n").unwrap();
+    init(&shop);
+    age(&shop, "lairport = { workspace = true }", "^0.9.1");
+    let text = std::fs::read_to_string(&workspace).unwrap();
+    std::fs::write(&workspace, format!("{text}\n[workspace.dependencies]\n{}\n", library("0.9"))).unwrap();
+
+    cli(&shop)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Updated ../../Cargo.toml."));
+    let raised = std::fs::read_to_string(&workspace).unwrap();
+    assert!(raised.contains(&new_dependency()), "{raised}");
+    assert!(raised.contains("\"apps/mobile\""), "another app's member stays: {raised}");
+    let cargo = std::fs::read_to_string(shop.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("lairport = { workspace = true }"), "{cargo}");
+}
+
+#[test]
+#[cfg(unix)]
+fn upgrade_names_a_failed_cargo_update() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    age(root, &library("0.9"), "^0.9.1");
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.9.1")).unwrap();
+    std::fs::write(root.join("package-lock.json"), "{ \"@lairport/core\": \"^0.9.1\" }\n").unwrap();
+    let bin = TempDir::new().unwrap();
+    let script = |name: &str, text: &str| {
+        let path = bin.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\necho \"{name} $*\" >> commands.log\n{text}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
+    let upgrade = || {
+        let mut command = cli(root);
+        command.arg("upgrade").env("PATH", &path);
+        command
+    };
+
+    script("cargo", "echo 'no matching package' >&2; exit 101");
+    script("npm", "echo 'npm is offline' >&2; exit 1");
+    upgrade()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("no matching package"))
+        .stderr(predicate::str::contains("upgrade::cannot_update"))
+        .stderr(predicate::str::contains("`cargo update -p lairport-laravel` failed, so Cargo.lock still has 0.9.1"));
+
+    // The next run goes on with what is left.
+    script("cargo", &format!("sed -i.bak 's/0\\.9\\.1/{}/' Cargo.lock", env!("CARGO_PKG_VERSION")));
+    upgrade()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("npm is offline"))
+        .stderr(predicate::str::contains("upgrade::install_failed"))
+        .stderr(predicate::str::contains("`npm install` failed, so node_modules still has the old @lairport/core"));
+    cli(root)
+        .args(["upgrade", "--no-install"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("still has an older @lairport/core than package.json asks for"));
+
+    script("npm", concat!("echo '\"@lairport/core\": \"^", env!("CARGO_PKG_VERSION"), "\"' > package-lock.json"));
+    upgrade().assert().success().stderr(predicate::str::contains("Upgraded this app"));
+    upgrade().assert().success().stderr(predicate::str::contains(ALREADY_CURRENT));
+    assert_eq!(
+        std::fs::read_to_string(root.join("commands.log")).unwrap(),
+        "cargo update -p lairport-laravel\ncargo update -p lairport-laravel\nnpm install\nnpm install\n"
+    );
 }
 
 #[test]

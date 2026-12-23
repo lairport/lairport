@@ -126,11 +126,14 @@ pub enum Command {
     /// lairport.toml or adding a command; dev runs it for you.
     Sync(SyncArgs),
 
-    /// Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
+    /// Move an app from an earlier release to this version of Lairport.
     ///
-    /// Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to
-    /// resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to
-    /// match. Since Lairport 0.9, every other command stops until the old names are gone.
+    /// Raises lairport-laravel in Cargo.toml and @lairport/core in package.json, regenerates the
+    /// native files as sync does, then runs `cargo update` and your package manager's install.
+    /// An exact version you set for either, and path or git dependencies, stay as they are.
+    ///
+    /// An app from before Lairport 0.5 also gets today's names: mobile.toml moves to lairport.toml,
+    /// apps/mobile to apps/native, and resources/mobile to resources/native.
     Upgrade(UpgradeArgs),
 
     /// Validate lairport.toml and print its schema or generated config.
@@ -923,7 +926,11 @@ pub struct SubmitArgs {
 
 #[derive(Debug, Args)]
 pub struct UpgradeArgs {
-    /// Show the changes without writing anything.
+    /// Update package.json without running `npm install`.
+    #[arg(long)]
+    pub no_install: bool,
+
+    /// Show the changes and the commands to run without doing any of them.
     #[arg(long)]
     pub dry_run: bool,
 }

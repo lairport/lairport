@@ -88,7 +88,7 @@ Documentation: https://docs.lairport.app
 * `build` — Build the app on this machine
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/native from lairport.toml
-* `upgrade` — Move an app to Lairport 0.6: today's names and the lairport-laravel crate
+* `upgrade` — Move an app from an earlier release to this version of Lairport
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
 * `emulator` — Create an Android emulator to run the app on
@@ -442,15 +442,18 @@ Writes tauri.conf.json, capabilities/mobile.json, Info.ios.plist, path-configura
 
 ## `lairport upgrade`
 
-Move an app to Lairport 0.6: today's names and the lairport-laravel crate.
+Move an app from an earlier release to this version of Lairport.
 
-Moves mobile.toml to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native, and updates Cargo.toml, src/app.rs, the Vite config, and .gitignore to match. Since Lairport 0.9, every other command stops until the old names are gone.
+Raises lairport-laravel in Cargo.toml and @lairport/core in package.json, regenerates the native files as sync does, then runs `cargo update` and your package manager's install. An exact version you set for either, and path or git dependencies, stay as they are.
+
+An app from before Lairport 0.5 also gets today's names: mobile.toml moves to lairport.toml, apps/mobile to apps/native, and resources/mobile to resources/native.
 
 **Usage:** `lairport upgrade [OPTIONS]`
 
 ###### **Options:**
 
-* `--dry-run` — Show the changes without writing anything
+* `--no-install` — Update package.json without running `npm install`
+* `--dry-run` — Show the changes and the commands to run without doing any of them
 
 
 

@@ -1,21 +1,30 @@
-//! `lairport upgrade`: moves an app from the names it had before Lairport 0.5 to today's:
-//! `mobile.toml` to `lairport.toml`, `apps/mobile` to `apps/native`, `resources/mobile` to
-//! `resources/native`, and the provider in the server's own code. It also points the `lairport`
-//! dependency at `lairport-laravel`, the library's name since 0.6, when the `lairport` crate
-//! became the CLI.
+//! `lairport upgrade`: moves an app from any earlier Lairport release to this CLI's version. It
+//! raises `lairport-laravel` and `@lairport/core`, writes the native files again, and updates the
+//! lock files. An app from before Lairport 0.5 gets today's names first: `mobile.toml` becomes
+//! `lairport.toml`, `apps/mobile` becomes `apps/native`, `resources/mobile` becomes
+//! `resources/native`, and its `lairport` dependency becomes `lairport-laravel`.
 
 use std::path::Path;
 
 use miette::{IntoDiagnostic, Result, miette};
 use semver::Version;
-use toml_edit::{DocumentMut, Item, value};
+use toml_edit::{DocumentMut, Item, TableLike, value};
 
 use crate::UpgradeArgs;
 use crate::commands::init::{PACKAGE_NAME, package, package_version};
-use crate::commands::sync::{plugin_item, requirement, wanted_version};
-use crate::project::{NATIVE_DIR, Project, RENAMED, cli_version, lowest_version};
-use crate::tauri::{CORE_PACKAGE, CORE_VERSION};
-use crate::ui;
+use crate::commands::sync::{self, plugin_item, raise, requirement, wanted_version};
+use crate::process::Process;
+use crate::project::{
+    NATIVE_DIR, Project, RENAMED, cli_version, laravel_rust_range, laravel_rust_upgrade, lowest_version,
+};
+use crate::tauri::{CORE_PACKAGE, CORE_VERSION, PackageManager};
+use crate::{skill, ui};
+
+/// The library's crate name before Lairport 0.6, when `lairport` became the CLI.
+const OLD_PACKAGE_NAME: &str = "lairport";
+
+/// The library's crate name in `laravel-mobile-cli` 0.1, the CLI before Lairport.
+const FIRST_PACKAGE_NAME: &str = "laravel-rust-mobile";
 
 /// One line when the app depends on the `lairport` crate, the library's name before 0.6, or
 /// `None` when it uses `lairport-laravel`.
@@ -27,17 +36,30 @@ pub fn warning(project: &Project) -> Option<String> {
     })
 }
 
-/// The workspace's `Cargo.toml` and the server crate's, when it has its own, with their text.
+/// The app's `Cargo.toml`, the server crate's when it has its own, and that of the workspace
+/// around the app when it is a member of one, with their text.
 fn cargo_files(project: &Project) -> Vec<(String, String)> {
     let server_dir = project.server_dir();
     let mut paths = vec!["Cargo.toml".to_owned()];
     if !server_dir.is_empty() {
         paths.push(format!("{server_dir}/Cargo.toml"));
     }
+    let own_workspace = std::fs::read_to_string(project.path("Cargo.toml"))
+        .is_ok_and(|text| text.parse::<DocumentMut>().is_ok_and(|doc| doc.contains_key("workspace")));
+    if !own_workspace && let Some((_, prefix)) = project.enclosing_workspace() {
+        paths.push(format!("{}Cargo.toml", "../".repeat(prefix.split('/').count())));
+    }
     paths
         .into_iter()
         .filter_map(|path| Some((path.clone(), std::fs::read_to_string(project.path(&path)).ok()?)))
         .collect()
+}
+
+/// The crate each dependency of a `Cargo.toml` names, under any key, with its entry.
+fn dependencies(doc: &DocumentMut) -> impl Iterator<Item = (&str, &Item)> {
+    let tables = [doc.get("dependencies"), doc.get("workspace").and_then(|w| w.get("dependencies"))];
+    let entries = tables.into_iter().flatten().filter_map(Item::as_table_like).flat_map(|table| table.iter());
+    entries.map(|(key, item)| (item.get("package").and_then(Item::as_str).unwrap_or(key), item))
 }
 
 /// A part of the app that is at another version than this CLI goes with.
@@ -103,34 +125,31 @@ fn named_version(requirement: &str) -> Option<Version> {
 /// The version of the library in the server, under its name today or `lairport`, its name before
 /// 0.6. `init` asks for a minor version, so without a `Cargo.lock` this CLI's own counts as current.
 fn library(project: &Project) -> Option<Version> {
-    let mut texts: Vec<String> = cargo_files(project).into_iter().map(|(_, text)| text).collect();
-    texts.extend(project.enclosing_workspace().and_then(|(manifest, _)| std::fs::read_to_string(manifest).ok()));
-    let versions = texts.iter().filter_map(|text| text.parse::<DocumentMut>().ok()).flat_map(|doc| {
-        let tables = [doc.get("dependencies"), doc.get("workspace").and_then(|w| w.get("dependencies"))];
-        let dependencies = tables.into_iter().flatten().filter_map(Item::as_table_like).flat_map(|table| table.iter());
-        dependencies
-            .filter_map(|(key, item)| {
-                let name = item.get("package").and_then(Item::as_str).unwrap_or(key);
-                if ![PACKAGE_NAME, "lairport"].contains(&name) {
-                    return None;
-                }
-                let requirement = requirement(item)?;
-                if requirement == package_version() && project.locked(name).is_empty() {
-                    return Some(cli_version());
-                }
-                version_in_use(project, name, requirement)
-            })
-            .collect::<Vec<_>>()
+    let files = cargo_files(project);
+    let docs: Vec<DocumentMut> = files.iter().filter_map(|(_, text)| text.parse().ok()).collect();
+    let versions = docs.iter().flat_map(dependencies).filter_map(|(name, item)| {
+        if ![PACKAGE_NAME, OLD_PACKAGE_NAME].contains(&name) {
+            return None;
+        }
+        let requirement = requirement(item)?;
+        if requirement == package_version() && project.locked(name).is_empty() {
+            return Some(cli_version());
+        }
+        version_in_use(project, name, requirement)
     });
     versions.min()
 }
 
 /// The `@lairport/core` version `package.json` asks for.
 fn core(project: &Project) -> Option<Version> {
-    let text = std::fs::read_to_string(project.path("package.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    named_version(&core_requirement(&std::fs::read_to_string(project.path("package.json")).ok()?)?)
+}
+
+/// What a `package.json` asks for as `@lairport/core`, such as `^0.9.1` or `file:../core`.
+fn core_requirement(package_json: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(package_json).ok()?;
     let version = ["dependencies", "devDependencies"].iter().find_map(|table| json.get(table)?.get(CORE_PACKAGE))?;
-    named_version(version.as_str()?)
+    version.as_str().map(str::to_owned)
 }
 
 /// Each workflow that installs a set version of the CLI from crates.io, and that version. The
@@ -179,10 +198,178 @@ enum Change {
     Edit(String, String),
 }
 
+/// An older version of Lairport the developer asks for exactly, which `upgrade` keeps.
+struct Pin {
+    name: &'static str,
+    file: String,
+    requirement: String,
+    /// What to write there to upgrade it too.
+    wanted: String,
+}
+
 pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    let mut changes = Vec::new();
+    let skews = version_skew(&project);
+    refuse_other_apps(&project, &skews)?;
+    let from = older_release(&project, &skews)?;
+    let (changes, pins) = plan(&project)?;
+    let moves = changes.iter().any(|change| matches!(change, Change::Move(..)));
+    // An app that moves to today's names has no apps/native to compare yet.
+    let syncs = moves || !native_files(&project)?.writes.is_empty();
+    let manager = PackageManager::detect(&project.root);
+    let raises_core = changes.iter().any(|change| matches!(change, Change::Edit(path, _) if path == "package.json"));
+    let installs = raises_core || core_lock_is_behind(&project);
 
+    for pin in &pins {
+        ui::warn(format!(
+            "Kept `{}` at `{}` in {}, because you ask for that exact version. Set it to `{}` to upgrade it too.",
+            pin.name, pin.requirement, pin.file, pin.wanted
+        ));
+    }
+    let summary: Vec<String> = changes
+        .iter()
+        .map(|change| match change {
+            Change::Move(old, new) => format!("move {old} to {new}"),
+            Change::Edit(path, _) => format!("update {path}"),
+        })
+        .collect();
+    let locked = locked_behind(&project, &pins);
+    let mut commands: Vec<String> = Vec::new();
+    if syncs {
+        commands.push("lairport sync".to_owned());
+    }
+    commands.extend(locked.iter().map(|(name, _)| cargo_update(name).display()));
+    if installs && !args.no_install {
+        commands.push(manager.install());
+    }
+    ui::data("dry_run", args.dry_run);
+    ui::data("changes", &summary);
+    ui::data("commands", &commands);
+
+    if summary.is_empty() && commands.is_empty() {
+        if installs {
+            ui::warn(format!(
+                "The lock file still has an older {CORE_PACKAGE} than package.json asks for. Run `{}`.",
+                manager.install()
+            ));
+        } else if pins.is_empty() {
+            ui::info(format!(
+                "This app already uses Lairport {}. For a newer release, run `cargo install lairport` first.",
+                cli_version()
+            ));
+        } else {
+            ui::info(format!("The rest of this app already uses Lairport {}.", cli_version()));
+        }
+        return Ok(0);
+    }
+    if args.dry_run {
+        ui::heading("lairport upgrade would:");
+        for line in &summary {
+            eprintln!("  {line}");
+        }
+        for command in &commands {
+            eprintln!("  run {command}");
+        }
+        return Ok(0);
+    }
+
+    apply(&project, &changes)?;
+    if syncs {
+        let mut plan = native_files(&project)?;
+        // `sync` would ask for this very command.
+        plan.moved_from = None;
+        for warning in &plan.warnings {
+            ui::warn(warning);
+        }
+        sync::write(&plan)?;
+        skill::remove_old_files(&project);
+        ui::data("files", plan.writes.iter().map(|(path, _)| ui::relative(path, &project.root)).collect::<Vec<_>>());
+        ui::success(format!("Generated {} files from {}.", plan.writes.len(), project.config_file()));
+    }
+    update_cargo_lock(&project, &pins)?;
+    if installs && !args.no_install {
+        install_packages(&project, manager)?;
+    }
+
+    let middleware = project.server_path("src/http/middleware/handle_inertia_requests.rs");
+    if std::fs::read_to_string(project.path(&middleware))
+        .is_ok_and(|text| crate::source::without_comments(&text, b"\"").contains("Mobile::from"))
+    {
+        ui::info(format!(
+            "Pages still get the `mobile` prop, which works until a later release removes it. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
+        ));
+    }
+    let what = if pins.is_empty() { "this app" } else { "the rest of this app" };
+    let from = from.map(|from| format!(" from Lairport {from}")).unwrap_or_default();
+    let to = if from.is_empty() { "to Lairport" } else { "to" };
+    ui::success(format!("Upgraded {what}{from} {to} {}.", cli_version()));
+
+    let install = manager.install();
+    let mut steps = vec![
+        ("git diff", "read what changed"),
+        ("lairport doctor", "check the app and your toolchains"),
+        ("lairport build", "build it with the new version"),
+    ];
+    if installs && args.no_install {
+        steps.insert(0, (&install, "install the new @lairport/core"));
+    }
+    ui::next_steps(&steps);
+    Ok(0)
+}
+
+/// Stops for an app this CLI cannot move: one from a newer release, from before Lairport, or on a
+/// `laravel-rust` that Lairport no longer works with.
+fn refuse_other_apps(project: &Project, skews: &[Skew]) -> Result<()> {
+    project.require_current_cli()?;
+    if let Some(newer) = skews.iter().find(|skew| skew.minor_differs && skew.found > skew.wanted) {
+        return Err(miette!(
+            code = "project::older_cli",
+            help = format!("run `cargo install lairport --version {} --locked`", newer.found),
+            "this app uses {} {}, and this is Lairport {}",
+            newer.name,
+            newer.found,
+            cli_version()
+        ));
+    }
+    let is_first = |text: &str| {
+        text.parse::<DocumentMut>().is_ok_and(|doc| dependencies(&doc).any(|(name, _)| name == FIRST_PACKAGE_NAME))
+    };
+    if cargo_files(project).iter().any(|(_, text)| is_first(text)) {
+        return Err(miette!(
+            code = "upgrade::too_old",
+            help = "run `lairport init` in a new branch and copy your settings",
+            "this app was made with `laravel-mobile-cli` 0.1, which `upgrade` cannot move"
+        ));
+    }
+    if let Some(version) = project.outdated_laravel_rust() {
+        return Err(miette!(
+            code = "upgrade::laravel_rust_outdated",
+            help = laravel_rust_upgrade(),
+            "this app uses laravel-rust {version}, and lairport works with {}",
+            laravel_rust_range()
+        ));
+    }
+    Ok(())
+}
+
+/// The release the app comes from, such as `0.9`, or the full version when only the patch is
+/// older. `None` when it is this one, or from before 0.6, when the library had its own versions.
+fn older_release(project: &Project, skews: &[Skew]) -> Result<Option<String>> {
+    let library = skews.iter().find(|skew| skew.name == PACKAGE_NAME).map(|skew| skew.found.clone());
+    let current = cli_version();
+    let oldest = project.recorded_version()?.into_iter().chain(library).min();
+    Ok(oldest.filter(|version| *version < current && (version.major, version.minor) >= (0, 6)).map(|version| {
+        if (version.major, version.minor) == (current.major, current.minor) {
+            version.to_string()
+        } else {
+            format!("{}.{}", version.major, version.minor)
+        }
+    }))
+}
+
+/// The files to move and edit, and the versions that stay because they are pinned.
+fn plan(project: &Project) -> Result<(Vec<Change>, Vec<Pin>)> {
+    let (mut changes, mut pins) = (Vec::new(), Vec::new());
     for (old, new) in RENAMED {
         let (from, to) = (project.path(old), project.path(new));
         if !from.exists() {
@@ -205,12 +392,21 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         .unwrap_or(lairport_config::FILE_NAME);
     if let Ok(source) = std::fs::read_to_string(project.path(config_file)) {
         let updated = upgrade_config(&source);
+        // `sync` needs a valid one, so say what is wrong before the first change.
+        lairport_config::Config::parse(&updated, config_file)?;
         if updated != source {
             changes.push(Change::Edit(lairport_config::FILE_NAME.into(), updated));
         }
     }
-    for (path, text) in cargo_files(&project) {
-        let updated = upgrade_cargo(&text)?;
+    for (path, text) in cargo_files(project) {
+        let renamed = if path == "Cargo.toml" { rename_member(&text)? } else { text.clone() };
+        let (updated, pinned) = raise_library(&upgrade_cargo(&renamed)?)?;
+        pins.extend(pinned.into_iter().map(|requirement| Pin {
+            name: PACKAGE_NAME,
+            file: path.clone(),
+            requirement,
+            wanted: package_version(),
+        }));
         if updated != text {
             changes.push(Change::Edit(path, updated));
         }
@@ -223,7 +419,13 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         }
     }
     if let Ok(text) = std::fs::read_to_string(project.path("package.json")) {
-        let updated = upgrade_package_json(&text);
+        let (updated, pinned) = upgrade_package_json(&text);
+        pins.extend(pinned.map(|requirement| Pin {
+            name: CORE_PACKAGE,
+            file: "package.json".to_owned(),
+            requirement,
+            wanted: CORE_VERSION.to_owned(),
+        }));
         if updated != text {
             changes.push(Change::Edit("package.json".into(), updated));
         }
@@ -236,29 +438,11 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
             }
         }
     }
+    Ok((changes, pins))
+}
 
-    ui::data("dry_run", args.dry_run);
-    let summary: Vec<String> = changes
-        .iter()
-        .map(|change| match change {
-            Change::Move(old, new) => format!("move {old} to {new}"),
-            Change::Edit(path, _) => format!("update {path}"),
-        })
-        .collect();
-    ui::data("changes", &summary);
-    if changes.is_empty() {
-        ui::success("This app already uses the Lairport 0.6 names.");
-        return Ok(0);
-    }
-    if args.dry_run {
-        ui::heading("lairport upgrade would:");
-        for line in &summary {
-            eprintln!("  {line}");
-        }
-        return Ok(0);
-    }
-
-    for change in &changes {
+fn apply(project: &Project, changes: &[Change]) -> Result<()> {
+    for change in changes {
         match change {
             Change::Move(old, new) => {
                 std::fs::rename(project.path(old), project.path(new))
@@ -278,29 +462,115 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         std::fs::remove_dir_all(&generated).ok();
         ui::info(format!("Removed {NATIVE_DIR}/gen; the next `lairport dev` or `lairport build` creates it again."));
     }
-    let middleware = project.server_path("src/http/middleware/handle_inertia_requests.rs");
-    if std::fs::read_to_string(project.path(&middleware))
-        .is_ok_and(|text| crate::source::without_comments(&text, b"\"").contains("Mobile::from"))
-    {
-        ui::info(format!(
-            "Pages still get the `mobile` prop, which works until a later release removes it. To rename it, share `native => lairport::Native::from(request)` in {middleware} instead, then read `props.native` and import `native` from @lairport/core."
-        ));
-    }
-    ui::next_steps(&[("lairport sync", "regenerate the native files and the agent skill under the new names")]);
-    Ok(0)
+    Ok(())
 }
 
-/// `package.json` with `@lairport/core` at 0.6, which matches the CLI, when it asks for an older version.
-fn upgrade_package_json(text: &str) -> String {
-    let Some(at) = text.find("\"@lairport/core\"") else { return text.to_owned() };
-    let Some(open) = text[at + 16..].find('"').map(|i| at + 16 + i + 1) else { return text.to_owned() };
-    let Some(close) = text[open..].find('"').map(|i| open + i) else { return text.to_owned() };
-    let version = text[open..close].trim_start_matches(['^', '~', '=']);
-    if ["0.2", "0.3", "0.4", "0.5"].iter().any(|old| version.starts_with(old)) {
-        format!("{}{CORE_VERSION}{}", &text[..open], &text[close..])
-    } else {
-        text.to_owned()
+/// What `lairport sync` would write.
+fn native_files(project: &Project) -> Result<sync::Plan> {
+    sync::plan_with(project, &project.config()?, project.recorded_version()?, skill::outdated(project))
+}
+
+/// The crates of Lairport and its plugins that `Cargo.lock` holds below the version this CLI
+/// needs, each with the version it has. Pinned ones are left out, as Cargo cannot move them.
+fn locked_behind(project: &Project, pins: &[Pin]) -> Vec<(String, Version)> {
+    // Updating the library under its name from before 0.6 puts `lairport-laravel` in its place.
+    let old = version_in_use(project, OLD_PACKAGE_NAME, "*").map(|found| (OLD_PACKAGE_NAME.to_owned(), found));
+    let skews = version_skew(project).into_iter().filter(|skew| {
+        skew.found < skew.wanted
+            && !project.locked(&skew.name).is_empty()
+            && !pins.iter().any(|pin| pin.name == skew.name)
+    });
+    old.into_iter().chain(skews.map(|skew| (skew.name, skew.found))).collect()
+}
+
+fn cargo_update(crate_name: &str) -> Process {
+    Process::new("cargo", "cargo", &["update", "-p", crate_name], "")
+}
+
+/// Runs `cargo update` for each crate that `Cargo.lock` still holds at an older version.
+fn update_cargo_lock(project: &Project, pins: &[Pin]) -> Result<()> {
+    for (name, _) in locked_behind(project, pins) {
+        // The update of a crate before it can move this one too.
+        let Some((_, found)) = locked_behind(project, pins).into_iter().find(|(behind, _)| *behind == name) else {
+            continue;
+        };
+        let update = cargo_update(&name);
+        update.run(project).map_err(|error| {
+            ui::error(error);
+            miette!(
+                code = "upgrade::cannot_update",
+                help = "fix the error above, then run `lairport upgrade` again",
+                "`{}` failed, so Cargo.lock still has {found}",
+                update.display()
+            )
+        })?;
     }
+    for (name, found) in locked_behind(project, pins) {
+        ui::warn(format!(
+            "Cargo.lock still has {name} {found}, because a requirement holds it back. Run `cargo tree -i {name}` to see whose."
+        ));
+    }
+    Ok(())
+}
+
+fn install_packages(project: &Project, manager: PackageManager) -> Result<()> {
+    let mut install = Process::new("install", manager.name(), &["install"], "");
+    install.quiet = true;
+    install.run(project).map_err(|error| {
+        ui::error(error);
+        miette!(
+            code = "upgrade::install_failed",
+            help = format!("fix the error above, then run `{}`", manager.install()),
+            "`{}` failed, so node_modules still has the old {CORE_PACKAGE}",
+            manager.install()
+        )
+    })
+}
+
+/// Whether the package manager's lock file was made for another `@lairport/core` range than the
+/// one in `package.json`. Each of them records the range beside the name or on the line below.
+fn core_lock_is_behind(project: &Project) -> bool {
+    let package_json = std::fs::read_to_string(project.path("package.json")).unwrap_or_default();
+    let Some(wanted) = core_requirement(&package_json).filter(|wanted| wanted == CORE_VERSION) else { return false };
+    ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"].iter().any(|name| {
+        let Ok(lock) = std::fs::read_to_string(project.path(name)) else { return false };
+        let lines: Vec<&str> = lock.lines().collect();
+        !lines.iter().enumerate().any(|(at, line)| {
+            line.split_once(CORE_PACKAGE).is_some_and(|(_, rest)| {
+                rest.contains(&wanted) || lines.get(at + 1).is_some_and(|next| next.contains(&wanted))
+            })
+        })
+    })
+}
+
+/// `package.json` with `@lairport/core` at this CLI's version when it asks for an older one, and
+/// the older exact version it keeps instead, such as `0.9.1`.
+fn upgrade_package_json(text: &str) -> (String, Option<String>) {
+    let unchanged = (text.to_owned(), None);
+    let Some(requirement) = core_requirement(text) else { return unchanged };
+    if !named_version(&requirement).is_some_and(|version| version < cli_version()) {
+        return unchanged;
+    }
+    // npm reads a full version without `^` as that one version.
+    if Version::parse(requirement.trim_start_matches(['=', ' '])).is_ok() {
+        return (text.to_owned(), Some(requirement));
+    }
+    // Edited as text, so the file keeps its formatting.
+    let (key, old) = (format!("\"{CORE_PACKAGE}\""), format!("\"{requirement}\""));
+    let mut parts = text.split(&key);
+    let mut updated = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        updated.push_str(&key);
+        let value = part.trim_start().strip_prefix(':').map(str::trim_start);
+        match value.and_then(|value| value.strip_prefix(&old)) {
+            Some(rest) => {
+                updated.push_str(&part[..part.len() - rest.len() - old.len()]);
+                updated.push_str(&format!("\"{CORE_VERSION}\"{rest}"));
+            }
+            None => updated.push_str(part),
+        }
+    }
+    (updated, None)
 }
 
 /// `lairport.toml` with its schema comment and any path under `resources/mobile` moved.
@@ -310,12 +580,19 @@ fn upgrade_config(source: &str) -> String {
         .replace("\"resources/mobile/", "\"resources/native/")
 }
 
-/// A `Cargo.toml` with `apps/native` in `[workspace] members` and the `lairport` dependency on
-/// `lairport-laravel`.
-fn upgrade_cargo(text: &str) -> Result<String> {
-    let mut doc: DocumentMut = text
-        .parse()
-        .map_err(|error| miette!(code = "upgrade::invalid_cargo_toml", "Cargo.toml is not valid TOML: {error}"))?;
+fn parse_cargo(text: &str) -> Result<DocumentMut> {
+    text.parse().map_err(|error| miette!(code = "upgrade::invalid_cargo_toml", "Cargo.toml is not valid TOML: {error}"))
+}
+
+/// `[dependencies]`, or `[workspace.dependencies]`.
+fn dependencies_mut(doc: &mut DocumentMut, of_workspace: bool) -> Option<&mut dyn TableLike> {
+    let table = if of_workspace { doc.get_mut("workspace")?.as_table_like_mut()? } else { doc.as_table_mut() };
+    table.get_mut("dependencies")?.as_table_like_mut()
+}
+
+/// The app's `Cargo.toml` with `apps/native` in `[workspace] members`.
+fn rename_member(text: &str) -> Result<String> {
+    let mut doc = parse_cargo(text)?;
     if let Some(members) = doc.get_mut("workspace").and_then(|w| w.get_mut("members")).and_then(|m| m.as_array_mut()) {
         for member in members.iter_mut() {
             if member.as_str() == Some("apps/mobile") {
@@ -325,20 +602,45 @@ fn upgrade_cargo(text: &str) -> Result<String> {
             }
         }
     }
-    let tables = [Some("dependencies"), None];
-    for table in tables {
-        let dependencies = match table {
-            Some(name) => doc.get_mut(name),
-            None => doc.get_mut("workspace").and_then(|w| w.get_mut("dependencies")),
-        };
-        let Some(dependencies) = dependencies.and_then(|d| d.as_table_like_mut()) else { continue };
+    Ok(doc.to_string())
+}
+
+/// A `Cargo.toml` with `lairport-laravel` at this CLI's version wherever it asks for an older one,
+/// and the older exact versions it keeps instead, such as `=0.9.1`.
+fn raise_library(text: &str) -> Result<(String, Vec<String>)> {
+    let mut doc = parse_cargo(text)?;
+    let mut pins = Vec::new();
+    for of_workspace in [false, true] {
+        let Some(dependencies) = dependencies_mut(&mut doc, of_workspace) else { continue };
+        for (key, item) in dependencies.iter_mut() {
+            if item.get("package").and_then(Item::as_str).unwrap_or(key.get()) != PACKAGE_NAME {
+                continue;
+            }
+            let Some(asked) = requirement(item).map(str::to_owned) else { continue };
+            // `*` names no version, so only Cargo.lock holds it back.
+            let Some(version) = named_version(&asked) else { continue };
+            if !asked.trim_start().starts_with('=') {
+                raise(item, &package_version());
+            } else if version < cli_version() {
+                pins.push(asked);
+            }
+        }
+    }
+    Ok((doc.to_string(), pins))
+}
+
+/// A `Cargo.toml` with the `lairport` dependency on `lairport-laravel`.
+fn upgrade_cargo(text: &str) -> Result<String> {
+    let mut doc = parse_cargo(text)?;
+    for of_workspace in [false, true] {
+        let Some(dependencies) = dependencies_mut(&mut doc, of_workspace) else { continue };
         let Some(dependency) = dependencies.get_mut("lairport") else { continue };
         rename_package(dependency);
     }
     Ok(doc.to_string())
 }
 
-/// Points a `lairport` dependency without `package` at `lairport-laravel` 0.6, since `lairport` is
+/// Points a `lairport` dependency without `package` at `lairport-laravel`, since `lairport` is
 /// the CLI from 0.6. `{ workspace = true }` takes the workspace's, which is upgraded on its own,
 /// and a `path` keeps its path.
 fn rename_package(dependency: &mut Item) {
@@ -481,7 +783,7 @@ mod tests {
     #[test]
     fn cargo_toml_gets_the_new_member_and_package_and_keeps_comments() {
         let old = "[package]\nname = \"acme\"\n\n[workspace]\nmembers = [\"apps/mobile\", \"crates/shared\"]\n\n[dependencies]\nlairport = \"0.2\" # the app\n";
-        let new = upgrade_cargo(old).unwrap();
+        let new = upgrade_cargo(&rename_member(old).unwrap()).unwrap();
         assert!(new.contains("members = [\"apps/native\", \"crates/shared\"]"), "{new}");
         assert!(
             new.contains(&current("lairport = { package = \"lairport-laravel\", version = \"0.6\" } # the app")),
@@ -525,15 +827,65 @@ mod tests {
     }
 
     #[test]
-    fn package_json_moves_older_lairport_core_to_0_6() {
-        let old = "{\n  \"dependencies\": {\n    \"@lairport/core\": \"^0.2.1\",\n    \"react\": \"^19\"\n  }\n}\n";
-        assert_eq!(upgrade_package_json(old), old.replace("^0.2.1", CORE_VERSION));
-        let recent = old.replace("^0.2.1", "^0.3.0");
-        assert_eq!(upgrade_package_json(&recent), old.replace("^0.2.1", CORE_VERSION));
-        let current = old.replace("^0.2.1", CORE_VERSION);
-        assert_eq!(upgrade_package_json(&current), current);
-        let pinned = old.replace("^0.2.1", "file:../packages/mobile");
-        assert_eq!(upgrade_package_json(&pinned), pinned);
+    fn lairport_laravel_moves_to_this_version_from_any_older_one() {
+        let wanted = package_version();
+        for old in ["0.6", "^0.9.1", "0.12.2", ">=0.7, <0.9", "~0.8.0"] {
+            for text in [
+                "[dependencies]\nlairport = { package = \"lairport-laravel\", version = \"OLD\" } # the app\n",
+                "[dependencies]\nlairport-laravel = \"OLD\"\n",
+                "[workspace.dependencies.native]\npackage = \"lairport-laravel\"\nversion = \"OLD\"\nfeatures = [\"a\"]\n",
+            ] {
+                let (new, pins) = raise_library(&text.replace("OLD", old)).unwrap();
+                assert_eq!(new, text.replace("OLD", &wanted));
+                assert!(pins.is_empty());
+            }
+        }
+        // A newer one, one without a version, and the developer's own stay.
+        for own in ["\"99.0\"", "\"*\"", "{ path = \"../laravel\", version = \"0.9\" }", "{ workspace = true }"] {
+            let text = format!("[dependencies]\nlairport-laravel = {own}\n");
+            assert_eq!(raise_library(&text).unwrap(), (text, Vec::new()));
+        }
+        let pinned = "[dependencies]\nlairport-laravel = \"=0.9.1\"\n";
+        assert_eq!(raise_library(pinned).unwrap(), (pinned.to_owned(), vec!["=0.9.1".to_owned()]));
+    }
+
+    #[test]
+    fn package_json_moves_lairport_core_to_this_version_from_any_older_one() {
+        let text = |version: &str| {
+            format!(
+                "{{\n    \"files\": [\"@lairport/core\"],\n    \"dependencies\": {{\n\t\"@lairport/core\" : \"{version}\",\n\t\"react\": \"^0.9.1\"\n    }}\n}}\n"
+            )
+        };
+        for old in ["^0.2.1", "^0.9.1", "~0.12.0", "0.8", "0.10.x", ">=0.7"] {
+            assert_eq!(upgrade_package_json(&text(old)), (text(CORE_VERSION), None), "{old}");
+        }
+        for own in [CORE_VERSION, "^99.0.0", "file:../packages/mobile", "workspace:*", "latest", "*"] {
+            assert_eq!(upgrade_package_json(&text(own)), (text(own), None), "{own}");
+        }
+        for pin in ["0.9.1", "=0.9.1"] {
+            assert_eq!(upgrade_package_json(&text(pin)), (text(pin), Some(pin.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_package_lock_made_for_an_older_core_is_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = app(dir.path(), "version = \"0.9\"", CORE_VERSION, "\"0.1.0-alpha.1\"", "0.9.1");
+        assert!(!core_lock_is_behind(&project), "no lock file");
+        for (file, lock) in [
+            ("package-lock.json", "\"dependencies\": {\n  \"@lairport/core\": \"^0.9.1\",\n"),
+            ("pnpm-lock.yaml", "dependencies:\n  '@lairport/core':\n    specifier: ^0.9.1\n    version: 0.9.1\n"),
+            ("yarn.lock", "\"@lairport/core@^0.9.1\":\n  version \"0.9.1\"\n"),
+            ("yarn.lock", "\"@lairport/core@npm:^0.9.1\":\n  version: 0.9.1\n"),
+            ("bun.lock", "\"dependencies\": {\n  \"@lairport/core\": \"^0.9.1\",\n"),
+        ] {
+            let path = dir.path().join(file);
+            std::fs::write(&path, lock).unwrap();
+            assert!(core_lock_is_behind(&project), "{lock}");
+            std::fs::write(&path, lock.replace("^0.9.1", CORE_VERSION)).unwrap();
+            assert!(!core_lock_is_behind(&project), "{lock}");
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
