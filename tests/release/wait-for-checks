@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Says whether a commit passed its workflows on GitHub, and waits for the ones that still run.
+# The release and publish steps ask it, so there is one rule: a workflow passed when one of the
+# commit's runs, started by a push or by hand, succeeded and skipped no job. The nightly runs
+# fewer jobs and a pull request tests a merge, so neither counts.
+#
+#   tests/release/wait-for-checks a671d99b ci.yml starter-kits.yml
+#   tests/release/wait-for-checks a671d99b --no-wait ci.yml    # only report
+#   tests/release/wait-for-checks a671d99b --repo acme/app ci.yml
+#
+# Exits 1 and names each run and job that stands in the way. Needs `gh`, signed in or with
+# GH_TOKEN set.
+set -euo pipefail
+
+public=lairport/lairport
+usage="Usage: tests/release/wait-for-checks <commit> [--repo <owner/name>] [--no-wait] <workflow>..."
+repo="$public" wait=1 names=()
+while (($#)); do
+    case "$1" in
+        --repo) repo="${2:?$usage}"; shift ;;
+        --no-wait) wait="" ;;
+        -*) echo "$1 is not an option. $usage" >&2; exit 2 ;;
+        *) names+=("$1") ;;
+    esac
+    shift
+done
+((${#names[@]} >= 2)) || { echo "$usage" >&2; exit 2; }
+commit="${names[0]}" workflows=("${names[@]:1}")
+
+problem="$(mktemp)"
+trap 'rm -f "$problem"' EXIT
+
+# Reads from GitHub's API, and tries again when GitHub itself fails.
+api() {
+    local answer attempt
+    for attempt in 1 2 3; do
+        if answer="$(gh api "$@" 2> "$problem")"; then
+            [[ -z "$answer" ]] || printf '%s\n' "$answer"
+            return
+        fi
+        ! grep -qE 'HTTP 4(0[0-7]|22)' "$problem" || break
+        ((attempt == 3)) || sleep 10
+    done
+    return 1
+}
+missing() { grep -qE 'HTTP 4(04|22)' "$problem"; }
+stop() { echo "$*" >&2; exit 1; }
+unreadable() { stop "Couldn't read $1 from $repo: $(cat "$problem"). Check your access with: gh auth status"; }
+
+if ! sha="$(api "repos/$repo/commits/$commit" --jq .sha)"; then
+    missing || unreadable "commit $commit"
+    [[ "$repo" == "$public" ]] || stop "$repo has no commit $commit. Push it first."
+    stop "$repo has no commit $commit. Push it to public dev first: scripts/publish-public <url> --dev"
+fi
+short="${sha:0:8}"
+
+titles=()
+for workflow in "${workflows[@]}"; do
+    if ! title="$(api "repos/$repo/actions/workflows/$workflow" --jq .name)"; then
+        missing || unreadable "$workflow"
+        stop "$repo has no workflow $workflow. Name a file in its .github/workflows, such as ci.yml."
+    fi
+    titles+=("$title")
+done
+
+# A workflow's counted runs of the commit, newest first: id, status, conclusion.
+runs() {
+    api --paginate "repos/$repo/actions/workflows/$1/runs?head_sha=$sha&per_page=100" \
+        --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")
+            | "\(.id) \(.status) \(.conclusion)"' || unreadable "the runs of $1"
+}
+
+# The jobs of a run's latest attempt that the filter picks, as "<name> <state>, <name> <state>".
+jobs() {
+    local found
+    found="$(api --paginate "repos/$repo/actions/runs/$1/jobs?per_page=100" \
+        --jq ".jobs[] | select($2) | .name + \" \" + ({
+            failure: \"failed\", timed_out: \"timed out\", cancelled: \"was cancelled\",
+            skipped: \"was skipped\", queued: \"is queued\", in_progress: \"is in progress\"
+        }[.conclusion // .status] // \"ended as \(.conclusion // .status)\")")" || unreadable "the jobs of run $1"
+    printf '%s' "${found//$'\n'/, }"
+}
+skipped='.conclusion == "skipped"'
+unfinished='.status != "completed"'
+unsuccessful='.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not)'
+
+# Says why a workflow has not passed: one line for each run, with the command that helps.
+explain() {
+    local workflow="$1" title="$2" found="$3" id status conclusion bad again
+    if [[ -z "$found" && "$repo" == "$public" ]]; then
+        echo "$title has no push run for $short. Push it to public dev first: scripts/publish-public <url> --dev"
+        return
+    elif [[ -z "$found" ]]; then
+        echo "$title has no run for $short. Start it on the commit's branch: gh workflow run $workflow -R $repo --ref <branch>"
+        return
+    fi
+    while read -r id status conclusion; do
+        if [[ "$status" != completed ]]; then
+            bad="$(jobs "$id" "$unfinished")" || exit 1
+            echo "$title is still running for $short: ${bad:-run $id is $status}. Follow it: gh run watch $id -R $repo"
+            continue
+        fi
+        if [[ "$conclusion" != success ]]; then
+            bad="$(jobs "$id" "$unsuccessful")" || exit 1
+            again="gh run rerun $id -R $repo"
+            [[ -z "$bad" ]] || again="gh run rerun $id --failed -R $repo"
+            echo "$title has not passed for $short: ${bad:-run $id ended as $conclusion}. Rerun it: $again"
+        fi
+        # A job is skipped because one before it failed, or because this branch doesn't run it.
+        bad="$(jobs "$id" "$skipped")" || exit 1
+        if [[ -n "$bad" && "$repo" == "$public" ]]; then
+            echo "$title has not passed for $short: $bad. A push to public dev runs every job: scripts/publish-public <url> --dev"
+        elif [[ -n "$bad" ]]; then
+            echo "$title has not passed for $short: $bad. Start a run with every job: gh workflow run $workflow -R $repo --ref <branch>"
+        fi
+    done <<< "$found"
+}
+
+# Whether one run succeeded with no skipped job. A run that can't be read stops the script, since
+# it must never count as passed.
+passed() {
+    local id status conclusion bad
+    while read -r id status conclusion; do
+        [[ "$status $conclusion" == "completed success" ]] || continue
+        bad="$(jobs "$id" "$skipped")" || exit 1
+        [[ -n "$bad" ]] || return 0
+    done <<< "$1"
+    return 1
+}
+
+found=()
+while true; do
+    waiting=() reasons=()
+    for i in "${!workflows[@]}"; do
+        [[ -n "${titles[i]}" ]] || continue
+        title="${titles[i]}"
+        found[i]="$(runs "${workflows[i]}")" || exit 1
+        if passed "${found[i]}"; then
+            echo "$title passed for $short."
+            titles[i]=""
+        elif [[ -n "$wait" ]] && grep -qvE '^[0-9]+ completed |^$' <<< "${found[i]}"; then
+            waiting+=("$title")
+        else
+            reasons+=("$i")
+        fi
+    done
+    ((${#waiting[@]})) || break
+    list="$(printf '%s, ' "${waiting[@]}")"
+    # Once for each change, not once a minute.
+    [[ "$list" == "${told:-}" ]] || echo "Waiting for ${list%, } on $short..." >&2
+    told="$list"
+    sleep 60
+done
+
+((${#reasons[@]})) || exit 0
+for i in "${reasons[@]}"; do explain "${workflows[i]}" "${titles[i]}" "${found[i]}" >&2; done
+exit 1

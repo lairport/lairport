@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`. Needs jq.
+#
+#   tests/release/check
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+mkdir "$work/bin"
+ln -s "$here/fake-gh" "$work/bin/gh"
+# Waiting takes no time here. Each wait is counted, and too many fail instead of hanging.
+cat > "$work/bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+echo "$1" >> "$FAKE_GH/sleeps"
+(($(wc -l < "$FAKE_GH/sleeps") < 20)) || { echo "wait-for-checks never stopped waiting." >&2; kill "$PPID"; }
+SLEEP
+chmod +x "$work/bin/sleep"
+export PATH="$work/bin:$PATH"
+
+sha=a671d99b458de6f2180f2f145a3ad40de2e97b78
+other=66ce5629458de6f2180f2f145a3ad40de2e97b78
+api=repos:lairport:lairport
+failures=0
+
+# Starts a test with a commit and two workflows, and no runs.
+scenario() {
+    title="$1"
+    export FAKE_GH="$work/${title//[^a-zA-Z0-9]/-}"
+    mkdir "$FAKE_GH"
+    jq -n --arg sha "$sha" '{sha: $sha}' | tee "$FAKE_GH/$api:commits:a671d99b.json" > "$FAKE_GH/$api:commits:$sha.json"
+    echo '{"name": "Tests"}' > "$FAKE_GH/$api:actions:workflows:ci.yml.json"
+    echo '{"name": "Starter kits"}' > "$FAKE_GH/$api:actions:workflows:starter-kits.yml.json"
+    runs ci.yml.json
+    runs starter-kits.yml.json
+}
+
+# runs <workflow>.<json|2.json|next> ["<id> <event> <status> <conclusion> [sha]"]...
+runs() {
+    local file="$FAKE_GH/$api:actions:workflows:${1%%.yml*}.yml:runs${1#*.yml}"
+    shift
+    printf '%s\n' "$@" | jq -Rn --arg sha "$sha" '{workflow_runs: [inputs | select(. != "") | split(" ")
+        | {id: (.[0] | tonumber), event: .[1], status: .[2], head_sha: (.[4] // $sha),
+           conclusion: (if .[3] == "null" then null else .[3] end)}]}' > "$file"
+}
+
+# jobs <run>.<json|2.json> ["<name>=<status or conclusion>"]...
+jobs() {
+    local file="$FAKE_GH/$api:actions:runs:${1%%.*}:jobs.${1#*.}"
+    shift
+    printf '%s\n' "$@" | jq -Rn '{jobs: [inputs | split("=")
+        | if .[1] | IN("queued", "in_progress") then {name: .[0], status: .[1], conclusion: null}
+          else {name: .[0], status: "completed", conclusion: .[1]} end]}' > "$file"
+}
+
+# expect <exit code> <arguments>... runs wait-for-checks, and keeps what it said for `says`.
+expect() {
+    local want="$1" got=0
+    shift
+    said="$("$here/wait-for-checks" "$@" 2>&1)" || got=$?
+    if [[ "$got" == "$want" ]]; then
+        echo "ok: $title"
+    else
+        wrong "it exited $got, not $want"
+    fi
+}
+says() { [[ "$said" == *"$1"* ]] || wrong "it didn't say: $1"; }
+never_says() { [[ "$said" != *"$1"* ]] || wrong "it said: $1"; }
+waits() {
+    local count=0
+    [[ ! -f "$FAKE_GH/sleeps" ]] || count="$(wc -l < "$FAKE_GH/sleeps")"
+    ((count == $1)) || wrong "it waited $count times, not $1"
+}
+wrong() {
+    echo "FAILED: $title: $1. Its output:" >&2
+    sed 's/^/    /' <<< "$said" >&2
+    failures=$((failures + 1))
+}
+
+scenario "every workflow passed"
+runs ci.yml.json "1 push completed success"
+jobs 1.json "Rust · Linux=success"
+runs starter-kits.yml.json "2 workflow_dispatch completed success"
+jobs 2.json "hybrid · iOS simulator=success"
+expect 0 a671d99b ci.yml starter-kits.yml
+says "Tests passed for a671d99b."
+says "Starter kits passed for a671d99b."
+waits 0
+
+scenario "a job failed"
+runs ci.yml.json "1 push completed failure"
+jobs 1.json "Rust · Linux=failure" "Rust · macOS=success"
+expect 1 a671d99b ci.yml
+says "Tests has not passed for a671d99b: Rust · Linux failed. Rerun it: gh run rerun 1 --failed -R lairport/lairport"
+never_says "Rust · macOS"
+waits 0
+
+scenario "one workflow is red and one is green"
+runs ci.yml.json "1 push completed success"
+jobs 1.json "Rust · Linux=success"
+runs starter-kits.yml.json "2 push completed failure"
+jobs 2.json "Make · hybrid=timed_out"
+expect 1 a671d99b ci.yml starter-kits.yml
+says "Tests passed for a671d99b."
+says "Starter kits has not passed for a671d99b: Make · hybrid timed out."
+
+scenario "a macOS job was cancelled"
+runs starter-kits.yml.json "51144009819 push completed failure"
+jobs 51144009819.json "hybrid · Android emulator=success" "hybrid · macOS desktop=cancelled"
+expect 1 a671d99b starter-kits.yml
+says "Starter kits has not passed for a671d99b: hybrid · macOS desktop was cancelled. Rerun it: gh run rerun 51144009819 --failed -R lairport/lairport"
+
+scenario "both iOS simulator jobs were cancelled"
+runs starter-kits.yml.json "2 push completed cancelled"
+jobs 2.json "hybrid · iOS simulator=cancelled" "native · iOS simulator=cancelled" "native · Android emulator=success"
+expect 1 a671d99b starter-kits.yml
+says "hybrid · iOS simulator was cancelled, native · iOS simulator was cancelled."
+
+scenario "the cloud build was skipped in a green run"
+runs starter-kits.yml.json "2 push completed success"
+jobs 2.json "hybrid · Android emulator=success"
+jobs 2.2.json "hybrid · Android cloud build=skipped"
+expect 1 a671d99b starter-kits.yml
+says "Starter kits has not passed for a671d99b: hybrid · Android cloud build was skipped."
+says "scripts/publish-public <url> --dev"
+never_says "gh run rerun"
+
+scenario "a job was cancelled and another skipped"
+runs starter-kits.yml.json "2 push completed failure"
+jobs 2.json "hybrid · macOS desktop=cancelled" "hybrid · Android cloud build=skipped"
+expect 1 a671d99b starter-kits.yml
+says "hybrid · macOS desktop was cancelled. Rerun it: gh run rerun 2 --failed"
+says "hybrid · Android cloud build was skipped."
+
+scenario "only the nightly and a pull request passed"
+runs starter-kits.yml.json "2 schedule completed success" "3 pull_request completed success"
+jobs 2.json "hybrid · Android emulator=success"
+jobs 3.json "hybrid · Android emulator=success"
+expect 1 a671d99b starter-kits.yml
+says "Starter kits has no push run for a671d99b. Push it to public dev first: scripts/publish-public <url> --dev"
+
+scenario "a running nightly is not waited for"
+runs starter-kits.yml.json "2 schedule in_progress null"
+expect 1 a671d99b starter-kits.yml
+waits 0
+
+scenario "still running, then green"
+runs ci.yml.json "1 push queued null"
+runs ci.yml.next "1 push completed success"
+jobs 1.json "Rust · Linux=success"
+expect 0 a671d99b ci.yml
+says "Waiting for Tests on a671d99b..."
+waits 1
+
+scenario "still running, then red"
+runs ci.yml.json "1 push in_progress null"
+runs ci.yml.next "1 push completed failure"
+jobs 1.json "Rust · Linux=failure"
+expect 1 a671d99b ci.yml
+says "Rust · Linux failed."
+waits 1
+
+scenario "still running with --no-wait"
+runs ci.yml.json "1 push in_progress null"
+jobs 1.json "Rust · Linux=success" "Rust · macOS=queued" "Rust · Windows=in_progress"
+expect 1 a671d99b --no-wait ci.yml
+says "Tests is still running for a671d99b: Rust · macOS is queued, Rust · Windows is in progress. Follow it: gh run watch 1 -R lairport/lairport"
+waits 0
+
+scenario "one red and one green run"
+runs starter-kits.yml.json "3 push completed failure"
+runs starter-kits.yml.2.json "2 push completed success"
+jobs 3.json "hybrid · macOS desktop=cancelled"
+jobs 2.json "hybrid · macOS desktop=success"
+expect 0 a671d99b starter-kits.yml
+
+scenario "one running and one green run"
+runs starter-kits.yml.json "3 push in_progress null" "2 push completed success"
+jobs 2.json "hybrid · macOS desktop=success"
+expect 0 a671d99b starter-kits.yml
+waits 0
+
+scenario "no run"
+expect 1 a671d99b ci.yml
+says "Tests has no push run for a671d99b. Push it to public dev first: scripts/publish-public <url> --dev"
+waits 0
+
+scenario "only another commit passed"
+runs ci.yml.json "1 push completed success $other"
+jobs 1.json "Rust · Linux=success"
+expect 1 a671d99b ci.yml
+says "Tests has no push run for a671d99b."
+
+scenario "a commit GitHub does not have"
+expect 1 deadbeef ci.yml
+says "lairport/lairport has no commit deadbeef. Push it to public dev first: scripts/publish-public <url> --dev"
+
+scenario "a workflow GitHub does not have"
+expect 1 a671d99b plugins.yml
+says "lairport/lairport has no workflow plugins.yml."
+
+scenario "another repo"
+for file in "$FAKE_GH/$api":*; do mv "$file" "${file/lairport:lairport/acme:app}"; done
+expect 1 "$sha" --repo acme/app ci.yml
+says "Tests has no run for a671d99b. Start it on the commit's branch: gh workflow run ci.yml -R acme/app --ref <branch>"
+
+scenario "GitHub fails once"
+runs ci.yml.json "1 push completed success"
+jobs 1.json "Rust · Linux=success"
+echo "gh: Bad Gateway (HTTP 502)" > "$FAKE_GH/$api:actions:workflows:ci.yml:runs.error"
+expect 0 a671d99b ci.yml
+
+scenario "GitHub refuses the token"
+echo "gh: Bad credentials (HTTP 401)" > "$FAKE_GH/$api:commits:a671d99b.error"
+expect 1 a671d99b ci.yml
+says "Bad credentials (HTTP 401)"
+says "gh auth status"
+never_says "has no commit"
+
+scenario "a green run whose jobs can't be read"
+runs ci.yml.json "1 push completed success"
+expect 1 a671d99b ci.yml
+says "Couldn't read the jobs of run 1 from lairport/lairport"
+never_says "passed"
+
+scenario "no workflow named"
+expect 2 a671d99b
+says "Usage: tests/release/wait-for-checks"
+
+((failures == 0)) || { echo "$failures checks of wait-for-checks failed." >&2; exit 1; }
+echo "wait-for-checks passes its tests."

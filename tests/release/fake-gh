@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Stands in for `gh api` in tests/release/check. It answers from the JSON files in $FAKE_GH, named
+# after the request's path with `:` for `/`, and answers 404 for any other path.
+#
+# - <path>.json    the answer, or its first page
+# - <path>.2.json  the second page, which only --paginate reads
+# - <path>.next    replaces <path>.json after one read, so a run can finish
+# - <path>.error   what the first read fails with, once
+set -euo pipefail
+
+[[ "${1:-}" == api ]] || { echo "fake-gh only knows gh api, not gh ${1:-}." >&2; exit 2; }
+shift
+paginate="" filter=. request=""
+while (($#)); do
+    case "$1" in
+        --paginate) paginate=1 ;;
+        --jq) filter="$2"; shift ;;
+        *) request="$1" ;;
+    esac
+    shift
+done
+
+path="${request%%\?*}"
+file="$FAKE_GH/${path//\//:}"
+echo "$request" >> "$FAKE_GH/requests"
+if [[ -f "$file.error" ]]; then
+    cat "$file.error" >&2
+    rm "$file.error"
+    exit 1
+fi
+[[ -f "$file.json" ]] || { echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+
+pages=("$file.json")
+[[ -z "$paginate" || ! -f "$file.2.json" ]] || pages+=("$file.2.json")
+# GitHub returns only the runs of the commit in head_sha, and every run without it.
+sha="$(sed -n 's/.*[?&]head_sha=\([^&]*\).*/\1/p' <<< "$request")"
+for page in "${pages[@]}"; do
+    jq --arg sha "$sha" 'if $sha != "" and has("workflow_runs")
+        then .workflow_runs |= map(select(.head_sha == $sha)) else . end' "$page" | jq -r "$filter"
+done
+[[ ! -f "$file.next" ]] || mv "$file.next" "$file.json"
