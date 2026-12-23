@@ -4,10 +4,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::plugins::{Os, PHONES};
 use crate::validate::{
-    APP_ID_PATTERN, COLOR_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, MAJOR_MINOR_PATTERN,
-    PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
-    VARIABLE_PATTERN,
+    APP_ID_PATTERN, COLOR_PATTERN, CRATE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK,
+    MAJOR_MINOR_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN, REPO_PATTERN, SCHEME_PATTERN,
+    SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN, VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -583,6 +584,117 @@ pub struct Plugins {
     /// Tauri's upload plugin. Alpha.
     #[serde(default)]
     pub transfer: bool,
+    /// Plugins without a key of their own: a community plugin, or one you wrote in Swift and
+    /// Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call
+    /// it with `native.invoke('plugin:hello|greet')`. Every script on your pages may use the
+    /// permissions you list, and Lairport doesn't check what they send.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schemars(extend("propertyNames" = { "pattern": PLUGIN_NAME_PATTERN }))]
+    pub custom: std::collections::BTreeMap<String, CustomPlugin>,
+}
+
+/// A plugin that has no key under `[plugins]`. Get its crate from one of `version`, `path`, and
+/// `git`. An entry with only `permissions` serves a plugin you register in `src/lib.rs`, or one
+/// more of Tauri's own permissions, such as `core:window:allow-set-title`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CustomPlugin {
+    /// The plugin's crate. Defaults to `tauri-plugin-` and the entry's name.
+    #[serde(rename = "crate", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = CRATE_PATTERN), extend("examples" = ["tauri-plugin-hello"]))]
+    pub crate_name: Option<String>,
+    /// The crate's version on crates.io. Pin a community crate with `=`, so your app never gets a
+    /// release you haven't tested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["=1.0.0"]))]
+    pub version: Option<String>,
+    /// The crate's folder, relative to the project root, for a plugin you wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["plugins/hello"]))]
+    pub path: Option<String>,
+    /// The crate's Git repository. Needs `rev` or `tag`, so a build can't change by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["https://github.com/acme/hello"]))]
+    pub git: Option<String>,
+    /// The commit to use from `git`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["4f2a91c"]))]
+    pub rev: Option<String>,
+    /// The tag to use from `git`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["v1.0.0"]))]
+    pub tag: Option<String>,
+    /// The crate's Cargo features to turn on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("examples" = [["camera"]]))]
+    pub features: Vec<String>,
+    /// The Rust code that builds the plugin. Defaults to the crate's `init()`, such as
+    /// `tauri_plugin_hello::init()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["tauri_plugin_hello::Builder::new().build()"]))]
+    pub init: Option<String>,
+    /// The permissions your pages get, such as `hello:default`. To limit one, write it as
+    /// `{ identifier = "hello:allow-open", allow = [{ path = "$APPDATA/*" }] }`, with the `allow`
+    /// and `deny` entries that the plugin documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("examples" = [["hello:default"]]))]
+    pub permissions: Vec<CustomPermission>,
+    /// The systems the plugin runs on: `ios`, `android`, `macos`, `windows`, and `linux`. Defaults
+    /// to the phones. The plugin is left out of the app on the others.
+    #[serde(default = "default_custom_platforms")]
+    pub platforms: Vec<Os>,
+    /// The plugin's settings, which go under `plugins` in `tauri.conf.json`. A plugin that takes no
+    /// settings stops the app at launch when it gets some.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub config: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// A permission of a custom plugin: its name, or its name with what it allows and denies.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum CustomPermission {
+    Name(String),
+    Scoped {
+        identifier: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        allow: Vec<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deny: Vec<serde_json::Value>,
+    },
+}
+
+impl CustomPermission {
+    /// The permission's name, such as `hello:default`.
+    pub fn identifier(&self) -> &str {
+        match self {
+            Self::Name(identifier) | Self::Scoped { identifier, .. } => identifier,
+        }
+    }
+}
+
+/// One schema for both forms, not a choice of two, so the parser can say which key is wrong.
+impl JsonSchema for CustomPermission {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "CustomPermission".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A permission's name, or its name with what it allows and denies.",
+            "type": ["string", "object"],
+            "pattern": PERMISSION_PATTERN,
+            "properties": {
+                "identifier": {
+                    "description": "The permission's name, such as `hello:allow-open`.",
+                    "type": "string",
+                    "pattern": PERMISSION_PATTERN,
+                    "examples": ["hello:allow-open"]
+                },
+                "allow": { "description": "What the permission allows, as the plugin documents it.", "type": "array" },
+                "deny": { "description": "What the permission denies, as the plugin documents it.", "type": "array" }
+            },
+            "required": ["identifier"]
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -869,6 +981,9 @@ pub enum PlayTrack {
 
 fn default_android_targets() -> Vec<AndroidTarget> {
     vec![AndroidTarget::Aarch64, AndroidTarget::Armv7]
+}
+fn default_custom_platforms() -> Vec<Os> {
+    PHONES.to_vec()
 }
 fn default_version() -> String {
     "1.0.0".into()

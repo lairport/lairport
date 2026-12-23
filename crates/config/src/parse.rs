@@ -283,9 +283,13 @@ fn unknown_profile(file: &toml::Table, profile: &str) -> Issue {
 fn value_issues(config: &Config, dropped: &[KeyPath]) -> Vec<Issue> {
     // A message that names a dropped key comes from dropping it, such as a plugin that needs a
     // permission whose reason is not text.
+    // So does one about a whole custom plugin that lost a key, such as one that then does nothing.
+    let custom = path("plugins.custom");
+    let lost_a_key = |at: &KeyPath| at.starts_with(&custom) && dropped.iter().any(|key| key.starts_with(at));
+    let mut issues = validate::validate(config);
+    issues.retain(|issue| !lost_a_key(&issue.path));
     let dropped: Vec<String> = dropped.iter().map(KeyPath::to_string).collect();
     let names_dropped = |text: &str| dropped.iter().any(|key| text.contains(key.as_str()));
-    let mut issues = validate::validate(config);
     issues.retain(|issue| !names_dropped(&issue.message) && !issue.help.as_deref().is_some_and(names_dropped));
     issues
 }
@@ -527,17 +531,27 @@ fn choices(node: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The JSON type a key takes, or an empty string when it takes any.
-fn type_of(node: &Value) -> &str {
+/// The JSON types a key takes, or none when it takes any.
+fn types_of(node: &Value) -> Vec<&str> {
     match &node["type"] {
-        Value::Array(names) => names.iter().filter_map(Value::as_str).find(|name| *name != "null").unwrap_or_default(),
-        _ if node["oneOf"].is_array() => "string",
-        name => name.as_str().unwrap_or_default(),
+        Value::Array(names) => names.iter().filter_map(Value::as_str).filter(|name| *name != "null").collect(),
+        _ if node["oneOf"].is_array() => vec!["string"],
+        name => name.as_str().into_iter().collect(),
     }
 }
 
+/// The first of [`types_of`], or an empty string.
+fn type_of(node: &Value) -> &str {
+    types_of(node).first().copied().unwrap_or_default()
+}
+
 fn takes(node: &Value, item: &Item) -> bool {
-    match type_of(node) {
+    let types = types_of(node);
+    types.is_empty() || types.into_iter().any(|name| takes_type(name, node, item))
+}
+
+fn takes_type(name: &str, node: &Value, item: &Item) -> bool {
+    match name {
         "string" => item.is_str(),
         "boolean" => item.is_bool(),
         // Only what the key can hold: `validate` says why a number such as an old API level is refused.
@@ -556,6 +570,7 @@ fn takes(node: &Value, item: &Item) -> bool {
 /// What a key takes, in words, such as `a list of text`.
 fn expected(node: &Value, root: &Value) -> String {
     match type_of(node) {
+        "string" if types_of(node).contains(&"object") => "text or a table".into(),
         "string" => "text".into(),
         "boolean" => "`true` or `false`".into(),
         "integer" => match (node["minimum"].as_u64(), node["maximum"].as_u64()) {

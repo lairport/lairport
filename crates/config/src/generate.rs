@@ -3029,13 +3029,17 @@ impl Config {
         if let Some(team_id) = &self.ios.team_id {
             config["bundle"]["iOS"]["developmentTeam"] = json!(team_id);
         }
+        // Not an empty table: a plugin without settings refuses one, and the app stops at launch.
+        for (name, plugin) in self.custom_plugins().filter(|(_, plugin)| !plugin.config.is_empty()) {
+            config["plugins"][name] = json!(plugin.config);
+        }
         if !self.deep_links.is_empty() {
             let schemes = (!self.deep_links.schemes.is_empty())
                 .then(|| json!({ "scheme": self.deep_links.schemes, "appLink": false }));
             let hosts =
                 self.deep_links.hosts.iter().map(|host| json!({ "scheme": ["https"], "host": host, "appLink": true }));
             let mobile: Vec<Value> = schemes.into_iter().chain(hosts).collect();
-            config["plugins"] = json!({ "deep-link": { "mobile": mobile } });
+            config["plugins"]["deep-link"] = json!({ "mobile": mobile });
             // The desktop app opens custom schemes; `https` links open in the browser there.
             if !self.deep_links.schemes.is_empty() {
                 config["plugins"]["deep-link"]["desktop"] = json!({ "schemes": self.deep_links.schemes });
@@ -3050,11 +3054,16 @@ impl Config {
     /// `desktop-macos`, because Tauri refuses a permission of a plugin that isn't in the build.
     /// Other origins, including `server.allowed_hosts`, cannot call native code.
     pub fn capabilities(&self, name: &str, urls: &[String], systems: &[Os]) -> Vec<Value> {
-        let (shared, partial): (Vec<&Plugin>, Vec<&Plugin>) = self
+        let custom = self.custom_plugins().map(|(_, plugin)| {
+            let permissions = plugin.permissions.iter().map(|permission| json!(permission)).collect();
+            (plugin.platforms.as_slice(), permissions)
+        });
+        let (shared, partial): (Vec<_>, Vec<_>) = self
             .enabled_plugins()
             .into_iter()
-            .partition(|plugin| systems.iter().all(|os| self.platforms_of(plugin).contains(os)));
-        let granted = |plugin: &&Plugin| plugin_permissions(plugin, urls);
+            .map(|plugin| (self.platforms_of(plugin), plugin_permissions(plugin, urls)))
+            .chain(custom)
+            .partition(|(platforms, _)| systems.iter().all(|os| platforms.contains(os)));
         // No `"local": false`: Tauri counts the window's start URL, the server, as local on
         // every platform, so that would leave the app's own pages without native code.
         let capability = |identifier: &str, systems: &[Os], permissions: Vec<Value>| {
@@ -3074,13 +3083,16 @@ impl Config {
             .iter()
             .chain(desktop)
             .map(|permission| json!(permission))
-            .chain(shared.iter().flat_map(granted))
+            .chain(shared.into_iter().flat_map(|(_, permissions)| permissions))
             .chain([LAIRPORT_PERMISSION, FILES_PERMISSION, APP_COMMANDS_PERMISSION].map(|permission| json!(permission)))
             .collect();
         let mut capabilities = vec![capability(name, systems, permissions)];
         for os in systems {
-            let own: Vec<Value> =
-                partial.iter().filter(|plugin| self.platforms_of(plugin).contains(os)).flat_map(granted).collect();
+            let own: Vec<Value> = partial
+                .iter()
+                .filter(|(platforms, _)| platforms.contains(os))
+                .flat_map(|(_, permissions)| permissions.clone())
+                .collect();
             if !own.is_empty() {
                 capabilities.push(capability(&format!("{name}-{}", os.name()), &[*os], own));
             }
@@ -4296,6 +4308,15 @@ dependencies {{
             let only = cfg_attribute(self.platforms_of(plugin)).map(|cfg| format!("    {cfg}\n")).unwrap_or_default();
             source.push_str(&register_line(plugin, &only));
             keys.push_str(&format!("{only}    {:?},\n", plugin.key));
+        }
+        for (name, plugin) in self.custom_plugins() {
+            let only = cfg_attribute(&plugin.platforms).map(|cfg| format!("    {cfg}\n")).unwrap_or_default();
+            if let Some(init) = plugin.init_code(name) {
+                // The developer's own code, so it may not be as rustfmt writes it.
+                let line = format!("    #[rustfmt::skip]\n    let builder = builder.plugin({init});\n");
+                source.push_str(&format!("{only}{line}"));
+            }
+            keys.push_str(&format!("{only}    {name:?},\n"));
         }
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(lairport());\n");

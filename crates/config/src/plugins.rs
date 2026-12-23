@@ -1,7 +1,11 @@
-use crate::{Config, Plugins};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Config, CustomPlugin, Plugins};
 
 /// A system the app runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Os {
     Ios,
     Android,
@@ -519,13 +523,27 @@ impl Config {
         plugin.platforms
     }
 
-    /// The keys of the plugins the app has on `platform`, such as `ios` or `linux`, as it reports
-    /// them to its pages.
+    /// The plugins under `[plugins.custom]` that `os` has, with their names.
+    pub fn custom_plugins_on(&self, os: Os) -> Vec<(&str, &CustomPlugin)> {
+        self.custom_plugins().filter(|(_, plugin)| plugin.platforms.contains(&os)).collect()
+    }
+
+    pub(crate) fn custom_plugins(&self) -> impl Iterator<Item = (&str, &CustomPlugin)> {
+        self.plugins.custom.iter().map(|(name, plugin)| (name.as_str(), plugin))
+    }
+
+    /// The keys of the plugins the app has on `platform`, such as `ios` or `linux`, and the names of
+    /// its custom ones, as it reports them to its pages.
     pub fn installed_plugins(&self, platform: &str) -> Vec<&str> {
         self.enabled_plugins()
             .into_iter()
             .filter(|plugin| self.platforms_of(plugin).iter().any(|os| os.name() == platform))
             .map(|plugin| plugin.key)
+            .chain(
+                self.custom_plugins()
+                    .filter(|(_, plugin)| plugin.platforms.iter().any(|os| os.name() == platform))
+                    .map(|(name, _)| name),
+            )
             .collect()
     }
 
@@ -548,6 +566,25 @@ impl Config {
             "notifications" => p.notifications,
             _ => false,
         }
+    }
+}
+
+impl CustomPlugin {
+    /// The name of the plugin's crate in `Cargo.toml`: `crate`, or `tauri-plugin-<name>`. `None`
+    /// when the entry has no `version`, `path` or `git` to get a crate from.
+    pub fn package(&self, name: &str) -> Option<String> {
+        self.has_source().then(|| self.crate_name.clone().unwrap_or_else(|| format!("tauri-plugin-{name}")))
+    }
+
+    /// The Rust expression that builds the plugin: `init`, or the crate's own `init()`. `None` when
+    /// the entry only adds permissions or settings.
+    pub fn init_code(&self, name: &str) -> Option<String> {
+        let init = self.init.as_ref().map(|init| init.trim().to_owned());
+        init.or_else(|| Some(format!("{}::init()", self.package(name)?.replace('-', "_"))))
+    }
+
+    fn has_source(&self) -> bool {
+        self.version.is_some() || self.path.is_some() || self.git.is_some()
     }
 }
 

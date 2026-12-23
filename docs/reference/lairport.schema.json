@@ -831,10 +831,179 @@
           "type": "boolean",
           "description": "Downloads into the app's own folder and uploads with progress, for `native.files`, through\nTauri's upload plugin. Alpha.",
           "default": false
+        },
+        "custom": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CustomPlugin"
+          },
+          "description": "Plugins without a key of their own: a community plugin, or one you wrote in Swift and\nKotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call\nit with `native.invoke('plugin:hello|greet')`. Every script on your pages may use the\npermissions you list, and Lairport doesn't check what they send.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
         }
       },
       "description": "Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants\nits permissions.",
       "additionalProperties": false
+    },
+    "CustomPlugin": {
+      "type": "object",
+      "properties": {
+        "crate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The plugin's crate. Defaults to `tauri-plugin-` and the entry's name.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "examples": [
+            "tauri-plugin-hello"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The crate's version on crates.io. Pin a community crate with `=`, so your app never gets a\nrelease you haven't tested.",
+          "examples": [
+            "=1.0.0"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The crate's folder, relative to the project root, for a plugin you wrote.",
+          "examples": [
+            "plugins/hello"
+          ]
+        },
+        "git": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The crate's Git repository. Needs `rev` or `tag`, so a build can't change by itself.",
+          "examples": [
+            "https://github.com/acme/hello"
+          ]
+        },
+        "rev": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit to use from `git`.",
+          "examples": [
+            "4f2a91c"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The tag to use from `git`.",
+          "examples": [
+            "v1.0.0"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The crate's Cargo features to turn on.",
+          "examples": [
+            [
+              "camera"
+            ]
+          ]
+        },
+        "init": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Rust code that builds the plugin. Defaults to the crate's `init()`, such as\n`tauri_plugin_hello::init()`.",
+          "examples": [
+            "tauri_plugin_hello::Builder::new().build()"
+          ]
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CustomPermission"
+          },
+          "description": "The permissions your pages get, such as `hello:default`. To limit one, write it as\n`{ identifier = \"hello:allow-open\", allow = [{ path = \"$APPDATA/*\" }] }`, with the `allow`\nand `deny` entries that the plugin documents.",
+          "examples": [
+            [
+              "hello:default"
+            ]
+          ]
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Os"
+          },
+          "description": "The systems the plugin runs on: `ios`, `android`, `macos`, `windows`, and `linux`. Defaults\nto the phones. The plugin is left out of the app on the others.",
+          "default": [
+            "ios",
+            "android"
+          ]
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The plugin's settings, which go under `plugins` in `tauri.conf.json`. A plugin that takes no\nsettings stops the app at launch when it gets some."
+        }
+      },
+      "description": "A plugin that has no key under `[plugins]`. Get its crate from one of `version`, `path`, and\n`git`. An entry with only `permissions` serves a plugin you register in `src/lib.rs`, or one\nmore of Tauri's own permissions, such as `core:window:allow-set-title`.",
+      "additionalProperties": false
+    },
+    "CustomPermission": {
+      "description": "A permission's name, or its name with what it allows and denies.",
+      "type": [
+        "string",
+        "object"
+      ],
+      "pattern": "^(core:)?[A-Za-z0-9-]+:[A-Za-z0-9-]+$",
+      "properties": {
+        "identifier": {
+          "description": "The permission's name, such as `hello:allow-open`.",
+          "type": "string",
+          "pattern": "^(core:)?[A-Za-z0-9-]+:[A-Za-z0-9-]+$",
+          "examples": [
+            "hello:allow-open"
+          ]
+        },
+        "allow": {
+          "description": "What the permission allows, as the plugin documents it.",
+          "type": "array"
+        },
+        "deny": {
+          "description": "What the permission denies, as the plugin documents it.",
+          "type": "array"
+        }
+      },
+      "required": [
+        "identifier"
+      ],
+      "additionalProperties": false
+    },
+    "Os": {
+      "type": "string",
+      "enum": [
+        "ios",
+        "android",
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "description": "A system the app runs on."
     },
     "Tab": {
       "type": "object",

@@ -1401,6 +1401,205 @@ fn a_plugin_that_one_desktop_has_gets_a_capability_file_of_its_own() {
     assert_eq!(without.tauri_config()["app"]["security"]["capabilities"], json!(["mobile", "desktop"]));
 }
 
+/// The three sources of a custom plugin, one for a single phone, and one that only adds a permission.
+const CUSTOM: &str = indoc! {r#"
+    [plugins.custom.hello]
+    path = "plugins/hello"
+    permissions = ["hello:default", { identifier = "hello:allow-open", allow = [{ path = "$APPDATA/*" }] }]
+
+    [plugins.custom.siwa]
+    version = "=1.0.0"
+    platforms = ["ios"]
+    permissions = ["siwa:default"]
+
+    [plugins.custom.tray]
+    crate = "acme-tray"
+    git = "https://github.com/acme/tray"
+    rev = "4f2a91c"
+    features = ["menu"]
+    init = "acme_tray::Builder::new( ).build()"
+    platforms = ["ios", "android", "macos", "windows", "linux"]
+    config = { icon = "tray.png", badge = { max = 9 } }
+
+    [plugins.custom.window-title]
+    permissions = ["core:window:allow-set-title"]
+    platforms = ["macos", "windows", "linux"]
+"#};
+
+#[test]
+fn custom_plugins_are_registered_granted_and_configured() {
+    let config = Config::parse(&format!("{MINIMAL}\n{CUSTOM}"), "lairport.toml").unwrap();
+
+    let on = |os| config.custom_plugins_on(os).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(on(Os::Ios), ["hello", "siwa", "tray"]);
+    assert_eq!(on(Os::Android), ["hello", "tray"]);
+    assert_eq!(on(Os::Linux), ["tray", "window-title"]);
+    let packages: Vec<Option<String>> =
+        config.plugins.custom.iter().map(|(name, plugin)| plugin.package(name)).collect();
+    let packages: Vec<Option<&str>> = packages.iter().map(Option::as_deref).collect();
+    assert_eq!(packages, [Some("tauri-plugin-hello"), Some("tauri-plugin-siwa"), Some("acme-tray"), None]);
+
+    // After Lairport's own, and each only where it runs.
+    let plugins = config.plugins_rs();
+    let registered = concat!(
+        "    #[cfg(mobile)]\n    #[rustfmt::skip]\n",
+        "    let builder = builder.plugin(tauri_plugin_hello::init());\n",
+        "    #[cfg(target_os = \"ios\")]\n    #[rustfmt::skip]\n",
+        "    let builder = builder.plugin(tauri_plugin_siwa::init());\n",
+        "    #[rustfmt::skip]\n    let builder = builder.plugin(acme_tray::Builder::new( ).build());\n",
+        "    let builder = builder.plugin(lairport());\n",
+    );
+    assert!(plugins.contains(registered), "{plugins}");
+    assert_eq!(
+        between(&plugins, "const PLUGINS: &[&str] = &[\n", "];"),
+        concat!(
+            "    \"dialog\",\n    \"opener\",\n    \"os\",\n    #[cfg(mobile)]\n    \"hello\",\n",
+            "    #[cfg(target_os = \"ios\")]\n    \"siwa\",\n    \"tray\",\n",
+            "    #[cfg(desktop)]\n    \"window-title\",\n",
+        )
+    );
+    assert_eq!(config.installed_plugins("ios"), ["dialog", "opener", "os", "hello", "siwa", "tray"]);
+    assert_eq!(config.installed_plugins("linux"), ["dialog", "opener", "os", "tray", "window-title"]);
+
+    let granted = |os| config.capabilities("dev", &[], &[os])[0]["permissions"].as_array().unwrap().clone();
+    let scoped = json!({ "identifier": "hello:allow-open", "allow": [{ "path": "$APPDATA/*" }] });
+    for os in PHONES {
+        assert!(granted(*os).contains(&json!("hello:default")) && granted(*os).contains(&scoped));
+        assert!(!granted(*os).contains(&json!("core:window:allow-set-title")));
+    }
+    assert!(granted(Os::Ios).contains(&json!("siwa:default")));
+    assert!(!granted(Os::Android).contains(&json!("siwa:default")));
+    assert!(granted(Os::Linux).contains(&json!("core:window:allow-set-title")));
+    assert!(!granted(Os::Linux).contains(&json!("hello:default")));
+
+    let files = config.generated_files(&[]);
+    let ios = files.iter().find(|file| file.path == "capabilities/ios.json").unwrap();
+    let ios: serde_json::Value = serde_json::from_str(&ios.contents).unwrap();
+    assert_eq!(ios["permissions"], json!(["siwa:default"]));
+
+    // A plugin that takes no settings stops the app when it gets some, even an empty table.
+    let tauri = config.tauri_config();
+    assert_eq!(tauri["app"]["security"]["capabilities"], json!(["mobile", "ios", "desktop"]));
+    assert_eq!(tauri["plugins"], json!({ "tray": { "icon": "tray.png", "badge": { "max": 9 } } }));
+}
+
+#[test]
+fn custom_plugin_settings_sit_beside_deep_links() {
+    let source = format!("{MINIMAL}\n[deep_links]\nschemes = [\"acme\"]\n\n{CUSTOM}");
+    let plugins = Config::parse(&source, "lairport.toml").unwrap().tauri_config()["plugins"].clone();
+    assert_eq!(plugins["deep-link"]["desktop"]["schemes"], json!(["acme"]));
+    assert_eq!(plugins["tray"]["icon"], "tray.png");
+}
+
+#[test]
+fn custom_plugin_mistakes_say_how_to_fix_them() {
+    let problem = |name: &str, keys: &str| {
+        let error = errors(&format!("{MINIMAL}\n[plugins.custom.{name}]\n{keys}"));
+        let mut problems = summary(&error);
+        assert_eq!(problems.len(), 1, "{keys}: {problems:?}");
+        let (path, line, message, help) = problems.remove(0);
+        assert!(line.is_some_and(|line| line >= 8), "{keys}: {line:?}");
+        (error.issues()[0].code(), path, message, help.unwrap())
+    };
+    let invalid = "lairport_toml::invalid_value";
+    let cases = [
+        ("path = \"plugins/hello\"\nversion = \"1\"", "", "`plugins.custom.hello` has more than one source"),
+        (
+            "git = \"https://github.com/acme/hello\"",
+            ".git",
+            "`plugins.custom.hello` follows a git branch, so builds can change by themselves",
+        ),
+        ("git = \"g\"\nrev = \"a\"\ntag = \"v1\"", ".tag", "`plugins.custom.hello` has both a commit and a tag"),
+        ("path = \"p\"\ntag = \"v1\"", ".tag", "`plugins.custom.hello.tag` needs `git`"),
+        ("crate = \"acme\"", "", "`plugins.custom.hello` doesn't say where its crate comes from"),
+        ("features = [\"a\"]", "", "`plugins.custom.hello` doesn't say where its crate comes from"),
+        ("platforms = [\"ios\"]", "", "`plugins.custom.hello` does nothing"),
+        ("version = \"1\"\ncrate = \"a b\"", ".crate", "`a b` is not a crate name"),
+        ("version = \"1\"\ninit = \" \"", ".init", "`plugins.custom.hello.init` is empty"),
+        ("version = \"1\"\nplatforms = []", ".platforms", "`plugins.custom.hello` runs on no system"),
+        ("permissions = [\"a:b\", \"hello\"]", ".permissions[1]", "`hello` is not a permission"),
+        ("permissions = [\"a:b:c\"]", ".permissions[0]", "`a:b:c` is not a permission"),
+        (
+            "permissions = [{ identifier = \"tauri-plugin-hello:default\" }]",
+            ".permissions[0]",
+            "`tauri-plugin-hello:default` is not a permission",
+        ),
+    ];
+    for (keys, at, message) in cases {
+        let (code, path, found, _) = problem("hello", keys);
+        assert_eq!((code, path, found.as_str()), (invalid, format!("plugins.custom.hello{at}"), message));
+    }
+    assert_eq!(problem("hello", "permissions = [\"x\"]").3, "write it as `<plugin>:<name>`, such as `hello:default`");
+    assert_eq!(problem("Hello", "version = \"1\"").2, "`Hello` is not a plugin name");
+
+    // Lairport's own plugins, by name or by crate.
+    for (name, keys, what, help) in [
+        ("haptics", "version = \"2\"", "haptics", "set `haptics = true` under [plugins]"),
+        (
+            "buzz",
+            "version = \"2\"\ncrate = \"tauri_plugin_haptics\"",
+            "tauri_plugin_haptics",
+            "set `haptics = true` under [plugins]",
+        ),
+        ("upload", "version = \"2\"", "tauri-plugin-upload", "set `transfer = true` under [plugins]"),
+        ("os", "version = \"2\"", "os", "remove this entry; every app has the plugin"),
+        (
+            "opener",
+            "permissions = [\"opener:allow-reveal-item-in-dir\"]",
+            "opener",
+            "to only add permissions, give the entry another name, such as `[plugins.custom.opener-extras]`",
+        ),
+        (
+            "single-instance",
+            "version = \"2\"",
+            "tauri-plugin-single-instance",
+            "remove this entry; every desktop app has the plugin",
+        ),
+        (
+            "lairport-files",
+            "path = \"plugins/files\"",
+            "lairport-files",
+            "names that start with `lairport` are Lairport's own; choose another",
+        ),
+    ] {
+        let message = format!("`{what}` is built in, so it can't be a custom plugin");
+        assert_eq!(
+            problem(name, keys),
+            ("lairport_toml::plugin_built_in", format!("plugins.custom.{name}"), message, help.to_owned())
+        );
+    }
+    // More permissions of a built-in plugin are the developer's choice.
+    let more = "[plugins.custom.opener-extras]\npermissions = [\"opener:allow-reveal-item-in-dir\"]\n";
+    assert!(Config::parse(&format!("{MINIMAL}\n{more}"), "lairport.toml").is_ok());
+
+    // Types and keys, checked against the schema.
+    let (_, path, message, help) = problem("hello", "permissions = [3]");
+    assert_eq!(
+        (path.as_str(), message.as_str()),
+        ("plugins.custom.hello.permissions[0]", "`plugins.custom.hello.permissions[0]` must be text or a table")
+    );
+    assert_eq!(help, "write it in quotes, as `\"3\"`");
+    // One problem, not a second one about a plugin with no source.
+    assert_eq!(problem("hello", "crate = \"acme\"\nversion = 1").1, "plugins.custom.hello.version");
+    let (code, path, ..) = problem("hello", "permissions = [{ identifier = \"a:b\", alow = [] }]");
+    assert_eq!((code, path.as_str()), ("lairport_toml::unknown_key", "plugins.custom.hello.permissions[0].alow"));
+    let (_, path, _, help) = problem("hello", "version = \"1\"\nplatforms = [\"mac\"]");
+    assert_eq!((path.as_str(), help.as_str()), ("plugins.custom.hello.platforms[0]", "did you mean `macos`?"));
+}
+
+#[test]
+fn a_profile_can_change_a_custom_plugin_and_the_server_steps_over_a_bad_one() {
+    let source = format!("{MINIMAL}\n{CUSTOM}\n[profiles.staging.plugins.custom.siwa]\nversion = \"=1.1.0\"\n");
+    let staging = Config::parse_profile(&source, "lairport.toml", Some("staging")).unwrap();
+    let siwa = &staging.plugins.custom["siwa"];
+    assert_eq!((siwa.version.as_deref(), siwa.platforms.as_slice()), (Some("=1.1.0"), &[Os::Ios][..]));
+
+    let bad = source.replace("rev = \"4f2a91c\"\n", "");
+    let (config, issues) = Config::parse_lenient(&bad, "lairport.toml", None).unwrap();
+    assert!(!issues.is_empty());
+    assert!(config.plugins.custom.contains_key("hello"));
+}
+
 /// `lairport dev` builds for one system, so one capability has all of its plugins.
 #[test]
 fn capabilities_split_only_where_the_systems_differ() {
@@ -2219,7 +2418,8 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
 #[test]
 fn generated_rust_is_already_formatted() {
     let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
-    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded];
+    let custom = format!("{MINIMAL}\n{CUSTOM}");
+    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom];
     for app in apps {
         let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);

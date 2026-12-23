@@ -8,7 +8,8 @@ use regex::Regex;
 use url::{Host, Url};
 
 use crate::diagnostic::{Issue, KeyPath, closest, path};
-use crate::{AutomationPlatform, Config, plugins::PLUGINS};
+use crate::plugins::{ALWAYS_ON, PLUGINS};
+use crate::{AutomationPlatform, Config, CustomPlugin};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -26,6 +27,11 @@ pub(crate) const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$
 pub(crate) const SPDX_EXPRESSION_PATTERN: &str = r"^[A-Za-z0-9(]([A-Za-z0-9.+:() -]*[A-Za-z0-9+)])?$";
 pub(crate) const REPO_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
 pub(crate) const PROFILE_NAME_PATTERN: &str = r"^[a-z0-9][a-z0-9-]{0,39}$";
+/// The name a plugin registers with Tauri, which pages call it by.
+pub(crate) const PLUGIN_NAME_PATTERN: &str = r"^[a-z0-9]+(-[a-z0-9]+)*$";
+pub(crate) const CRATE_PATTERN: &str = r"^[A-Za-z][A-Za-z0-9_-]*$";
+/// A permission in a Tauri capability. Only Tauri's own have three parts.
+pub(crate) const PERMISSION_PATTERN: &str = r"^(core:)?[A-Za-z0-9-]+:[A-Za-z0-9-]+$";
 pub(crate) const VARIABLE_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$";
 
 static APP_ID: LazyLock<Regex> = LazyLock::new(|| re(APP_ID_PATTERN));
@@ -540,10 +546,146 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         }
     }
 
+    for (name, plugin) in config.custom_plugins() {
+        validate_custom_plugin(name, plugin, &mut issues);
+    }
     issues
 }
 
 type Report<'a> = dyn FnMut(KeyPath, String, &str, Option<String>) + 'a;
+
+fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, issues: &mut Vec<Issue>) {
+    let entry = path("plugins.custom").key(name);
+    let table = format!("plugins.custom.{name}");
+    if let Some(issue) = built_in(name, plugin, &entry) {
+        issues.push(issue);
+        return;
+    }
+    let mut invalid = |at: KeyPath, message: String, label: &str, help: String| {
+        issues.push(Issue::new("lairport_toml::invalid_value", at, message).label(label).help(help));
+    };
+
+    if !PLUGIN_NAME.is_match(name) {
+        invalid(
+            entry.clone(),
+            format!("`{name}` is not a plugin name"),
+            "invalid name",
+            "use the plugin's own name, in lowercase letters, digits, and dashes, such as `hello`".into(),
+        );
+    }
+    if let Some(crate_name) = plugin.crate_name.as_ref().filter(|name| !CRATE.is_match(name)) {
+        invalid(
+            entry.clone().key("crate"),
+            format!("`{crate_name}` is not a crate name"),
+            "invalid crate name",
+            "copy the name from the plugin's own Cargo.toml, such as `tauri-plugin-hello`".into(),
+        );
+    }
+
+    let sources = [&plugin.version, &plugin.path, &plugin.git].into_iter().flatten().count();
+    if sources > 1 {
+        invalid(
+            entry.clone(),
+            format!("`{table}` has more than one source"),
+            "more than one source",
+            "keep one of `version`, `path`, and `git`".into(),
+        );
+    }
+    match (&plugin.git, &plugin.rev, &plugin.tag) {
+        (Some(_), None, None) => invalid(
+            entry.clone().key("git"),
+            format!("`{table}` follows a git branch, so builds can change by themselves"),
+            "no commit or tag",
+            "add `rev = \"<commit>\"` or `tag = \"<tag>\"`".into(),
+        ),
+        (Some(_), Some(_), Some(_)) => invalid(
+            entry.clone().key("tag"),
+            format!("`{table}` has both a commit and a tag"),
+            "second version",
+            "keep one of `rev` and `tag`".into(),
+        ),
+        (None, rev, tag) if rev.is_some() || tag.is_some() => {
+            let key = if rev.is_some() { "rev" } else { "tag" };
+            invalid(
+                entry.clone().key(key),
+                format!("`{table}.{key}` needs `git`"),
+                "no repository",
+                "add `git` with the address of the plugin's repository, or remove this line".into(),
+            );
+        }
+        _ => {}
+    }
+
+    if sources == 0 && (plugin.crate_name.is_some() || !plugin.features.is_empty()) {
+        invalid(
+            entry.clone(),
+            format!("`{table}` doesn't say where its crate comes from"),
+            "no source",
+            "add `version = \"=1.0.0\"`, `path = \"plugins/hello\"`, or `git` with a `rev`".into(),
+        );
+    } else if sources == 0 && plugin.init.is_none() && plugin.permissions.is_empty() && plugin.config.is_empty() {
+        invalid(
+            entry.clone(),
+            format!("`{table}` does nothing"),
+            "nothing to install or allow",
+            format!("add the crate's `version`, or a permission, such as `permissions = [\"{name}:default\"]`"),
+        );
+    }
+    if plugin.init.as_ref().is_some_and(|init| init.trim().is_empty()) {
+        invalid(
+            entry.clone().key("init"),
+            format!("`{table}.init` is empty"),
+            "no code",
+            "write the Rust code that builds the plugin, or remove the line to use the crate's `init()`".into(),
+        );
+    }
+    if plugin.platforms.is_empty() {
+        invalid(
+            entry.clone().key("platforms"),
+            format!("`{table}` runs on no system"),
+            "no systems",
+            "list its systems, such as `[\"ios\", \"android\"]`, or remove the line for both phones".into(),
+        );
+    }
+    for (index, permission) in plugin.permissions.iter().enumerate() {
+        let identifier = permission.identifier();
+        // Tauri names a permission by the plugin, not by its crate.
+        if !PERMISSION.is_match(identifier) || identifier.starts_with("tauri-plugin-") {
+            invalid(
+                entry.clone().key("permissions").index(index),
+                format!("`{identifier}` is not a permission"),
+                "invalid permission",
+                format!("write it as `<plugin>:<name>`, such as `{name}:default`"),
+            );
+        }
+    }
+}
+
+/// The problem with a custom plugin that Lairport already has: a second copy would replace the
+/// first, without its guard, or stop the app from building.
+fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue> {
+    let package = plugin.package(name);
+    let same_crate = |crate_name: &str| package.as_ref().is_some_and(|own| own.replace('_', "-") == crate_name);
+    let known = PLUGINS.iter().find(|known| known.key == name || same_crate(known.crate_name));
+    let (what, help) = if let Some(known) = known {
+        let help = if package.is_none() && plugin.init.is_none() {
+            format!("to only add permissions, give the entry another name, such as `[plugins.custom.{name}-extras]`")
+        } else if ALWAYS_ON.contains(&known.key) {
+            "remove this entry; every app has the plugin".into()
+        } else {
+            format!("set `{} = true` under [plugins]", known.key)
+        };
+        (if known.key == name { name.to_owned() } else { package? }, help)
+    } else if same_crate("tauri-plugin-single-instance") {
+        (package?, "remove this entry; every desktop app has the plugin".into())
+    } else if name == "lairport" || name.starts_with("lairport-") {
+        (name.to_owned(), "names that start with `lairport` are Lairport's own; choose another".into())
+    } else {
+        return None;
+    };
+    let message = format!("`{what}` is built in, so it can't be a custom plugin");
+    Some(Issue::new("lairport_toml::plugin_built_in", entry.clone(), message).label("built in").help(help))
+}
 
 fn validate_server(config: &Config, invalid: &mut Report<'_>) {
     let server = &config.server;
@@ -969,6 +1111,9 @@ fn validate_cloud(config: &Config, invalid: &mut Report<'_>) {
 
 static REPO: LazyLock<Regex> = LazyLock::new(|| re(REPO_PATTERN));
 pub(crate) static PROFILE_NAME: LazyLock<Regex> = LazyLock::new(|| re(PROFILE_NAME_PATTERN));
+static PLUGIN_NAME: LazyLock<Regex> = LazyLock::new(|| re(PLUGIN_NAME_PATTERN));
+static CRATE: LazyLock<Regex> = LazyLock::new(|| re(CRATE_PATTERN));
+static PERMISSION: LazyLock<Regex> = LazyLock::new(|| re(PERMISSION_PATTERN));
 static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(VARIABLE_PATTERN));
 /// Names a cloud build sets itself, or that its image depends on, as Lairport Cloud refuses them.
 static RESERVED_VARIABLE: LazyLock<Regex> =
