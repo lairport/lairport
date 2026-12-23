@@ -8,7 +8,6 @@ mod cloud;
 pub mod commands;
 mod desktop;
 mod http;
-mod ios;
 mod native;
 mod paid;
 mod play;
