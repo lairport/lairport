@@ -3,7 +3,8 @@ name = "lairport-laravel"
 description = "Native Android, iOS and desktop apps for Laravel Rust + Inertia: the server side of the lairport CLI."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# laravel-rust sets this. The other crates of this workspace support an older Rust.
+rust-version = "1.99"
 license = "MIT"
 repository.workspace = true
 homepage.workspace = true
@@ -22,7 +23,7 @@ push = ["dep:jsonwebtoken", "dep:reqwest"]
 oauth = ["dep:jsonwebtoken", "dep:tokio"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = ">=0.2, <0.6", default-features = false }
+laravel = { package = "laravel-rust", version = ">=0.2, <1", default-features = false }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"], optional = true }
 lairport-config = { path = "../config", version = "0.13.1" }
 # APNs only speaks HTTP/2; Laravel's HTTP client negotiates it once reqwest has it.
@@ -42,6 +43,6 @@ name = "push"
 required-features = ["push"]
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = ">=0.2, <0.6", default-features = false, features = ["inertia"] }
+laravel = { package = "laravel-rust", version = ">=0.2, <1", default-features = false, features = ["inertia"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
