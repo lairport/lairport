@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/api/core', () => core);
 
 import * as browser from '../browser/guest-js';
 import * as camera from '../camera/guest-js';
+import cameraReadme from '../camera/README.md?raw';
 import * as device from '../device/guest-js';
 import * as keyboard from '../keyboard/guest-js';
 import * as media from '../media/guest-js';
@@ -164,6 +165,17 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(await camera.checkPermissions()).toEqual({ camera: 'prompt' });
         expect(await camera.requestPermissions()).toEqual({ camera: 'granted' });
         expect(core.invoke).toHaveBeenCalledWith('plugin:lairport-camera|check_permissions', undefined);
+    });
+
+    // Android's `denied` may come from a prompt the user closed without an answer.
+    it.each(['prompt', 'denied'])("asks for the camera after '%s' in the README's example", async (before) => {
+        const [example] = [...cameraReadme.matchAll(/```js\n(.+?)```/gs)].map((match) => match[1]).filter((code) => code.includes('checkPermissions()'));
+        const checkPermissions = vi.fn(async () => ({ camera: before }));
+        const requestPermissions = vi.fn(async () => ({ camera: 'granted' }));
+        const run = new Function('checkPermissions', 'requestPermissions', `return (async () => {${example.replace(/^import .+$/m, '')}\nreturn camera; })()`);
+
+        expect(await run(checkPermissions, requestPermissions)).toBe('granted');
+        expect(requestPermissions).toHaveBeenCalledOnce();
     });
 
     it("turns the in-app browser's refusals into a BrowserError with their code", async () => {

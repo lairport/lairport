@@ -157,10 +157,16 @@ import { checkPermissions, requestPermissions } from '@lairport/plugin-camera';
 
 let { camera } = await checkPermissions();
 
-if (camera === 'prompt') {
+if (camera !== 'granted') {
     ({ camera } = await requestPermissions());
 }
+
+if (camera === 'denied') {
+    // Tell your user how to allow the camera in Settings.
+}
 ```
+
+Ask even when `checkPermissions` gives `'denied'`. Android doesn't say whether it would still ask, such as after your user closed its question without an answer. When the phone no longer asks, `requestPermissions` gives `'denied'` again.
 
 ### Platforms
 

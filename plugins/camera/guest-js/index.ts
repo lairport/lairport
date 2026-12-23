@@ -60,7 +60,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     }
 }
 
-/** Whether the user allows the camera. `prompt` means the phone asks the next time you open it. */
+/**
+ * Whether the user allows the camera. `prompt` means the phone asks the next time you open it.
+ * Android may still ask after `denied` too, so call `requestPermissions` before you send your user
+ * to Settings.
+ */
 export interface CameraPermissions {
     camera: 'granted' | 'denied' | 'prompt';
 }
