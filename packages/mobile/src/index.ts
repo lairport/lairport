@@ -3281,13 +3281,19 @@ function savePageUser(user: PageUser | null): void {
 
 /** The user given to `native.offline.as()`, which wins over the page's. */
 let namedOwner: string | null | undefined;
+/** Who seems to be signed in, while no page object has said so. */
+let guessedUser: PageUser | null | undefined;
 let routerConnected = false;
 let ownerSettled = false;
 const ownerWaiters: (() => void)[] = [];
 
 /** Whose offline requests this page queues and sends: the signed-in user's ID, or `null` for nobody's. */
 function currentOwner(): string | null {
-    return namedOwner === undefined ? (pageUser?.id ?? null) : namedOwner;
+    return namedOwner === undefined ? (knownUser()?.id ?? null) : namedOwner;
+}
+
+function knownUser(): PageUser | null | undefined {
+    return pageUser === undefined ? guessedUser : pageUser;
 }
 
 function settleOwner(): void {
@@ -3310,6 +3316,55 @@ async function ownerKnown(): Promise<void> {
             window.addEventListener('load', () => routerConnected || settleOwner(), { once: true });
         });
     }
+}
+
+/** How long a loaded page may take to start Inertia before the owner is guessed, in milliseconds. */
+const FIRST_PAGE_LIMIT = 3_000;
+
+/** The page object the document came with: in a script since Inertia 3, in an attribute before. */
+function documentPage(): InertiaPage | undefined {
+    try {
+        const element = document.querySelector('[data-page]');
+        const page = JSON.parse((element?.tagName === 'SCRIPT' ? element.textContent : element?.getAttribute('data-page')) ?? 'null');
+
+        return page?.props ? page : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The page object Inertia keeps in the history. An encrypted one can't be read. After a reload it can be an old one. */
+function historyPage(): InertiaPage | undefined {
+    const page = (window.history?.state as { page?: Partial<InertiaPage> } | null | undefined)?.page;
+
+    return page?.props ? (page as InertiaPage) : undefined;
+}
+
+/**
+ * Settles the owner on a loaded page that got no page object, because the router was connected after
+ * Inertia's first page event, or Inertia is slow to start. When the page objects at hand don't agree
+ * on the user, requests are kept as the likeliest user's, and wait for the next page object.
+ */
+function guessOwner(waited = false): void {
+    if (ownerSettled || !phone()) {
+        return;
+    }
+
+    const pages = [historyPage(), documentPage()];
+    const saved = savedPageUser();
+    const users = [...pages.map((page) => page && sharedUser(page)), saved];
+    const [first, ...others] = (saved === undefined ? users.slice(0, 2) : users).map((user) => JSON.stringify(user));
+    const certain = pages.every(Boolean) && others.every((user) => user === first);
+
+    if (!certain && !waited) {
+        setTimeout(() => guessOwner(true), FIRST_PAGE_LIMIT);
+
+        return;
+    }
+
+    guessedUser = users.find((user) => user !== undefined);
+    awaitingUser ||= !certain;
+    settleOwner();
 }
 
 /** Runs `change`, then sends what waits for the user it brings. */
@@ -3353,7 +3408,9 @@ function readPageUser(user: PageUser | null | undefined): boolean {
 
 /** Warns once when neither the pages nor `native.offline.as()` say who is signed in. */
 function warnOfUnknownOwner(): void {
-    if (namedOwner === undefined && (pageUser === undefined || pageUser?.id === null)) {
+    const user = knownUser();
+
+    if (namedOwner === undefined && (user === undefined || user?.id === null)) {
         warnOfFailure(
             "native.offline doesn't know who is signed in, so requests queued on a shared phone could be sent as the next user. Share `auth.user` with your pages, or call native.offline.as(user.id).",
         );
@@ -3414,7 +3471,7 @@ export interface OfflineRequest {
  * - `offline`: the phone has no connection, or the server gave no answer.
  * - `signed-out`: the session ended, so the user has to log in again first.
  * - `server`: the server can't take it now, such as during maintenance or with an error of its own.
- * - `waiting`: earlier requests go first.
+ * - `waiting`: earlier requests go first, or a login runs and the next page says who is signed in.
  */
 export type OfflineReason = 'offline' | 'signed-out' | 'server' | 'waiting';
 
@@ -3438,8 +3495,10 @@ let syncing: Promise<SyncSummary> | undefined;
 let listening = false;
 /** Inertia form visits and biometric logins now running, which may change who is signed in. */
 let loginsRunning = 0;
-/** Whether a login finished and no page has said yet who it signed in. */
+/** Whether the user may have changed and no page has said yet who is signed in. */
 let awaitingUser = false;
+/** Whether the Inertia visit about to finish never reached the server. */
+let visitLost = false;
 /** Whether to sync once nothing pauses it. */
 let syncAgain = false;
 /** Whether a sync was asked for since the running one last read the queue. */
@@ -3450,6 +3509,18 @@ let syncReported = false;
 /** Whether the session's cookie may already belong to another user than the page knows. */
 function syncPaused(): boolean {
     return loginsRunning > 0 || awaitingUser;
+}
+
+/** Whether a request of `owner` may go out now. Asked again before each attempt. */
+function allowedFor(owner: string | null): () => boolean {
+    return () => currentOwner() === owner && !syncPaused();
+}
+
+/** Notes an Inertia visit that got no answer, so it can't have changed the user. */
+function noteLostVisit(error: unknown): void {
+    // Inertia also reports a next page whose own code fails to load, after the server answered.
+    const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+    visitLost = name === 'HttpNetworkError' || code === 'ERR_NETWORK';
 }
 
 /** Runs the sync that is due, unless one runs already or a login pauses it. */
@@ -3761,7 +3832,7 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
     if (!phone()) {
         const request = { id: requestId(), method, url, data };
 
-        return sentResult(request, await deliver(request, false));
+        return sentResult(request, await deliver(request, false, allowedFor(currentOwner())));
     }
 
     keepSyncing();
@@ -3773,20 +3844,24 @@ async function send(method: string, url: string, data?: unknown): Promise<Offlin
     sending.add(request.id);
 
     try {
-        result = await sendHeld(request, entry, () => currentOwner() === owner);
+        result = await sendHeld(request, entry, allowedFor(owner));
     } finally {
         sending.delete(request.id);
     }
 
     if (result.status === 'queued' && result.reason === 'waiting') {
-        runSync().catch(() => {});
+        if (syncPaused()) {
+            syncAgain = true;
+        } else {
+            runSync().catch(() => {});
+        }
     }
 
     return result;
 }
 
 /** Writes `entry` to the outbox, sends it, and removes it on a final answer. */
-async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOwner: () => boolean): Promise<OfflineResult> {
+async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, stillAllowed: () => boolean): Promise<OfflineResult> {
     const { id } = request;
     const queued = (reason: OfflineReason): OfflineResult => ({ status: 'queued', id, reason });
     let waiting = false;
@@ -3800,14 +3875,18 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
     }
 
     if (!held) {
-        return sentResult(request, await deliver(request, false, sameOwner));
+        return sentResult(request, await deliver(request, false, stillAllowed));
     }
 
     if (!native.network.online()) {
         return queued('offline');
     }
 
-    if (!sameOwner()) {
+    if (!stillAllowed()) {
+        if (ownerOf(id) === currentOwner()) {
+            return queued('waiting');
+        }
+
         retryLater();
 
         return queued('signed-out');
@@ -3821,7 +3900,7 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
     let response: Response;
 
     try {
-        response = await deliver(request, true, sameOwner);
+        response = await deliver(request, true, stillAllowed);
     } catch (error) {
         if (unanswered(error)) {
             retryLater();
@@ -3841,7 +3920,8 @@ async function sendHeld(request: OutgoingRequest, entry: OutgoingRequest, sameOw
         await recordAnswer(id, 'pending', response, countFailures(response)).catch(warnOfFailure);
         retryLater(response);
 
-        return queued(result);
+        // The login that runs changed the token or the session, so the user has nothing to do.
+        return queued(result === 'signed-out' && syncPaused() ? 'waiting' : result);
     }
 
     await offline.forget(id).catch(warnOfFailure);
@@ -3911,7 +3991,7 @@ async function flush(): Promise<SyncSummary> {
             break;
         }
 
-        const stillAllowed = () => currentOwner() === request.owner && !syncPaused();
+        const stillAllowed = allowedFor(request.owner);
 
         if (!stillAllowed()) {
             continue;
@@ -5267,8 +5347,10 @@ const offline = {
 
     /**
      * Sets whose requests these are, for an app whose pages don't share `auth.user`: the signed-in
-     * user's ID, or `null` for nobody. It wins over `auth.user` until the next full page load. Call
-     * it before you log in with your own `fetch`, with `null`, and after it with the new user.
+     * user's ID, or `null` for nobody. It wins over `auth.user` until the next full page load.
+     *
+     * When you log in or out with your own `fetch`, call it with `null` before, and after it with
+     * the new user, or `null` again. In between, requests wait on the phone.
      */
     as(user: string | number | null): void {
         const owner = user == null ? null : String(user);
@@ -5280,8 +5362,9 @@ const offline = {
         // Refuses an owner that is too long here, before a request needs it.
         ownedId('', owner);
         changeOwner(() => {
+            // The user is about to leave or has just left, so the cookie may still be theirs.
+            awaitingUser = owner === null && currentOwner() !== null;
             namedOwner = owner;
-            awaitingUser = false;
         });
     },
 
@@ -5434,9 +5517,11 @@ interface InertiaRouter {
     reload(options?: InertiaVisitOptions): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: PendingVisit }>) => void): unknown;
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
+    on(event: 'networkError', callback: (event: CustomEvent<{ error: unknown }>) => void): unknown;
+    on(event: 'exception', callback: (event: CustomEvent<{ exception: unknown }>) => void): unknown;
     on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
-    on(event: 'success', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
-    on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage }>) => void): unknown;
+    on(event: 'success', callback: (event: CustomEvent<{ page: InertiaPage; visitId?: string }>) => void): unknown;
+    on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage; visitId?: string }>) => void): unknown;
 }
 
 /** The parts of an Inertia page object the app reads. */
@@ -5460,6 +5545,8 @@ interface PendingVisit {
 
 /** The parts of an Inertia visit the app reads. */
 interface InertiaVisit {
+    /** Older Inertia versions have none. */
+    id?: string;
     method: string;
     cancelled?: boolean;
     interrupted?: boolean;
@@ -5582,6 +5669,9 @@ function keepScreen(visit: string): Pick<InertiaVisitOptions, 'onHttpException' 
             }
         },
         onNetworkError: (error) => {
+            // Inertia fires no event when this returns `false`.
+            noteLostVisit(error);
+
             if (screenShown()) {
                 // Inertia also ends here when the next page's own code fails to load.
                 console.error(`${visit} got no answer.`, error);
@@ -5837,19 +5927,24 @@ export function connectRouter(router: InertiaRouter): void {
         // Going back shows an old page object, which can name a user who has left. So only the first
         // page counts here, and later ones when `success` or `error` says the server sent them.
         if (pageUser === undefined) {
-            const saved = type === 'history' ? savedPageUser() : undefined;
-            userChanged = readPageUser(saved === undefined ? sharedUser(page) : saved);
+            const [known] = type === 'history' ? [savedPageUser(), guessedUser].filter((user) => user !== undefined) : [];
+            userChanged = readPageUser(known === undefined ? sharedUser(page) : known);
         }
 
         changed(page, userChanged);
         // The app shows the buttons only at the URL they came with.
         sendHeaderItems(true);
     });
+    // The forms that no page object has answered yet. Older Inertia versions don't name the visit.
+    const unanswered = new Set<string | undefined>();
+    const answered = (visitId?: string) => (visitId === undefined ? unanswered.clear() : unanswered.delete(visitId));
     router.on('success', (event) => {
-        const { page } = event.detail;
+        const { page, visitId } = event.detail;
+        answered(visitId);
         changed(page, readPageUser(sharedUser(page)));
     });
     router.on('error', (event) => {
+        answered(event.detail.visitId);
         const userChanged = event.detail.page !== undefined && readPageUser(sharedUser(event.detail.page));
         const last = shell.__lairportPage as InertiaPage | undefined;
         const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
@@ -5858,21 +5953,38 @@ export function connectRouter(router: InertiaRouter): void {
         }
     });
     // A form may log a user in or out, and the cookie changes before the page does, so offline
-    // requests wait for it. After one that was cut off, only the next page says who is signed in.
+    // requests wait for it. After a form that brought no page object, such as one that was cut off
+    // or answered with `Inertia::location`, only the next page says who is signed in.
     router.on('start', (event) => {
-        if (event.detail.visit.method !== 'get') {
+        const { id, method } = event.detail.visit;
+
+        if (method !== 'get') {
             loginsRunning++;
+            unanswered.add(id);
         }
     });
+    router.on('networkError', (event) => noteLostVisit(event.detail.error));
+    // The name of the same event in Inertia 2.
+    router.on('exception', (event) => noteLostVisit(event.detail.exception));
     router.on('finish', (event) => {
-        const { method, cancelled, interrupted } = event.detail.visit;
+        const { id, method, cancelled, interrupted } = event.detail.visit;
+        const lost = visitLost;
+        visitLost = false;
 
         if (method !== 'get') {
             loginsRunning = Math.max(0, loginsRunning - 1);
-            awaitingUser ||= Boolean(cancelled || interrupted);
+            const noPage = unanswered.delete(id) && !lost;
+            awaitingUser ||= noPage || Boolean(cancelled || interrupted);
             resumeSync();
         }
     });
+
+    if (typeof document === 'undefined' || document.readyState === 'complete') {
+        guessOwner();
+    } else {
+        window.addEventListener?.('load', () => guessOwner(), { once: true });
+    }
+
     startSyncing().catch(() => {});
 }
 

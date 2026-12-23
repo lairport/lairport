@@ -768,6 +768,52 @@ describe.each([
             expect(warn.mock.calls).toEqual([[expect.stringContaining("native.offline doesn't know who is signed in")]]);
         });
 
+        describe('with a router connected after the first page event', () => {
+            /** A loaded page, with the page object of its document and the one Inertia keeps in the history. */
+            function loaded(inDocument: object | undefined, inHistory: unknown) {
+                const json = JSON.stringify({ url: '/', props: inDocument });
+                globals.document = {
+                    readyState: 'complete',
+                    cookie: '',
+                    querySelector: () => (inDocument ? { tagName: 'SCRIPT', textContent: json } : null),
+                };
+                Object.assign(globals.window as object, { history: { state: { page: inHistory } } });
+            }
+
+            it('sends at once when the page objects agree on the user', async () => {
+                const { fetch } = offlineApp(ok);
+                loaded(as(1), { url: '/', props: as(1) });
+                fakeRouter();
+                expect((await native.offline.post('/a', {})).status).toBe('sent');
+                expect(headers(fetch.mock.calls[0][1])['Idempotency-Key']).toMatch(/_31$/);
+            });
+
+            it.each([
+                ['disagree', as(1), { url: '/', props: as(2) }, '32'],
+                ['are encrypted', as(1), new ArrayBuffer(8), '31'],
+                ['are missing', undefined, undefined, undefined],
+            ])('keeps a request until the next page when the page objects %s', async (_, inDocument, inHistory, owner) => {
+                vi.useFakeTimers();
+
+                try {
+                    const { outbox, fetch } = offlineApp(ok);
+                    loaded(inDocument, inHistory);
+                    const router = fakeRouter();
+                    const posted = native.offline.post('/a', {});
+                    await vi.advanceTimersByTimeAsync(3000);
+                    expect(await posted).toMatchObject({ status: 'queued', reason: 'waiting' });
+                    expect(outbox.map(({ id }) => id.split('_')[1])).toEqual([owner]);
+                    expect(fetch).not.toHaveBeenCalled();
+
+                    router.brings(owner === '31' ? as(1) : owner === '32' ? as(2) : { auth: { user: null } });
+                    await vi.advanceTimersByTimeAsync(0);
+                    expect(urls(fetch)).toEqual(['https://acme.com/a']);
+                } finally {
+                    vi.useRealTimers();
+                }
+            });
+        });
+
         it('waits for the page to load when no router is connected', async () => {
             const { outbox, fetch } = offlineApp(ok);
             outbox.push(row(uuid, '/old'));
@@ -839,6 +885,7 @@ describe.each([
             router.opens(as(1));
             router.fire('start', { visit: { method: 'patch' } });
             expect(await native.offline.sync()).toEqual({ sent: 0, failed: 0, pending: 1, blocked: null });
+            router.fire('success', { page: { url: '/', props: as(1) } });
             router.fire('finish', { visit: { method: 'patch' } });
             await settle();
             expect(urls(fetch)).toEqual(['/a']);
@@ -860,6 +907,111 @@ describe.each([
             router.brings(as(2));
             await settle();
             expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['HttpNetworkError of Inertia 3', 'networkError', { error: { name: 'HttpNetworkError' } }, ['/a']],
+            ['network error of Inertia 2', 'exception', { exception: { name: 'AxiosError', code: 'ERR_NETWORK' } }, ['/a']],
+            ['next page whose code fails to load', 'networkError', { error: new TypeError('Failed to fetch dynamically imported module') }, []],
+        ])('goes on after a form only when it never reached the server: %s', async (_, event, detail, sent) => {
+            const { outbox, fetch } = offlineApp(ok);
+            const router = fakeRouter();
+            router.opens(as(1));
+            await native.offline.sync();
+            outbox.push(row('a_31', '/a'));
+            router.fire('start', { visit: { id: 'x', method: 'post' } });
+            await native.offline.sync();
+            router.fire(event, detail);
+            router.fire('finish', { visit: { id: 'x', method: 'post' } });
+            await settle();
+            expect(urls(fetch)).toEqual(sent);
+        });
+
+        it("does not take another visit's page for the form's", async () => {
+            const { outbox, fetch } = offlineApp(ok);
+            outbox.push(row('a_31', '/a'));
+            const router = fakeRouter();
+            router.opens(as(1));
+            router.fire('start', { visit: { id: 'form', method: 'post' } });
+            router.fire('success', { page: { url: '/', props: as(1) }, visitId: 'poll' });
+            router.fire('finish', { visit: { id: 'form', method: 'post' } });
+            expect(await native.offline.sync()).toMatchObject({ sent: 0, pending: 1 });
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('keeps a new request during a form visit, and sends it after the page', async () => {
+            const { outbox, fetch } = offlineApp(ok);
+            const router = fakeRouter();
+            router.opens(as(1));
+            router.fire('start', { visit: { method: 'post' } });
+            expect(await native.offline.post('/a', {})).toMatchObject({ status: 'queued', reason: 'waiting' });
+            await settle();
+            expect(fetch).not.toHaveBeenCalled();
+            expect(outbox).toMatchObject([{ status: 'pending', attempts: 0 }]);
+
+            router.brings(as(1));
+            router.fire('finish', { visit: { method: 'post' } });
+            await settle();
+            expect(urls(fetch)).toEqual(['https://acme.com/a']);
+            expect(outbox).toEqual([]);
+        });
+
+        it('keeps a new request after a biometric login, and never sends it as the next user', async () => {
+            const { outbox, fetch } = offlineApp(ok);
+            const router = fakeRouter();
+            router.opens(as(1));
+            await native.biometricLogin.login('Log in');
+            expect(await native.offline.post('/a', {})).toMatchObject({ status: 'queued', reason: 'waiting' });
+            router.brings(as(2));
+            await settle();
+            expect(fetch).not.toHaveBeenCalled();
+            expect(outbox).toMatchObject([{ id: expect.stringMatching(/_31$/) }]);
+        });
+
+        it.each([
+            ['the app', true],
+            ['a browser', false],
+        ])('does not send a new request again with the CSRF token of a new login, in %s', async (_, inPhone) => {
+            const cookies = { readyState: 'complete', cookie: 'XSRF-TOKEN=old' };
+            globals.document = cookies;
+            const { outbox, fetch } = offlineApp((_, init) => {
+                if (init.method === 'GET') {
+                    router.fire('start', { visit: { method: 'post' } });
+                    cookies.cookie = 'XSRF-TOKEN=new';
+
+                    return new Response('');
+                }
+
+                return new Response('', { status: 419 });
+            });
+            if (!inPhone) {
+                delete (globals.window as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__;
+            }
+            const router = fakeRouter();
+            router.opens(as(1));
+            expect(await native.offline.post('/a', {})).toMatchObject(inPhone ? { status: 'queued', reason: 'waiting' } : { status: 'sent' });
+            expect(urls(fetch)).toEqual(['/a', 'https://acme.com/']);
+            expect(outbox).toHaveLength(inPhone ? 1 : 0);
+        });
+
+        it('holds requests between as(null) and the next as()', async () => {
+            const { outbox, fetch } = offlineApp(ok);
+            outbox.push(row(uuid, '/old'));
+            native.offline.as(1);
+            expect(await native.offline.sync()).toMatchObject({ sent: 0, pending: 0 });
+
+            native.offline.as(null);
+            await settle();
+            expect(await native.offline.sync()).toMatchObject({ sent: 0, pending: 1 });
+            native.offline.as(2);
+            await settle();
+            expect(fetch).not.toHaveBeenCalled();
+
+            // After a logout, the second call says that nobody is signed in now.
+            native.offline.as(null);
+            native.offline.as(null);
+            await settle();
+            expect(urls(fetch)).toEqual(['/old']);
         });
 
         it('waits for the next page after a biometric login', async () => {
@@ -1217,5 +1369,16 @@ describe.each([
         await vi.waitFor(() => expect(urls(fetch)).toEqual(['/of-1', '/slow', '/of-2']));
         await settle();
         expect(outbox.map(({ id }) => id)).toEqual([uuid, 'c_31']);
+
+        // User 2 switches to an account the server opens with `Inertia::location`.
+        fetch.mockClear();
+        outbox.push(row('e_32', '/also-of-2'));
+        router.post('/switch', {});
+        await settle();
+        answer({ status: 409, data: '', headers: { 'x-inertia-location': 'https://acme.com/admin' } });
+        await settle();
+        expect(page.location.href).toBe('https://acme.com/admin');
+        expect(await native.offline.sync()).toMatchObject({ sent: 0, pending: 1 });
+        expect(fetch).not.toHaveBeenCalled();
     });
 });
