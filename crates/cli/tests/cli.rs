@@ -8963,6 +8963,9 @@ fn every_dry_run_lists_its_steps_as_json() {
         (root, &["install", "tabs"], "run lairport sync"),
         (root, &["upgrade", "--no-install"], "update Cargo.toml"),
         (root, &["dev", "--host", "192.168.1.20"], "npm run dev:vite"),
+        (root, &["dev", "--host", "192.168.1.20"], "lairport sync"),
+        (root, &["dev", "--tunnel", "expose", "--port", "9000"], "open a tunnel to port 9000 with expose"),
+        (root, &["dev", "android", "--tunnel", "cloudflared"], "open a tunnel to port 8080 with cloudflared"),
         (root, &["build", "android"], "lairport sync"),
         (root, &["submit", "android"], "to the internal track of com.acme.app on Google Play"),
         (root, &["credentials", "android", "create"], "keytool -genkeypair"),
@@ -8971,10 +8974,12 @@ fn every_dry_run_lists_its_steps_as_json() {
         let report = report(dir, args);
         let steps = report["steps"].as_array().unwrap();
         assert!(steps.iter().any(|each| each.as_str().unwrap().contains(step)), "{args:?}: {steps:?}");
-        if args[0] == "dev" {
+        if args.contains(&"--host") {
             assert_eq!(report["app_url"], "http://192.168.1.20:8080");
         }
     }
+    let without = report(root, &["dev", "--host", "192.168.1.20"]);
+    assert!(!without["steps"].to_string().contains("tunnel"), "{without}");
 }
 
 #[test]

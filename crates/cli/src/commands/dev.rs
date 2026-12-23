@@ -22,7 +22,7 @@ use crate::http::agent_waiting;
 use crate::process::{Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
-use crate::tunnel::Tunnel;
+use crate::tunnel::{Provider, Tunnel};
 use crate::{DevArgs, Platform, ios, signals, ui};
 
 /// Where phones reach this machine.
@@ -786,6 +786,18 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     };
 
     let Some(marker) = &marker else {
+        if let Some(provider) = args.tunnel {
+            let program = provider.or_else(|| crate::tunnel::pick(None).ok()).map(Provider::program);
+            steps.push(format!(
+                "open a tunnel to port {} with {}",
+                endpoints.port,
+                program.unwrap_or("cloudflared or Expose")
+            ));
+        }
+        // Every run syncs the native files; `native::steps` lists it for a platform.
+        if args.platforms.is_empty() {
+            steps.push("lairport sync".to_owned());
+        }
         for &platform in &args.platforms {
             steps.extend(crate::native::steps(&project, &config, platform));
         }
