@@ -3724,6 +3724,9 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
         ("keep_awake", "keepAwake"),
         ("reset_navigation", "resetNavigation"),
         ("header_actions", "headerActions"),
+        ("visit_progress", "visitProgress"),
+        ("visit_failed", "visitFailed"),
+        ("forget_pages", "forgetPages"),
     ] {
         assert!(own.contains(&format!("{command:?}")), "{command}");
         assert!(swift.contains(&format!("@objc public func {method}(_ invoke: Invoke) throws {{")), "{command}");
@@ -4865,6 +4868,92 @@ fn only_save_offline_pages_are_kept() {
     let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
     let forgets = page.find("if signedOut || args.userChanged == true {").unwrap();
     assert!(forgets < page.find("self.forgetPages()").unwrap(), "{page}");
+}
+
+/// A second tap came before the page answered, and sent the form twice.
+#[test]
+fn a_native_form_is_sent_once_at_a_time() {
+    let config = with_screens("com.acme.app");
+    let (kotlin, swift) = (config.android_navigator(), config.ios_screens());
+    let post = between(&kotlin, "    fun post(", "\n    }\n");
+    let steps =
+        ["if (processing) return", "10 * 1024 * 1024", "actions.fail(413)", "processing = true", "actions.post("];
+    assert!(steps.map(|step| post.find(step).unwrap()).is_sorted(), "{post}");
+    let post = between(&swift, "    func post(", "\n    }\n");
+    let steps =
+        ["if processing { return }", "10 * 1024 * 1024", "actions.fail(413)", "processing = true", "actions.post("];
+    assert!(steps.map(|step| post.find(step).unwrap()).is_sorted(), "{post}");
+
+    // It ends when the app doesn't send the form, or the page doesn't take it.
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let form = between(&android, "    private fun sendForm(", "\n    }\n");
+    assert_eq!(form.matches("endVisit()").count(), 3, "{form}");
+    assert!(form.contains(r#"if (started != "true") endVisit()"#), "{form}");
+    let form = between(&ios, "        post: { [weak self]", "\n        },\n");
+    assert_eq!(form.matches("endVisit()").count(), 3, "{form}");
+    assert!(form.contains("if started as? Bool != true { self?.endVisit() }"), "{form}");
+
+    // It ends when the screen hides, and when a full load replaces the page.
+    let host = config.android_screens();
+    assert!(between(&host, "    override fun hide() {", "\n    }\n").contains("endVisit()"), "{host}");
+    let ends = between(&host, "    override fun endVisit() {", "\n    }\n");
+    for end in ["processing = false", "progress = null", "loadingMore = false", "refreshing = false"] {
+        assert!(ends.contains(end), "{ends}");
+    }
+    assert!(between(&swift, "    func hide() {", "\n    }\n").contains("endVisit()"), "{swift}");
+    let ends = between(&swift, "    func endVisit() {", "\n    }\n");
+    for end in ["processing = false", "progress = nil", "loadingMore = false", "model.settle()"] {
+        assert!(ends.contains(end), "{ends}");
+    }
+    let started = between(&android, "override fun onPageStarted(", "\n        }\n");
+    assert!(started.contains("if (screenShown) endVisit()"), "{started}");
+    let started = between(&ios, "started: { [weak self] in", "\n        })");
+    assert!(started.contains("if self?.screenShown == true { self?.endVisit() }"), "{started}");
+}
+
+#[test]
+fn a_failed_visit_of_a_native_screen_says_why() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    for (kotlin, swift, text) in [
+        ("0", "case 0", "Couldn't reach the server. Your changes are still here, so try again."),
+        ("409", "case 409", "This is still being sent. Wait a moment."),
+        ("413", "case 413", "That file is too large to send."),
+        ("419", "case 419", "This page had expired. Try again."),
+        ("429", "case 429", "Too many attempts. Wait a moment, then try again."),
+        ("else", "default", "Something went wrong on the server. Try again."),
+    ] {
+        assert!(android.contains(&format!("\n        {kotlin} -> \"{text}\"\n")), "{text}");
+        assert!(ios.contains(&format!("\n        {swift}: return \"{text}\"\n")), "{text}");
+    }
+    assert!(android.contains(r#"showFailure(if (args.reason == "expired") 419 else args.status)"#));
+    assert!(ios.contains(r#"showFailure(args.reason == "expired" ? 419 : args.status)"#));
+    for (shell, start) in [(&android, "    private fun showFailure("), (&ios, "    private func showFailure(")] {
+        let failure = between(shell, start, "\n    }\n");
+        assert!(failure.contains("endVisit()") && failure.contains("failure(status)"), "{failure}");
+    }
+}
+
+#[test]
+fn a_slow_native_page_shows_that_it_is_on_its_way() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let wait = between(&android, "    private fun showLoading() {", "\n    }\n");
+    assert!(wait.contains("postDelayed(drawLoading, 400)"), "{wait}");
+    let wait = between(&ios, "    private func showLoading() {", "\n    }\n");
+    assert!(wait.contains("deadline: .now() + 0.4"), "{wait}");
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(between(show, "if (!screenShown) {", "        }\n").contains("showLoading()"), "{show}");
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    assert!(show.contains("if !screenShown { showLoading() }"), "{show}");
+    for (shell, starts) in [
+        (&android, ["    private fun coverPage(", "    private fun hideScreen() {", "    private val revealPage = "]),
+        (&ios, ["    private func coverPage(", "    private func hideScreen() {", "            let limit = "]),
+    ] {
+        for start in starts {
+            assert!(between(shell, start, "\n    }\n").contains("endLoading()"), "{start}");
+        }
+    }
 }
 
 #[test]

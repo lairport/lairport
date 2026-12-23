@@ -175,15 +175,23 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
     /**
      * Sends the form like an Inertia form: validation errors come back in [errors], and a redirect
      * opens its page. For a route that takes PATCH, PUT, or DELETE, add `"_method" to "patch"`, as
-     * a Laravel form does. The files can have 10 MB together.
+     * a Laravel form does. The files can have 10 MB together. While a form is on its way,
+     * [processing] is true, and another one isn't sent.
      */
     fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap()) {
+        if (processing) return
         val form = data.mapValues { (key, value) ->
             json(value) ?: run {
                 Log.e("Lairport", "The form for $url can't send $key: use text, a number, a boolean, a list, or a map.")
                 return
             }
         }
+        if (files.values.sumOf { it.bytes.size.toLong() } > 10 * 1024 * 1024) {
+            Log.e("Lairport", "The form for $url has more than 10 MB of files. Send larger ones with the `transfer` plugin.")
+            return actions.fail(413)
+        }
+        // At once, because a second tap can come before the page answers.
+        processing = true
         val uploads = files.map { (field, file) ->
             val content = Base64.encodeToString(file.bytes, Base64.NO_WRAP)
             JsonObject(mapOf("field" to field, "name" to file.name, "type" to file.type, "data" to content).mapValues { JsonPrimitive(it.value) })
@@ -381,9 +389,27 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
 
     override fun hide() {
         view?.visibility = View.GONE
+        endVisit()
+        shown = null
+    }
+
+    override fun progress(kind: String, running: Boolean, percent: Int?) {
+        val navigator = navigator ?: return
+        if (kind == "more") navigator.loadingMore = running
+        if (kind == "form") {
+            navigator.processing = running
+            navigator.progress = percent
+        }
+    }
+
+    override fun endVisit() {
+        navigator?.apply {
+            processing = false
+            progress = null
+            loadingMore = false
+        }
         view?.removeCallbacks(settle)
         refreshing = false
-        shown = null
     }
 
     // Pull to refresh loads the page's props again, as the page's own pull does. It reaches a
@@ -470,18 +496,26 @@ final class NativeNavigator: ObservableObject {
 
     /// Sends the form like an Inertia form: validation errors come back in `errors`, and a redirect
     /// opens its page. For a route that takes PATCH, PUT, or DELETE, add `"_method": "patch"`, as a
-    /// Laravel form does. The files can have 10 MB together.
+    /// Laravel form does. The files can have 10 MB together. While a form is on its way, `processing`
+    /// is true, and another one isn't sent.
     func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:]) {
+        if processing { return }
         // A date or NaN would end the app in `data(withJSONObject:)`, which throws no Swift error.
         guard JSONSerialization.isValidJSONObject(data) else {
             let key = data.first { !JSONSerialization.isValidJSONObject([$0.key: $0.value]) }?.key ?? ""
             return NSLog("%@", "The form for \(url) can't send \(key): use text, a number, a boolean, a list, or a dictionary.")
+        }
+        if files.values.reduce(0, { $0 + $1.data.count }) > 10 * 1024 * 1024 {
+            NSLog("%@", "The form for \(url) has more than 10 MB of files. Send larger ones with the `transfer` plugin.")
+            return actions.fail(413)
         }
         let uploads = files.map { field, file in
             ["field": field, "name": file.name, "type": file.type, "data": file.data.base64EncodedString()]
         }
         guard let form = try? JSONSerialization.data(withJSONObject: data),
             let sent = try? JSONSerialization.data(withJSONObject: uploads) else { return }
+        // At once, because a second tap can come before the page answers.
+        processing = true
         actions.post(url, String(decoding: form, as: UTF8.self), String(decoding: sent, as: UTF8.self))
     }
 
@@ -659,6 +693,25 @@ final class LairportScreens: LairportScreenHost {
     func hide() {
         host.view.isHidden = true
         model.shown = nil
+        endVisit()
+    }
+
+    func progress(kind: String, running: Bool, percent: Int?) {
+        MainActor.assumeIsolated {
+            if kind == "more" { navigator?.loadingMore = running }
+            if kind == "form" {
+                navigator?.processing = running
+                navigator?.progress = percent
+            }
+        }
+    }
+
+    func endVisit() {
+        MainActor.assumeIsolated {
+            navigator?.processing = false
+            navigator?.progress = nil
+            navigator?.loadingMore = false
+        }
         model.settle()
     }
 }

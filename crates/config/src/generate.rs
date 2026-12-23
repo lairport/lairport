@@ -134,6 +134,17 @@ const LAIRPORT_PERMISSION: &str = "lairport:default";
 /// `.download` saves.
 const FILES_PERMISSION: &str = "lairport-files:default";
 
+/// What the app says when a visit from a native screen fails, by its HTTP status. 0 means that no
+/// answer came, 419 that the CSRF token was refused, and none is any other status.
+const VISIT_FAILURES: [(Option<u16>, &str); 6] = [
+    (Some(0), "Couldn't reach the server. Your changes are still here, so try again."),
+    (Some(409), "This is still being sent. Wait a moment."),
+    (Some(413), "That file is too large to send."),
+    (Some(419), "This page had expired. Try again."),
+    (Some(429), "Too many attempts. Wait a moment, then try again."),
+    (None, "Something went wrong on the server. Try again."),
+];
+
 /// The commands of Tauri itself that `@lairport/core` calls, and `core:resources:allow-close`, which
 /// `@tauri-apps/plugin-store` calls. `core:default` would allow far more.
 const CORE_PERMISSIONS: [&str; 4] = [
@@ -162,6 +173,9 @@ const COMMANDS: &[&str] = &[
     "set_theme",
     "visiting",
     "page",
+    "visit_progress",
+    "visit_failed",
+    "forget_pages",
     "reset_navigation",
     "toast",
     "action_sheet",
@@ -384,6 +398,20 @@ class LairportPageArgs: Decodable {
     let userChanged: Bool?
 }
 
+class LairportVisitProgressArgs: Decodable {
+    /// `page`, `form`, or `more`, for the next rows of a list.
+    let kind: String
+    let running: Bool
+    let percent: Int?
+}
+
+class LairportVisitFailedArgs: Decodable {
+    /// The HTTP status, or 0 when no answer came.
+    let status: Int
+    /// `expired` when the server refused the form's CSRF token.
+    let reason: String?
+}
+
 /// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
 /// the WebView, as the page's own links and forms do.
 struct LairportScreenActions {
@@ -401,6 +429,8 @@ struct LairportScreenActions {
     let showWebPage: () -> Void
     /// Deletes the pages kept for offline.
     let forgetPages: () -> Void
+    /// Says why a form can't be sent, by the HTTP status a server would answer.
+    let fail: (Int) -> Void
     /// The app's Appearance setting, `light`, `dark`, or `system`, and a way to change it.
     let theme: () -> String
     let setTheme: (String) -> Void
@@ -414,6 +444,11 @@ protocol LairportScreenHost: AnyObject {
     /// `refreshable` is the page's `pull_to_refresh`.
     func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool
     func hide()
+    /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
+    /// form's files is sent.
+    func progress(kind: String, running: Bool, percent: Int?)
+    /// Ends all that shows a visit or a pull on its way.
+    func endVisit()
     /// The view the screens draw in, which moves with the page.
     var view: UIView? { get }
 }
@@ -677,6 +712,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The app's own screens for `presentation = "native"` pages, from apps/native/ios/Screens.
     private let screens: LairportScreenHost? = SCREENS
     private var screenShown = false
+    // What shows that a page is on its way, and the wait before it.
+    private var loadingSign: UIView?
+    private var loadingWait: DispatchWorkItem?
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: URL?
     // The page the app was on when the system closed it, until the first page has loaded.
@@ -697,6 +735,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self?.hideScannerCancel()
             self?.pageButtons = nil
             self?.drawButtons()
+            // The page that would say how a screen's visit ends is gone too.
+            if self?.screenShown == true { self?.endVisit() }
             // A full load has no motion, but a swipe's picture stays until the page has loaded.
             if self?.turn?.swiped != true { self?.endMotion() }
             // The page is in the history now, so it goes on its tab's stack.
@@ -1607,6 +1647,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         screens != nil && url != webPage && onServer(url) && (rule(for: url.path)?.native ?? false)
     }
 
+    // `native.forgetPages`, for an app whose pages don't share who is signed in.
+    @objc public func forgetPages(_ invoke: Invoke) throws {
+        DispatchQueue.main.async {
+            self.forgetPages()
+            self.pageQueue.async { invoke.resolve() }
+        }
+    }
+
     private func forgetPages() {
         timesForgotten += 1
         pageQueue.async {
@@ -1634,8 +1682,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             return
         }
         guard onServer(url), let rule = rule(for: url.path), rule.native else { return hideScreen() }
+        if !screenShown { showLoading() }
         let forgotten = timesForgotten
         webview.evaluateJavaScript("JSON.stringify(window.__lairportPage ?? null)") { [weak self] result, _ in
+            // A web page without `@lairport/core` has no page object, so no screen is on its way.
+            if result as? String == "null", !webview.isLoading { self?.endLoading() }
             // Inertia reports the page after the URL changes, so until then the page object is the
             // one before, which the next report replaces.
             guard let self = self, webview.url == url, let json = result as? String, let data = json.data(using: .utf8),
@@ -1662,6 +1713,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // so it can leave messages such as a form's status toast to the screen.
     private func coverPage(_ webview: WKWebView, pageURL: String? = nil) {
         screenShown = true
+        endLoading()
         drawButtons()
         webview.scrollView.refreshControl = nil
         webview.accessibilityElementsHidden = true
@@ -1672,12 +1724,96 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     private func hideScreen() {
+        endLoading()
         guard screenShown else { return }
         screenShown = false
         drawButtons()
         screens?.hide()
         webview?.accessibilityElementsHidden = false
         webview?.evaluateJavaScript("delete document.documentElement.dataset.lairportScreen")
+    }
+
+    // `@lairport/core` says when a visit from a screen starts and ends, and how much of a form's files
+    // is sent.
+    @objc public func visitProgress(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(LairportVisitProgressArgs.self)
+        invoke.resolve()
+        DispatchQueue.main.async {
+            // The user can leave the screen before its visit ends.
+            let running = args.running && self.screenShown
+            self.screens?.progress(kind: args.kind, running: running, percent: args.percent)
+            if args.kind == "more" { return }
+            if !running { self.endLoading() } else if args.percent == nil { self.showLoading() }
+        }
+    }
+
+    // A visit from a screen failed. The screen stays, with what the user typed.
+    @objc public func visitFailed(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(LairportVisitFailedArgs.self)
+        invoke.resolve()
+        DispatchQueue.main.async { self.showFailure(args.reason == "expired" ? 419 : args.status) }
+    }
+
+    private func showFailure(_ status: Int) {
+        endVisit()
+        showBanner(failure(status), for: 3.5)
+    }
+
+    private func failure(_ status: Int) -> String {
+        switch status {
+        FAILURES
+        }
+    }
+
+    private func endVisit() {
+        screens?.endVisit()
+        endLoading()
+    }
+
+    // A page that takes over 400 ms shows that it's on its way: with a thin bar over a screen, or a
+    // spinner until the first screen draws.
+    private func showLoading() {
+        loadingWait?.cancel()
+        let wait = DispatchWorkItem { [weak self] in self?.drawLoading() }
+        loadingWait = wait
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: wait)
+    }
+
+    private func drawLoading() {
+        loadingSign?.removeFromSuperview()
+        guard let webview = webview, let parent = webview.superview else { return }
+        let sign: UIView = screenShown ? UIProgressView(progressViewStyle: .bar) : UIActivityIndicatorView(style: .large)
+        sign.translatesAutoresizingMaskIntoConstraints = false
+        parent.addSubview(sign)
+        loadingSign = sign
+        let page = webview.safeAreaLayoutGuide
+        if let bar = sign as? UIProgressView {
+            NSLayoutConstraint.activate([
+                bar.topAnchor.constraint(equalTo: page.topAnchor),
+                bar.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            ])
+            parent.layoutIfNeeded()
+            // Nobody knows how long the server takes, so the bar slows down before the end.
+            UIView.animate(withDuration: 10, delay: 0, options: .curveEaseOut) { bar.setProgress(0.9, animated: true) }
+        } else if let spinner = sign as? UIActivityIndicatorView {
+            NSLayoutConstraint.activate([
+                spinner.centerXAnchor.constraint(equalTo: page.centerXAnchor),
+                spinner.centerYAnchor.constraint(equalTo: page.centerYAnchor),
+            ])
+            spinner.startAnimating()
+            // It gives up after 3 seconds in all, for a page that never reports its page object.
+            let limit = DispatchWorkItem { [weak self] in self?.endLoading() }
+            loadingWait = limit
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: limit)
+        }
+    }
+
+    private func endLoading() {
+        loadingWait?.cancel()
+        loadingWait = nil
+        loadingSign?.removeFromSuperview()
+        loadingSign = nil
     }
 
     private lazy var screenActions = LairportScreenActions(
@@ -1691,17 +1827,23 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             guard let self = self else { return }
             // A saved screen on the offline page has no server to send its form to.
             if self.offlinePage() != nil {
+                self.endVisit()
                 return self.showBanner("You're offline. Connect to the internet, then try again.", for: 3.5)
             }
             guard let page = self.webview?.url, let server = self.appOrigin, self.onServer(page) else { return self.hideScreen() }
             guard self.onServer(self.resolve(url, on: page)) else {
+                self.endVisit()
                 return NSLog("%@", "The form for \(url) wasn't sent, because it isn't on the app's server. Use a path, such as `/login`.")
             }
             // The WebView gives the address of a page on its way while the last one still runs, so the
             // script checks where it is too.
             let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, server.absoluteString]), encoding: .utf8)!
             self.webview?.evaluateJavaScript(
-                "location.origin === \(quoted)[1] && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))")
+                "location.origin === \(quoted)[1] && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))"
+            ) { [weak self] started, _ in
+                // Without the page's hook, or when it refuses the form, nothing says that it ended.
+                if started as? Bool != true { self?.endVisit() }
+            }
         },
         back: { [weak self] in self?.back() },
         reload: { [weak self] only in
@@ -1724,6 +1866,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self.follow()
         },
         forgetPages: { [weak self] in self?.forgetPages() },
+        fail: { [weak self] status in self?.showFailure(status) },
         theme: { UserDefaults.standard.string(forKey: "lairport.theme") ?? "system" },
         setTheme: { [weak self] theme in
             UserDefaults.standard.set(theme, forKey: "lairport.theme")
@@ -2324,6 +2467,8 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 
 @InvokeArg
@@ -2388,6 +2533,22 @@ class PageDialogArgs {
 class PageArgs {
     var signedOut: Boolean = false
     var userChanged: Boolean = false
+}
+
+/// `kind` is `page`, `form`, or `more`, for the next rows of a list.
+@InvokeArg
+class VisitProgressArgs {
+    var kind: String = ""
+    var running: Boolean = false
+    var percent: Int? = null
+}
+
+/// `status` is the HTTP status, or 0 when no answer came. `reason` is `expired` when the server
+/// refused the form's CSRF token.
+@InvokeArg
+class VisitFailedArgs {
+    var status: Int = 0
+    var reason: String? = null
 }
 
 @InvokeArg
@@ -2471,8 +2632,8 @@ fun parseRules(text: String): List<Rule>? {
 /// `reload` loads these props again, or all of them when the list is empty, as pull to refresh does,
 /// and `loadMore` adds the next page of an `inertia::scroll` prop to its rows. `showWebPage` shows
 /// this page as a web page until the user leaves it, and `forgetPages` deletes the pages kept for
-/// offline. `theme` and `setTheme` read and change the app's Appearance setting, `light`, `dark`,
-/// or `system`.
+/// offline. `fail` says why a form can't be sent, by the HTTP status a server would answer. `theme`
+/// and `setTheme` read and change the app's Appearance setting, `light`, `dark`, or `system`.
 class ScreenActions(
     val visit: (String, Boolean, Boolean) -> Unit,
     val post: (String, String, String) -> Unit,
@@ -2481,6 +2642,7 @@ class ScreenActions(
     val loadMore: (String) -> Unit,
     val showWebPage: () -> Unit,
     val forgetPages: () -> Unit,
+    val fail: (Int) -> Unit,
     val theme: () -> String,
     val setTheme: (String) -> Unit,
 )
@@ -2493,6 +2655,11 @@ interface ScreenHost {
     /// `refreshable` is the page's `pull_to_refresh`.
     fun show(frame: FrameLayout, page: String, saved: Boolean, refreshable: Boolean, night: Boolean, actions: ScreenActions): Boolean
     fun hide()
+    /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
+    /// form's files is sent.
+    fun progress(kind: String, running: Boolean, percent: Int?)
+    /// Ends all that shows a visit or a pull on its way.
+    fun endVisit()
 }
 
 /// The plugin, so MainActivity can hand it the WebView of an activity Android made again.
@@ -2574,6 +2741,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The app's own screens for `presentation = "native"` pages, from apps/native/android/screens.
     private var screens: ScreenHost? = SCREENS
     private var screenShown = false
+    // What shows that a page is on its way.
+    private var loadingSign: View? = null
     // The page a screen asked to show as a web page, until the user leaves it.
     private var webPage: String? = null
     // Saved pages are written, read, and deleted in turn.
@@ -2592,6 +2761,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val old = this.webView ?: return
         if (old === webView) return
         old.removeCallbacks(revealPage)
+        old.removeCallbacks(drawLoading)
+        loadingSign = null
         this.activity = activity
         header = null
         backIcon = null
@@ -2882,6 +3053,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             turn = null
             pageButtons = null
             drawButtons()
+            // The page that would say how a screen's visit ends is gone.
+            if (screenShown) endVisit()
             tauri.onPageStarted(view, url, favicon)
         }
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
@@ -3428,6 +3601,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
     }
 
+    // `native.forgetPages`, for an app whose pages don't share who is signed in.
+    @Command
+    fun forgetPages(invoke: Invoke) {
+        activity.runOnUiThread {
+            forgetPages()
+            pageQueue.execute { invoke.resolve() }
+        }
+    }
+
     private fun forgetPages() {
         timesForgotten++
         pageQueue.execute { savedPages().deleteRecursively() }
@@ -3463,6 +3645,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             webView.alpha = 0f
             webView.removeCallbacks(revealPage)
             webView.postDelayed(revealPage, 3000)
+            showLoading()
         }
         val timesForgotten = timesForgotten
         webView.evaluateJavascript("JSON.stringify(window.__lairportPage ?? null)") { result ->
@@ -3490,6 +3673,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // so it can leave messages such as a form's status toast to the screen.
     private fun coverPage(webView: WebView, pageUrl: String? = null) {
         screenShown = true
+        endLoading()
         drawButtons()
         refresh?.isEnabled = false
         webView.removeCallbacks(revealPage)
@@ -3500,9 +3684,77 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
     }
 
-    private val revealPage = Runnable { if (!screenShown) webView?.alpha = 1f }
+    private val revealPage = Runnable {
+        if (!screenShown) {
+            webView?.alpha = 1f
+            endLoading()
+        }
+    }
+
+    // `@lairport/core` says when a visit from a screen starts and ends, and how much of a form's files
+    // is sent.
+    @Command
+    fun visitProgress(invoke: Invoke) {
+        val args = invoke.parseArgs(VisitProgressArgs::class.java)
+        invoke.resolve()
+        activity.runOnUiThread {
+            // The user can leave the screen before its visit ends.
+            val running = args.running && screenShown
+            screens?.progress(args.kind, running, args.percent)
+            if (args.kind == "more") return@runOnUiThread
+            if (!running) endLoading() else if (args.percent == null) showLoading()
+        }
+    }
+
+    // A visit from a screen failed. The screen stays, with what the user typed.
+    @Command
+    fun visitFailed(invoke: Invoke) {
+        val args = invoke.parseArgs(VisitFailedArgs::class.java)
+        invoke.resolve()
+        activity.runOnUiThread { showFailure(if (args.reason == "expired") 419 else args.status) }
+    }
+
+    private fun showFailure(status: Int) {
+        endVisit()
+        webView?.let { showSnackbar(it, failure(status), Snackbar.LENGTH_LONG) }
+    }
+
+    private fun failure(status: Int): String = when (status) {
+        FAILURES
+    }
+
+    private fun endVisit() {
+        screens?.endVisit()
+        endLoading()
+    }
+
+    // A page that takes over 400 ms shows that it's on its way: with a thin bar over a screen, or a
+    // spinner until the first screen draws.
+    private fun showLoading() {
+        webView?.removeCallbacks(drawLoading)
+        webView?.postDelayed(drawLoading, 400)
+    }
+
+    private val drawLoading = Runnable {
+        val frame = frame ?: return@Runnable
+        frame.removeView(loadingSign)
+        val sign = if (screenShown) LinearProgressIndicator(activity) else CircularProgressIndicator(activity)
+        sign.isIndeterminate = true
+        sign.setIndicatorColor(if (ColorUtils.calculateLuminance(barColor) > 0.5) Color.BLACK else Color.WHITE)
+        val width = if (screenShown) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+        val gravity = if (screenShown) android.view.Gravity.TOP else android.view.Gravity.CENTER
+        frame.addView(sign, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, gravity))
+        loadingSign = sign
+    }
+
+    private fun endLoading() {
+        webView?.removeCallbacks(drawLoading)
+        frame?.removeView(loadingSign)
+        loadingSign = null
+    }
 
     private fun hideScreen() {
+        endLoading()
         webView?.removeCallbacks(revealPage)
         webView?.alpha = 1f
         if (!screenShown) return
@@ -3534,6 +3786,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             }
         },
         forgetPages = { forgetPages() },
+        fail = { status -> showFailure(status) },
         theme = { preferences.getString("theme", "system") ?: "system" },
         setTheme = { theme -> changeTheme(theme) },
     )
@@ -3542,12 +3795,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val webView = webView ?: return
         // A saved screen on the offline page has no server to send its form to.
         if (offlinePage(webView) != null) {
+            endVisit()
             showSnackbar(webView, "You're offline. Connect to the internet, then try again.", Snackbar.LENGTH_LONG)
             return
         }
         val server = appOrigin
         if (server == null || !onServer(webView.url)) return hideScreen()
         if (!onServer(resolve(webView.url, url))) {
+            endVisit()
             android.util.Log.e("Lairport", "The form for $url wasn't sent, because it isn't on the app's server. Use a path, such as `/login`.")
             return
         }
@@ -3555,7 +3810,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // script checks where it is too.
         val quote = org.json.JSONObject::quote
         webView.evaluateJavascript(
-            "location.origin === ${quote(server)} && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)", null)
+            "location.origin === ${quote(server)} && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)"
+        ) { started ->
+            // Without the page's hook, or when it refuses the form, nothing says that it ended.
+            if (started != "true") endVisit()
+        }
     }
 
     // On the offline page, a pull tries the server again, as Try again does.
@@ -5497,8 +5756,16 @@ dependencies {{
                 format!("        {} to R.drawable.{drawable},\n", quote(&icon.name()))
             })
             .collect();
+        let failures: String = VISIT_FAILURES
+            .iter()
+            .map(|(status, text)| {
+                let status = status.map_or_else(|| "else".to_owned(), |status| status.to_string());
+                format!("        {status} -> {}\n", quote(text))
+            })
+            .collect();
         ANDROID_PLUGIN
             .replace("        ICONS\n", &icons)
+            .replace("        FAILURES\n", &failures)
             .replace("SCREENS", if self.native_screens.android { "LairportScreens(activity)" } else { "null" })
             .replace("PACKAGE", &self.kotlin_package())
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
@@ -5566,8 +5833,16 @@ dependencies {{
             .iter()
             .map(|icon| format!("        {}: {},\n", quote(&icon.name()), quote(icon.platform_names().0)))
             .collect();
+        let failures: String = VISIT_FAILURES
+            .iter()
+            .map(|(status, text)| {
+                let case = status.map_or_else(|| "default".to_owned(), |status| format!("case {status}"));
+                format!("        {case}: return {}\n", quote(text))
+            })
+            .collect();
         IOS_PLUGIN
             .replace("        ICONS\n", &icons)
+            .replace("        FAILURES\n", &failures)
             .replace("SCREENS", if self.native_screens.ios { "LairportScreens()" } else { "nil" })
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
