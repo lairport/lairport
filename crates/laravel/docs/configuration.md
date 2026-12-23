@@ -123,9 +123,12 @@ iOS settings.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `minimum_version` | string | `"15.0"` | The oldest iOS version the app runs on, as `MAJOR.MINOR`, at least `15.0`, the oldest version current Xcode builds for. |
+| `minimum_version` | string | `"15.0"` | The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest version current Xcode builds for. Tailwind CSS 4 needs `16.4`. |
 | `team_id` | string | unset | The 10-character Apple Developer team ID. Needed to run on a device. |
 | `info_plist` | object | unset | Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work. The app's name, ID, version, and `[permissions]` set their own keys. |
+| `ipad` | boolean | `true` | Whether the app fills the screen of an iPad, `true` by default. With `false`, it is an iPhone app, which an iPad shows in a small window. Choose before your first release: once a version for iPad is in the App Store, Apple refuses an update that drops it. |
+| `entitlements` | object | unset | Extra entitlements, such as `"com.apple.security.application-groups" = ["group.com.acme.app"]`. Strings, numbers, booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts` set their own. Turn on the matching capability for your App ID at [https://developer.apple.com/account](https://developer.apple.com/account). |
+| `privacy` | Privacy | `{"tracking":false}` | What the app's privacy manifest, `PrivacyInfo.xcprivacy`, tells Apple. Lairport already declares the APIs that it and its plugins use, so add only what your own app does. |
 
 ## `[android]`
 

@@ -19,7 +19,7 @@ import { native } from '@lairport/core';
 import { router } from '@inertiajs/react';
 import { useEffect } from 'react';
 
-export default function Inbox({ messages }) {
+export default function Inbox({ messages }: { messages: { id: number; body: string }[] }) {
     useEffect(() => {
         const stopPause = native.app.onPause(() => saveDraft());
         const stopResume = native.app.onResume(() => router.reload({ only: ['messages'] }));
@@ -44,7 +44,7 @@ To decide what Back does on a page, pass a handler to `native.app.onBack`. Retur
 import { native } from '@lairport/core';
 import { useEffect, useState } from 'react';
 
-export default function AppShell({ children }) {
+export default function AppShell({ children }: { children: React.ReactNode }) {
     const [menuOpen, setMenuOpen] = useState(false);
 
     useEffect(() => {

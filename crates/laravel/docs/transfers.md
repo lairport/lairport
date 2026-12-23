@@ -21,13 +21,14 @@ Of course, you may also run `lairport install transfer`, which adds the line and
 
 ## Downloading Files
 
-To download a file, pass its URL to `native.files.download`. The app saves it in its own documents folder and resolves the file's `path`, `name`, and `size` in bytes. The `onProgress` callback receives how many bytes have arrived as `loaded`, and the whole size as `total`:
+To download a file, pass its URL to `native.files.download`. The app saves it in its own documents folder and resolves the file's `path`, `name`, and `size` in bytes. The `onProgress` callback receives how many bytes have arrived as `loaded`, and the whole size as `total`, which is `null` when the server doesn't say:
 
 ```tsx title="resources/js/pages/Episodes/Show.tsx"
 import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
-export default function Show({ episode }) {
+export default function Show({ episode }: { episode: { id: number; download_url: string } }) {
     const [progress, setProgress] = useState<number | null>(null);
 
     const download = async () => {
@@ -61,28 +62,32 @@ Then add the `ValidateSignature` middleware to the download route, so Laravel ch
 
 ## Uploading Files
 
-To upload a file, pass the URL and a `File` to `native.files.upload`, such as a photo from [the camera](/camera/). It is posted as a form with your session, just as an Inertia form is, so your handler takes it as an `UploadedFile`. It resolves your handler's answer as text:
+To upload a file, pass the URL and a `File` to `native.files.upload`, such as a photo from [the camera](/camera/). It is posted as a form with your session, just as an Inertia form is, so your handler takes it as an `UploadedFile`. It resolves your handler's answer as text. Here, `recordVideo` resolves `null` when your user cancels, so the page uploads only a video it has:
 
 ```js
 const video = await native.camera.recordVideo();
 
-await native.files.upload('/albums/4/videos', video, {
-    field: 'video',
-    data: { caption: 'Our first steps' },
-    onProgress: ({ loaded, total }) => setProgress(loaded / total),
-});
+if (video) {
+    await native.files.upload('/albums/4/videos', video, {
+        field: 'video',
+        data: { caption: 'Our first steps' },
+        onProgress: ({ loaded, total }) => setProgress(total ? loaded / total : null),
+    });
+}
 ```
 
 The file goes in the `file` field unless you name another with the `field` option, and the `data` option adds other fields. A `File` is always posted. If your route takes `PUT` or `PATCH`, provide the `method` option, and the form carries `_method`, as Inertia's forms do.
 
 ### Uploading Downloaded Files
 
-You may also upload a file the app downloaded by passing its `path`. The app sends the file itself as the request's body, with no form around it, which is just what a presigned upload URL expects. Use the URL, method, and headers that `storage::temporary_upload_url` gives you:
+You may also upload a file the app downloaded by passing its `path`. The app sends the file itself as the request's body, with no form around it, which is just what a presigned upload URL expects. Use the URL, method, and headers that `storage::temporary_upload_url` gives you. In a browser, `path` is `null`, since only the app has a file of its own:
 
 ```js
 const { url, method, headers } = await fetch('/recordings/upload-url').then((response) => response.json());
 
-await native.files.upload(url, recording.path, { method, headers, onProgress });
+if (recording.path) {
+    await native.files.upload(url, recording.path, { method, headers, onProgress });
+}
 ```
 
 ## Handling Errors

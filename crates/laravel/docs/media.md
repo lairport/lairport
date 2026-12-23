@@ -61,16 +61,16 @@ const { playing, position, duration } = await native.media.state();
 
 The `onChange` method calls you back whenever that changes, including when your user taps a control on the lock screen. Each change has the same fields as `state`, plus an `event` that says what happened. It returns a function that stops listening, so it fits neatly into a React effect:
 
-```jsx
+```tsx
 import { useEffect, useState } from 'react';
-import { native } from '@lairport/core';
+import { native, type MediaState } from '@lairport/core';
 
 export function Progress() {
-    const [state, setState] = useState({ playing: false, position: 0, duration: null });
+    const [state, setState] = useState<MediaState | null>(null);
 
     useEffect(() => native.media.onChange(setState), []);
 
-    return <progress value={state.position} max={state.duration ?? 0} />;
+    return <progress value={state?.position ?? 0} max={state?.duration ?? 0} />;
 }
 ```
 

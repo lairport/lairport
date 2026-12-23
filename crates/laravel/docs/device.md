@@ -25,6 +25,7 @@ Of course, you may also run `lairport install device`, which adds the line and s
 
 ```js
 import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
 
 const id = await native.device.installId();
 
@@ -35,25 +36,27 @@ The ID names one install of your app, not a person or a phone. Reinstalling the 
 
 ## Reading the Model
 
-`native.device.model` resolves the phone's `manufacturer`, its `model`, and whether it is a `simulator`:
+`native.device.model` resolves the phone's `manufacturer`, its `model`, and whether it is a `simulator`. In a browser and the desktop app, it resolves `null`:
 
 ```js
-const { manufacturer, model } = await native.device.model();
+const device = await native.device.model();
 
-// "Google Pixel 8" on Android, "Apple iPhone16,1" on iOS.
-form.setData('device', `${manufacturer} ${model}`);
+if (device) {
+    // "Google Pixel 8" on Android, "Apple iPhone16,1" on iOS.
+    form.setData('device', `${device.manufacturer} ${device.model}`);
+}
 ```
 
 On Android, `model` is the name the maker gives the phone, such as `'Pixel 8'`. On iOS, it is Apple's model identifier, such as `'iPhone16,1'` for an iPhone 15 Pro, because iOS gives apps no friendlier name. The iOS simulator reports the identifier of the phone it simulates.
 
 ## Checking the Battery
 
-`native.device.battery` resolves how full the battery is, as a `level` from `0` to `1`, and whether it is `charging`:
+`native.device.battery` resolves how full the battery is, as a `level` from `0` to `1`, and whether it is `charging`. It resolves `null` where there is no way to tell, as in a browser that doesn't report the battery:
 
 ```js
 const battery = await native.device.battery();
 
-if (battery.level !== null && battery.level < 0.2 && !battery.charging) {
+if (battery && battery.level !== null && battery.level < 0.2 && !battery.charging) {
     setNotice('Your battery is low, so photos will sync once you plug in.');
 }
 ```

@@ -284,7 +284,7 @@ native.offline.sync();
 const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
 if (result.status === 'queued') {
-    toast('Saved. It will sync when you are back online.');
+    native.toast('Saved. It will sync when you are back online.');
 } else if (result.response.ok) {
     router.reload({ only: ['drafts'] });
 }

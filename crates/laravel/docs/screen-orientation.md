@@ -29,7 +29,7 @@ To lock the screen while a page needs it, call `native.screen.lock` with `'portr
 import { native } from '@lairport/core';
 import { useEffect } from 'react';
 
-export default function Show({ video }) {
+export default function Show({ video }: { video: { url: string } }) {
     useEffect(() => {
         native.screen.lock('landscape');
 

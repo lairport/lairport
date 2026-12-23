@@ -274,7 +274,7 @@ adb uninstall com.acme.app
 
 ## Android Release Builds Need an Upload Key
 
-The `build::no_upload_key` error means `build android --release` couldn't find your upload key. The [building your app](/building/#your-upload-key) documentation explains how to create one and where it goes.
+The `build::no_upload_key` error means `build android --release` couldn't find your upload key. The [releasing to the stores](/releasing-to-the-stores/#creating-your-upload-key) documentation explains how to create one and where it goes.
 
 ## The Server Rejects the Header
 

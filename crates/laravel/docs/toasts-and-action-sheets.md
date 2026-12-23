@@ -16,6 +16,7 @@ To show a short message, pass it to `native.toast`. On Android it appears at the
 
 ```ts
 import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
 
 router.post('/receipts', form, {
     onSuccess: () => native.toast('Receipt saved'),

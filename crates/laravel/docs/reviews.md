@@ -25,6 +25,7 @@ Once your user has had a good moment in your app, call `native.review.request`:
 
 ```js
 import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
 
 router.post('/orders', form, {
     onSuccess: async () => {

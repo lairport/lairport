@@ -6,6 +6,7 @@ The `@lairport/core` package lets your Inertia pages call native features, such 
 
 ```ts
 import { native } from '@lairport/core';
+import { router } from '@inertiajs/react';
 
 await native.haptics.success();
 
@@ -43,7 +44,7 @@ In React components, you may use the `useNative` hook from `@lairport/core/react
 import { useNative } from '@lairport/core/react';
 
 export default function SaveButton() {
-    const mobile = useNative();
+    const native = useNative();
 
     return <button onClick={() => native.haptics.success()}>Save</button>;
 }
@@ -55,7 +56,7 @@ In Vue components, import `useNative` from `@lairport/core/vue` instead, and cal
 <script setup lang="ts">
 import { useNative } from '@lairport/core/vue';
 
-const mobile = useNative();
+const native = useNative();
 </script>
 
 <template>
@@ -86,13 +87,19 @@ The `<AppOnly>` and `<WebOnly>` components show their children only in the app, 
 ```tsx
 import { AppOnly, WebOnly } from '@lairport/core/react';
 
-<AppOnly>
-    <ShareButton />
-</AppOnly>
+export default function ReceiptActions() {
+    return (
+        <>
+            <AppOnly>
+                <ShareButton />
+            </AppOnly>
 
-<WebOnly>
-    <InstallBanner />
-</WebOnly>
+            <WebOnly>
+                <InstallBanner />
+            </WebOnly>
+        </>
+    );
+}
 ```
 
 In Vue, import the same three from `@lairport/core/vue`. There, `useNativeChrome()` returns a computed ref, so it follows the page as Inertia visits, and the template reads it without `.value`:
@@ -156,15 +163,15 @@ The page doesn't ask where it's running. The same `null` also covers a user who 
 A few methods call you back as things change, such as `native.location.watch`, which calls back each time the device moves. Each one returns a function that stops listening, so it fits neatly into a React effect. Here, a delivery page keeps the driver's position up to date while it's open:
 
 ```tsx title="resources/js/pages/Deliveries/Show.tsx"
-import { native } from '@lairport/core';
+import { native, type Coordinates } from '@lairport/core';
 import { useEffect, useState } from 'react';
 
-export default function Show({ delivery }) {
-    const [here, setHere] = useState(null);
+export default function Show({ delivery }: { delivery: { address: string } }) {
+    const [here, setHere] = useState<Coordinates | null>(null);
 
     useEffect(() => native.location.watch(setHere), []);
 
-    return <Map destination={delivery.address} driver={here} />;
+    return <DeliveryMap destination={delivery.address} driver={here} />;
 }
 ```
 

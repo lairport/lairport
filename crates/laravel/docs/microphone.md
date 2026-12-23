@@ -86,6 +86,7 @@ While the call goes on, `resume` throws a `MicrophoneError` with the `unavailabl
 The recording's `file` method resolves it as a `File`, which you may post with Inertia, just as you would a photo:
 
 ```js
+import { native } from '@lairport/core';
 import { router } from '@inertiajs/react';
 
 const recording = await native.microphone.stop();
@@ -103,10 +104,12 @@ pub struct StoreNote {
 }
 ```
 
-For a long recording, you may upload it with a progress bar instead by passing its `path` to [`native.files.upload`](/transfers/), which needs `transfer = true` under `[plugins]`. The app sends the file as the request's body, which suits a `storage::temporary_upload_url`:
+For a long recording, you may upload it with a progress bar instead by passing its `path` to [`native.files.upload`](/transfers/), which needs `transfer = true` under `[plugins]`. The app sends the file as the request's body, which suits a `storage::temporary_upload_url`. In a browser, `path` is `null`, so post the `file` there instead:
 
 ```js
-await native.files.upload(url, recording.path, { method, headers, onProgress });
+if (recording.path) {
+    await native.files.upload(url, recording.path, { method, headers, onProgress });
+}
 ```
 
 ## Handling Errors

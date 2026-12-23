@@ -25,7 +25,7 @@ To hear the keyboard open and close, pass a callback to `native.keyboard.onChang
 import { native } from '@lairport/core';
 import { useEffect, useRef } from 'react';
 
-export default function Show({ messages }) {
+export default function Show({ messages }: { messages: { id: number; body: string }[] }) {
     const bottom = useRef<HTMLDivElement>(null);
 
     useEffect(() => {

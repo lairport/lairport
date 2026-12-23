@@ -131,12 +131,14 @@ if (saved) {
 
 It resolves where the photo went, as `{ id, name }`: on Android, `id` is the photo's `content://` address, and on iOS, its identifier in the photo library. On Android, the photo goes in an album named after your app. If your user doesn't allow the photo library, `save` resolves `null`.
 
-For a large video, you may save the file `native.files.download` wrote instead, by its `path`. The file goes straight from the app's folder to the library, without passing through your page:
+For a large video, you may save the file `native.files.download` wrote instead, by its `path`. The file goes straight from the app's folder to the library, without passing through your page. In a browser, `path` is `null`, because the browser keeps the file in its own downloads:
 
 ```js
 const video = await native.files.download(signedUrl);
 
-await native.gallery.save(video.path);
+if (video.path) {
+    await native.gallery.save(video.path);
+}
 ```
 
 Only photos and videos may be saved, such as JPEG, PNG, HEIC, MP4, and MOV files. Anything else, such as a PDF, throws an error. A `Blob` has no name, so it is saved as `photo` or `video` with its type's extension.
