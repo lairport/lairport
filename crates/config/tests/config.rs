@@ -692,6 +692,69 @@ fn the_desktop_window_starts_at_its_own_size() {
     );
 }
 
+/// A window that Tauri opens itself has no download handler, and macOS then drops every download.
+#[test]
+fn plugins_rs_opens_the_desktop_window() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let phones = &config.tauri_config()["app"]["windows"][0];
+    assert_eq!((phones.get("create"), phones.get("zoomHotkeysEnabled")), (None, None), "{phones}");
+    for os in ["macos", "windows", "linux"] {
+        let window = &config.desktop_tauri_config(os)["app"]["windows"][0];
+        assert_eq!((&window["create"], &window["zoomHotkeysEnabled"]), (&json!(false), &json!(true)), "{os}");
+    }
+    // The zoom keys on macOS and Linux call this command.
+    let grants = |capability: &serde_json::Value| {
+        capability["permissions"].as_array().unwrap().contains(&json!("core:webview:allow-set-webview-zoom"))
+    };
+    let files = config.generated_files(&[]);
+    let capability = |path: &str| {
+        let file = files.iter().find(|file| file.path == path).unwrap();
+        serde_json::from_str::<serde_json::Value>(&file.contents).unwrap()
+    };
+    assert!(grants(&capability("capabilities/desktop.json")));
+    assert!(!grants(&capability("capabilities/mobile.json")));
+
+    let plugins = config.plugins_rs();
+    let desktop = |item: &str| assert!(plugins.contains(&format!("#[cfg(desktop)]\n{item}")), "{item}: {plugins}");
+    desktop("fn open_window<");
+    desktop("    impl Places {\n        /// Where the WebView saves");
+    desktop("    pub fn save_download<");
+    desktop("    let builder = builder.on_event(|app, event| {\n        if let tauri::RunEvent::Ready = event {");
+    assert!(plugins.contains("window.on_download(app_files::save_download).build()"), "{plugins}");
+    assert!(plugins.contains("new CustomEvent('lairport:download', {{ detail: {detail} }})"), "{plugins}");
+}
+
+#[test]
+fn the_desktop_window_opens_where_it_was_left() {
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    let first = plugins.find("tauri_plugin_single_instance::init(").unwrap();
+    let state = plugins
+        .find("    #[cfg(desktop)]\n    let builder = builder.plugin({\n        use tauri_plugin_window_state::");
+    assert!(state.unwrap() > first, "{plugins}");
+    for flag in ["SIZE", "POSITION", "MAXIMIZED", "FULLSCREEN"] {
+        assert!(plugins.contains(&format!("StateFlags::{flag}")), "{flag}");
+    }
+    // A window that was hidden when the app closed would stay hidden.
+    assert!(!plugins.contains("StateFlags::VISIBLE") && !plugins.contains("StateFlags::all"), "{plugins}");
+}
+
+#[test]
+fn macos_has_a_go_menu() {
+    let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
+    let menu =
+        plugins.split("#[cfg(target_os = \"macos\")]\nfn go_menu<").nth(1).unwrap().split("\n}\n").next().unwrap();
+    for (id, title, key) in [
+        ("lairport-back", "Back", "Cmd+["),
+        ("lairport-forward", "Forward", "Cmd+]"),
+        ("lairport-reload", "Reload", "Cmd+R"),
+    ] {
+        assert!(menu.contains(&format!("\"{id}\", \"{title}\", true, Some(\"{key}\")")), "{menu}");
+        assert!(menu.contains(&format!("\"{id}\" => window.")), "{menu}");
+    }
+    // Added to the app's own menu, not in its place.
+    assert!(menu.contains("menu.append(") && !menu.contains("set_menu"), "{menu}");
+}
+
 #[test]
 fn windows_signing() {
     let config =
@@ -3599,7 +3662,7 @@ fn pages_learn_what_the_installed_app_has() {
     // Another host's page, such as one in `allowed_hosts`, may not call native code, so it gets no
     // lists. A debug build and an app that picks its server don't know their address in advance.
     assert!(plugins.contains("const native = EVERYWHERE || ORIGINS.includes(location.origin);"));
-    assert!(plugins.contains("let everywhere = PREVIEW || cfg!(debug_assertions);"));
+    assert!(plugins.contains("const EVERYWHERE: bool = PREVIEW || cfg!(debug_assertions);"));
     let origins = |url: &str, more: &str| {
         let toml = MINIMAL.replace("https://acme.com", url) + more;
         let source = Config::parse(&toml, "lairport.toml").unwrap().plugins_rs();
@@ -4372,11 +4435,9 @@ fn every_official_plugin_is_covered() {
         "websocket",
         "window-state",
     ];
-    const IN_EVERY_DESKTOP_APP: [&str; 1] = ["single-instance"];
-    const SKIPPED: [(&str, &str); 2] = [
-        ("localhost", "it serves the pages bundled in an app, and a Lairport app bundles none"),
-        ("window-state", "it belongs in every desktop app, without a key, and isn't there yet"),
-    ];
+    const IN_EVERY_DESKTOP_APP: [&str; 2] = ["single-instance", "window-state"];
+    const SKIPPED: [(&str, &str); 1] =
+        [("localhost", "it serves the pages bundled in an app, and a Lairport app bundles none")];
 
     let plugins_rs = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
     for name in OFFICIAL {

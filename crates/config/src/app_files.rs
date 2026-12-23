@@ -125,14 +125,10 @@ impl Places {
             return Ok(self.own[0].join(name));
         };
         create_folder(downloads)?;
-        let (stem, extension) = match name.rfind('.') {
-            Some(dot) if dot > 0 => name.split_at(dot),
-            _ => (name, ""),
-        };
         let mut path = downloads.join(name);
         let mut number = 1;
         while fs::symlink_metadata(&path).is_ok() && !self.is_left_empty(&path) {
-            path = downloads.join(format!("{stem} ({number}){extension}"));
+            path = downloads.join(numbered(name, number));
             number += 1;
         }
         Ok(path)
@@ -195,6 +191,15 @@ impl Places {
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         Ok(files)
     }
+}
+
+/// `report (1).pdf` for `report.pdf`.
+fn numbered(name: &str, number: u32) -> String {
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    format!("{stem} ({number}){extension}")
 }
 
 fn create_folder(folder: &Path) -> Answer<()> {
@@ -298,6 +303,8 @@ mod tests {
     // The rules of the guards, which an app gets only with the plugin they guard.
     include!("transfer_rules.rs");
     include!("store_rules.rs");
+    // The rule for the desktop window's own downloads, which phones don't get.
+    include!("download_rules.rs");
 
     /// The folders of one test, deleted when it ends.
     struct Device(PathBuf);
@@ -543,6 +550,26 @@ mod tests {
         );
         device.write("Downloads/.env", "a");
         assert_eq!(free(&desktop, ".env"), ".env (1)");
+    }
+
+    #[test]
+    fn a_download_of_the_window_is_always_a_new_file() {
+        let device = Device::new();
+        let mut desktop = device.desktop();
+        let at = |name: &str| device.0.join("Downloads").join(name);
+        assert_eq!(desktop.new_download("report.pdf", &[]).unwrap(), at("report.pdf"));
+        assert_eq!(desktop.new_download("a\\b.pdf", &[]).unwrap(), at("a_b.pdf"));
+        assert!(desktop.new_download("..", &[]).is_err());
+
+        // Two downloads at once, of which neither has a file yet.
+        let coming = [at("report.pdf"), at("report (1).pdf")];
+        assert_eq!(desktop.new_download("report.pdf", &coming).unwrap(), at("report (2).pdf"));
+
+        // The WebView can't write over the empty file that a failed download left either.
+        let empty = PathBuf::from(device.write("Downloads/report.pdf", ""));
+        assert!(desktop.remember(&empty));
+        assert_eq!(desktop.destination("report.pdf").unwrap(), empty);
+        assert_eq!(desktop.new_download("report.pdf", &[]).unwrap(), at("report (1).pdf"));
     }
 
     #[test]

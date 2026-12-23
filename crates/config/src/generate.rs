@@ -4183,9 +4183,12 @@ impl Config {
 
     /// `tauri.<os>.conf.json`, which Tauri merges into `tauri.conf.json` on that system: the
     /// window with the desktop app's user agent, and the files the `updater` plugin needs.
+    /// `src/plugins.rs` opens the window, because Tauri's own opening of it can't save downloads.
     pub fn desktop_tauri_config(&self, os: &str) -> Value {
         let mut window = self.main_window();
         window["userAgent"] = json!(self.desktop_user_agent(os));
+        window["create"] = json!(false);
+        window["zoomHotkeysEnabled"] = json!(true);
         let mut config = json!({ "app": { "windows": [window] } });
         if self.plugins.updater {
             // Only here: a phone build has no such files, and would ask for the key that signs them.
@@ -5713,6 +5716,7 @@ dependencies {{
             "pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {\n",
         ));
         source.push_str(SINGLE_INSTANCE_RS);
+        source.push_str(WINDOW_STATE_RS);
         let mut keys = String::new();
         for plugin in self.enabled_plugins() {
             // A plugin is left out of the app on the systems it doesn't run on.
@@ -5786,6 +5790,7 @@ dependencies {{
         if self.plugins.stronghold {
             source.push_str(VAULTS_RS);
         }
+        source.push_str(WINDOW_RS);
         source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")));
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
@@ -5895,6 +5900,83 @@ const SINGLE_INSTANCE_RS: &str = r#"    #[cfg(desktop)]
             let _ = window.set_focus();
         }
     }));
+"#;
+
+/// The plugin that opens the desktop window where the user left it. It's registered before the window
+/// opens, and doesn't keep whether the window was hidden, or a hidden one would never show again.
+const WINDOW_STATE_RS: &str = r#"    #[cfg(desktop)]
+    let builder = builder.plugin({
+        use tauri_plugin_window_state::{Builder, StateFlags};
+        let place = StateFlags::SIZE | StateFlags::POSITION;
+        let kept = place | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN;
+        Builder::new().with_state_flags(kept).build()
+    });
+"#;
+
+/// The desktop window and macOS's Go menu in `src/plugins.rs`.
+const WINDOW_RS: &str = r#"
+/// Opens the desktop window, which tauri.conf.json leaves to this file, because only a window made
+/// in Rust can save downloads. It's there once the app is ready, not yet in your own `setup`.
+#[cfg(desktop)]
+fn open_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::webview::WebviewWindowBuilder;
+
+    let app = app.clone();
+    // Windows can't open a window from inside an event, so it opens from another thread.
+    std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        if let Err(error) = go_menu(&app) {
+            eprintln!("The Go menu can't be added: {error}");
+        }
+        let mut windows = app.config().app.windows.iter();
+        let Some(config) = windows.find(|window| window.label == "main" && !window.create) else {
+            return;
+        };
+        let window = WebviewWindowBuilder::from_config(&app, config)
+            .and_then(|window| window.on_download(app_files::save_download).build());
+        match window {
+            Ok(window) => {
+                // The page can start to load before Tauri knows the window, and then no plugin hears
+                // of it. Nothing would check that first load.
+                let missed = LOAD.load(Ordering::SeqCst) == 0;
+                if let (true, Ok(url)) = (missed, window.url()) {
+                    check_server(window.as_ref(), &url);
+                }
+            }
+            Err(error) => {
+                eprintln!("The app's window can't open: {error}");
+                app.exit(1);
+            }
+        }
+    });
+}
+
+/// Adds Back, Forward, and Reload to the menu bar, since the window has no buttons for them.
+#[cfg(target_os = "macos")]
+fn go_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    use tauri::Manager as _;
+    use tauri::menu::{MenuItem, Submenu};
+
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let back = MenuItem::with_id(app, "lairport-back", "Back", true, Some("Cmd+["))?;
+    let forward = MenuItem::with_id(app, "lairport-forward", "Forward", true, Some("Cmd+]"))?;
+    let reload = MenuItem::with_id(app, "lairport-reload", "Reload", true, Some("Cmd+R"))?;
+    menu.append(&Submenu::with_items(app, "Go", true, &[&back, &forward, &reload])?)?;
+    app.on_menu_event(|app, event| {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = match event.id().as_ref() {
+            "lairport-back" => window.eval("history.back()"),
+            "lairport-forward" => window.eval("history.forward()"),
+            "lairport-reload" => window.reload(),
+            _ => Ok(()),
+        };
+    });
+    Ok(())
+}
 "#;
 
 /// The stand-in for [`DEEP_LINKS_RS`] in an app without `[deep_links]`.
@@ -6206,6 +6288,66 @@ GUARDS
 }
 "#;
 
+/// The downloads of the desktop window in `mod app_files`, such as a link to a file.
+const DOWNLOADS_RS: &str = r#"
+    #[cfg(desktop)]
+    use tauri::webview::DownloadEvent;
+
+    #[cfg(desktop)]
+DOWNLOAD_RULES
+    /// Saves a file the page downloads in Downloads under a free name, and tells the page when it's
+    /// there, with the window event `lairport:download` and its `{ url, path, success }`.
+    #[cfg(desktop)]
+    pub fn save_download<R: Runtime>(webview: tauri::Webview<R>, event: DownloadEvent<'_>) -> bool {
+        // macOS doesn't say where it saved a file, so each path is kept from the start.
+        static COMING: Mutex<Vec<(tauri::Url, PathBuf)>> = Mutex::new(Vec::new());
+        let mut coming = COMING.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            DownloadEvent::Requested { url, destination } => {
+                let name = destination.file_name().unwrap_or_default().to_string_lossy();
+                let paths: Vec<PathBuf> = coming.iter().map(|(_, path)| path.clone()).collect();
+                let places = places(webview.app_handle());
+                match places.and_then(|places| places.new_download(&name, &paths)) {
+                    Ok(path) => {
+                        destination.clone_from(&path);
+                        coming.push((url, path));
+                    }
+                    Err(error) => {
+                        eprintln!("{name} can't be downloaded: {error}");
+                        return false;
+                    }
+                }
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                // One address can have two downloads, which only the path tells apart.
+                let same_path = coming.iter().position(|(_, to)| Some(to) == path.as_ref());
+                let same_url = || coming.iter().position(|(from, _)| *from == url);
+                let started = same_path.or_else(same_url).map(|index| coming.remove(index).1);
+                let path = started.or(path).filter(|_| success);
+                // The list of saved files is on the disk, and this thread draws the app.
+                std::thread::spawn(move || download_ended(&webview, url.as_str(), path.as_deref()));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Adds the file to the ones a page may reach, and tells the page. A failed download has no path.
+    #[cfg(desktop)]
+    fn download_ended<R: Runtime>(webview: &tauri::Webview<R>, url: &str, path: Option<&Path>) {
+        if let Some(Err(error)) = path.map(|path| remember(webview.app_handle(), path)) {
+            eprintln!("The app can't keep track of a download: {error}");
+        }
+        // Another website's page has no use for a path on this computer.
+        if webview.url().is_ok_and(|page| super::is_native(&page)) {
+            let (path, success) = (path.map(shown), path.is_some());
+            let detail = json!({ "url": url, "path": path, "success": success });
+            let event = format!("new CustomEvent('lairport:download', {{ detail: {detail} }})");
+            let _ = webview.eval(format!("dispatchEvent({event})"));
+        }
+    }
+"#;
+
 /// The check on Tauri's upload plugin in `mod app_files`, which opens any path a page names.
 const TRANSFER_RS: &str = r#"
 TRANSFER_RULES
@@ -6432,7 +6574,8 @@ fn files_rs(plugins: &[&crate::Plugin]) -> String {
             _ => None,
         })
         .collect();
-    FILES_RS.replacen("APP_FILES\n", &indented(rules), 1).replacen("GUARDS\n", &guards, 1)
+    let downloads = DOWNLOADS_RS.replacen("DOWNLOAD_RULES\n", &indented(include_str!("download_rules.rs")), 1);
+    FILES_RS.replacen("APP_FILES\n", &indented(rules), 1).replacen("GUARDS\n", &(downloads + &guards), 1)
 }
 
 /// What the `log` plugin writes down, in `src/plugins.rs`.
@@ -6728,6 +6871,15 @@ const PREVIEW: bool = PREVIEW_PLACEHOLDER;
 /// The addresses whose pages may call native code, and so learn what the app has.
 const ORIGINS: &[&str] = &[ORIGINS_PLACEHOLDER];
 
+/// A debug build, and an app that picks its server, may open pages from any address.
+const EVERYWHERE: bool = PREVIEW || cfg!(debug_assertions);
+
+/// Whether the page at `url` may call native code.
+#[cfg(desktop)]
+fn is_native(url: &tauri::Url) -> bool {
+    EVERYWHERE || ORIGINS.contains(&url.origin().ascii_serialization().as_str())
+}
+
 /// `app.version`, and the Lairport version that made this file.
 const VERSION: &str = VERSION_PLACEHOLDER;
 const MADE_BY: &str = MADE_BY_PLACEHOLDER;
@@ -6761,11 +6913,15 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         Ok(())
     });
     let list = |items: &[&str]| serde_json::Value::from(items.to_vec()).to_string();
-    // A debug build, and an app that picks its server, may open pages from any address.
-    let everywhere = PREVIEW || cfg!(debug_assertions);
+    #[cfg(desktop)]
+    let builder = builder.on_event(|app, event| {
+        if let tauri::RunEvent::Ready = event {
+            open_window(app);
+        }
+    });
     let builder = builder.js_init_script(
         NEW_TAB_LINKS
-            .replace("EVERYWHERE", if everywhere { "true" } else { "false" })
+            .replace("EVERYWHERE", if EVERYWHERE { "true" } else { "false" })
             .replace("ORIGINS", &list(ORIGINS))
             .replace("MADE_BY", MADE_BY)
             .replace("VERSION", VERSION)
@@ -6820,7 +6976,8 @@ fn lairport<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// on phones. The desktop app opens no new windows, so there both kinds of link navigate, and the
 /// plugin opens links that leave the app with the system. It also tells `@lairport/core` which
 /// platform the app runs on, its versions, and, on pages that may call native code, the plugins
-/// and commands it has.
+/// and commands it has. On Linux it adds the keys that go back, forward, and reload, which the
+/// WebView has itself on Windows, and the Go menu on macOS.
 const NEW_TAB_LINKS: &str = r"(() => {
     const native = EVERYWHERE || ORIGINS.includes(location.origin);
     window.__LAIRPORT__ = Object.freeze({
@@ -6863,6 +7020,20 @@ const NEW_TAB_LINKS: &str = r"(() => {
             console.warn(`Opened ${url.hostname} in the browser. To keep it in the app, add it to server.allowed_hosts in lairport.toml.`);
         }
     }, true);
+    if ('PLATFORM' === 'linux') {
+        addEventListener('keydown', (event) => {
+            const held = ['ctrl', 'alt', 'shift', 'meta'].filter((key) => event[key + 'Key']).join();
+            const key = `${held} ${event.key.toLowerCase()}`;
+            const go = {
+                'alt arrowleft': () => history.back(),
+                'alt arrowright': () => history.forward(),
+                ' f5': () => location.reload(),
+                'ctrl r': () => location.reload(),
+            }[key];
+            // The page's own listeners run first, and may use the key.
+            if (go) setTimeout(() => event.defaultPrevented || go());
+        });
+    }
     // A pull down while the page shows a modal <dialog> or a popover, such as a bottom sheet that
     // a swipe closes, is the page's own gesture, so Android's pull to refresh lets it be. The same
     // ones Back closes, so a manual popover, such as a stack of toasts, doesn't count.
