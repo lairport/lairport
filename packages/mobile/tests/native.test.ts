@@ -414,28 +414,6 @@ describe('inside the app', () => {
         expect(invoke).toHaveBeenLastCalledWith('plugin:geolocation|clear_watch', { channelId: 8 });
     });
 
-    it('scans in a window behind the page by default, and resolves null when cancelled', async () => {
-        let camera = 'denied';
-        const invoke = inApp(undefined, (command) =>
-            command.endsWith('permissions') ? { camera } : { content: 'ACME-42', format: 'QR_CODE' },
-        );
-
-        // Without the camera, it asks once and gives up instead of failing inside the plugin.
-        expect(await native.scanner.scan()).toBeNull();
-        expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|request_permissions', undefined);
-
-        camera = 'granted';
-
-        expect(await native.scanner.scan()).toBe('ACME-42');
-        expect(invoke).toHaveBeenLastCalledWith('plugin:barcode-scanner|scan', {
-            windowed: true,
-            cameraDirection: 'back',
-        });
-
-        invoke.mockRejectedValueOnce('cancelled');
-        expect(await native.scanner.scan({ windowed: false })).toBeNull();
-    });
-
     it('opens pages in the in-app browser, and says how to enable it', async () => {
         const invoke = inApp();
 

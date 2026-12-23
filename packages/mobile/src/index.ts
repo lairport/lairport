@@ -712,12 +712,23 @@ export interface Coordinates {
 
 export interface ScanOptions {
     /**
-     * Show the camera behind the page instead of over it, so your page's Cancel button stays
-     * visible. Defaults to `true`; give the page a transparent background while scanning.
+     * Show the camera behind the page instead of over it. Give the page a transparent background
+     * and a Cancel button while it scans. Defaults to `true` on Android, and to `false` on iOS,
+     * where the app draws a Cancel button over the camera. An iOS app from before that button
+     * scans behind the page unless you set `false`. On iOS, `true` can hang the app once a code
+     * is read.
+     *
+     * Upstream: https://github.com/tauri-apps/plugins-workspace/pull/3349. Remove when it ships.
      */
     windowed?: boolean;
     /** Which camera to use. Defaults to `back`. */
     camera?: 'back' | 'front';
+    /**
+     * How long to look for a code, in milliseconds, before the camera closes and `scan()` resolves
+     * `null`. Counts from when the user has allowed the camera. Without it, the camera stays open
+     * until it reads a code or the user cancels.
+     */
+    timeout?: number;
 }
 
 /** The file the app's key-value storage lives in. */
@@ -1466,45 +1477,105 @@ function pick({ latitude, longitude, accuracy }: Coordinates): Coordinates {
     return { latitude, longitude, accuracy };
 }
 
+/** Whether the app may use the camera to scan, asking for it if the user hasn't answered yet. */
+async function scannerAllowed(): Promise<boolean> {
+    const status = await call<{ camera: string }>('plugin:barcode-scanner|check_permissions');
+
+    if (status?.camera === 'granted') {
+        return true;
+    }
+
+    const asked = await call<{ camera: string }>('plugin:barcode-scanner|request_permissions');
+
+    return asked?.camera === 'granted';
+}
+
+/** Ends the scan in progress with `null`, without waiting for the plugin. */
+let endScan: (() => void) | undefined;
+
 const scanner = {
     /**
      * Opens the camera and resolves the first barcode or QR code it reads, or `null` when the
-     * user cancels or there is no camera scanner, as in a browser.
+     * user cancels, `timeout` passes, another scan starts, or there is no camera scanner, as in a
+     * browser. On iOS the camera covers the page, with a Cancel button. On Android it shows behind
+     * the page, which needs its own.
      */
     async scan(options: ScanOptions = {}): Promise<string | null> {
         if (!phone()) {
             return null;
         }
 
-        try {
-            // The plugin does not ask for the camera itself; without it, scan() fails at once.
-            const status = await call<{ camera: string }>('plugin:barcode-scanner|check_permissions');
+        // The plugin never answers a scan that another one replaces.
+        endScan?.();
+        let end = () => {};
+        const ended = new Promise<null>((resolve) => (end = () => resolve(null)));
+        endScan = end;
+        const over = () => endScan !== end;
 
-            if (status?.camera !== 'granted') {
-                const asked = await call<{ camera: string }>('plugin:barcode-scanner|request_permissions');
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let button = false;
 
-                if (asked?.camera !== 'granted') {
+        const read = async (): Promise<string | null> => {
+            // The plugin does not ask for the camera itself; without it, its scan fails at once.
+            if (!(await scannerAllowed()) || over()) {
+                return null;
+            }
+
+            if (options.timeout !== undefined) {
+                timer = setTimeout(() => void scanner.cancel().catch(() => {}), options.timeout);
+            }
+
+            let windowed = options.windowed ?? native.platform() !== 'ios';
+
+            if (!windowed && native.platform() === 'ios') {
+                (window as unknown as { __lairportScannerCancel?: () => Promise<void> }).__lairportScannerCancel = scanner.cancel;
+                button = true;
+                button = await call('plugin:lairport|scanner_cancel_button', { visible: true }).then(
+                    () => true,
+                    () => false,
+                );
+
+                if (over()) {
                     return null;
                 }
+
+                // Without the button, the user has no way out of a camera that covers the page.
+                windowed = !button && options.windowed === undefined;
             }
 
             const scanned = await call<{ content: string }>('plugin:barcode-scanner|scan', {
-                windowed: options.windowed ?? true,
+                windowed,
                 cameraDirection: options.camera ?? 'back',
             });
 
             return scanned?.content ?? null;
+        };
+
+        try {
+            return await Promise.race([read(), ended]);
         } catch (error) {
             if (unreachable(error)) {
                 throw error;
             }
 
             return null;
+        } finally {
+            clearTimeout(timer);
+
+            if (button) {
+                call('plugin:lairport|scanner_cancel_button', { visible: false }).catch(() => {});
+            }
+
+            if (!over()) {
+                endScan = undefined;
+            }
         }
     },
 
-    /** Closes the camera, resolving a pending `scan()` with `null`. */
+    /** Closes the camera, resolving a pending `scan()` with `null` at once. */
     async cancel(): Promise<void> {
+        endScan?.();
+        endScan = undefined;
         await callPhone('plugin:barcode-scanner|cancel');
     },
 };
