@@ -83,7 +83,7 @@ The file is in the app's cache, in `lairport-files/camera`, until the app next s
 
 A picked HEIC photo comes back as a JPEG on both phones, as most browsers and servers can't show HEIC. Android 8.1 and earlier can't read HEIC, so there the plugin refuses it, unless you pass `keepLocation: true`, which gives you the original.
 
-By default, photos lose their location, so your app doesn't upload where your user was. The rest of a picked photo's metadata stays, such as its orientation. When the location can't be taken out of the file, the photo is saved as a new JPEG. A new JPEG has no metadata, so with `maxSize`, or from HEIC, there is no location left to keep. A photo from `takePhoto` on iOS never has one, and Android's photo picker may remove it before your app gets the photo, even with `keepLocation: true`.
+By default, photos lose their location, so your app doesn't upload where your user was. The rest of a picked photo's metadata stays, such as its orientation. When the location can't be taken out of the file, the photo is saved as a new JPEG. When Android can't read the photo to do that, such as a TIFF with a location, the plugin refuses it, unless you pass `keepLocation: true`. A new JPEG has no metadata, so with `maxSize`, or from HEIC, there is no location left to keep. A photo from `takePhoto` on iOS never has one, and Android's photo picker may remove it before your app gets the photo, even with `keepLocation: true`.
 
 Videos keep their location. Remove it on your server if you don't want it.
 

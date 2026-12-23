@@ -10,6 +10,9 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -23,6 +26,9 @@ object Media {
     /** The photos whose location `removeLocation` can remove, and the images that never have one. */
     private val REMOVABLE = setOf("image/jpeg", "image/png", "image/webp")
     private val UNLOCATED = setOf("image/gif", "image/bmp", "image/x-ms-bmp", "image/svg+xml")
+
+    /** The TIFF tag that says where a photo's location is. */
+    private const val GPS_DIRECTORY = 0x8825
 
     private val LOCATION_TAGS = listOf(
         ExifInterface.TAG_GPS_VERSION_ID,
@@ -84,22 +90,38 @@ object Media {
     /**
      * The photo as the page gets it. It becomes a JPEG when `maxSize` is given, when it is HEIC,
      * which browsers and most servers can't show, or when its location can't be removed any other
-     * way. Anything else, such as a video, stays as it is.
+     * way. Anything else, such as a video, stays as it is. Throws when only the original is left to
+     * give, location and all.
      */
     private fun keepPhoto(saved: Saved, maxSize: Int?, quality: Double?, keepLocation: Boolean): Saved {
         val mimeType = saved.mimeType
         if (!mimeType.startsWith("image/") || mimeType == "image/gif") return saved
         // Android 8.1 and earlier can't decode HEIC, so there it can only stay as it is, location and all.
-        if (mimeType in HEIC && Build.VERSION.SDK_INT < 28 && keepLocation) return saved
+        val original = if (mimeType in HEIC) Build.VERSION.SDK_INT < 28 else maxSize == null
+        if (original && (keepLocation || unlocated(saved))) return saved
 
-        val asItIs = maxSize == null && mimeType !in HEIC &&
-            (keepLocation || mimeType in UNLOCATED || (mimeType in REMOVABLE && removed(saved.file)))
-        if (asItIs) return saved
-        return Saved(encode(saved.file, maxSize, quality), saved.name.substringBeforeLast('.') + ".jpg", "image/jpeg")
+        val jpeg = try {
+            encode(saved.file, maxSize, quality)
+        } catch (error: IllegalArgumentException) {
+            if (!original) throw error
+            throw IllegalArgumentException("its location could not be removed. Pass `keepLocation: true` to get the original", error)
+        }
+        return Saved(jpeg, saved.name.substringBeforeLast('.') + ".jpg", "image/jpeg")
     }
 
-    /** Whether the location is gone, or `false` when it is not certain that it is. */
-    private fun removed(file: File): Boolean = runCatching { removeLocation(file) }.getOrDefault(false)
+    /**
+     * Whether the photo has no location, once it is removed if it can be. `false` when that is not
+     * certain. Running out of memory says nothing about the location, so that is thrown.
+     */
+    private fun unlocated(saved: Saved): Boolean = try {
+        when (saved.mimeType) {
+            in UNLOCATED -> true
+            in REMOVABLE -> removeLocation(saved.file)
+            else -> isUnlocatedTiff(saved.file) && !contains(saved.file, "GPSLatitude")
+        }
+    } catch (error: Exception) {
+        false
+    }
 
     /**
      * Removes the location from a JPEG, PNG, or WebP, without encoding it again. The rest of its
@@ -107,7 +129,7 @@ object Media {
      * ExifInterface leaves that in the file, whatever happens to `TAG_XMP`.
      */
     fun removeLocation(file: File): Boolean {
-        if (file.readText(Charsets.ISO_8859_1).contains("GPSLatitude")) return false
+        if (contains(file, "GPSLatitude")) return false
         val exif = ExifInterface(file.absolutePath)
         val tags = LOCATION_TAGS.filter { exif.hasAttribute(it) }
         if (tags.isNotEmpty()) {
@@ -115,6 +137,50 @@ object Media {
             exif.saveAttributes()
         }
         return true
+    }
+
+    /** Whether `text` is anywhere in `file`, which is read in parts, as a photo can be larger than the memory. */
+    private fun contains(file: File, text: String): Boolean = file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        var kept = 0
+        while (true) {
+            val read = input.read(buffer, kept, buffer.size - kept)
+            if (read < 0) break
+            val length = kept + read
+            if (String(buffer, 0, length, Charsets.ISO_8859_1).contains(text)) return true
+            // The text may start at the end of this part, and go on in the next.
+            kept = minOf(length, text.length - 1)
+            buffer.copyInto(buffer, 0, length - kept, length)
+        }
+        false
+    }
+
+    /**
+     * Whether `file` is a TIFF, as many raw photos are too, and none of its pages has a location in
+     * its EXIF. Reads only the directories: ExifInterface would hold all of the file before them.
+     */
+    private fun isUnlocatedTiff(file: File): Boolean = RandomAccessFile(file, "r").use { tiff ->
+        val header = ByteArray(8).also { tiff.readFully(it) }
+        val order = when (String(header, 0, 2, Charsets.ISO_8859_1)) {
+            "II" -> ByteOrder.LITTLE_ENDIAN
+            "MM" -> ByteOrder.BIG_ENDIAN
+            else -> return false
+        }
+        fun read(size: Int) = ByteBuffer.wrap(ByteArray(size).also { tiff.readFully(it) }).order(order)
+
+        val start = ByteBuffer.wrap(header).order(order)
+        if (start.getShort(2).toInt() != 42) return false
+        var next = start.getInt(4)
+        val seen = mutableSetOf<Int>()
+        while (next != 0) {
+            if (!seen.add(next)) return false
+            tiff.seek(next.toLong() and 0xFFFFFFFFL)
+            val count = read(2).short.toInt() and 0xFFFF
+            val directory = read(count * 12 + 4)
+            if ((0 until count).any { directory.getShort(it * 12).toInt() and 0xFFFF == GPS_DIRECTORY }) return false
+            next = directory.getInt(count * 12)
+        }
+        seen.isNotEmpty()
     }
 
     /** Runs `save`, and deletes `file` when it throws, so a failed item leaves nothing behind. */
