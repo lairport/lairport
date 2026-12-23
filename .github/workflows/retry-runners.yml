@@ -30,6 +30,8 @@ jobs:
       EVENT: ${{ github.event.workflow_run.event }}
       # A pull request can name its branch anything, so the script reads it from here.
       BRANCH: ${{ github.event.workflow_run.head_branch }}
+      # Empty when the fork is gone.
+      HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
       WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
     steps:
       # The default branch, never the code of the run.
@@ -53,9 +55,11 @@ jobs:
             exit
           fi
           # The runs of one pull request cancel each other, so an old one must not stop the newest.
+          # Two forks can each have a branch with the same name.
           if [[ "$EVENT" == pull_request ]]; then
             newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" \
-              -f event=pull_request -f branch="$BRANCH" -F per_page=1 --jq '.workflow_runs[0].id')"
+              -f event=pull_request -f branch="$BRANCH" -F per_page=100 \
+              --jq '[.workflow_runs[] | select((.head_repository.full_name // "") == env.HEAD_REPO)][0].id')"
             if [[ "$newest" != "$RUN" ]]; then
               echo "The pull request has a newer run."
               exit

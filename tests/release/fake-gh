@@ -15,6 +15,7 @@ while (($#)); do
     case "$1" in
         --paginate) paginate=1 ;;
         --jq) filter="$2"; shift ;;
+        --method | -f | -F) shift ;;
         *) request="$1" ;;
     esac
     shift

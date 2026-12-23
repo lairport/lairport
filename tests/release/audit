@@ -37,4 +37,4 @@ if ((${#failed[@]})); then
     echo "The audit failed for: ${failed[*]}. Update the dependency it names, or give deny.toml an ignore with a reason." >&2
     exit 1
 fi
-echo "No known security problems in: ${folders[*]}."
+echo "The audit passed for: ${folders[*]}. It doesn't count npm advisories below high, or the ones deny.toml ignores."
