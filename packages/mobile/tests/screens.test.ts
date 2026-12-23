@@ -422,6 +422,57 @@ describe('more rows for a native screen', () => {
         expect(requests.map(({ url }) => url)).toEqual(Array(3).fill('https://acme.com/notes?page=2'));
         expect(failures()).toEqual([{ status: 0 }, { status: 500 }]);
     });
+
+    describe('while the list starts again', () => {
+        const list = (current: number, next: number | null) => ({
+            notes: { pageName: 'page', previousPage: null, nextPage: next, currentPage: current, reset: false },
+        });
+        const rows = (index: number, row: string, current: number) =>
+            requests[index].answer(200, page({ notes: [row] }, { url: `/notes?page=${current}`, mergeProps: ['notes'], scrollProps: list(current, current + 1) }), inertia);
+        const first = (index: number) => requests[index].answer(200, page({ notes: ['new'] }, { scrollProps: list(1, 2) }), inertia);
+        const starts: [string, () => void][] = [
+            ['a reload of the list', () => shell.__lairportReload(['notes'])],
+            ['a reload of the page', () => shell.__lairportReload()],
+            ['a form', () => shell.__lairportPost('/notes', {})],
+        ];
+        const more = () => shell.__lairportMore('notes');
+
+        beforeEach(async () => {
+            more();
+            await settle();
+            await rows(0, 'b', 2);
+            expect(shell.__lairportPage.props.notes).toEqual(['a', 'b']);
+        });
+
+        it.each(starts.flatMap(([name, start]) => [
+            [`${name} that came later`, more, start, 1, 2] as const,
+            [`${name} that came first`, start, more, 2, 1] as const,
+        ]))('drops late rows after %s', async (_, one, two, late, early) => {
+            one();
+            await settle();
+            two();
+            await settle();
+            await first(early);
+            await rows(late, 'c', 3);
+            expect(shell.__lairportPage).toMatchObject({ props: { notes: ['new'] }, scrollProps: { notes: { nextPage: 2 } } });
+            expect(progress().filter((args) => args?.kind === 'more').at(-1)).toEqual({ kind: 'more', running: false });
+
+            more();
+            await settle();
+            expect(requests[3].url).toBe('https://acme.com/notes?page=2');
+            await rows(3, 'b', 2);
+            expect(shell.__lairportPage.props.notes).toEqual(['new', 'b']);
+        });
+
+        it('keeps rows that still follow the list', async () => {
+            shell.__lairportReload(['user']);
+            more();
+            await settle();
+            await requests[1].answer(200, page({ user: 1 }), inertia);
+            await rows(2, 'c', 3);
+            expect(shell.__lairportPage.props.notes).toEqual(['a', 'b', 'c']);
+        });
+    });
 });
 
 describe('without a native screen', () => {

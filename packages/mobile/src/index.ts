@@ -3460,7 +3460,8 @@ export interface OfflineRequest {
     /**
      * The server's last answer, such as `{ status: 422, body: { errors } }`. While the server fails
      * with errors of its own, such as a `500`, `failures` counts them in a row, and `failingSince`
-     * is when the first came, in milliseconds since 1970.
+     * is when the first came, in milliseconds since 1970. A `status` of 0 is an answer the page
+     * never got to read: a redirect, or a handler that took longer than 15 seconds.
      */
     response: { status: number; body: unknown; failures?: number; failingSince?: number } | null;
 }
@@ -3710,6 +3711,24 @@ function unanswered(error: unknown): boolean {
     return error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'AbortError';
 }
 
+/** The answers that say the server is away, not that it fails this request. */
+const AWAY = [502, 503, 504];
+
+/**
+ * Whether the server of `url` answers a page load, asked after a request ran into `ANSWER_LIMIT`.
+ * If so, the connection works, and the request's own handler is too slow. It sends no cookies, so
+ * it can't touch the session.
+ */
+async function serverAnswers(url: string): Promise<boolean> {
+    try {
+        const { status } = await fetchAnswer(new URL('/', absolute(url)).href, { method: 'GET', mode: 'no-cors', credentials: 'omit', cache: 'no-store' }, true);
+
+        return !AWAY.includes(status);
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Whether the server refused the CSRF token: `419` before laravel-rust 0.3, then `403` with an
  * `X-CSRF-Error: token-mismatch` header.
@@ -3761,7 +3780,8 @@ function outcome(response: Response): 'sent' | 'signed-out' | 'server' | 'redire
     }
 
     // The first attempt still runs (409), the app is too old (426), or the user is rate limited (429).
-    return [409, 426, 429].includes(response.status) || response.status >= 500 ? 'server' : 'refused';
+    // `flush()` gives an error response for a handler that is too slow.
+    return response.type === 'error' || [409, 426, 429].includes(response.status) || response.status >= 500 ? 'server' : 'refused';
 }
 
 /** The result of a request with a final answer. */
@@ -3939,8 +3959,8 @@ interface Failures {
  * Adds the answer to the request's failures so far. A `502`, `503`, or `504` says that the server is
  * away, not that it fails this request, so like any other answer it starts the count again.
  */
-function countFailures({ status }: Response, last?: OfflineRequest['response']): Failures | undefined {
-    if (status < 500 || [502, 503, 504].includes(status)) {
+function countFailures({ status, type }: Response, last?: OfflineRequest['response']): Failures | undefined {
+    if (type !== 'error' && (status < 500 || AWAY.includes(status))) {
         return undefined;
     }
 
@@ -4002,12 +4022,18 @@ async function flush(): Promise<SyncSummary> {
         try {
             response = await deliver(request, true, stillAllowed);
         } catch (error) {
-            if (unanswered(error)) {
+            if (!unanswered(error)) {
+                throw error;
+            }
+
+            // Without a connection it waits as long as it takes. A handler that is always too slow
+            // would run again and again, so that counts like a `500`.
+            if (error instanceof TypeError || !(await serverAnswers(request.url))) {
                 stopped = { id: request.id };
                 continue;
             }
 
-            throw error;
+            response = Response.error();
         }
 
         const result = outcome(response);
@@ -5494,6 +5520,7 @@ interface InertiaVisitOptions {
     reset?: string[];
     headers?: Record<string, string>;
     forceFormData?: boolean;
+    onCancelToken?: (token: { cancel(): void }) => void;
     onStart?: () => void;
     onProgress?: (progress?: { percentage?: number }) => void;
     onSuccess?: () => void;
@@ -5860,7 +5887,7 @@ export function connectRouter(router: InertiaRouter): void {
         router.reload({ ...(only.length > 0 && { only }), ...(reset.length > 0 && { reset }), ...keepScreen('The reload of the page') });
     };
     // Adds the next page of a list to its rows, as Inertia's `<InfiniteScroll>` does.
-    let loadingMore = false;
+    let loadingMore: { prop: string; nextPage: unknown; cancel(): void } | undefined;
     shell.__lairportMore = (prop) => {
         const scroll = (shell.__lairportPage as InertiaPage | undefined)?.scrollProps?.[prop];
 
@@ -5875,12 +5902,14 @@ export function connectRouter(router: InertiaRouter): void {
             preserveErrors: true,
             headers: { 'X-Inertia-Infinite-Scroll-Merge-Intent': 'append' },
             ...keepScreen(`Loading more of ${prop}`),
+            onCancelToken: ({ cancel }) => {
+                loadingMore = { prop, nextPage: scroll.nextPage, cancel };
+            },
             onStart: () => {
-                loadingMore = true;
                 tellProgress('more', true);
             },
             onFinish: () => {
-                loadingMore = false;
+                loadingMore = undefined;
                 tellProgress('more', false);
             },
         });
@@ -5918,6 +5947,13 @@ export function connectRouter(router: InertiaRouter): void {
     // pages all the time, so `userChanged` says once that a user left or another took over.
     const changed = (page: InertiaPage, userChanged = false) => {
         shell.__lairportPage = page;
+
+        // A reload or a form can start the list again while more of it loads. Those rows would then
+        // follow the wrong page, so their answer is dropped.
+        if (loadingMore && page.scrollProps?.[loadingMore.prop]?.nextPage !== loadingMore.nextPage) {
+            loadingMore.cancel();
+        }
+
         tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null, userChanged });
     };
     router.on('navigate', (event) => {

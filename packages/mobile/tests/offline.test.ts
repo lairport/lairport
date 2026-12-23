@@ -571,8 +571,9 @@ describe.each([
             await posted;
             expect(done).toHaveBeenCalledWith({ status: 'queued', id: outbox[0].id, reason: 'offline' });
 
+            // The sync also asks whether the server answers at all.
             const synced = native.offline.sync();
-            await vi.advanceTimersByTimeAsync(limit);
+            await vi.advanceTimersByTimeAsync(limit * 2);
             expect(await synced).toMatchObject({ sent: 0, failed: 0, pending: 1, blocked: { id: outbox[0].id } });
         });
 
@@ -1192,6 +1193,49 @@ describe.each([
             const response = { status: 500, body: '', failures: 3, failingSince: Date.now() };
             outbox.push(row('a_31', '/drafts', { response }));
             expect(await native.offline.sync()).toMatchObject({ blocked: { id: 'a_31', response } });
+        });
+
+        describe('a request without an answer in 15 seconds', () => {
+            const stalls = (init: RequestInit) =>
+                new Promise<Response>((_, reject) => {
+                    init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+                });
+
+            it('counts as a failure while the server answers a page load, so the others go on', async () => {
+                const { outbox, fetch } = offlineApp((url, init) => (url === '/slow' ? stalls(init) : init.method === 'GET' ? status(500) : ok()));
+                native.offline.as(1);
+                outbox.push(row('a_31', '/slow'), row('b_31', '/ok'));
+                const since = Date.now() + 15 * second;
+                const synced = native.offline.sync();
+                await wait(15 * second);
+                expect(await synced).toMatchObject({ failed: 0, pending: 2, blocked: { id: 'a_31' } });
+                expect(outbox[0]).toMatchObject({ status: 'pending', attempts: 1, response: { status: 0, body: '', failures: 1, failingSince: since } });
+                expect(urls(fetch)).toEqual(['/slow', 'https://acme.com/']);
+
+                await wait(80 * minute);
+                expect(outbox).toMatchObject([{ url: '/slow', status: 'failed', response: { status: 0 } }]);
+                expect(urls(fetch).at(-1)).toBe('/ok');
+            });
+
+            it('waits on for as long as the server answers nothing', async () => {
+                const { outbox } = offlineApp((_, init) => stalls(init));
+                native.offline.as(1);
+                const response = { status: 500, body: '', failures: 20, failingSince: Date.now() - 120 * minute };
+                outbox.push(row('a_31', '/drafts', { response }));
+                const synced = native.offline.sync();
+                await wait(30 * second);
+                expect(await synced).toMatchObject({ failed: 0, blocked: { id: 'a_31', response } });
+            });
+
+            it('asks another server for its own page, without the session', async () => {
+                const { outbox, fetch } = offlineApp((_, init) => (init.method === 'POST' ? stalls(init) : ok()));
+                native.offline.as(1);
+                outbox.push(row('a_31', 'https://api.other.com/v1/drafts'));
+                const synced = native.offline.sync();
+                await wait(15 * second);
+                expect(await synced).toMatchObject({ blocked: { response: { failures: 1 } } });
+                expect(fetch.mock.calls[1]).toMatchObject(['https://api.other.com/', { mode: 'no-cors', credentials: 'omit' }]);
+            });
         });
 
         it('names the request that a 401 holds', async () => {
