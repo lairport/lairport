@@ -7,13 +7,16 @@
 
 mod download;
 mod folders;
+mod progress;
 mod rules;
+mod running;
 mod upload;
 
 use std::collections::HashMap;
 use std::error::Error;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use reqwest::header::{HeaderMap, CONTENT_LENGTH, TRANSFER_ENCODING};
 use reqwest::{Client, Method, RequestBuilder, Response};
@@ -21,13 +24,20 @@ use serde::Serialize;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime, Url};
 
+/// How long the server may take to accept a connection.
+const CONNECT: Duration = Duration::from_secs(30);
+/// How long a transfer may go without a byte. A transfer as a whole has no limit.
+const IDLE: Duration = Duration::from_secs(60);
+/// How long the server may take to answer once it has the whole file, which it may need to process.
+const ANSWER: Duration = Duration::from_secs(5 * 60);
+
 /// Which files a page may reach. A refusal is the message the page gets.
 pub struct Rules<R: Runtime> {
     /// The file to upload, from a full path or a bare name.
     pub upload: fn(&AppHandle<R>, &str) -> Result<PathBuf, String>,
     /// Where a download goes, from a name. `true` means replace a file of that name. Otherwise
     /// create an empty file under a free name and return its path, so no other download takes it.
-    /// An empty file there is deleted when the download fails.
+    /// An empty file there is deleted when the download fails, unless `resume` keeps it for the next try.
     pub download: fn(&AppHandle<R>, &str, bool) -> Result<PathBuf, String>,
     /// Called with the final path once a download is complete. A refusal deletes the file.
     pub saved: fn(&AppHandle<R>, &Path) -> Result<(), String>,
@@ -43,26 +53,31 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 /// The plugin with your own rules for the files a page may reach. A Lairport app uses this.
 pub fn with_rules<R: Runtime>(rules: Rules<R>) -> TauriPlugin<R> {
     Builder::new("lairport-transfer")
-        .invoke_handler(tauri::generate_handler![download::download, upload::upload])
+        .invoke_handler(tauri::generate_handler![download::download, upload::upload, running::cancel])
         .setup(|app, _| {
             app.manage(rules);
+            app.manage(running::Running::default());
+
+            // On the desktop, downloads go to a folder of the user's, which is not ours to search.
+            if cfg!(mobile) {
+                let app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(folder) = app.path().document_dir() {
+                        download::delete_old_parts(&folder, download::KEPT_FOR);
+                    }
+                });
+            }
+
             Ok(())
         })
         .build()
-}
-
-/// How far a transfer is, in bytes. `total` is `null` when the server gives no length.
-#[derive(Clone, Serialize)]
-struct Progress {
-    loaded: u64,
-    total: Option<u64>,
 }
 
 /// Why a transfer failed, as the page gets it.
 #[derive(Debug, Serialize)]
 struct TransferError {
     message: String,
-    /// `http`, `incomplete`, `network` or `notAllowed`. A full disk, say, has none.
+    /// `cancelled`, `http`, `incomplete`, `network`, `notAllowed` or `timeout`. A full disk, say, has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
     /// The server's status and answer, for `http`.
@@ -84,10 +99,18 @@ impl TransferError {
     fn incomplete() -> Self {
         Self::new("incomplete", "The server sent only part of its answer. Try again.")
     }
+
+    fn timeout() -> Self {
+        Self::new("timeout", "The server took too long to answer. Check the network and try again.")
+    }
 }
 
 impl From<reqwest::Error> for TransferError {
     fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            return Self::timeout();
+        }
+
         // reqwest's own message is only "error sending request". The reason is the last source.
         let mut cause: &(dyn Error + 'static) = &error;
         while let Some(source) = cause.source() {
@@ -101,11 +124,12 @@ impl From<reqwest::Error> for TransferError {
     }
 }
 
-/// A request to `url` with the page's headers.
+/// A request to `url` with the page's headers, which fails after `idle` without a byte from the server.
 fn request(
     method: Method,
     url: &str,
     headers: Option<HashMap<String, String>>,
+    idle: Option<Duration>,
 ) -> Result<RequestBuilder, TransferError> {
     let url = Url::parse(url).ok().filter(|url| matches!(url.scheme(), "http" | "https")).ok_or_else(|| {
         TransferError::not_allowed(format!(
@@ -119,7 +143,12 @@ fn request(
     headers.remove(CONTENT_LENGTH);
     headers.remove(TRANSFER_ENCODING);
 
-    Ok(Client::builder().build()?.request(method, url).headers(headers))
+    let mut client = Client::builder().connect_timeout(CONNECT);
+    if let Some(idle) = idle {
+        client = client.read_timeout(idle);
+    }
+
+    Ok(client.build()?.request(method, url).headers(headers))
 }
 
 /// Sends `request`, and turns an answer that isn't a success into an `http` error.
@@ -151,7 +180,7 @@ async fn on_disk<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::ops::Deref;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::thread::{spawn, JoinHandle};
@@ -189,33 +218,55 @@ mod tests {
         }
     }
 
+    /// The head of a request, in lowercase, and its body.
+    type Request = (String, Vec<u8>);
+
     /// A server that gives one request `answer`, then closes the connection. Joining it gives the
-    /// request's head, in lowercase, and its body.
-    pub fn server(answer: &'static str) -> (String, JoinHandle<(String, Vec<u8>)>) {
+    /// request.
+    pub fn server(answer: &'static str) -> (String, JoinHandle<Request>) {
+        let (url, served) = serve(vec![answer], |_| ());
+        (url, spawn(move || served.join().unwrap().remove(0)))
+    }
+
+    /// A server that gives one request after another its answer, and runs `then` before it closes
+    /// each connection.
+    pub fn serve(
+        answers: Vec<&'static str>,
+        then: impl Fn(&mut TcpStream) + Send + 'static,
+    ) -> (String, JoinHandle<Vec<Request>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/report.pdf", listener.local_addr().unwrap());
 
         let served = spawn(move || {
-            let mut stream = BufReader::new(listener.accept().unwrap().0);
-            let mut head = String::new();
-            while !head.ends_with("\r\n\r\n") {
-                assert!(stream.read_line(&mut head).unwrap() > 0, "the request ended early");
-            }
-            let head = head.to_lowercase();
-            let length = head.lines().find_map(|line| line.strip_prefix("content-length: "));
-            let mut body = vec![0; length.map_or(0, |length| length.parse().unwrap())];
-            stream.read_exact(&mut body).unwrap();
-            stream.get_mut().write_all(answer.as_bytes()).unwrap();
-            (head, body)
+            let answer = |answer: &str| {
+                let mut stream = BufReader::new(listener.accept().unwrap().0);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(stream.read_line(&mut head).unwrap() > 0, "the request ended early");
+                }
+                let head = head.to_lowercase();
+                let length = head.lines().find_map(|line| line.strip_prefix("content-length: "));
+                let mut body = vec![0; length.map_or(0, |length| length.parse().unwrap())];
+                stream.read_exact(&mut body).unwrap();
+                stream.get_mut().write_all(answer.as_bytes()).unwrap();
+                then(stream.get_mut());
+                (head, body)
+            };
+            answers.into_iter().map(answer).collect()
         });
 
         (url, served)
     }
 
+    /// For `serve`: sends nothing more, and waits until the client gives up.
+    pub fn stall(stream: &mut TcpStream) {
+        let _ = stream.read(&mut [0]);
+    }
+
     #[test]
     fn sends_only_to_full_web_addresses() {
         for url in ["/report.pdf", "file:///etc/passwd", "ftp://acme.com/a", ""] {
-            let error = request(Method::GET, url, None).unwrap_err();
+            let error = request(Method::GET, url, None, None).unwrap_err();
             assert_eq!(error.code, Some("notAllowed"), "{url}");
             assert!(error.message.contains("https://"), "{url}");
         }
@@ -224,7 +275,7 @@ mod tests {
     #[test]
     fn a_header_that_cannot_be_sent_is_refused() {
         let headers = HashMap::from([("X Token".to_owned(), "a".to_owned())]);
-        assert_eq!(request(Method::GET, "https://acme.com", Some(headers)).unwrap_err().code, Some("notAllowed"));
+        assert_eq!(request(Method::GET, "https://acme.com", Some(headers), None).unwrap_err().code, Some("notAllowed"));
     }
 
     #[test]
@@ -259,11 +310,11 @@ mod tests {
         app.handle().plugin(with_rules(rules)).unwrap();
         let upload = |url: &str, path: &str| {
             let (app, channel) = (app.handle().clone(), Channel::new(|_| Ok(())));
-            block_on(upload::upload(app, url.to_owned(), path.to_owned(), None, None, channel))
+            block_on(upload::upload(app, None, url.to_owned(), path.to_owned(), None, None, channel))
         };
         let download = |url: String, overwrite| {
             let (app, channel) = (app.handle().clone(), Channel::new(|_| Ok(())));
-            block_on(download::download(app, url, "b.txt".to_owned(), None, overwrite, channel)).unwrap()
+            block_on(download::download(app, None, url, "b.txt".to_owned(), None, overwrite, None, channel)).unwrap()
         };
         const ANSWER: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
 
@@ -283,5 +334,49 @@ mod tests {
             assert_eq!(std::fs::read(path).unwrap(), b"ok");
             assert_eq!(std::fs::read(app_folder().join("saved")).unwrap(), b"ok");
         }
+    }
+
+    /// The folder of the app below.
+    fn cancel_folder() -> PathBuf {
+        std::env::temp_dir().join(format!("lairport-transfer-cancel-{}", std::process::id()))
+    }
+
+    #[test]
+    fn a_cancelled_transfer_rejects_and_leaves_nothing() {
+        std::fs::create_dir_all(cancel_folder()).unwrap();
+        let folder = Folder(cancel_folder());
+        let app = mock_app();
+        let rules = Rules {
+            upload: |_, name| Ok(cancel_folder().join(name)),
+            download: |_, name, _| Ok(cancel_folder().join(name)),
+            saved: |_, _| Ok(()),
+        };
+        app.handle().plugin(with_rules(rules)).unwrap();
+        // Cancels once the first progress message says that bytes have moved.
+        let cancel = || {
+            let app = app.handle().clone();
+            Channel::new(move |_| {
+                running::cancel(app.state(), "a".to_owned());
+                Ok(())
+            })
+        };
+        let id = || Some("a".to_owned());
+        running::cancel(app.state(), "unknown".to_owned());
+
+        let (url, served) = serve(vec!["HTTP/1.1 200 OK\r\nETag: \"1\"\r\nContent-Length: 9\r\n\r\nnew"], stall);
+        let handle = app.handle().clone();
+        let download =
+            download::download(handle, id(), url, "b.txt".to_owned(), None, Some(false), Some(true), cancel());
+        assert_eq!(block_on(download).unwrap_err().code, Some("cancelled"));
+        served.join().unwrap();
+        assert_eq!(std::fs::read_dir(&*folder).unwrap().count(), 0);
+
+        std::fs::write(folder.join("a.txt"), "hello").unwrap();
+        let (url, served) = serve(vec![""], stall);
+        let handle = app.handle().clone();
+        let upload = upload::upload(handle, id(), url, "a.txt".to_owned(), None, None, cancel());
+        assert_eq!(block_on(upload).unwrap_err().code, Some("cancelled"));
+        served.join().unwrap();
+        assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"hello");
     }
 }

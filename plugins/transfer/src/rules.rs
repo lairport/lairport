@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::download::{is_kept, part};
 use crate::folders::within;
 use crate::Rules;
 
@@ -87,12 +88,15 @@ impl Places {
         }
 
         // The user's own Downloads folder.
-        claim(&path).map(|()| path).map_err(|error| match error.kind() {
-            ErrorKind::AlreadyExists => {
-                format!("`{name}` already exists in Downloads, and the app can't replace it. Choose another name, or leave out `overwrite`.")
-            }
-            _ => format!("`{name}` could not be saved: {error}"),
-        })
+        match claim(&path) {
+            Ok(()) => Ok(path),
+            // An earlier try took the name, and `resume` kept it for this one.
+            Err(_) if is_kept(&path) => Ok(path),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(format!(
+                "`{name}` already exists in Downloads, and the app can't replace it. Choose another name, or leave out `overwrite`."
+            )),
+            Err(error) => Err(format!("`{name}` could not be saved: {error}")),
+        }
     }
 }
 
@@ -131,7 +135,7 @@ fn claim_free_name(folder: &Path, name: &str) -> IoResult<PathBuf> {
 /// Creates an empty file at `path`, which must be free, and so must the name the download uses
 /// until it is complete.
 fn claim(path: &Path) -> IoResult<()> {
-    if crate::download::part(path).symlink_metadata().is_ok() {
+    if part(path).symlink_metadata().is_ok() {
         return Err(Error::from(ErrorKind::AlreadyExists));
     }
 
@@ -252,5 +256,18 @@ mod tests {
         assert!(desktop(&root).download("report.pdf", true).unwrap_err().contains("already exists in Downloads"));
         assert!(desktop(&root).download("new.pdf", true).is_ok());
         assert_eq!(fs::read(&file).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_name_kept_for_a_resumed_download_can_be_used_again() {
+        let root = Folder::new();
+        let file = desktop(&root).download("new.pdf", true).unwrap();
+        fs::write(part(&file), "ne").unwrap();
+        assert!(desktop(&root).download("new.pdf", true).is_err());
+
+        fs::write(root.join("documents/.new.pdf.part.json"), "{}").unwrap();
+        assert_eq!(desktop(&root).download("new.pdf", true).unwrap(), file);
+        fs::write(&file, "the user's own").unwrap();
+        assert!(desktop(&root).download("new.pdf", true).is_err());
     }
 }

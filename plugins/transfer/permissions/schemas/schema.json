@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel",
+          "markdownDescription": "Enables the cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel",
+          "markdownDescription": "Denies the cancel command without any pre-configured scope."
+        },
+        {
           "description": "Enables the download command without any pre-configured scope.",
           "type": "string",
           "const": "allow-download",
@@ -319,10 +331,10 @@
           "markdownDescription": "Denies the upload command without any pre-configured scope."
         },
         {
-          "description": "Download to a file and upload from one, in the folders the app allows.\n#### This default permission set includes:\n\n- `allow-download`\n- `allow-upload`",
+          "description": "Download to a file and upload from one, in the folders the app allows, and cancel either.\n#### This default permission set includes:\n\n- `allow-download`\n- `allow-upload`\n- `allow-cancel`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Download to a file and upload from one, in the folders the app allows.\n#### This default permission set includes:\n\n- `allow-download`\n- `allow-upload`"
+          "markdownDescription": "Download to a file and upload from one, in the folders the app allows, and cancel either.\n#### This default permission set includes:\n\n- `allow-download`\n- `allow-upload`\n- `allow-cancel`"
         }
       ]
     }

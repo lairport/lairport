@@ -5,18 +5,24 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use reqwest::header::CONTENT_ENCODING;
-use reqwest::{Method, RequestBuilder};
-use serde::Serialize;
+use reqwest::header::{HeaderMap, HeaderValue, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncWriteExt, BufWriter};
 
-use crate::{on_disk, request, send, Progress, Rules, TransferError};
+use crate::progress::{Progress, Reporter};
+use crate::running::Running;
+use crate::{on_disk, request, send, Rules, TransferError, IDLE};
 
-/// The files that downloads are writing now.
-static TARGETS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// How long a part waits for the page to go on with it.
+pub const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The files that downloads are writing now, and the records of those that may go on later.
+static TAKEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// A finished download. `name` may differ from the one the page asked for.
 #[derive(Debug, Serialize)]
@@ -26,83 +32,98 @@ pub struct Saved {
     size: u64,
 }
 
-/// Downloads `url` to a file named `name`, in the folder the app's rules choose.
+/// Downloads `url` to a file named `name`, in the folder the app's rules choose. The page can
+/// cancel it by `id`. With `resume`, a download that loses its connection goes on at the next call.
 #[tauri::command]
+// Each argument is one that the page gives by name.
+#[allow(clippy::too_many_arguments)]
 pub async fn download<R: Runtime>(
     app: AppHandle<R>,
+    id: Option<String>,
     url: String,
     name: String,
     headers: Option<HashMap<String, String>>,
     overwrite: Option<bool>,
+    resume: Option<bool>,
     on_progress: Channel<Progress>,
 ) -> Result<Saved, TransferError> {
-    let request = request(Method::GET, &url, headers)?;
+    let transfer = app.state::<Running>().start(id)?;
+    let request = request(Method::GET, &url, headers, Some(IDLE))?;
     let Rules { download, saved, .. } = *app.state::<Rules<R>>();
     // On phones the folder is the app's own. On the desktop it is the user's.
     let overwrite = overwrite.unwrap_or(cfg!(mobile));
+    let resume = resume.unwrap_or(false);
 
     let handle = app.clone();
-    let file =
-        on_disk(move || Unfinished::new(download(&handle, &name, overwrite).map_err(TransferError::not_allowed)?))
+    let (file, size) = transfer
+        .run(async {
+            let mut file = on_disk(move || {
+                let target = download(&handle, &name, overwrite).map_err(TransferError::not_allowed)?;
+                Unfinished::new(target, Wanted { name, url, overwrite, resume })
+            })
             .await?;
+            let progress = |progress| {
+                let _ = on_progress.send(progress);
+            };
+            let size = file.fetch(request, progress).await?;
+            Ok((file, size))
+        })
+        .await?;
 
-    save(
-        request,
-        file,
-        move |progress| {
-            let _ = on_progress.send(progress);
-        },
-        move |path| saved(&app, path),
-    )
-    .await
-}
-
-async fn save(
-    request: RequestBuilder,
-    mut file: Unfinished,
-    progress: impl Fn(Progress),
-    saved: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
-) -> Result<Saved, TransferError> {
-    let mut response = send(request).await?;
-    // With an encoding, the length is that of the encoded body.
-    let encoded = response.headers().contains_key(CONTENT_ENCODING);
-    let total = response.content_length().filter(|_| !encoded);
-
-    let failed = |error| not_saved(&file.target, error);
-    let mut part = BufWriter::new(tokio::fs::File::create_new(&file.part).await.map_err(failed)?);
-    let mut loaded = 0;
-    while let Some(chunk) = response.chunk().await? {
-        part.write_all(&chunk).await.map_err(failed)?;
-        loaded += chunk.len() as u64;
-        progress(Progress { loaded, total });
-    }
-    if total.is_some_and(|total| total != loaded) {
-        return Err(TransferError::incomplete());
-    }
-    part.flush().await.map_err(failed)?;
-    // Otherwise a phone that loses power after the rename may keep the name without the bytes.
-    part.get_ref().sync_all().await.map_err(failed)?;
-    drop(part);
-
-    on_disk(move || {
-        fs::rename(&file.part, &file.target).map_err(|error| not_saved(&file.target, error))?;
-        file.finished = true;
-        #[cfg(target_os = "ios")]
-        exclude_from_backup(&file.target);
-
-        if let Err(message) = saved(&file.target) {
-            let _ = fs::remove_file(&file.target);
-            return Err(TransferError::not_allowed(message));
-        }
-
-        Ok(Saved { path: file.target.to_string_lossy().into_owned(), name: name(&file.target), size: loaded })
-    })
-    .await
+    // Too late to cancel: the page gets the file that is there.
+    on_disk(move || file.finish(size, |path| saved(&app, path))).await
 }
 
 /// Where a download is written until it is complete: `.report.pdf.part` beside `report.pdf`.
 pub fn part(target: &Path) -> PathBuf {
     target.with_file_name(format!(".{}.part", name(target)))
+}
+
+/// Where `resume` writes down what a part is: `.report.pdf.part.json`.
+fn record(target: &Path) -> PathBuf {
+    target.with_file_name(format!(".{}.part.json", name(target)))
+}
+
+/// Whether `target` is only a name that an earlier try took, for the next to go on with.
+pub fn is_kept(target: &Path) -> bool {
+    is_empty(target) && record(target).is_file()
+}
+
+/// Deletes what downloads left in `folder` and nothing has touched for `age`.
+pub fn delete_old_parts(folder: &Path, age: Duration) {
+    let is_old = |entry: &fs::DirEntry| {
+        entry.metadata().is_ok_and(|there| {
+            there.is_file() && there.modified().is_ok_and(|time| time.elapsed().is_ok_and(|passed| passed >= age))
+        })
+    };
+
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten().filter(is_old) {
+        let path = entry.path();
+        let Some(hidden) = name(&path).strip_prefix('.').map(str::to_owned) else { continue };
+
+        if let Some(target) = hidden.strip_suffix(".part") {
+            if let Some(target) = Taken::new(folder.join(target)).filter(|_| !target.is_empty()) {
+                discard(&target.0);
+            }
+        } else if hidden.ends_with(".part.json") {
+            if let Some(record) = Taken::new(path) {
+                let _ = fs::remove_file(&record.0);
+            }
+        }
+    }
+}
+
+/// Deletes the part of `target` with its record, and the empty file that holds its name, but never an older copy.
+fn discard(target: &Path) {
+    let _ = fs::remove_file(part(target));
+    let _ = fs::remove_file(record(target));
+    if is_empty(target) {
+        let _ = fs::remove_file(target);
+    }
+}
+
+fn is_empty(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|there| there.is_file() && there.len() == 0)
 }
 
 fn name(path: &Path) -> String {
@@ -116,40 +137,264 @@ fn not_saved(target: &Path, error: io::Error) -> TransferError {
     )
 }
 
+/// The length of the file in an answer. With an encoding, the header gives that of the encoded body.
+fn length(response: &Response) -> Option<u64> {
+    response.content_length().filter(|_| !response.headers().contains_key(CONTENT_ENCODING))
+}
+
+/// The size of the whole file, when `response` is the part of it from `start`.
+fn size_from(response: &Response, start: u64) -> Option<u64> {
+    let range = response.headers().get(CONTENT_RANGE)?.to_str().ok()?.strip_prefix("bytes ")?;
+    let (sent, size) = range.split_once('/')?;
+    let (first, _) = sent.split_once('-')?;
+
+    size.parse().ok().filter(|_| first.parse() == Ok(start))
+}
+
+/// A path that no other download may use until this is dropped.
+#[derive(Debug)]
+struct Taken(PathBuf);
+
+impl Taken {
+    fn new(path: PathBuf) -> Option<Self> {
+        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).insert(path.clone()).then(|| Self(path))
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        TAKEN.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+    }
+}
+
+/// What the page asked for.
+struct Wanted {
+    name: String,
+    url: String,
+    overwrite: bool,
+    resume: bool,
+}
+
+/// What a part is, so that a later call can go on with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Record {
+    url: String,
+    etag: String,
+    /// The name the download took, such as `report (1).pdf` when the page asked for `report.pdf`.
+    name: String,
+}
+
+impl Record {
+    fn read(path: &Path) -> Option<Self> {
+        let record: Self = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        // Another program can write to Downloads, and must not choose a file elsewhere.
+        (name(Path::new(&record.name)) == record.name).then_some(record)
+    }
+}
+
 /// A download that isn't complete. Dropping it deletes the part, and the empty file that holds the
-/// name, but never an older copy.
+/// name, unless a later call may go on with them.
 #[derive(Debug)]
 struct Unfinished {
-    target: PathBuf,
+    target: Taken,
     part: PathBuf,
-    finished: bool,
+    url: String,
+    /// The record under the name the page asked for, which is how the next call finds the part.
+    /// `None` without `resume`, or when another download of that name has it.
+    record: Option<Taken>,
+    /// The version that the part is of. `None` when the part can't be gone on with.
+    etag: Option<String>,
+    keep: bool,
 }
 
 impl Unfinished {
-    fn new(target: PathBuf) -> Result<Self, TransferError> {
-        if !TARGETS.lock().unwrap_or_else(PoisonError::into_inner).insert(target.clone()) {
+    /// Starts a download to `target`, or goes on with the part that an earlier one left.
+    fn new(target: PathBuf, wanted: Wanted) -> Result<Self, TransferError> {
+        let Wanted { name: asked, url, overwrite, resume } = wanted;
+        let record_path = record(&target.with_file_name(name(Path::new(&asked))));
+        let taken = Taken::new(record_path.clone());
+
+        if let Some(earlier) = taken.as_ref().and_then(|_| Record::read(&record_path)) {
+            let kept = target.with_file_name(&earlier.name);
+            let elsewhere = kept != target;
+
+            if let Some(kept) = Taken::new(kept) {
+                let is_same = earlier.url == url
+                    // A download under the kept name itself may have replaced the part.
+                    && Record::read(&record(&kept.0)).as_ref() == Some(&earlier)
+                    && (!elsewhere || !overwrite && (is_empty(&kept.0) || fs::File::create_new(&kept.0).is_ok()));
+
+                if resume && is_same {
+                    if elsewhere && is_empty(&target) {
+                        let _ = fs::remove_file(&target);
+                    }
+                    let part = part(&kept.0);
+                    return Ok(Self { target: kept, part, url, record: taken, etag: Some(earlier.etag), keep: false });
+                }
+                if elsewhere {
+                    discard(&kept.0);
+                }
+                let _ = fs::remove_file(&record_path);
+            }
+        }
+
+        let Some(target) = Taken::new(target.clone()) else {
             return Err(TransferError::not_allowed(format!(
                 "`{}` is already being downloaded. Wait until it has finished, or use another name.",
                 name(&target)
             )));
-        }
-
-        let part = part(&target);
+        };
+        let part = part(&target.0);
         // Left by an app that was closed during a download.
         let _ = fs::remove_file(&part);
-        Ok(Self { target, part, finished: false })
+        let _ = fs::remove_file(record(&target.0));
+
+        Ok(Self { target, part, url, record: taken.filter(|_| resume), etag: None, keep: false })
+    }
+
+    /// Writes what the server sends to the part, and gives the size of the whole file.
+    async fn fetch(&mut self, request: RequestBuilder, progress: impl FnMut(Progress)) -> Result<u64, TransferError> {
+        let fetched = self.receive(request, progress).await;
+
+        if let Err(error) = &fetched {
+            self.keep = self.etag.is_some() && matches!(error.code, Some("incomplete" | "network" | "timeout"));
+        }
+
+        fetched
+    }
+
+    async fn receive(&mut self, request: RequestBuilder, progress: impl FnMut(Progress)) -> Result<u64, TransferError> {
+        let (mut response, start, total) = match self.go_on(&request).await? {
+            Some(rest) => rest,
+            None => {
+                let response = send(request).await?;
+                let total = length(&response);
+                (response, 0, total)
+            }
+        };
+
+        let target = self.target.0.clone();
+        let failed = |error| not_saved(&target, error);
+        let part = if start > 0 {
+            tokio::fs::OpenOptions::new().append(true).open(&self.part).await
+        } else {
+            let _ = tokio::fs::remove_file(&self.part).await;
+            tokio::fs::File::create_new(&self.part).await
+        };
+        let mut part = BufWriter::new(part.map_err(failed)?);
+        self.remember(&response, start).await;
+
+        let mut loaded = start;
+        let mut progress = Reporter::new(total, progress);
+        let ended = loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    part.write_all(&chunk).await.map_err(failed)?;
+                    loaded += chunk.len() as u64;
+                    progress.moved(loaded);
+                }
+                Ok(None) if total.is_some_and(|total| total != loaded) => break Err(TransferError::incomplete()),
+                Ok(None) => break Ok(loaded),
+                Err(error) => break Err(error.into()),
+            }
+        };
+        // Also after an error, since the next call may go on from here.
+        part.flush().await.map_err(failed)?;
+        let size = ended?;
+        // Otherwise a phone that loses power after the rename may keep the name without the bytes.
+        part.get_ref().sync_all().await.map_err(failed)?;
+        progress.finished(size);
+
+        Ok(size)
+    }
+
+    /// Asks for the rest of the part that an earlier call left: the answer, where it starts, and
+    /// the size of the whole file. `None` when the download must start again.
+    async fn go_on(&self, request: &RequestBuilder) -> Result<Option<(Response, u64, Option<u64>)>, TransferError> {
+        let start = fs::symlink_metadata(&self.part).map_or(0, |there| if there.is_file() { there.len() } else { 0 });
+        let etag = self.etag.as_deref().and_then(|etag| HeaderValue::from_str(etag).ok());
+        let (Some(etag), Some(request), true) = (etag, request.try_clone(), start > 0) else {
+            return Ok(None);
+        };
+        let range = HeaderValue::from_str(&format!("bytes={start}-")).expect("a number is a valid header");
+
+        match send(request.headers(HeaderMap::from_iter([(RANGE, range), (IF_RANGE, etag.clone())]))).await {
+            Ok(response) if response.status() == StatusCode::PARTIAL_CONTENT => {
+                let same = response.headers().get(ETAG).is_none_or(|now| *now == etag);
+                let total = size_from(&response, start).filter(|_| same);
+                Ok(total.map(|total| (response, start, Some(total))))
+            }
+            // The server has another version, or no ranges, and sends the whole file.
+            Ok(response) => {
+                let total = length(&response);
+                Ok(Some((response, 0, total)))
+            }
+            Err(error) if error.status == Some(StatusCode::RANGE_NOT_SATISFIABLE.as_u16()) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes down which version the part is of. Only a strong ETag promises the same bytes.
+    async fn remember(&mut self, response: &Response, start: u64) {
+        let Some(asked) = &self.record else { return };
+
+        if start == 0 {
+            let etag = response.headers().get(ETAG).filter(|_| response.status() == StatusCode::OK);
+            let etag = etag.and_then(|etag| etag.to_str().ok()).filter(|etag| etag.starts_with('"'));
+            self.etag = etag.map(str::to_owned);
+        }
+
+        let records = [asked.0.clone(), record(&self.target.0)];
+        if let Some(etag) = &self.etag {
+            let record = Record { url: self.url.clone(), etag: etag.clone(), name: name(&self.target.0) };
+            let json = serde_json::to_vec(&record).unwrap_or_default();
+            for path in &records {
+                if tokio::fs::write(path, &json).await.is_err() {
+                    // The download itself can still succeed.
+                    self.etag = None;
+                    break;
+                }
+            }
+        }
+        if self.etag.is_none() {
+            for path in &records {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+        }
+    }
+
+    /// Gives the complete file its name.
+    fn finish(mut self, size: u64, saved: impl FnOnce(&Path) -> Result<(), String>) -> Result<Saved, TransferError> {
+        let target = &self.target.0;
+        fs::rename(&self.part, target).map_err(|error| not_saved(target, error))?;
+        self.forget();
+        self.keep = true;
+        let target = &self.target.0;
+        #[cfg(target_os = "ios")]
+        exclude_from_backup(target);
+
+        if let Err(message) = saved(target) {
+            let _ = fs::remove_file(target);
+            return Err(TransferError::not_allowed(message));
+        }
+
+        Ok(Saved { path: target.to_string_lossy().into_owned(), name: name(target), size })
+    }
+
+    fn forget(&self) {
+        let _ = fs::remove_file(record(&self.target.0));
+        if let Some(asked) = &self.record {
+            let _ = fs::remove_file(&asked.0);
+        }
     }
 }
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
-        if !self.finished {
-            let _ = fs::remove_file(&self.part);
-            if fs::symlink_metadata(&self.target).is_ok_and(|there| there.is_file() && there.len() == 0) {
-                let _ = fs::remove_file(&self.target);
-            }
+        if !self.keep {
+            self.forget();
+            discard(&self.target.0);
         }
-        TARGETS.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.target);
     }
 }
 
@@ -168,29 +413,46 @@ fn exclude_from_backup(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use tauri::async_runtime::block_on;
 
     use super::*;
-    use crate::tests::{server, Folder};
+    use crate::tests::{serve, server, stall, Folder};
 
     const COMPLETE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnew";
 
-    /// Downloads `answer` to `target`, resolving the result and the progress messages.
+    fn wanted(target: &Path, url: &str, resume: bool) -> Wanted {
+        Wanted { name: name(target), url: url.to_owned(), overwrite: true, resume }
+    }
+
+    /// Downloads `url` to `target`, resolving the result and the progress messages.
+    fn save(target: &Path, wanted: Wanted, idle: Duration) -> (Result<Saved, TransferError>, Vec<Progress>) {
+        let mut messages = Vec::new();
+        let request = request(Method::GET, &wanted.url, None, Some(idle)).unwrap();
+        let mut file = Unfinished::new(target.to_owned(), wanted).unwrap();
+        let size = block_on(file.fetch(request, |progress| messages.push(progress)));
+        (size.and_then(|size| file.finish(size, |_| Ok(()))), messages)
+    }
+
     fn fetch(answer: &'static str, target: &Path) -> (Result<Saved, TransferError>, Vec<Progress>) {
         let (url, served) = server(answer);
-        let messages = Arc::new(Mutex::new(Vec::new()));
-        let seen = messages.clone();
-        let saved = block_on(save(
-            request(Method::GET, &url, None).unwrap(),
-            Unfinished::new(target.to_owned()).unwrap(),
-            move |progress| seen.lock().unwrap().push(progress),
-            |_| Ok(()),
-        ));
+        let saved = save(target, wanted(target, &url, false), IDLE);
         served.join().unwrap();
-        let messages = messages.lock().unwrap().clone();
-        (saved, messages)
+        saved
+    }
+
+    /// The first half of `abcdef`, before the connection closes.
+    const HALF: &str = "HTTP/1.1 200 OK\r\nETag: \"1\"\r\nContent-Length: 6\r\n\r\nabc";
+    const REST: &str =
+        "HTTP/1.1 206 Partial Content\r\nETag: \"1\"\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\ndef";
+
+    /// Resumes a download through `answers`, resolving the last result and the head of each request.
+    fn resume(target: &Path, answers: Vec<&'static str>, tries: usize) -> (Result<Saved, TransferError>, Vec<String>) {
+        let (url, served) = serve(answers, |_| ());
+        let mut last = None;
+        for _ in 0..tries {
+            last = Some(save(target, wanted(target, &url, true), IDLE).0);
+        }
+        (last.unwrap(), served.join().unwrap().into_iter().map(|(head, _)| head).collect())
     }
 
     fn files(folder: &Path) -> Vec<String> {
@@ -257,9 +519,8 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
 
-        let request = request(Method::GET, &url, None).unwrap();
-        let file = Unfinished::new(folder.join("report.pdf")).unwrap();
-        let error = block_on(save(request, file, |_| (), |_| Ok(()))).unwrap_err();
+        let target = folder.join("report.pdf");
+        let error = save(&target, wanted(&target, &url, false), IDLE).0.unwrap_err();
 
         assert_eq!(error.code, Some("network"));
         assert!(error.message.contains("refused"), "{}", error.message);
@@ -279,14 +540,15 @@ mod tests {
     fn a_file_the_app_refuses_after_the_download_is_deleted() {
         let folder = Folder::new();
         let (url, _served) = server(COMPLETE);
-        let request = request(Method::GET, &url, None).unwrap();
-        let file = Unfinished::new(folder.join("report.pdf")).unwrap();
+        let target = folder.join("report.pdf");
+        let mut file = Unfinished::new(target.clone(), wanted(&target, &url, false)).unwrap();
         let refuse = |path: &Path| {
             assert_eq!(fs::read(path).unwrap(), b"new");
             Err("The file could not be recorded.".to_owned())
         };
 
-        let error = block_on(save(request, file, |_| (), refuse)).unwrap_err();
+        let size = block_on(file.fetch(request(Method::GET, &url, None, None).unwrap(), |_| ())).unwrap();
+        let error = file.finish(size, refuse).unwrap_err();
 
         assert_eq!(error.message, "The file could not be recorded.");
         assert!(files(&folder).is_empty());
@@ -296,10 +558,168 @@ mod tests {
     fn two_downloads_never_write_the_same_file() {
         let folder = Folder::new();
         let target = folder.join("report.pdf");
-        let first = Unfinished::new(target.clone()).unwrap();
+        let start = || Unfinished::new(target.clone(), wanted(&target, "https://acme.com", false));
+        let first = start().unwrap();
 
-        assert!(Unfinished::new(target.clone()).unwrap_err().message.contains("already being downloaded"));
+        assert!(start().unwrap_err().message.contains("already being downloaded"));
         drop(first);
-        assert!(Unfinished::new(target).is_ok());
+        assert!(start().is_ok());
+    }
+
+    #[test]
+    fn a_server_that_stops_sending_gives_timeout() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        for answer in [HALF, ""] {
+            let (url, served) = serve(vec![answer], stall);
+            let error = save(&target, wanted(&target, &url, false), Duration::from_millis(200)).0.unwrap_err();
+
+            assert_eq!(error.code, Some("timeout"));
+            served.join().unwrap();
+            assert!(files(&folder).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_slow_download_has_no_limit_while_bytes_arrive() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        let (url, _served) = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"], |stream| {
+            for byte in b"abcdef" {
+                std::thread::sleep(Duration::from_millis(150));
+                io::Write::write_all(stream, &[*byte]).unwrap();
+            }
+        });
+
+        assert_eq!(save(&target, wanted(&target, &url, false), Duration::from_millis(600)).0.unwrap().size, 6);
+    }
+
+    #[test]
+    fn resume_asks_only_for_the_rest() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        fs::write(&target, "old").unwrap();
+
+        let (url, served) = serve(vec![HALF, REST], |_| ());
+        assert_eq!(save(&target, wanted(&target, &url, true), IDLE).0.unwrap_err().code, Some("incomplete"));
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read(part(&target)).unwrap(), b"abc");
+        let (saved, messages) = save(&target, wanted(&target, &url, true), IDLE);
+
+        let requests = served.join().unwrap();
+        assert!(!requests[0].0.contains("range"), "{}", requests[0].0);
+        assert!(requests[1].0.contains("\r\nrange: bytes=3-\r\n"), "{}", requests[1].0);
+        assert!(requests[1].0.contains("\r\nif-range: \"1\"\r\n"), "{}", requests[1].0);
+        assert_eq!(saved.unwrap().size, 6);
+        assert_eq!(messages.last().map(|last| (last.loaded, last.total)), Some((6, Some(6))));
+        assert_eq!(fs::read(&target).unwrap(), b"abcdef");
+        assert_eq!(files(&folder), ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_file_that_changed_starts_again() {
+        for answers in [
+            vec![HALF, "HTTP/1.1 200 OK\r\nETag: \"2\"\r\nContent-Length: 3\r\n\r\nnew"],
+            // Not the bytes that were asked for, so the whole file is asked for after it.
+            vec![
+                HALF,
+                "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes 0-2/6\r\nContent-Length: 3\r\n\r\nabc",
+                COMPLETE,
+            ],
+            vec![
+                HALF,
+                "HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                COMPLETE,
+            ],
+        ] {
+            let folder = Folder::new();
+            let target = folder.join("report.pdf");
+            let (saved, _) = resume(&target, answers, 2);
+
+            assert_eq!(saved.unwrap().size, 3);
+            assert_eq!(fs::read(&target).unwrap(), b"new");
+            assert_eq!(files(&folder), ["report.pdf"]);
+        }
+    }
+
+    #[test]
+    fn nothing_is_kept_without_a_strong_etag_or_after_a_refusal() {
+        for answers in [
+            vec!["HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc"],
+            vec!["HTTP/1.1 200 OK\r\nETag: W/\"1\"\r\nContent-Length: 6\r\n\r\nabc"],
+            vec![HALF, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"],
+        ] {
+            let folder = Folder::new();
+            let tries = answers.len();
+            assert!(resume(&folder.join("report.pdf"), answers, tries).0.is_err());
+            assert!(files(&folder).is_empty());
+        }
+    }
+
+    #[test]
+    fn resume_keeps_the_name_it_took() {
+        let folder = Folder::new();
+        fs::write(folder.join("report.pdf"), "the user's own").unwrap();
+        // What the rules do without `overwrite`.
+        let claim = |name: &str| {
+            fs::File::create_new(folder.join(name)).unwrap();
+            folder.join(name)
+        };
+        let wanted =
+            |url: &str| Wanted { name: "report.pdf".to_owned(), url: url.to_owned(), overwrite: false, resume: true };
+
+        let (url, _served) = serve(vec![HALF, REST], |_| ());
+        assert!(save(&claim("report (1).pdf"), wanted(&url), IDLE).0.is_err());
+        assert_eq!(save(&claim("report (2).pdf"), wanted(&url), IDLE).0.unwrap().name, "report (1).pdf");
+
+        let mut left = files(&folder);
+        left.sort();
+        assert_eq!(left, ["report (1).pdf", "report.pdf"]);
+        assert_eq!(fs::read(folder.join("report (1).pdf")).unwrap(), b"abcdef");
+        assert_eq!(fs::read(folder.join("report.pdf")).unwrap(), b"the user's own");
+    }
+
+    #[test]
+    fn a_part_of_another_file_is_never_gone_on_with() {
+        let folder = Folder::new();
+        let target = folder.join("report.pdf");
+        let (url, _served) = serve(vec![HALF], |_| ());
+        assert!(save(&target, wanted(&target, &url, true), IDLE).0.is_err());
+
+        let (other, served) = server(COMPLETE);
+        assert_eq!(save(&target, wanted(&target, &other, true), IDLE).0.unwrap().size, 3);
+        assert!(!served.join().unwrap().0.contains("range"));
+
+        // The kept name was downloaded to under its own name, which replaced the part.
+        let record = |url: &str| {
+            serde_json::to_vec(&Record { url: url.into(), etag: "\"1\"".into(), name: "b (1).pdf".into() }).unwrap()
+        };
+        fs::write(folder.join(".b.pdf.part.json"), record("https://acme.com/1")).unwrap();
+        fs::write(folder.join(".b (1).pdf.part.json"), record("https://acme.com/2")).unwrap();
+        fs::write(folder.join(".b (1).pdf.part"), "abc").unwrap();
+        let wanted =
+            Wanted { name: "b.pdf".to_owned(), url: "https://acme.com/1".to_owned(), overwrite: false, resume: true };
+        assert_eq!(Unfinished::new(folder.join("b (2).pdf"), wanted).unwrap().etag, None);
+    }
+
+    #[test]
+    fn old_parts_are_deleted_and_nothing_else() {
+        let folder = Folder::new();
+        for name in [".a.pdf.part", ".a.pdf.part.json", ".b.pdf.part", ".busy.pdf.part", "c.part", "kept.pdf"] {
+            fs::write(folder.join(name), "abc").unwrap();
+        }
+        fs::write(folder.join("a.pdf"), "").unwrap();
+        fs::write(folder.join("b.pdf"), "an older copy").unwrap();
+        fs::write(folder.join("empty.txt"), "").unwrap();
+        let busy = Taken::new(folder.join("busy.pdf"));
+
+        delete_old_parts(&folder, KEPT_FOR);
+        assert_eq!(files(&folder).len(), 9);
+        delete_old_parts(&folder, Duration::ZERO);
+        drop(busy);
+
+        let mut left = files(&folder);
+        left.sort();
+        assert_eq!(left, [".busy.pdf.part", "b.pdf", "c.part", "empty.txt", "kept.pdf"]);
     }
 }
