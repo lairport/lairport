@@ -11,6 +11,22 @@ type Answer<T> = Result<T, String>;
 /// is deleted and made again has another time, so it's no longer the app's.
 type Saved = BTreeMap<String, u64>;
 
+/// The names in Downloads that this run of the app gave to a file, each with whether the file was
+/// there yet. A download that still runs may have no file, or an empty one, as a failed one has.
+#[derive(Default)]
+struct Given(BTreeMap<String, bool>);
+
+impl Given {
+    fn add(&mut self, path: &Path) {
+        self.0.insert(file_name(path), path.exists());
+    }
+
+    /// Whether a download may still write to `path`. A file that was there and is gone was deleted.
+    fn has(&self, path: &Path) -> bool {
+        self.0.get(&file_name(path)).is_some_and(|was_there| !was_there || path.exists())
+    }
+}
+
 fn fail(error: impl ToString) -> String {
     error.to_string()
 }
@@ -113,8 +129,8 @@ impl Places {
     }
 
     /// Where a download named `name` goes: the first of the app's own folders on phones, and a free
-    /// name in Downloads on the desktop, such as `report (1).pdf`.
-    fn destination(&self, name: &str) -> Answer<PathBuf> {
+    /// name in Downloads on the desktop, such as `report (1).pdf`, that isn't in `given`.
+    fn destination(&self, name: &str, given: &Given) -> Answer<PathBuf> {
         let colon = cfg!(windows) && name.contains(':');
         if matches!(name, "" | "." | "..") || name.contains(['/', '\\']) || colon {
             let hint = "Use a name without a folder, such as report.pdf.";
@@ -127,17 +143,19 @@ impl Places {
         create_folder(downloads)?;
         let mut path = downloads.join(name);
         let mut number = 1;
-        while fs::symlink_metadata(&path).is_ok() && !self.is_left_empty(&path) {
+        while given.has(&path) || self.is_taken(&path) {
             path = downloads.join(numbered(name, number));
             number += 1;
         }
         Ok(path)
     }
 
-    /// Whether `path` is what a download of this app that failed left behind.
-    fn is_left_empty(&self, path: &Path) -> bool {
+    /// Whether there is a file at `path`, other than the empty one that a failed download of this app
+    /// left behind.
+    fn is_taken(&self, path: &Path) -> bool {
         let empty = fs::metadata(path).is_ok_and(|file| file.len() == 0);
-        empty && fs::canonicalize(path).is_ok_and(|real| self.is_saved(&real))
+        let left = empty && fs::canonicalize(path).is_ok_and(|real| self.is_saved(&real));
+        !left && fs::symlink_metadata(path).is_ok()
     }
 
     fn move_file(&self, from: &str, to: &str, overwrite: bool) -> Answer<PathBuf> {
@@ -146,12 +164,13 @@ impl Places {
         if same_file(&from, &real) {
             return rename_in_place(from, &self.own[0].join(to));
         }
-        write(&real, overwrite, || {
+        write(&real, overwrite, || match put(&from, &real, overwrite) {
             // Between two disks rename can't move, so it copies.
-            fs::rename(&from, &real).or_else(|_| {
-                copy(&from, &real)?;
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+                copy(&from, &real, overwrite)?;
                 fs::remove_file(&from)
-            })
+            }
+            result => result,
         })?;
         Ok(real)
     }
@@ -160,7 +179,7 @@ impl Places {
         let from = self.file(from)?;
         let real = self.target(Path::new(to))?;
         if !same_file(&from, &real) {
-            write(&real, overwrite, || copy(&from, &real))?;
+            write(&real, overwrite, || copy(&from, &real, overwrite))?;
         }
         Ok(real)
     }
@@ -185,11 +204,32 @@ impl Places {
             None => (self.own[0].clone(), Some(&self.saved)),
         };
         let entries = fs::read_dir(&folder).map_err(fail)?;
-        let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        let files = entries.flatten().map(|entry| entry.path());
+        let mut files: Vec<PathBuf> = files.filter(|path| !is_part(path)).collect();
         let saved = saved.into_iter().flat_map(BTreeMap::keys).map(PathBuf::from);
         files.extend(saved.filter(|path| self.is_saved(path)));
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         Ok(files)
+    }
+
+    /// Deletes what copies left in the app's own folders when an earlier run of the app was killed.
+    fn delete_old_parts(&self) {
+        let this_run = part_prefix();
+        let is_old = |path: &Path| is_part(path) && !file_name(path).starts_with(&this_run);
+        let mut folders = self.own.clone();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                // A link has a type of its own, so this stays in the app's folders.
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => folders.push(path),
+                    Ok(kind) if kind.is_file() && is_old(&path) => {
+                        let _ = fs::remove_file(path);
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
@@ -209,7 +249,7 @@ fn create_folder(folder: &Path) -> Answer<()> {
 
 /// Why a page can't write to the user's own file in Downloads.
 fn taken(real: &Path) -> String {
-    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let name = file_name(real);
     let what = "already exists in Downloads, and this app didn't save it.";
     format!("{name} {what} Choose another name.")
 }
@@ -220,6 +260,21 @@ fn has_colon(name: &std::ffi::OsStr) -> bool {
 
 fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// How the names of the temporary files of this run of the app start.
+fn part_prefix() -> String {
+    format!(".lairport-{}-", std::process::id())
+}
+
+/// Whether `path` is a temporary file of a copy, which `replace` made.
+fn is_part(path: &Path) -> bool {
+    let name = file_name(path);
+    name.starts_with(".lairport-") && name.ends_with(".part")
 }
 
 /// When the file at `path` was made. Some disks don't keep it.
@@ -256,44 +311,53 @@ fn rename_in_place(from: PathBuf, to: &Path) -> Answer<PathBuf> {
     }
 }
 
-/// Runs `work`, which writes `to`. A new `to` is claimed first, so a file that appears there
-/// during a long copy isn't replaced.
+/// Runs `work`, which writes `to`, unless there is a file that may not be replaced.
 fn write(to: &Path, overwrite: bool, work: impl FnOnce() -> io::Result<()>) -> Answer<()> {
     if to.is_dir() {
         return Err(format!("{} is a folder.", to.display()));
     }
-    let claim = OpenOptions::new().write(true).create_new(true).open(to);
-    let new = match claim {
-        Ok(_) => true,
-        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(fail(error)),
-        Err(_) if overwrite => false,
-        Err(_) => {
-            let hint = "Pass { overwrite: true } to replace it.";
-            return Err(format!("{} already exists. {hint}", to.display()));
-        }
+    let exists = || {
+        let hint = "Pass { overwrite: true } to replace it.";
+        format!("{} already exists. {hint}", to.display())
     };
-    work().map_err(|error| {
-        if new {
-            let _ = fs::remove_file(to);
-        }
-        fail(error)
+    if !overwrite && to.exists() {
+        return Err(exists());
+    }
+    work().map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists if !overwrite => exists(),
+        _ => fail(error),
     })
 }
 
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    replace(to, |part| fs::copy(from, part).map(drop))
+fn copy(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
+    replace(to, overwrite, |part| fs::copy(from, part).map(drop))
 }
 
 /// Has `fill` write a temporary file beside `to`, then renames it, so `to` is never half written.
-fn replace(to: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+fn replace<F>(to: &Path, overwrite: bool, fill: F) -> io::Result<()>
+where
+    F: FnOnce(&Path) -> io::Result<()>,
+{
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let part = to.with_file_name(format!(".lairport-{}-{number}.part", std::process::id()));
-    let done = fill(&part).and_then(|()| fs::rename(&part, to));
+    let part = to.with_file_name(format!("{}{number}.part", part_prefix()));
+    let done = fill(&part).and_then(|()| put(&part, to, overwrite));
     if done.is_err() {
         let _ = fs::remove_file(&part);
     }
     done
+}
+
+/// Renames `from` to `to`. Without `overwrite` it claims the name first, because rename replaces a
+/// file that appeared there during a long copy.
+fn put(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
+    if overwrite {
+        return fs::rename(from, to);
+    }
+    OpenOptions::new().write(true).create_new(true).open(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 #[cfg(test)]
@@ -443,7 +507,7 @@ mod tests {
         }
         assert!(
             phone
-                .destination("dangling")
+                .destination("dangling", &Given::default())
                 .unwrap_err()
                 .contains("is a link to a missing file")
         );
@@ -517,22 +581,22 @@ mod tests {
         let mut desktop = device.desktop();
         for name in ["", ".", "..", "/etc/passwd", "../x", "a/b.pdf", "a\\b.pdf"] {
             assert!(
-                phone.destination(name).unwrap_err().contains("isn't a file name"),
+                phone.destination(name, &Given::default()).unwrap_err().contains("isn't a file name"),
                 "{name}"
             );
             assert!(
-                desktop.destination(name).unwrap_err().contains("isn't a file name"),
+                desktop.destination(name, &Given::default()).unwrap_err().contains("isn't a file name"),
                 "{name}"
             );
         }
         device.write("documents/report.pdf", "old");
         assert_eq!(
-            phone.destination("report.pdf").unwrap(),
+            phone.destination("report.pdf", &Given::default()).unwrap(),
             device.0.join("documents/report.pdf")
         );
 
         let free =
-            |places: &Places, name: &str| shown(Path::new(places.destination(name).unwrap().file_name().unwrap()));
+            |places: &Places, name: &str| shown(Path::new(places.destination(name, &Given::default()).unwrap().file_name().unwrap()));
         assert_eq!(free(&desktop, "report.pdf"), "report.pdf");
         device.write("Downloads/report.pdf", "a");
         assert_eq!(free(&desktop, "report.pdf"), "report (1).pdf");
@@ -557,19 +621,52 @@ mod tests {
         let device = Device::new();
         let mut desktop = device.desktop();
         let at = |name: &str| device.0.join("Downloads").join(name);
-        assert_eq!(desktop.new_download("report.pdf", &[]).unwrap(), at("report.pdf"));
-        assert_eq!(desktop.new_download("a\\b.pdf", &[]).unwrap(), at("a_b.pdf"));
-        assert!(desktop.new_download("..", &[]).is_err());
+        let mut given = Given::default();
+        assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report.pdf"));
+        assert_eq!(desktop.new_download("a\\b.pdf", &given).unwrap(), at("a_b.pdf"));
+        assert!(desktop.new_download("..", &given).is_err());
 
         // Two downloads at once, of which neither has a file yet.
-        let coming = [at("report.pdf"), at("report (1).pdf")];
-        assert_eq!(desktop.new_download("report.pdf", &coming).unwrap(), at("report (2).pdf"));
+        given.add(&at("report.pdf"));
+        given.add(&at("report (1).pdf"));
+        assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report (2).pdf"));
+        given.0.remove("report.pdf");
+        assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report.pdf"));
 
         // The WebView can't write over the empty file that a failed download left either.
         let empty = PathBuf::from(device.write("Downloads/report.pdf", ""));
         assert!(desktop.remember(&empty));
-        assert_eq!(desktop.destination("report.pdf").unwrap(), empty);
-        assert_eq!(desktop.new_download("report.pdf", &[]).unwrap(), at("report (1).pdf"));
+        assert_eq!(desktop.destination("report.pdf", &Given::default()).unwrap(), empty);
+        assert_eq!(
+            desktop.new_download("report.pdf", &Given::default()).unwrap(),
+            at("report (1).pdf")
+        );
+    }
+
+    #[test]
+    fn downloads_at_the_same_time_get_different_files() {
+        let device = Device::new();
+        let mut desktop = device.desktop();
+        let mut given = Given::default();
+        let next = |desktop: &Places, given: &mut Given| {
+            let path = desktop.destination("export.csv", given).unwrap();
+            given.add(&path);
+            path
+        };
+        let first = next(&desktop, &mut given);
+        let second = next(&desktop, &mut given);
+        assert_eq!(second, device.0.join("Downloads/export (1).csv"), "neither has a file yet");
+
+        // The guard makes the file empty and records it, and the server hasn't answered.
+        assert!(desktop.download(&shown(&first)).unwrap().is_some());
+        assert!(desktop.remember(&first));
+        given.add(&first);
+        assert_eq!(next(&desktop, &mut given), device.0.join("Downloads/export (2).csv"));
+
+        // The next run of the app gives an empty file again, and this one a deleted file's name.
+        assert_eq!(desktop.destination("export.csv", &Given::default()).unwrap(), first);
+        fs::remove_file(&first).unwrap();
+        assert_eq!(next(&desktop, &mut given), first);
     }
 
     #[test]
@@ -655,13 +752,52 @@ mod tests {
         let old = PathBuf::from(device.write("documents/old", "old"));
         let half = |part: &Path| fs::write(part, "ha").and(Err(io::Error::other("The disk is full.")));
         assert_eq!(
-            write(&old, true, || replace(&old, half)).unwrap_err(),
+            write(&old, true, || replace(&old, true, half)).unwrap_err(),
             "The disk is full."
         );
         assert_eq!(device.read("documents/old"), "old");
         let new = device.0.join("documents/new");
-        assert!(write(&new, false, || replace(&new, half)).is_err());
+        assert!(write(&new, false, || replace(&new, false, half)).is_err());
         assert_eq!(device.names("documents"), ["old"]);
+    }
+
+    #[test]
+    fn a_copy_shows_nothing_until_it_is_done() {
+        let device = Device::new();
+        let phone = device.phone();
+        let new = device.0.join("documents/new");
+        let result = write(&new, false, || {
+            replace(&new, false, |part| {
+                fs::write(part, "copy")?;
+                // The app can be killed here, so the name has to stay free.
+                assert!(!new.exists());
+                assert_eq!(phone.list(None).unwrap(), [] as [PathBuf; 0]);
+                fs::write(&new, "another file")
+            })
+        });
+        assert!(result.unwrap_err().ends_with("Pass { overwrite: true } to replace it."));
+        assert_eq!(device.read("documents/new"), "another file");
+        assert_eq!(device.names("documents"), ["new"]);
+    }
+
+    #[test]
+    fn copies_that_were_cut_short_are_deleted_at_the_next_start() {
+        let device = Device::new();
+        let phone = device.phone();
+        let running = format!("documents/{}0.part", part_prefix());
+        for path in ["documents/.lairport-0-0.part", "documents/photos/.lairport-0-1.part", &running] {
+            device.write(path, "half");
+        }
+        for path in ["documents/a.part", "documents/.lairport-notes", "Downloads/.lairport-0-0.part"] {
+            device.write(path, "whole");
+        }
+        phone.delete_old_parts();
+        let running = running.trim_start_matches("documents/");
+        let mut kept = [".lairport-notes", running, "a.part", "photos"];
+        kept.sort_unstable();
+        assert_eq!(device.names("documents"), kept);
+        assert!(device.names("documents/photos").is_empty());
+        assert_eq!(device.names("Downloads"), [".lairport-0-0.part"], "it may be another app's");
     }
 
     #[test]

@@ -7090,7 +7090,7 @@ fn files<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 mod app_files {
 APP_FILES
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use serde_json::{Value, json};
     use tauri::{AppHandle, Manager as _, Runtime, generate_handler};
@@ -7098,7 +7098,19 @@ APP_FILES
     pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         tauri::plugin::Builder::new("lairport-files")
             .invoke_handler(generate_handler![move_file, copy_file, list, destination, delete_file])
+            .setup(|app, _api| {
+                let app = app.clone();
+                // A folder can hold many files, and this thread opens the app.
+                std::thread::spawn(move || places(&app).map(|places| places.delete_old_parts()));
+                Ok(())
+            })
             .build()
+    }
+
+    /// The names in Downloads that this run of the app gave to a file.
+    fn given() -> MutexGuard<'static, Given> {
+        static GIVEN: Mutex<Given> = Mutex::new(Given(BTreeMap::new()));
+        GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn places<R: Runtime>(app: &AppHandle<R>) -> Answer<Places> {
@@ -7135,10 +7147,11 @@ APP_FILES
         if !places.remember(path) {
             return Ok(());
         }
+        given().add(path);
         let list = saved_list(app)?;
         create_folder(list.parent().unwrap_or(&list))?;
         let json = serde_json::to_vec(&places.saved).map_err(fail)?;
-        replace(&list, |part| fs::write(part, json)).map_err(fail)
+        replace(&list, true, |part| fs::write(part, json)).map_err(fail)
     }
 
     /// Does work on the disk away from the main thread, which draws the app.
@@ -7186,7 +7199,13 @@ APP_FILES
     /// Where `native.files.download` saves a file named `name`.
     #[tauri::command]
     async fn destination<R: Runtime>(app: AppHandle<R>, name: String) -> Answer<String> {
-        on_disk(move || Ok(shown(&places(&app)?.destination(&name)?))).await
+        on_disk(move || {
+            let mut given = given();
+            let path = places(&app)?.destination(&name, &given)?;
+            given.add(&path);
+            Ok(shown(&path))
+        })
+        .await
     }
 
     #[tauri::command]
@@ -7236,10 +7255,11 @@ DOWNLOAD_RULES
         match event {
             DownloadEvent::Requested { url, destination } => {
                 let name = destination.file_name().unwrap_or_default().to_string_lossy();
-                let paths: Vec<PathBuf> = coming.iter().map(|(_, path)| path.clone()).collect();
                 let places = places(webview.app_handle());
-                match places.and_then(|places| places.new_download(&name, &paths)) {
+                let mut given = given();
+                match places.and_then(|places| places.new_download(&name, &given)) {
                     Ok(path) => {
+                        given.add(&path);
                         destination.clone_from(&path);
                         coming.push((url, path));
                     }
@@ -7254,6 +7274,9 @@ DOWNLOAD_RULES
                 let same_path = coming.iter().position(|(_, to)| Some(to) == path.as_ref());
                 let same_url = || coming.iter().position(|(from, _)| *from == url);
                 let started = same_path.or_else(same_url).map(|index| coming.remove(index).1);
+                if let Some(path) = started.as_ref().filter(|_| !success) {
+                    given().0.remove(&file_name(path));
+                }
                 let path = started.or(path).filter(|_| success);
                 // The list of saved files is on the disk, and this thread draws the app.
                 std::thread::spawn(move || download_ended(&webview, url.as_str(), path.as_deref()));
