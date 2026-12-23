@@ -8,13 +8,15 @@ use laravel::auth::{Auth, Authenticatable, UserProvider};
 use laravel::axum::extract::Path;
 use laravel::cache::Store;
 use laravel::config::cache::StoreConfig;
+use laravel::config::session::Driver;
 use laravel::hash::PasswordHash;
 use laravel::http::middleware::Timeout;
 use laravel::http::{Json, Redirect, Request};
+use laravel::session::Session;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
-use laravel::validation::ValidRequest;
+use laravel::validation::{InvalidInput, ValidRequest};
 use serde_json::{Value, json};
 
 static SAVED: AtomicUsize = AtomicUsize::new(0);
@@ -600,4 +602,171 @@ async fn an_offline_response_is_kept_for_7_days_and_others_for_24_hours() {
     let hours: Vec<_> =
         store.lifetimes.lock().unwrap().iter().map(|ttl| (ttl.as_secs_f64() / 3600.0).round()).collect();
     assert_eq!(hours, [24.0, 168.0]);
+}
+
+/// An app with forms that answer with a redirect, on a session driver. The file driver keeps its
+/// sessions in a folder of the test's own, which goes away with the returned guard.
+fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFolder) {
+    static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+    let number = FOLDERS.fetch_add(1, Ordering::SeqCst);
+    let folder = std::env::temp_dir().join(format!("lairport-sessions-{}-{number}", std::process::id()));
+    let files = folder.clone();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let (notes, refused, uploads) = (runs.clone(), runs.clone(), runs.clone());
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.session.driver = driver.clone();
+            config.session.files = files.clone();
+        })
+        .with_routing(move |routing, _| {
+            routing.web(move |route| {
+                route.get("/", async |session: Session| {
+                    let errors = ["errors", "inertia.errors"].map(|key| session.get::<Value>(key));
+                    Json(json!({ "status": session.get::<String>("status"), "errors": errors }))
+                });
+                route
+                    .post("/notes", move || {
+                        notes.fetch_add(1, Ordering::SeqCst);
+                        async { Redirect::to("/").with("status", "Note saved.") }
+                    })
+                    .middleware(lairport::idempotent);
+                route
+                    .post("/refused/{key}", move |Path(key): Path<String>| {
+                        refused.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            let errors = InvalidInput::new().with("title", "Too short.");
+                            if key == "errors" {
+                                return Redirect::to("/").with_errors(errors);
+                            }
+                            // As `Inertia::with_errors` stores them.
+                            Redirect::to("/").with(&key, json!({ "default": { "title": ["Too short."] } }))
+                        }
+                    })
+                    .middleware(lairport::idempotent);
+                route
+                    .post("/uploads", move || {
+                        uploads.fetch_add(1, Ordering::SeqCst);
+                        async { Redirect::to("/") }
+                    })
+                    .middleware(lairport::idempotent);
+            });
+        })
+        .create();
+    (app, runs, SessionFolder(folder))
+}
+
+struct SessionFolder(std::path::PathBuf);
+
+impl Drop for SessionFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn inertia_form(app: &Application, phone: &TestResponse, path: &str) -> laravel::testing::TestRequest {
+    app.post(path).with_cookies_from(phone).header("x-inertia", "true").header("idempotency-key", KEY)
+}
+
+#[tokio::test]
+async fn an_inertia_redirect_is_replayed() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    inertia_form(&app, &phone, "/notes").await.assert_redirect_to("/").assert_header_missing("idempotent-replayed");
+    inertia_form(&app, &phone, "/notes")
+        .await
+        .assert_redirect_to("/")
+        .assert_header("idempotent-replayed", "true")
+        .assert_header_missing("x-lairport-redirect");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    // The page after the replay still shows the first attempt's message.
+    let page = app.get("/").with_cookies_from(&phone).await;
+    assert_eq!(page.json()["status"], "Note saved.");
+}
+
+#[tokio::test]
+async fn a_refused_inertia_form_runs_again_and_shows_its_errors() {
+    for (index, key) in ["errors", "inertia.errors"].into_iter().enumerate() {
+        let (app, runs, _folder) = app_with_forms(Driver::File);
+        let phone = session(&app).await;
+        let path = format!("/refused/{key}");
+        for _ in 0..3 {
+            inertia_form(&app, &phone, &path)
+                .await
+                .assert_redirect_to("/")
+                .assert_header_missing("idempotent-replayed");
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 3, "{key}");
+
+        let page = app.get("/").with_cookies_from(&phone).await;
+        assert_eq!(page.json()["errors"][index]["default"]["title"][0], "Too short.", "{key}");
+    }
+}
+
+#[tokio::test]
+async fn the_cookie_driver_does_not_keep_redirects() {
+    let (app, runs, _folder) = app_with_forms(Driver::Cookie);
+    let phone = session(&app).await;
+    for _ in 0..2 {
+        inertia_form(&app, &phone, "/notes").await.assert_redirect_to("/").assert_header_missing("idempotent-replayed");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_plain_redirect_runs_again() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    for _ in 0..2 {
+        app.post("/notes")
+            .with_cookies_from(&phone)
+            .header("idempotency-key", KEY)
+            .await
+            .assert_redirect_to("/")
+            .assert_header_missing("idempotent-replayed");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+/// A multipart form with a title and a file, as a browser sends it.
+fn upload(app: &Application, phone: &TestResponse, boundary: &str, file: &str) -> laravel::testing::TestRequest {
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nLunch\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\n{file}\r\n--{boundary}--\r\n"
+    );
+    inertia_form(app, phone, "/uploads")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(body)
+}
+
+#[tokio::test]
+async fn the_same_files_with_a_new_boundary_match() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    upload(&app, &phone, "----WebKitFormBoundaryA1", "A photo.").await.assert_redirect_to("/");
+    upload(&app, &phone, "----WebKitFormBoundaryB22", "A photo.")
+        .await
+        .assert_redirect_to("/")
+        .assert_header("idempotent-replayed", "true");
+    // A boundary may have quotes.
+    upload(&app, &phone, "C3", "A photo.")
+        .header("content-type", "Multipart/Form-Data; charset=utf-8; Boundary=\"C3\"")
+        .await
+        .assert_header("idempotent-replayed", "true");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_changed_file_is_refused() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    upload(&app, &phone, "A1", "A photo.").await.assert_redirect_to("/");
+    upload(&app, &phone, "B2", "Another photo.").await.assert_status(422);
+    // The same bytes, split into parts at another place.
+    upload(&app, &phone, "B2", "A photo.\r\n--B2\r\n").await.assert_status(422);
+    // Without a boundary, the whole body counts.
+    upload(&app, &phone, "B2", "A photo.").header("content-type", "multipart/form-data").await.assert_status(422);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }

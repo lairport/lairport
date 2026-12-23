@@ -5,6 +5,7 @@ use std::pin::pin;
 use laravel::axum::body::{Body, HttpBody, to_bytes};
 use laravel::axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use laravel::cache;
+use laravel::config::session::Driver;
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::session::Session;
 use laravel::task;
@@ -32,6 +33,10 @@ const RENEWAL_SECONDS: i64 = 20;
 
 /// The session key where `laravel-rust` keeps the logged-in user's ID. It doesn't export the name.
 const USER_ID: &str = "_auth.web.id";
+
+/// The session keys that hold a refused form's errors until a page shows them: a redirect's, and
+/// those of `Inertia::with_errors`. `laravel-rust` exports neither name.
+const ERRORS: [&str; 2] = ["errors", "inertia.errors"];
 
 #[derive(Serialize, Deserialize)]
 enum Saved {
@@ -65,8 +70,12 @@ impl Saved {
 /// default cache store, and a request with the same key, method, path, and query gets it back, with
 /// an `Idempotent-Replayed: true` header, instead of running your handler again. The same key with
 /// a different body gets a `422`. A request whose first attempt is still running gets a `409`.
-/// Error responses are not kept, and neither are redirects, except those of offline requests, so a
-/// retry runs again. Requests without the header, and Precognition checks, are untouched.
+/// Error responses are not kept, and neither are redirects, except those of Inertia forms and
+/// offline requests, so a retry runs again. Requests without the header, and Precognition checks,
+/// are untouched.
+///
+/// A form with files counts as the same body when its files and fields are the same, even though a
+/// retry separates them with a new multipart boundary.
 ///
 /// # Who a key belongs to
 ///
@@ -74,6 +83,17 @@ impl Saved {
 /// logs out and in again. A guest's key belongs to the session, and the key of a request without a
 /// session to its `Authorization` header. One user never gets another's response. A request with
 /// none of these runs as usual.
+///
+/// # Inertia forms
+///
+/// An Inertia form usually answers with a redirect, so the redirect of a request with an
+/// `X-Inertia` header and a session is kept too, unchanged. When the session still holds validation
+/// errors, no page has shown them yet and the first attempt was refused, so a retry runs your
+/// handler again and the next page shows the errors.
+///
+/// The `cookie` session driver loses those errors together with the response, so a refused form
+/// would look saved. With that driver, redirects are not kept and a retry runs again. Set
+/// `SESSION_DRIVER` to `database`, `file`, or `redis` to run each form once.
 ///
 /// # Offline requests
 ///
@@ -116,28 +136,47 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
     }
     let offline = request.header("x-lairport-offline") == Some("1");
     let session = request.session().ok().cloned();
+    // Without stored errors, a refused form's redirect looks the same as a saved one's.
+    let keep_redirect = !offline
+        && request.header("x-inertia").is_some()
+        && session.is_some()
+        && laravel::config().session.driver != Driver::Cookie;
     let Some(owner) = owner(&request, session.as_ref()).await else {
         return Ok(next.run(request).await);
     };
     let target = request.uri().path_and_query().map_or_else(|| request.path().to_owned(), |path| path.to_string());
     let name = format!("lairport:idempotency:{}", hash(&[&owner, &request.method().as_str(), &target, &key]));
 
+    let boundary = request.header("content-type").and_then(boundary);
     // Read the body to fingerprint it, then hand the same bytes on.
     let (parts, body) = request.into_http().into_parts();
     let Ok(bytes) = to_bytes(body, LARGEST_REQUEST).await else {
         return Ok(problem(StatusCode::PAYLOAD_TOO_LARGE, "The request body is too large."));
     };
-    let fingerprint = hash(&[&bytes]);
+    let fingerprint = fingerprint(&bytes, boundary.as_deref());
     let request = Request::from_http(laravel::axum::http::Request::from_parts(parts, Body::from(bytes)));
 
     match cache::get::<Saved>(&name).await? {
         Some(saved) if saved.body() != fingerprint => return Ok(mismatch()),
-        Some(Saved::Done { status, headers, content, .. }) => return Ok(replay(status, headers, content)),
         Some(Saved::Running { .. }) => return Ok(still_running()),
-        None if !cache::add(&name, Saved::Running { body: fingerprint.clone() }, MARKER_MINUTES.minutes()).await? => {
-            return Ok(still_running());
+        Some(Saved::Done { status, headers, content, .. }) => {
+            let redirect = (300..400).contains(&status);
+            match &session {
+                Some(session) if redirect && ERRORS.iter().any(|key| session.has(key)) => {
+                    cache::forget(&name).await?;
+                }
+                Some(session) if redirect => {
+                    // Such as a status message, which the page after the redirect still has to show.
+                    session.reflash();
+                    return Ok(replay(status, headers, content));
+                }
+                _ => return Ok(replay(status, headers, content)),
+            }
         }
         None => {}
+    }
+    if !cache::add(&name, Saved::Running { body: fingerprint.clone() }, MARKER_MINUTES.minutes()).await? {
+        return Ok(still_running());
     }
 
     // In a task of its own, so a dropped connection doesn't stop the handler or lose its response.
@@ -148,7 +187,7 @@ pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Respons
             let signed_in = session.is_some_and(|session| user_id(&session).is_some());
             let response = if offline && signed_in { mark_redirect(response) } else { response };
             let hours = if offline { OFFLINE_KEPT_HOURS } else { KEPT_HOURS };
-            keep(response, &name, fingerprint, hours).await
+            keep(response, &name, fingerprint, hours, keep_redirect).await
         }
     });
     match attempt.await {
@@ -205,9 +244,16 @@ fn mark_redirect(response: Response) -> Response {
     Response::from_http(response)
 }
 
-/// Keeps a successful response, and frees the key of any other.
-async fn keep(response: Response, name: &str, fingerprint: String, hours: i64) -> laravel::Result<Response> {
-    if !response.status().is_success() {
+/// Keeps a successful response, and a redirect when `redirects` is set. Frees the key of any other.
+async fn keep(
+    response: Response,
+    name: &str,
+    fingerprint: String,
+    hours: i64,
+    redirects: bool,
+) -> laravel::Result<Response> {
+    let status = response.status();
+    if !status.is_success() && !(redirects && status.is_redirection()) {
         forget(name).await;
         return Ok(response);
     }
@@ -263,6 +309,41 @@ async fn owner(request: &Request, session: Option<&Session>) -> Option<String> {
 /// The logged-in user's ID as JSON, so that `1` and `"1"` are different users.
 fn user_id(session: &Session) -> Option<serde_json::Value> {
     session.get(USER_ID)
+}
+
+/// The hash of a request's body. A multipart body is hashed without its boundary, which is new on
+/// every attempt.
+fn fingerprint(body: &[u8], boundary: Option<&str>) -> String {
+    let Some(boundary) = boundary else {
+        return hash(&[&body]);
+    };
+    let delimiter = format!("\r\n--{boundary}").into_bytes();
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut rest = body;
+    // The first delimiter has no line break before it when the body starts with it.
+    if let Some(after) = body.strip_prefix(&delimiter[2..]) {
+        parts.push(&[]);
+        rest = after;
+    }
+    while let Some(end) = rest.windows(delimiter.len()).position(|bytes| bytes == delimiter) {
+        parts.push(&rest[..end]);
+        rest = &rest[end + delimiter.len()..];
+    }
+    parts.push(rest);
+    hash(&parts.iter().map(|part| part as &dyn AsRef<[u8]>).collect::<Vec<_>>())
+}
+
+/// The boundary in a `multipart/form-data` content type.
+fn boundary(content_type: &str) -> Option<String> {
+    let (kind, parameters) = content_type.split_once(';')?;
+    if !kind.trim().eq_ignore_ascii_case("multipart/form-data") {
+        return None;
+    }
+    parameters.split(';').find_map(|parameter| {
+        let (name, value) = parameter.split_once('=')?;
+        let value = value.trim().trim_matches('"');
+        (name.trim().eq_ignore_ascii_case("boundary") && !value.is_empty()).then(|| value.to_owned())
+    })
 }
 
 fn hash(parts: &[&dyn AsRef<[u8]>]) -> String {
