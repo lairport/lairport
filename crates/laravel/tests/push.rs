@@ -120,6 +120,31 @@ async fn sends_to_android_through_firebase_and_to_iphones_through_apple() {
         .await;
 }
 
+#[tokio::test]
+async fn push_works_from_env_when_production_cannot_read_lairport_toml() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("push-without-lairport-toml");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("lairport.toml"), "[app").unwrap();
+    let key = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/push/AuthKey_TEST123456.p8");
+    let app = configure(&[
+        ("APP_ENV", "production"),
+        ("APNS_KEY", key),
+        ("APNS_KEY_ID", "TEST123456"),
+        ("APNS_TEAM_ID", "ABCDE12345"),
+        ("APNS_TOPIC", "com.acme.app"),
+    ])
+    .with_env("APP_BASE_PATH", folder.to_str().unwrap())
+    .create();
+
+    app.scope(async || {
+        let http = fake_providers();
+        let user = User { devices: vec![phone(IPHONE, Platform::Ios)] };
+        notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
+        assert_eq!(http.sent()[0].header("apns-topic"), Some("com.acme.app"));
+    })
+    .await;
+}
+
 struct UnreadMessages;
 
 #[notification]

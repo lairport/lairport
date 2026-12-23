@@ -1,3 +1,7 @@
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
 use lairport::{Native, NativeRequest as _, NativeServiceProvider, Platform};
 use laravel::Application;
 use laravel::http::Request;
@@ -160,6 +164,206 @@ async fn the_phone_middleware_refuses_the_desktop_app_and_a_browser() {
 async fn an_application_without_an_app_serves_no_native_routes() {
     let app = app(env!("CARGO_MANIFEST_DIR"));
     app.get("/.well-known/lairport/path-configuration.json").await.assert_status(404);
+}
+
+/// A folder with this `lairport.toml`, for an app's base path.
+fn folder(name: &str, manifest: &str) -> PathBuf {
+    let folder = empty_folder(name);
+    std::fs::write(folder.join("lairport.toml"), manifest).unwrap();
+    folder
+}
+
+fn empty_folder(name: &str) -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("provider").join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// Keeps what the application logs, for a test to read.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An app in `folder`, whether it booted, and what it logged at boot.
+async fn boot(folder: PathBuf, envs: &[(&str, &str)]) -> (Application, Result<(), String>, String) {
+    let log = Log::default();
+    let writer = log.clone();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish(),
+    );
+    let app = Application::configure()
+        .for_testing(folder)
+        .with_envs(envs.iter().copied())
+        .with_providers(|providers| {
+            providers.add(NativeServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/", async || "Home");
+            });
+        })
+        .create();
+    let booted = app.boot().await.map_err(|error| format!("{error:#}"));
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    (app, booted, log)
+}
+
+const PRODUCTION: (&str, &str) = ("APP_ENV", "production");
+const PATH_CONFIGURATION: &str = "/.well-known/lairport/path-configuration.json";
+const ACME: &str = include_str!("app/lairport.toml");
+
+/// The website works, and the app's routes are not there.
+async fn assert_serves_only_the_website(app: &Application) {
+    app.get("/").await.assert_ok().assert_see("Home");
+    for path in [PATH_CONFIGURATION, "/.well-known/assetlinks.json", "/.well-known/apple-app-site-association"] {
+        app.get(path).await.assert_status(404);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_key_does_not_stop_the_server() {
+    let manifest = ACME.replace("[ios]", "[ios]\nnew_key = true");
+    let (app, booted, log) = boot(folder("unknown-key", &manifest), &[]).await;
+
+    booted.unwrap();
+    app.get(PATH_CONFIGURATION).await.assert_ok();
+    app.get("/.well-known/apple-app-site-association").await.assert_ok();
+    let warning = "lairport.toml has a key this lairport-laravel does not know: `ios.new_key`. Run `lairport upgrade` \
+                   to use the version that does.";
+    assert_eq!(log.matches(warning).count(), 1, "{log}");
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(log.contains("WARN") && log.contains("line=9"), "{log}");
+}
+
+#[tokio::test]
+async fn a_new_icon_name_does_not_stop_the_server() {
+    let tab =
+        |title: &str, icon: &str| format!("\n[[tabs]]\ntitle = \"{title}\"\npath = \"/{title}\"\nicon = \"{icon}\"\n");
+    let manifest = [ACME, &tab("a", "home"), &tab("b", "hologram"), &tab("c", "settings")].concat();
+    let (app, booted, log) = boot(folder("new-icon", &manifest), &[PRODUCTION]).await;
+
+    booted.unwrap();
+    app.get(PATH_CONFIGURATION).await.assert_ok();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(log.contains("WARN") && log.contains("so it is left out: `tabs[1].icon`."), "{log}");
+    assert!(log.contains("hologram"), "{log}");
+}
+
+#[tokio::test]
+async fn a_broken_file_does_not_stop_production() {
+    let manifest = ACME.replace("https://acme.com", "acme");
+    let (app, booted, log) = boot(folder("broken-in-production", &manifest), &[PRODUCTION]).await;
+
+    booted.unwrap();
+    assert_serves_only_the_website(&app).await;
+    assert_eq!(log.lines().count(), 1, "{log}");
+    let error = "lairport.toml is invalid, so the app's links and rules are not served, and minimum_version is off. \
+                 Run `lairport config check` to see why: line 6: ";
+    assert!(log.contains("ERROR") && log.contains(error), "{log}");
+}
+
+#[tokio::test]
+async fn a_broken_file_stops_a_local_server() {
+    for (name, manifest) in [("bad-value", ACME.replace("https://acme.com", "acme")), ("bad-syntax", "[app".into())] {
+        let (_, booted, _) = boot(folder(name, &manifest), &[("APP_ENV", "local")]).await;
+        let error = booted.unwrap_err();
+        assert!(error.contains("lairport.toml is invalid. Run `lairport config check` to see why: line "), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_file_is_an_error() {
+    let folder = empty_folder("unreadable");
+    let path = folder.join("lairport.toml");
+    std::fs::create_dir(&path).unwrap();
+    let problem = format!("{} could not be read", path.display());
+
+    let (_, booted, _) = boot(folder.clone(), &[]).await;
+    let error = booted.unwrap_err();
+    assert!(error.contains(&problem), "{error}");
+
+    let (app, booted, log) = boot(folder, &[PRODUCTION]).await;
+    booted.unwrap();
+    assert_serves_only_the_website(&app).await;
+    assert!(log.contains("ERROR") && log.contains(&problem), "{log}");
+}
+
+#[tokio::test]
+async fn a_missing_file_in_production_is_logged() {
+    let folder = empty_folder("missing");
+    let (app, booted, log) = boot(folder.clone(), &[PRODUCTION]).await;
+    booted.unwrap();
+    assert_serves_only_the_website(&app).await;
+    let warning = format!("There is no lairport.toml in {}, so the app's links", folder.display());
+    assert!(log.contains("WARN") && log.contains(&warning), "{log}");
+
+    // Elsewhere `lairport init` may not have run yet.
+    let (_, booted, log) = boot(folder, &[]).await;
+    booted.unwrap();
+    assert_eq!(log, "");
+}
+
+#[tokio::test]
+async fn lairport_profile_serves_the_staging_app_id() {
+    let manifest = format!("{ACME}\n[profiles.staging]\napp.id = \"com.acme.staging\"\n");
+    let folder = folder("profiles", &manifest);
+    // A built-in profile without a table is the file as it is.
+    for (profile, id) in [
+        ("staging", "com.acme.staging"),
+        ("", "com.acme.app"),
+        ("production", "com.acme.app"),
+        ("development", "com.acme.app"),
+    ] {
+        let (app, booted, log) = boot(folder.clone(), &[("LAIRPORT_PROFILE", profile)]).await;
+        booted.unwrap();
+        assert_eq!(log, "", "{profile}");
+        let android = app.get("/.well-known/assetlinks.json").await;
+        assert_eq!(android.json()[0]["target"]["package_name"], id, "{profile}");
+        let apple = app.get("/.well-known/apple-app-site-association").await;
+        assert_eq!(apple.json()["applinks"]["details"][0]["appIDs"][0], format!("ABCDE12345.{id}"), "{profile}");
+    }
+
+    let unknown = "`LAIRPORT_PROFILE` is `qa`, which is not a profile in lairport.toml";
+    let (_, booted, _) = boot(folder.clone(), &[("LAIRPORT_PROFILE", "qa")]).await;
+    let error = booted.unwrap_err();
+    assert!(error.contains(unknown) && error.contains("this file defines staging"), "{error}");
+
+    let (app, booted, log) = boot(folder, &[PRODUCTION, ("LAIRPORT_PROFILE", "qa")]).await;
+    booted.unwrap();
+    assert_serves_only_the_website(&app).await;
+    assert!(log.contains("ERROR") && log.contains(unknown), "{log}");
+}
+
+#[tokio::test]
+async fn a_production_table_changes_the_app_only_when_named() {
+    let manifest = format!("{ACME}\n[profiles.production]\napp.id = \"com.acme.live\"\n");
+    let folder = folder("production-table", &manifest);
+    for (profile, id) in [("", "com.acme.app"), ("production", "com.acme.live")] {
+        let (app, booted, _) = boot(folder.clone(), &[("LAIRPORT_PROFILE", profile)]).await;
+        booted.unwrap();
+        let android = app.get("/.well-known/assetlinks.json").await;
+        assert_eq!(android.json()[0]["target"]["package_name"], id);
+    }
+}
+
+#[tokio::test]
+async fn only_mobile_toml_in_production_names_the_upgrade_in_the_log() {
+    let legacy = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/legacy").into();
+    let (app, booted, log) = boot(legacy, &[PRODUCTION]).await;
+    booted.unwrap();
+    assert_serves_only_the_website(&app).await;
+    assert!(log.contains("ERROR") && log.contains("mobile.toml is now lairport.toml, so the app's links"), "{log}");
+    assert!(log.contains("Run `lairport upgrade` to rename it."), "{log}");
 }
 
 #[tokio::test]

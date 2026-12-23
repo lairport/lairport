@@ -20,13 +20,13 @@
 mod commands;
 mod csp;
 mod idempotency;
+mod manifest;
 #[cfg(feature = "oauth")]
 pub mod oauth;
 #[cfg(feature = "push")]
 pub mod push;
 mod request;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use laravel::config::{Config, Env};
@@ -34,6 +34,8 @@ use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Json, Next, Request, Response, middleware};
 use serde_json::Value;
+
+use manifest::Manifest;
 
 pub use csp::content_security_policy;
 pub use idempotency::idempotent;
@@ -48,56 +50,32 @@ pub use request::{Chrome, Native, NativeRequest, Platform};
 ///   `deep_links.android_fingerprints` is set.
 /// - `/.well-known/apple-app-site-association`: lets `deep_links.hosts` links open the iOS app,
 ///   once `ios.team_id` is set.
+///
+/// Set `LAIRPORT_PROFILE` in a staging server's `.env` to answer for the app that a
+/// `[profiles]` table makes, such as `LAIRPORT_PROFILE=staging`. Without it, the server reads
+/// `lairport.toml` as it is.
+///
+/// A key or value that this version doesn't know is left out, with a warning in the log. A file the
+/// server can't use stops the application from booting, except in production: there the log says
+/// why, the routes are not served, and the rest of your application runs.
 pub struct NativeServiceProvider;
 
-/// The application's `lairport.toml`, or the error that kept it from loading.
-#[derive(Clone)]
-struct Manifest(Result<Arc<lairport_config::Config>, String>);
-
-#[derive(Clone)]
-struct ConfigState(Option<Manifest>);
-
-/// The application's `lairport.toml`. `None` before `lairport init`.
-fn manifest_source(base_path: &Path) -> Option<String> {
-    std::fs::read_to_string(base_path.join(lairport_config::FILE_NAME)).ok()
-}
+/// The `lairport.toml` that the routes answer from.
+struct App(Arc<lairport_config::Config>);
 
 impl ServiceProvider for NativeServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        let base_path = &config.app.base_path;
-        let name = lairport_config::FILE_NAME;
-        let parsed = match manifest_source(base_path) {
-            Some(source) => Some(
-                lairport_config::Config::parse(&source, name)
-                    .map(Arc::new)
-                    .map_err(|error| format!("{name} is invalid; run `lairport config check` to see why: {error}")),
-            ),
-            // An app from before Lairport 0.5 has only mobile.toml, which the server no longer reads.
-            None if base_path.join("mobile.toml").exists() => {
-                Some(Err("mobile.toml is now lairport.toml. Run `lairport upgrade` to rename it.".to_owned()))
-            }
-            None => None,
-        };
+        let manifest = Manifest::read(&config.app.base_path, env);
         #[cfg(feature = "push")]
-        {
-            let ok = parsed.as_ref().and_then(|res| res.as_ref().ok()).map(Arc::as_ref);
-            push::configure(config, env, ok);
-        }
-        #[cfg(not(feature = "push"))]
-        let _ = env;
-        config.set(ConfigState(parsed.map(Manifest)));
+        push::configure(config, env, manifest.config().map(Arc::as_ref));
+        config.set(manifest);
     }
 
     fn register(&self, app: &mut Registrar) {
         commands::register(app.commands());
 
-        let Some(manifest) = app.config().section::<ConfigState>().0.clone() else {
-            return;
-        };
-        let routes = manifest.0.clone().ok();
-        app.instance(manifest);
-
-        let Some(config) = routes else { return };
+        let Some(config) = app.config().section::<Manifest>().config().cloned() else { return };
+        app.instance(App(Arc::clone(&config)));
         app.routing().routes(move |route| {
             route.get("/.well-known/lairport/path-configuration.json", path_configuration);
             if config.asset_links().is_some() {
@@ -110,27 +88,21 @@ impl ServiceProvider for NativeServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        match app.resolve::<Manifest>().await {
-            Ok(manifest) => manifest.0.as_ref().map(|_| ()).map_err(|error| laravel::Error::msg(error.clone())),
-            Err(_) => Ok(()),
-        }
+        let config = app.config();
+        config.section::<Manifest>().check(config.app.env.is_production())
     }
 }
 
-async fn path_configuration(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
-    Ok(Json(config(&manifest)?.path_configuration()))
+async fn path_configuration(app: Inject<App>) -> Json<Value> {
+    Json(app.0.path_configuration())
 }
 
-async fn asset_links(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
-    Ok(Json(config(&manifest)?.asset_links().unwrap_or_default()))
+async fn asset_links(app: Inject<App>) -> Json<Value> {
+    Json(app.0.asset_links().unwrap_or_default())
 }
 
-async fn apple_app_site_association(manifest: Inject<Manifest>) -> laravel::Result<Json<Value>> {
-    Ok(Json(config(&manifest)?.apple_app_site_association().unwrap_or_default()))
-}
-
-fn config(manifest: &Manifest) -> laravel::Result<&lairport_config::Config> {
-    manifest.0.as_deref().map_err(|error| laravel::Error::msg(error.clone()))
+async fn apple_app_site_association(app: Inject<App>) -> Json<Value> {
+    Json(app.0.apple_app_site_association().unwrap_or_default())
 }
 
 /// Route middleware that serves a route only to the app, on a phone or a desktop. A browser gets a
