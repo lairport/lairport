@@ -70,9 +70,15 @@ export function Progress() {
 
     useEffect(() => native.media.onChange(setState), []);
 
-    return <progress value={state?.position ?? 0} max={state?.duration ?? 0} />;
+    if (!state?.duration) {
+        return null;
+    }
+
+    return <progress value={state.position} max={state.duration} />;
 }
 ```
+
+The bar shows only once the duration is known, so a live stream has none.
 
 The events are these:
 

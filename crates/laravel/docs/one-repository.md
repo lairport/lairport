@@ -153,15 +153,43 @@ A native screen draws a page with SwiftUI on iOS and Compose on Android, from th
 inertia::render("Receipts/Show", props! { receipt })
 ```
 
-Run `lairport install native-screens` once. It adds the two files that register your screens, `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`. Register each screen under the component name your handler renders:
+Run `lairport install native-screens` once. It adds the two files that register your screens, `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`. Register each screen under the component name your handler renders, with a type for the props it reads. In Swift, add it to `Screens.all`:
 
 ```swift
-case "Receipts/Show": return AnyView(ReceiptScreen(props: props, navigator: navigator))
+struct ReceiptProps: Decodable {
+    struct Receipt: Decodable {
+        let total: Double
+        let note: String?
+    }
+
+    let receipt: Receipt
+}
+
+@MainActor enum Screens {
+    static let tint = Color.accentColor
+    static let all: [String: NativeScreen] = [
+        "Receipts/Show": screen(ReceiptProps.self) { props, navigator in ReceiptScreen(props: props, navigator: navigator) },
+    ]
+}
 ```
 
+In Kotlin, add it to `screens`:
+
 ```kotlin
-"Receipts/Show" to { props, navigator -> ReceiptScreen(props, navigator) },
+import kotlinx.serialization.Serializable
+
+@Serializable
+class ReceiptProps(val receipt: Receipt)
+
+@Serializable
+class Receipt(val total: Double, val note: String?)
+
+val screens = mapOf(
+    "Receipts/Show" to screen<ReceiptProps> { props, navigator -> ReceiptScreen(props, navigator) },
+)
 ```
+
+The properties have the props' own names, and a prop that can be missing has an optional type, as `note` does. When a page's props don't fit the type, the page opens as a web page and the app's log names the prop.
 
 Then open the page natively with a rule in `lairport.toml`:
 
@@ -169,11 +197,21 @@ Then open the page natively with a rule in `lairport.toml`:
 [[rules]]
 patterns = ["^/receipts/[^/]+$"]
 presentation = "native"
+save_offline = true
 ```
 
-The app still visits the page as an Inertia visit, so the session, redirects, shared props such as `auth.user`, and validation errors work as they do for the web page. The native header, the tab bar, and Back work the same way too. A screen reads its props, such as `props.text("receipt", "total")`, and moves on with its `navigator`: `visit("/receipts")` opens a page, `post("/receipts/42/archive", ["reason": "paid"])` sends a form the way an Inertia form does, with any errors arriving in `props["errors"]`; add `"_method": "patch"` to the data for a route that takes PATCH, PUT, or DELETE, as in a Laravel form. `back()` goes back, and `theme()` and `setTheme("dark")` read and change the app's Appearance setting, which the header, the tab bar, and the web pages follow. A pull on a screen that scrolls, such as a `List` or a column with `verticalScroll`, loads its props again, as it does for a web page; `pull_to_refresh = false` in the rule turns it off. A page with no screen registered opens as the web page, and so does every page in an app built before its screen existed, so keep the React or Vue page. Remove the rule and the page is a web page again, with no new build.
+The app still visits the page as an Inertia visit, so the session, redirects, shared props such as `auth.user`, and validation errors work as they do for the web page. The native header, the tab bar, and Back work the same way too. A screen reads its props from their type, such as `props.receipt.total`, and moves on with its `navigator`:
 
-A native page the user has already opened opens again while the server can't be reached, with the props it last had and a note that it's offline. Pages they never opened show the offline page. The app forgets these pages when a page arrives whose shared `auth.user` is empty, as after logging out, so the next person to open the app offline doesn't see the last user's data. Forms sent offline need the paid `offline` plugin.
+- `visit("/receipts")` opens a page, and `back()` goes back.
+- `post("/receipts/42/archive", ["reason": "paid"])` sends a form the way an Inertia form does. In Kotlin, the data is `mapOf("reason" to "paid")`. Add `_method` with the value `patch` to the data for a route that takes PATCH, PUT, or DELETE, as in a Laravel form.
+- `errors` holds the validation errors of the last form sent, and `error("reason")` gives the one for a field. In Swift, declare `@ObservedObject var navigator: NativeNavigator`, so the screen draws again when they change.
+- `theme()` and `setTheme("dark")` read and change the app's Appearance setting, which the header, the tab bar, and the web pages follow.
+
+A pull on a screen that scrolls, such as a `List` or a column with `verticalScroll`, loads its props again, as it does for a web page; `pull_to_refresh = false` in the rule turns it off. A page with no screen registered opens as the web page, and so does every page in an app built before its screen existed, so keep the React or Vue page. Remove the rule and the page is a web page again, with no new build.
+
+With `save_offline = true` in its rule, a native page the user has already opened opens again while the server can't be reached, with the props it last had and a note that it's offline. The phone keeps the last 50 of these pages, for 7 days at most. Props can hold private data, so `save_offline` is `false` by default; set it only for pages that need it. Every other page shows the offline page.
+
+The app deletes the pages it kept when the shared `auth.user` is empty or belongs to someone else, as after logging out, so the next person to open the app offline doesn't see the last user's data. If your pages don't share `auth.user`, call `navigator.forgetPages()` in a screen, or `native.forgetPages()` in a web page, when the user logs out. Forms sent offline need the paid `offline` plugin.
 
 `lairport init --starter-kit=native` starts a new app with its login, register, dashboard, and profile, password, and appearance settings as native screens, and the rest of its pages on the web. Its screens show each thing a screen does: shared props, flash messages, validation errors, PATCH, PUT, and DELETE forms, a confirmation before deleting the account, fields that clear after a save, and a setting kept in the app.
 
