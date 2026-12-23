@@ -312,6 +312,18 @@ pub fn app_running(serial: &str, app_id: &str) -> bool {
         .is_ok_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
 }
 
+/// The device's ports that `adb reverse` maps to this machine, such as `tcp:8000`, or `None` when
+/// the device is not connected.
+pub fn reversed(serial: &str) -> Option<Vec<String>> {
+    let output = run_adb(&["-s", serial, "reverse", "--list"]).ok().filter(|output| output.status.success())?;
+    Some(parse_reversed(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Each line names the connection, the device's port, and this machine's.
+fn parse_reversed(list: &str) -> Vec<String> {
+    list.lines().filter_map(|line| line.split_whitespace().nth(1)).map(str::to_owned).collect()
+}
+
 /// Where emulators are found and how many there are.
 pub struct Avds {
     pub dir: PathBuf,
@@ -417,7 +429,7 @@ mod tests {
         assert_eq!(super::bluetooth_name("rename: x\n  Name: Pixel\n"), None, "`name: ` must start a word");
     }
 
-    use super::{Installed, notification_icons, parse_installed};
+    use super::{Installed, notification_icons, parse_installed, parse_reversed};
 
     #[test]
     fn reads_the_installed_build_from_dumpsys() {
@@ -430,6 +442,14 @@ mod tests {
         assert_eq!(parse_installed(&debug, "com.example.acme"), Some(Installed { version_code: 1, debuggable: true }));
         assert_eq!(parse_installed(dumpsys, "com.example.other"), None);
         assert_eq!(parse_installed("Unable to find package: com.example.acme\n", "com.example.acme"), None);
+    }
+
+    #[test]
+    fn reads_the_devices_ports_from_the_reverse_list() {
+        // A phone, then an emulator.
+        assert_eq!(parse_reversed("UsbFfs tcp:8000 tcp:8000\nUsbFfs tcp:6001 tcp:6002\n\n"), ["tcp:8000", "tcp:6001"]);
+        assert_eq!(parse_reversed("host-19 tcp:5173 tcp:5173\n"), ["tcp:5173"]);
+        assert!(parse_reversed("\n").is_empty());
     }
 
     #[test]

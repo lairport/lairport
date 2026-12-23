@@ -3573,6 +3573,81 @@ fn an_interrupt_while_ports_are_forwarded_removes_them() {
 
 #[cfg(unix)]
 #[test]
+fn usb_forwards_come_back_after_a_reconnect() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        "case \"$*\" in *dev*) exec sleep 300 ;; esac\necho 'tauri-cli 2.9.0'\n",
+    );
+    // Keeps its forwards in a file, and fails while the phone is `away`.
+    let (forwards, away) = (root.join("forwards"), root.join("away"));
+    fake_program(
+        &root.join("sdk/platform-tools/adb"),
+        &format!(
+            "if [ \"$1\" = devices ]; then printf 'List of devices attached\\nZY22J64W7V\\tdevice\\n'; exit; fi\n\
+             if [ -e '{away}' ]; then echo \"adb: device '$2' not found\" >&2; exit 1; fi\n\
+             case \"$3 $4\" in\n  \
+             'reverse --list') cat '{forwards}' ;;\n  \
+             'reverse --remove') sed -i.old \"/ $5 /d\" '{forwards}' ;;\n  \
+             'reverse '*) echo \"UsbFfs $4 $5\" >> '{forwards}' ;;\nesac\n",
+            away = away.display(),
+            forwards = forwards.display()
+        ),
+    );
+    let mut dev = cli(root);
+    dev.args(["dev", "android", "--no-server"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .env_remove("BROADCAST_CONNECTION");
+    let log = root.join("dev.log");
+    let mut child = in_background(&dev).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
+    let output = || std::fs::read_to_string(&log).unwrap();
+    let set = || std::fs::read_to_string(&forwards).unwrap_or_default().lines().count() == 2;
+    let restored = |times: usize| within(20, || output().matches("are forwarded again.").count() == times);
+
+    let first = within(30, set);
+    // As after `adb reverse --remove-all`, or a cable that was out for a moment.
+    std::fs::write(&forwards, "").unwrap();
+    let after_removal = restored(1) && set();
+    std::fs::write(&away, "").unwrap();
+    std::fs::write(&forwards, "").unwrap();
+    let said = within(20, || output().contains("ZY22J64W7V disconnected. Reconnect it to go on."));
+    // Another round, which says nothing new.
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    std::fs::remove_file(&away).unwrap();
+    let after_reconnect = restored(2) && set();
+    let code = interrupt(&mut child, libc::SIGINT);
+
+    assert!(first, "no forward was set: {}", output());
+    assert!(after_removal, "{}", output());
+    assert!(said, "{}", output());
+    assert!(after_reconnect, "{}", output());
+    assert_eq!(output().matches("disconnected.").count(), 1, "{}", output());
+    assert_eq!(code, Some(0), "{}", output());
+    assert_eq!(std::fs::read_to_string(&forwards).unwrap(), "", "the forwards are removed at the end");
+}
+
+#[test]
+fn port_in_use_on_127_0_0_1_stops_dev_and_names_the_program() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = other.local_addr().unwrap().port().to_string();
+    let dev = cli(root).args(["dev", "--port", &port]).timeout(std::time::Duration::from_secs(60)).assert();
+    let dev = dev
+        .code(1)
+        .stderr(predicate::str::contains("dev::port_in_use"))
+        .stderr(predicate::str::contains(format!("port {port} for the Laravel Rust server is already in use")));
+    // `ss` and `lsof` say who has it; Windows has neither.
+    if cfg!(unix) {
+        dev.stderr(predicate::str::contains(format!("(pid {})", std::process::id())));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn closing_the_terminal_stops_every_dev_process() {
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;

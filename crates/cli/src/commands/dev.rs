@@ -3,7 +3,7 @@
 //! 127.0.0.1 for the desktop, a phone over USB, an emulator, a simulator, or a tunnel.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -407,16 +407,24 @@ fn trusts_proxies(project: &Project) -> bool {
         .map_or(true, |app| crate::source::without_comments(&app, b"\"").contains("trust_proxies"))
 }
 
-/// The `adb reverse` commands that map the phone's server, Vite, and Reverb ports to this machine.
-fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
-    let Some(device) = &endpoints.usb else { return Vec::new() };
-    let adb = android::adb_path().display().to_string();
+/// The phone's server, Vite, and Reverb ports and this machine's for each, as adb writes them,
+/// such as `tcp:8000`.
+fn usb_ports(endpoints: &Endpoints) -> Vec<(String, String)> {
     let reverb = endpoints.reverb.as_ref().map(|reverb| (reverb.port, reverb.server_port));
     [(endpoints.port, endpoints.port), (endpoints.vite_port, endpoints.vite_port)]
         .into_iter()
         .chain(reverb)
+        .map(|(phone, here)| (format!("tcp:{phone}"), format!("tcp:{here}")))
+        .collect()
+}
+
+/// The `adb reverse` commands that map each of [`usb_ports`] to this machine.
+fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
+    let Some(device) = &endpoints.usb else { return Vec::new() };
+    let adb = android::adb_path().display().to_string();
+    usb_ports(endpoints)
+        .into_iter()
         .map(|(phone, here)| {
-            let (phone, here) = (format!("tcp:{phone}"), format!("tcp:{here}"));
             let args: Vec<&str> = if remove {
                 vec!["-s", &device.serial, "reverse", "--remove", &phone]
             } else {
@@ -427,6 +435,43 @@ fn reverse(endpoints: &Endpoints, remove: bool) -> Vec<Process> {
             process
         })
         .collect()
+}
+
+/// Sets the forwards again when the phone lost them, as it does when its cable is unplugged, and
+/// says when it goes away and comes back. Dropping the returned [`signals::Finally`] ends this.
+fn watch_usb(project: &Project, endpoints: &Endpoints) -> Result<Option<signals::Finally>> {
+    let Some(device) = endpoints.usb.clone() else { return Ok(None) };
+    let phone_ports = usb_ports(endpoints).into_iter().map(|(phone, _)| phone);
+    let mut forwards: Vec<(String, Command)> =
+        phone_ports.zip(reverse(endpoints, false).iter().map(|forward| forward.command(project))).collect();
+    let (stop, stopped) = mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        let mut away = false;
+        while stopped.recv_timeout(Duration::from_secs(3)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let Some(set) = android::reversed(&device.serial) else {
+                if !away {
+                    ui::warn(format!("{} disconnected. Reconnect it to go on.", device.name));
+                }
+                away = true;
+                continue;
+            };
+            let mut missing = forwards.iter_mut().filter(|(phone, _)| !set.contains(phone)).peekable();
+            if !away && missing.peek().is_none() {
+                continue;
+            }
+            // Not `Process::run`: it registers a cleanup, which would wait forever for the one that
+            // joins this thread. A forward that fails is tried again in the next round.
+            if missing.all(|(_, forward)| output_within(forward, QUERY_LIMIT).is_ok_and(|out| out.status.success())) {
+                ui::info(format!("The ports of {} are forwarded again.", device.name));
+                away = false;
+            }
+        }
+    });
+    signals::finally(move || {
+        drop(stop);
+        let _ = thread.join();
+    })
+    .map(Some)
 }
 
 /// This machine's address on the network a phone is likely on, and its interface.
@@ -501,14 +546,25 @@ fn server_port(env: &std::collections::HashMap<String, String>, config: &Config,
     })
 }
 
-fn ensure_free(port: u16, what: &str, flag: &str) -> Result<()> {
-    if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+/// The addresses `localhost` can mean. A server on one of them has the port, even where macOS still
+/// lets another program listen on `0.0.0.0`.
+const LOCALHOST: [IpAddr; 2] = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
+
+/// Fails when a program answers on `port` at one of `addresses`, or `0.0.0.0` can't have it.
+fn ensure_free(port: u16, addresses: &[IpAddr], what: &str, flag: &str) -> Result<()> {
+    let answers = |address: &IpAddr| {
+        TcpStream::connect_timeout(&SocketAddr::new(*address, port), Duration::from_millis(200)).is_ok()
+    };
+    if !addresses.iter().any(answers) && TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok() {
         return Ok(());
     }
+    let stop = match port_owner(port) {
+        Some(owner) => format!("stop {owner}, which listens on {port}"),
+        None => format!("stop whatever is listening on {port} (such as `laravel dev`)"),
+    };
     Err(miette!(
         code = "dev::port_in_use",
-        help =
-            format!("stop whatever is listening on {port} (such as `laravel dev`), or choose another port with {flag}"),
+        help = format!("{stop}, or choose another port with {flag}"),
         "port {port} for the {what} is already in use"
     ))
 }
@@ -539,10 +595,13 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         stop_orphans(&project);
         let marker = project.mark_dev_running(args.platform.map_or("web", Platform::tauri))?;
         if !args.no_server {
-            ensure_free(server_port(&project.env(), &config, &args)?, "Laravel Rust server", "--port")?;
+            let port = server_port(&project.env(), &config, &args)?;
+            ensure_free(port, &LOCALHOST, "Laravel Rust server", "--port")?;
             if args.tunnel.is_none() && own.is_none() {
+                // Another project's Vite on `::1` only gets a warning, below.
                 ensure_free(
                     config.dev.vite_port,
+                    &LOCALHOST[..1],
                     "Vite dev server",
                     &format!("dev.vite_port in {}", project.config_file()),
                 )?;
@@ -623,7 +682,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             ));
         }
         if let Some(reverb) = endpoints.reverb.as_ref().filter(|reverb| reverb.started) {
-            ensure_free(reverb.server_port, "Reverb server", "REVERB_SERVER_PORT in .env")?;
+            ensure_free(reverb.server_port, &LOCALHOST, "Reverb server", "REVERB_SERVER_PORT in .env")?;
         }
     }
 
@@ -665,6 +724,8 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     for forward in reverse(&endpoints, false) {
         forward.run(&project)?;
     }
+    // Dropped before the forwards, so it can't put them back once they are removed.
+    let _usb = watch_usb(&project, &endpoints)?;
 
     // Show the exact Tauri command, as build does, so the device it targets is visible.
     if let Some(platform) = args.platform
@@ -942,7 +1003,8 @@ fn port_owner(port: u16) -> Option<String> {
         (command, pid)
     } else {
         let listing = run("ss", &["-Hltnp", &format!("sport = :{port}")])?;
-        let users = listing.lines().find(|line| line.contains("[::"))?.split("users:((\"").nth(1)?;
+        // Another user's program is listed without its name.
+        let users = listing.lines().find_map(|line| line.split("users:((\"").nth(1))?;
         let (command, rest) = users.split_once('"')?;
         let pid = rest.split("pid=").nth(1)?.split(',').next()?.to_owned();
         (command.to_owned(), pid)
@@ -1493,6 +1555,15 @@ mod tests {
         for answer in ["200 OK", "302 Found\r\nLocation: http://127.0.0.1:1/login", "404 Not Found", "500 Oops"] {
             assert_eq!(problem(answer), None, "{answer}");
         }
+    }
+
+    #[test]
+    fn port_in_use_on_ipv6_localhost_leaves_vite_alone() {
+        // A machine without IPv6 has nothing to check.
+        let Ok(other) = std::net::TcpListener::bind("[::1]:0") else { return };
+        let port = other.local_addr().unwrap().port();
+        assert!(super::ensure_free(port, &super::LOCALHOST, "Laravel Rust server", "--port").is_err());
+        assert!(super::ensure_free(port, &super::LOCALHOST[..1], "Vite dev server", "dev.vite_port").is_ok());
     }
 
     #[test]
