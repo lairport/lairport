@@ -654,6 +654,8 @@ final class LairportScreens: LairportScreenHost {
         return "`\(keys.joined(separator: "."))` in its props: \(context.debugDescription)"
     }
 
+    var view: UIView? { host.viewIfLoaded }
+
     func hide() {
         host.view.isHidden = true
         model.shown = nil

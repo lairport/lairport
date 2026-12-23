@@ -354,6 +354,29 @@ func lairportRules(_ data: Data) -> [LairportRule]? {
 
 class LairportVisitArgs: Decodable {
     let url: String
+    /// Whether the visit is a step to a new page, not a tab, a reload, or a page that replaces this one.
+    let animate: Bool?
+}
+
+/// How a page looked as the user left it, and the look of the app at that time.
+struct LairportPicture {
+    let page: URL
+    let view: UIView
+    let size: CGSize
+    let style: UIUserInterfaceStyle
+}
+
+/// A step from `page` to a new page, or to the one before it.
+struct LairportTurn {
+    let page: URL
+    /// The page Back returns to, or nil for a new page.
+    let back: URL?
+    /// `page` as it looked, or for a swipe the page under it.
+    let picture: UIView
+    var swiped = false
+    /// For a swipe, whether the page under it has drawn, and whether `page` has left the screen.
+    var drew = false
+    var out = false
 }
 
 class LairportPageArgs: Decodable {
@@ -391,6 +414,8 @@ protocol LairportScreenHost: AnyObject {
     /// `refreshable` is the page's `pull_to_refresh`.
     func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool
     func hide()
+    /// The view the screens draw in, which moves with the page.
+    var view: UIView? { get }
 }
 
 class LairportThemeArgs: Decodable {
@@ -578,7 +603,7 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
     }
 }
 
-class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdaptivePresentationControllerDelegate {
+class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdaptivePresentationControllerDelegate, UIGestureRecognizerDelegate {
     private let tabs: [LairportTab] = [
         TABS
     ]
@@ -633,6 +658,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var backdrop: UIView?
     private var nextBackdrop: (path: String, picture: UIView)?
     private var loadFailures: LairportLoadFailures?
+    // A swipe from the edge goes back, with or without `[header]`. WebKit's own gesture skips history
+    // entries, the tabs' stacks, and the page's `native.app.onBack` handlers.
+    private let swipe = UIScreenEdgePanGestureRecognizer()
+    // The last pages the user left, which show under the page as a swipe moves it. One can take
+    // 12 MB, so only five stay.
+    private var pictures: [LairportPicture] = []
+    // The step to another page that is on its way, and the picture on screen for it.
+    private var turn: LairportTurn?
+    private var cover: UIView?
+    private var coverDeadline: DispatchWorkItem?
     private var onTabPage = false
     private var keyboardOpen = false
     private var toTop: NSLayoutConstraint?
@@ -657,9 +692,12 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self?.hideScannerCancel()
             self?.pageButtons = nil
             self?.drawButtons()
+            // A full load has no motion, but a swipe's picture stays until the page has loaded.
+            if self?.turn?.swiped != true { self?.endMotion() }
             // The page is in the history now, so it goes on its tab's stack.
             DispatchQueue.main.async { self?.follow() }
         }, finished: { [weak self] in
+            self?.pageDrew()
             self?.reopenPage()
         }, left: { [weak self] in
             // A page the user or a tapped notification opens wins over the last one.
@@ -672,6 +710,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         DispatchQueue.main.async { self.applyTheme() }
 
         refresh.addTarget(self, action: #selector(pulled), for: .valueChanged)
+        swipe.addTarget(self, action: #selector(swiped))
+        swipe.edges = rightToLeft ? .right : .left
+        swipe.delegate = self
+        // Around the page rather than on it, so it works over a native screen too.
+        webview.superview?.addGestureRecognizer(swipe)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(forgetPictures), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         // The keyboard covers the tab bar rather than the page sitting above both.
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardShown), name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -943,6 +988,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         // gives its address but still shows the connect page, which keeps its look until then.
         if onConnectPage(webview.backForwardList.currentItem?.url ?? url) {
             webview.scrollView.refreshControl = nil
+            endMotion()
+            forgetPictures()
             if let sheet = sheet {
                 sheet.dismiss(animated: false)
                 restore(webview)
@@ -968,6 +1015,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         let history = webview.backForwardList
         let arriving = webview.isLoading && history.currentItem?.url != url
         let replaced = arriving ? nil : replacedPage(url, in: history)
+        let wentBack = lastPage.map { history.backList.count < $0.index } ?? false
         if !arriving { lastPage = (history.backList.count, url) }
         let path = url.path
         let page = path.isEmpty ? "/" : path
@@ -981,12 +1029,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if rule?.modal ?? false {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
             tabTapped = false
+            endMotion()
             present(webview, page: page)
             return drawButtons()
         }
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         leaveSheet(webview)
+        if !arriving { coverOldPage(url, wentBack: wentBack) }
 
         let current = elsewhere ? nil : tab(for: page)
         if let current = current {
@@ -1008,14 +1058,23 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             let root = segments(page).count == segments(tabs[current].path).count || url == tabLanding
             stacks[current] = stacked(url, on: stacks[current] ?? [], root: root, replaced: replaced != nil)
         }
-        // A tab's own page is the bottom of its stack, so it has no Back, as the tab bar is the way out,
-        // except the first tab's in an app that picks its server, where Back returns to the connect page.
-        // Off a tab, WebKit's own canGoBack skips entries a page added without a tap, such as a tab's
-        // visit, so it reads the whole list instead.
-        let canGoBack = current.map { (stacks[$0]?.count ?? 0) > 1 || (picksServer && $0 == 0) }
-            ?? !webview.backForwardList.backList.isEmpty
-        drawHeader(rule, back: canGoBack, elsewhere: elsewhere)
+        drawHeader(rule, back: canGoBack(), elsewhere: elsewhere)
         drawTabBar()
+    }
+
+    // Whether the page has a Back, in the header and as a swipe. A tab's own page is the bottom of
+    // its stack, so it has none, as the tab bar is the way out, except the first tab's in an app that
+    // picks its server, where Back returns to the connect page. Off a tab, WebKit's own canGoBack
+    // skips entries a page added without a tap, such as a tab's visit, so it reads the whole list
+    // instead.
+    private func canGoBack() -> Bool {
+        guard let webview = webview, let url = webview.url else { return false }
+        let pages = webview.backForwardList
+        if onConnectPage(pages.currentItem?.url ?? url) { return false }
+        // Only the connect page can be behind an offline page that shows before the server's first.
+        if url.scheme == "lairport" && appOrigin == nil { return picksServer }
+        guard let tab = currentTab else { return !pages.backList.isEmpty }
+        return (stacks[tab]?.count ?? 0) > 1 || (picksServer && tab == 0)
     }
 
     // The page whose place in the history `url` took, as an Inertia visit with `replace` does. A
@@ -1034,6 +1093,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         routeValues.removeAll()
         tabLanding = nil
         nextBackdrop = nil
+        endMotion()
+        forgetPictures()
         backdrop?.subviews.forEach { $0.removeFromSuperview() }
         follow()
     }
@@ -1057,8 +1118,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         guard appOrigin == nil, let to = offlinePage() else { return }
         let page = to.path.isEmpty ? "/" : to.path
         currentTab = tab(for: page)
-        // Only the connect page can be behind it.
-        drawHeader(rule(for: page), back: picksServer)
+        drawHeader(rule(for: page), back: canGoBack())
         drawTabBar()
     }
 
@@ -1486,7 +1546,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // `@lairport/core` says where each Inertia visit goes before it leaves, so a sheet can open
-    // over a picture of the page it leaves.
+    // over a picture of the page it leaves, and a new page can slide in over one.
     @objc public func visiting(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LairportVisitArgs.self)
         invoke.resolve()
@@ -1495,8 +1555,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         // land before an asynchronous snapshot would finish.
         let picture = {
             guard let webview = self.webview, self.sheet == nil,
-                let path = URL(string: args.url, relativeTo: webview.url)?.path,
-                self.rule(for: path)?.modal ?? false,
+                let path = URL(string: args.url, relativeTo: webview.url)?.path else { return }
+            let modal = self.rule(for: path)?.modal ?? false
+            self.leavePage(for: args.url, animate: args.animate == true && !modal)
+            guard modal,
                 let view = webview.snapshotView(afterScreenUpdates: false) else { return }
             self.nextBackdrop = (path.isEmpty ? "/" : path, view)
         }
@@ -1522,10 +1584,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         DispatchQueue.main.async {
             if signedOut && !self.guest { self.forgetPage() }
             self.guest = signedOut
+            // A native page has drawn once its screen shows.
+            if let url = self.webview?.url, !self.hasScreen(url) { self.pageDrew() }
         }
         guard screens != nil else { return }
         if signedOut { forgetPages() }
         DispatchQueue.main.async { self.showScreen() }
+    }
+
+    private func hasScreen(_ url: URL) -> Bool {
+        screens != nil && url != webPage && (rule(for: url.path)?.native ?? false)
     }
 
     private func forgetPages() {
@@ -1568,6 +1636,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             } else {
                 self.hideScreen()
             }
+            self.pageDrew()
         }
     }
 
@@ -1797,10 +1866,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // The header's Back lets the page's own `native.app.onBack` handlers take it first, such as to
-    // close a menu.
+    // close a menu. A page that a swipe moved then slides back into place.
     @objc private func back() {
         webview?.evaluateJavaScript("window.__lairportBack ? window.__lairportBack() === true : false") { [weak self] taken, _ in
-            if (taken as? Bool) != true { self?.goBack() }
+            guard let self = self else { return }
+            if (taken as? Bool) == true {
+                self.putPageBack()
+            } else {
+                self.goBack()
+            }
         }
     }
 
@@ -1808,6 +1882,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // page keeps its scroll position.
     private func goBack() {
         guard let webview = webview else { return }
+        slideBack()
         // The offline page is in no stack, and the page before it is the last one that loaded.
         if webview.url?.scheme == "lairport" { return historyBack() }
         guard let tab = currentTab, var stack = stacks[tab], stack.count > 1 else {
@@ -1827,6 +1902,216 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // tap, which every visit a tab or Back starts is.
     private func historyBack() {
         webview?.evaluateJavaScript("history.back()")
+    }
+
+    // The page Back returns to: the one before it in its tab's stack, or else in the history.
+    private func pageBehind() -> URL? {
+        if webview?.url?.scheme != "lairport", let tab = currentTab, let stack = stacks[tab], stack.count > 1 {
+            return stack[stack.count - 2]
+        }
+        return webview?.backForwardList.backItem?.url
+    }
+
+    private var rightToLeft: Bool { webview?.effectiveUserInterfaceLayoutDirection == .rightToLeft }
+
+    // The WebView, and the native screen over it.
+    private func pageViews() -> [UIView] { [webview, screens?.view].compactMap { $0 } }
+
+    // The page as it looks now, with a native screen over it, for motion and swipes. The system's
+    // Reduce Motion turns both off, and then a swipe still goes back as the finger lifts.
+    private func takePicture() -> UIView? {
+        guard !UIAccessibility.isReduceMotionEnabled, sheet == nil, cover == nil,
+            let webview = webview, let parent = webview.superview, !webview.frame.isEmpty else { return nil }
+        let picture = parent.resizableSnapshotView(from: webview.frame, afterScreenUpdates: false, withCapInsets: .zero)
+        picture?.frame = webview.frame
+        return picture
+    }
+
+    // A visit is on its way, so the page's picture is taken before it changes.
+    private func leavePage(for url: String, animate: Bool) {
+        guard let webview = webview, let page = webview.url else { return }
+        let picture = takePicture()
+        if let picture = picture {
+            dropOldPictures()
+            pictures.removeAll { $0.page == page }
+            pictures.append(LairportPicture(
+                page: page, view: picture, size: webview.window?.bounds.size ?? .zero, style: webview.traitCollection.userInterfaceStyle))
+            if pictures.count > 5 { pictures.removeFirst() }
+        }
+        // Back can start a visit of its own.
+        if let back = turn?.back, back.absoluteString == url { return }
+        endMotion()
+        if animate, let picture = picture {
+            turn = LairportTurn(page: page, back: nil, picture: picture)
+        }
+    }
+
+    // A picture in the other theme, or in another size after the screen turned, is of no use.
+    private func dropOldPictures() {
+        let size = webview?.window?.bounds.size ?? .zero
+        let style = webview?.traitCollection.userInterfaceStyle
+        pictures.removeAll { $0.size != size || $0.style != style }
+    }
+
+    @objc private func forgetPictures() {
+        pictures.removeAll()
+    }
+
+    // Inertia changes the address before it draws the page, so until then the old page's picture
+    // covers the WebView. A redirect to the same path is no step, nor is one to another page than Back
+    // asked for.
+    private func coverOldPage(_ url: URL, wentBack: Bool) {
+        guard let turn = turn, !turn.swiped, cover == nil, turn.page != url else { return }
+        let step = turn.back.map { $0 == url } ?? (!wentBack && turn.page.path != url.path)
+        guard step else { return endMotion() }
+        cover = turn.picture
+        placeCoverOver()
+        uncoverSoon()
+    }
+
+    // Over the page, and under the header and the tab bar.
+    private func placeCoverOver() {
+        guard let cover = cover, let webview = webview, let parent = webview.superview else { return }
+        let top = pageViews().last { $0.superview === parent } ?? webview
+        parent.insertSubview(cover, aboveSubview: top)
+    }
+
+    // A page that never says it has drawn shows after a second, without motion.
+    private func uncoverSoon() {
+        let deadline = DispatchWorkItem { [weak self] in self?.endMotion() }
+        coverDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: deadline)
+    }
+
+    // The new page has drawn: it slides in over the old one, or on Back the old one slides out.
+    private func pageDrew() {
+        guard let started = turn, let url = webview?.url, url != started.page else { return }
+        if cover == nil { follow() }
+        guard let turn = turn, let cover = cover, let webview = webview, let parent = cover.superview else { return }
+        if turn.swiped {
+            self.turn?.drew = true
+            if turn.out { slide(0.15) { cover.alpha = 0 } }
+            return
+        }
+        coverDeadline?.cancel()
+        self.turn = nil
+        if turn.back == nil {
+            parent.insertSubview(cover, belowSubview: webview)
+            movePage(1)
+            slide(0.35) { self.movePage(0) }
+        } else {
+            let width = parent.bounds.width * (rightToLeft ? -1 : 1)
+            pageViews().forEach { $0.transform = CGAffineTransform(translationX: -0.3 * width, y: 0) }
+            slide(0.35) {
+                self.pageViews().forEach { $0.transform = .identity }
+                cover.transform = CGAffineTransform(translationX: width, y: 0)
+            }
+        }
+    }
+
+    // How far the page is off the screen, from 0 to 1, over the picture, which moves less, as in
+    // other iOS apps.
+    private func movePage(_ share: CGFloat) {
+        guard let cover = cover, let parent = cover.superview else { return }
+        let width = parent.bounds.width * (rightToLeft ? -1 : 1)
+        pageViews().forEach { $0.transform = CGAffineTransform(translationX: share * width, y: 0) }
+        cover.transform = CGAffineTransform(translationX: -0.3 * (1 - share) * width, y: 0)
+    }
+
+    private func slide(_ seconds: TimeInterval, _ changes: @escaping () -> Void) {
+        let moved = cover
+        UIView.animate(withDuration: seconds, delay: 0, options: .curveEaseOut, animations: changes) { [weak self] _ in
+            if let self = self, self.cover === moved { self.endMotion() }
+        }
+    }
+
+    // The page is in place, with no picture over or under it.
+    private func endMotion() {
+        turn = nil
+        coverDeadline?.cancel()
+        coverDeadline = nil
+        guard let cover = cover else { return }
+        self.cover = nil
+        for view in pageViews() + [cover] {
+            view.layer.removeAllAnimations()
+            view.transform = .identity
+        }
+        cover.alpha = 1
+        cover.removeFromSuperview()
+    }
+
+    // Not in a sheet, on the connect page, or where the header would show no Back.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        sheet == nil && cover == nil && canGoBack()
+    }
+
+    // The page and a native screen scroll only once the touch turns out not to be a swipe back.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer is UIPanGestureRecognizer
+    }
+
+    @objc private func swiped() {
+        guard let parent = swipe.view, parent.bounds.width > 0 else { return }
+        let way: CGFloat = rightToLeft ? -1 : 1
+        let share = min(max(swipe.translation(in: parent).x * way / parent.bounds.width, 0), 1)
+        switch swipe.state {
+        case .began:
+            startSwipe(in: parent)
+            movePage(share)
+        case .changed:
+            movePage(share)
+        case .ended:
+            // Past a third of the page, or a flick.
+            let speed = swipe.velocity(in: parent).x * way
+            if speed > 500 || (share > 1.0 / 3 && speed > -500) {
+                if cover != nil { uncoverSoon() }
+                back()
+            } else {
+                putPageBack()
+            }
+        default:
+            putPageBack()
+        }
+    }
+
+    // The page before this one, as the user left it, goes under the page. Without its picture,
+    // there is only the page's color.
+    private func startSwipe(in parent: UIView) {
+        endMotion()
+        guard !UIAccessibility.isReduceMotionEnabled, let webview = webview, let page = webview.url,
+            webview.superview === parent else { return }
+        dropOldPictures()
+        let behind = pageBehind()
+        let blank = UIView(frame: webview.frame)
+        blank.backgroundColor = webview.backgroundColor
+        let picture = pictures.last(where: { $0.page == behind })?.view ?? blank
+        turn = LairportTurn(page: page, back: behind, picture: picture, swiped: true)
+        cover = picture
+        parent.insertSubview(picture, belowSubview: webview)
+    }
+
+    private func putPageBack() {
+        guard turn?.swiped == true else { return }
+        coverDeadline?.cancel()
+        slide(0.25) { self.movePage(0) }
+    }
+
+    // Back is on its way. After a swipe the page moves the rest of the way out, and the picture
+    // takes its place until the page before it has drawn. After a tap it slides out once that page
+    // has drawn.
+    private func slideBack() {
+        if let cover = cover, turn?.swiped == true {
+            UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut, animations: { self.movePage(1) }) { [weak self] _ in
+                guard let self = self, self.cover === cover, let turn = self.turn else { return }
+                if turn.drew { return self.endMotion() }
+                self.turn?.out = true
+                self.placeCoverOver()
+                self.pageViews().forEach { $0.transform = .identity }
+            }
+        } else if let page = webview?.url, let behind = pageBehind(), let picture = takePicture() {
+            endMotion()
+            turn = LairportTurn(page: page, back: behind, picture: picture)
+        }
     }
 
     private func segments(_ path: String) -> [Substring] {
@@ -2060,7 +2345,11 @@ class ConnectBarsArgs {
 @InvokeArg
 class VisitArgs {
     var url: String = ""
+    var animate: Boolean = false
 }
+
+/// A step from `page` to a new page, or to `back`, the one before it.
+class Turn(val page: String, val back: String?)
 
 @InvokeArg
 class ShareArgs {
@@ -2213,6 +2502,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var sheetBar: MaterialToolbar? = null
     private var backdrop: ImageView? = null
     private var nextBackdrop: Pair<String, Bitmap>? = null
+    // The step to another page that is on its way, which moves that page in.
+    private var turn: Turn? = null
     private var barColor = Color.WHITE
     // The connect page's own color behind the status and navigation bars, such as the
     // introduction's navy, until a server's page loads.
@@ -2251,6 +2542,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         sheetBar = null
         backdrop = null
         nextBackdrop = null
+        turn = null
         lastPage = null
         keyboardOpen = false
         screenShown = false
@@ -2523,6 +2815,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             return taken
         }
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            // A full load has no motion.
+            turn = null
             pageButtons = null
             drawButtons()
             tauri.onPageStarted(view, url, favicon)
@@ -2750,6 +3044,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             refresh?.isEnabled = false
             hideScreen()
             closeSheet()
+            turn = null
             currentTab = null
             stacks.clear()
             tabLanding = null
@@ -2770,6 +3065,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val history = webView.copyBackForwardList()
         val arriving = webView.progress < 100 && history.currentItem?.url != page
         val replaced = if (arriving) null else replacedPage(page, history)
+        val wentBack = lastPage?.let { history.currentIndex < it.first } ?: false
         if (!arriving) lastPage = history.currentIndex to page
         val path = Uri.parse(page).path ?: "/"
         val rule = rule(path)
@@ -2779,12 +3075,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (rule.modal) {
             // A tab whose page opens in a sheet, such as Add, stays on the tab under the sheet.
             tabTapped = false
+            turn = null
             present(webView, path)
             return drawButtons()
         }
         // A page that isn't a sheet, such as where a form in the sheet redirects to, opens under
         // it as the sheet closes.
         closeSheet()
+        if (!arriving) movePageIn(page, wentBack)
         val current = if (elsewhere) null else tabFor(path)
         if (current != null) parameters(tabs[current].path, path)?.let { routeValues.putAll(it) }
         if (tabTapped) {
@@ -2808,6 +3106,30 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         drawTabBar()
     }
 
+    // A new page moves a short way in with a fade, and on Back the page before it comes from the other
+    // side. There is no picture of the old page, because drawing one is slow on cheaper phones. The
+    // delay gives Inertia time to draw the page, whose address comes first. A redirect to the same
+    // path is no step, nor is one to another page than Back asked for.
+    private fun movePageIn(page: String, wentBack: Boolean) {
+        val turn = turn ?: return
+        if (page == turn.page) return
+        this.turn = null
+        val step = if (turn.back != null) page == turn.back else !wentBack && Uri.parse(page).path != Uri.parse(turn.page).path
+        val frame = frame ?: return
+        if (!step || !animates()) return
+        val rightToLeft = frame.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val distance = 30 * activity.resources.displayMetrics.density
+        frame.animate().cancel()
+        frame.alpha = 0f
+        frame.translationX = if ((turn.back == null) != rightToLeft) distance else -distance
+        frame.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(250)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    // "Remove animations" in the phone's settings sets this scale to 0 too.
+    private fun animates(): Boolean =
+        android.provider.Settings.Global.getFloat(activity.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+
     // The page whose place in the history `url` took, as an Inertia visit with `replace` does. A
     // page added to a full history also gets the last place, but then the last page is before it.
     private fun replacedPage(url: String, history: WebBackForwardList): String? {
@@ -2824,6 +3146,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         routeValues.clear()
         tabLanding = null
         nextBackdrop = null
+        turn = null
         backdrop?.setImageDrawable(null)
         webView?.let { follow(it) }
     }
@@ -2988,7 +3311,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     // `@lairport/core` says where each Inertia visit goes before it leaves, so a sheet can open
-    // over a picture of the page it leaves.
+    // over a picture of the page it leaves, and a new page can move in.
     @Command
     fun visiting(invoke: Invoke) {
         val args = invoke.parseArgs(VisitArgs::class.java)
@@ -2998,6 +3321,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val webView = webView ?: return@runOnUiThread
             val target = runCatching { java.net.URI(webView.url).resolve(args.url) }.getOrNull() ?: return@runOnUiThread
             val path = target.path?.ifEmpty { "/" } ?: "/"
+            val page = webView.url
+            // Back can start a visit of its own, which keeps its motion.
+            if (turn?.back == null || turn?.back != args.url) {
+                turn = if (args.animate && page != null && sheet == null && !rule(path).modal) Turn(page, null) else null
+            }
             if (sheet != null || !rule(path).modal || webView.width == 0 || webView.height == 0) return@runOnUiThread
             val picture = Bitmap.createBitmap(webView.width, webView.height, Bitmap.Config.ARGB_8888)
             webView.draw(Canvas(picture))
@@ -3320,7 +3648,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                     if (picksServer) changeServer(webView) else leave()
                 // The page's own history.go, because Chromium's goBackOrForward skips entries a page
                 // added without a tap, which every visit a tab starts is.
-                history.currentIndex + steps >= 0 -> webView.evaluateJavascript("history.go($steps)", null)
+                history.currentIndex + steps >= 0 -> {
+                    if (sheet == null) turn = Turn(page.toString(), previous)
+                    webView.evaluateJavascript("history.go($steps)", null)
+                }
                 sheet != null -> openFirstTab(webView)
                 else -> leave()
             }
@@ -3345,6 +3676,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (stack.size > 1) {
             stacks[tab] = stack.dropLast(1)
             val page = stack[stack.size - 2]
+            turn = webView.url?.let { Turn(it, page) }
             // The WebView's own history keeps the page's scroll position, so it goes back when it agrees.
             if (previous == page) webView.evaluateJavascript("history.back()", null) else visit(webView, page, false)
             return true

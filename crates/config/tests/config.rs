@@ -3150,6 +3150,79 @@ fn the_desktop_app_names_itself_in_its_user_agent() {
     assert!(config.user_agent_marker("ios").contains("(ios; header; tabs; actions; lairport/"));
 }
 
+/// iPhones had no swipe back, and an app without `[header]` no Back at all.
+#[test]
+fn a_swipe_from_the_edge_goes_back_on_ios() {
+    // Without `[header]` and `[[tabs]]` too.
+    for toml in [MINIMAL.to_owned(), format!("{FULL}\n[header]\n")] {
+        let ios = Config::parse(&toml, "lairport.toml").unwrap().ios_plugin();
+        assert!(ios.contains("private let swipe = UIScreenEdgePanGestureRecognizer()"), "{ios}");
+        // WebKit's own gesture skips the tabs' stacks and the page's handlers.
+        assert!(!ios.contains("allowsBackForwardNavigationGestures"), "{ios}");
+        let load = between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n");
+        assert!(load.contains("swipe.edges = rightToLeft ? .right : .left"), "{load}");
+        assert!(load.contains("webview.superview?.addGestureRecognizer(swipe)"), "{load}");
+        let begins = between(&ios, "    func gestureRecognizerShouldBegin(", "\n    }\n");
+        assert!(begins.contains("sheet == nil && cover == nil && canGoBack()"), "{begins}");
+        let rule = between(&ios, "    private func canGoBack() -> Bool {", "\n    }\n");
+        assert!(rule.contains("if onConnectPage(pages.currentItem?.url ?? url) { return false }"), "{rule}");
+        assert!(rule.contains("(stacks[tab]?.count ?? 0) > 1 || (picksServer && tab == 0)"), "{rule}");
+        let follow = between(&ios, "    private func follow() {", "\n    }\n");
+        assert!(follow.contains("drawHeader(rule, back: canGoBack(), elsewhere: elsewhere)"), "{follow}");
+
+        let swiped = between(&ios, "    @objc private func swiped() {", "\n    }\n");
+        let ended = between(swiped, "case .ended:", "default:");
+        assert!(ended.contains("                back()\n"), "{ended}");
+        assert!(ended.contains("putPageBack()"), "a short swipe: {ended}");
+        // The page's `onBack` handlers are asked, and the page slides back when one takes it.
+        let back = between(&ios, "    @objc private func back() {", "\n    }\n");
+        let asked = back.find("window.__lairportBack()").unwrap();
+        assert!(asked < back.find("self.putPageBack()").unwrap(), "{back}");
+        assert!(back.find("self.putPageBack()").unwrap() < back.find("self.goBack()").unwrap(), "{back}");
+    }
+}
+
+/// Every page changed at once, so a step to a new page and one back looked the same.
+#[test]
+fn a_new_page_moves_in_unless_the_phone_reduces_motion() {
+    let config = Config::parse(&format!("{FULL}\n[header]\n"), "lairport.toml").unwrap();
+    let ios = config.ios_plugin();
+    // An older `@lairport/core` doesn't send it.
+    assert!(between(&ios, "class LairportVisitArgs: Decodable {", "\n}\n").contains("let animate: Bool?"));
+    let visiting = between(&ios, "    @objc public func visiting(", "\n    }\n");
+    assert!(visiting.contains("animate: args.animate == true && !modal"), "{visiting}");
+    let picture = between(&ios, "    private func takePicture() -> UIView? {", "\n    }\n");
+    assert!(picture.contains("!UIAccessibility.isReduceMotionEnabled, sheet == nil"), "{picture}");
+    let swipe = between(&ios, "    private func startSwipe(", "\n    }\n");
+    assert!(swipe.contains("guard !UIAccessibility.isReduceMotionEnabled"), "{swipe}");
+    let leave = between(&ios, "    private func leavePage(", "\n    }\n");
+    assert!(leave.contains("if pictures.count > 5 { pictures.removeFirst() }"), "{leave}");
+    let old = between(&ios, "    private func dropOldPictures() {", "\n    }\n");
+    assert!(old.contains("$0.size != size || $0.style != style"), "{old}");
+    assert!(ios.contains("#selector(forgetPictures), name: UIApplication.didReceiveMemoryWarningNotification"));
+    let forget = between(&ios, "    private func forgetNavigation() {", "\n    }\n");
+    assert!(forget.contains("forgetPictures()"), "another user: {forget}");
+    // A page that never says it has drawn doesn't leave the picture on screen.
+    let soon = between(&ios, "    private func uncoverSoon() {", "\n    }\n");
+    assert!(soon.contains("self?.endMotion()") && soon.contains(".now() + 1,"), "{soon}");
+    assert!(between(&ios, "    private func coverOldPage(", "\n    }\n").contains("uncoverSoon()"));
+
+    let android = config.android_plugin();
+    assert!(between(&android, "class VisitArgs {", "\n}\n").contains("var animate: Boolean = false"));
+    let visiting = between(&android, "    fun visiting(", "\n    }\n");
+    assert!(visiting.contains("if (args.animate && page != null && sheet == null && !rule(path).modal)"), "{visiting}");
+    let moves = between(&android, "    private fun movePageIn(", "\n    }\n");
+    assert!(moves.contains("if (!step || !animates()) return"), "{moves}");
+    assert!(moves.contains("frame.animate().alpha(1f).translationX(0f)"), "{moves}");
+    assert!(!moves.contains("Bitmap"), "drawing the page is slow on cheap phones: {moves}");
+    assert!(android.contains("Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f"), "{android}");
+    // Back moves the other way, but not to the first tab, which is a tab switch.
+    let back = between(&android, "    private fun backInTab(", "\n    }\n");
+    let step = back.find("turn = webView.url?.let { Turn(it, page) }").unwrap();
+    assert!(step < back.find("if (tab == 0) return false").unwrap(), "{back}");
+    assert_eq!(back.matches("Turn(").count(), 1, "{back}");
+}
+
 /// iOS knew six errors, so a bad certificate left a blank page, and neither phone told a broken
 /// certificate or a server that is down from a phone that is offline.
 #[test]
