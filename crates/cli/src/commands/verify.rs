@@ -15,7 +15,7 @@ use crate::commands::sync;
 use crate::process::read_lines;
 use crate::project::Project;
 use crate::tauri::PackageManager;
-use crate::{Platform, VerifyArgs, android, ui};
+use crate::{Platform, VerifyArgs, android, ios, ui};
 
 const RUNNER: &str = include_str!("../../verify/verify.mjs");
 const DRIVER: &str = include_str!("../../verify/driver.js");
@@ -111,6 +111,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
         "device": device,
         "lairport": std::env::current_exe().into_diagnostic()?,
         "adb": android::adb_path(),
+        "xcrun": ios::xcrun(),
         "chrome": chrome,
         "paths": paths,
         "dark": args.dark,
@@ -260,6 +261,12 @@ fn pick(args: &VerifyArgs) -> Result<(Target, Option<Device>)> {
     }
     let platform = args.target.and_then(Target::platform);
     match devices::pick(platform, args.device.as_deref()) {
+        Ok(device) if device.is_iphone() => Err(miette!(
+            code = "verify::needs_simulator",
+            help = "start one with `lairport dev ios --device simulator`, then run `lairport verify ios`, or run `lairport verify browser` to check the pages in Chrome",
+            "{} is not a simulator, and on iOS verify opens the app only in a simulator",
+            device.name
+        )),
         Ok(device) => {
             let target = if device.platform() == Platform::Ios { Target::Ios } else { Target::Android };
             Ok((target, Some(device)))

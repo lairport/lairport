@@ -8,13 +8,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::process::{QUERY_LIMIT, output_within};
-use crate::{Platform, android, ui};
+use crate::{Platform, android, ios, ui};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Device {
     /// `ios`, `android`, or `desktop`.
     pub platform: &'static str,
-    /// What `--device` takes: a simulator's name, an adb serial, or an emulator's AVD name.
+    /// What `--device` takes besides the name: a simulator's or iPhone's UDID, an adb serial, or an
+    /// emulator's AVD name.
     pub id: String,
     pub name: String,
     /// `simulator`, `emulator`, `phone`, or `computer`.
@@ -30,6 +31,11 @@ pub struct Device {
 impl Device {
     pub fn running(&self) -> bool {
         matches!(self.state, "booted" | "connected")
+    }
+
+    /// Whether this is an iPhone or iPad rather than a simulator.
+    pub fn is_iphone(&self) -> bool {
+        self.platform == "ios" && self.kind == "phone"
     }
 
     pub fn platform(&self) -> Platform {
@@ -68,7 +74,7 @@ pub fn run() -> Result<u8> {
 
 /// Every device, running ones first within each platform.
 pub fn list() -> Vec<Device> {
-    let mut devices = ios();
+    let mut devices = self::ios();
     devices.extend(android_devices());
     devices.push(Device {
         platform: "desktop",
@@ -82,13 +88,14 @@ pub fn list() -> Vec<Device> {
     devices
 }
 
-/// The device a command should use on `platform`: the one `wanted` names, or the only running
-/// one. With no platform, the only running simulator, emulator, or phone.
+/// The device `screenshot` or `verify` should use on `platform`: the one `wanted` names, or the
+/// only running one. With no platform, the only running simulator, emulator, or phone. Neither can
+/// use an iPhone, so one is picked only by name, for them to refuse.
 pub fn pick(platform: Option<Platform>, wanted: Option<&str>) -> std::result::Result<Device, Vec<Device>> {
-    let candidates: Vec<Device> = list()
+    let (iphones, candidates): (Vec<Device>, Vec<Device>) = list()
         .into_iter()
         .filter(|device| platform.map_or(device.platform != "desktop", |platform| device.platform() == platform))
-        .collect();
+        .partition(Device::is_iphone);
     let matching: Vec<Device> = match wanted {
         Some(wanted) => {
             candidates.iter().filter(|device| device.id == wanted || device.name == wanted).cloned().collect()
@@ -97,41 +104,51 @@ pub fn pick(platform: Option<Platform>, wanted: Option<&str>) -> std::result::Re
     };
     match matching.as_slice() {
         [one] => Ok(one.clone()),
+        [] if wanted.is_some() => ios::pick(&iphones, wanted).ok().flatten().ok_or(candidates),
         _ => Err(candidates),
     }
 }
 
-/// iOS simulators on a Mac, from `simctl`.
-fn ios() -> Vec<Device> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
-    }
-    let mut simctl = Command::new("xcrun");
+/// Connected iPhones and the iOS simulators, on a Mac.
+pub fn ios() -> Vec<Device> {
+    let mut devices = ios::phones();
+    devices.extend(simulators());
+    devices
+}
+
+/// iOS simulators from `simctl`, the oldest iOS version first.
+fn simulators() -> Vec<Device> {
+    let Some(xcrun) = ios::xcrun() else { return Vec::new() };
+    let mut simctl = Command::new(xcrun);
     simctl.args(["simctl", "list", "devices", "available", "--json"]);
     let Ok(output) = output_within(&mut simctl, QUERY_LIMIT) else {
         return Vec::new();
     };
     let list: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
     let Some(runtimes) = list["devices"].as_object() else { return Vec::new() };
-    let mut devices = Vec::new();
+    let mut devices: Vec<(Vec<u32>, Device)> = Vec::new();
     for (runtime, simulators) in runtimes {
         // com.apple.CoreSimulator.SimRuntime.iOS-26-1 is iOS 26.1, and iOS-27-2-iPhone19-4, a runtime
         // for one model, is iOS 27.2. watchOS and tvOS are left out.
         let Some(name) = runtime.rsplit('.').next().and_then(|name| name.strip_prefix("iOS-")) else { continue };
-        let version: Vec<&str> = name.split('-').take_while(|part| part.parse::<u32>().is_ok()).collect();
+        let version: Vec<u32> = name.split('-').map_while(|part| part.parse().ok()).collect();
+        let os = version.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
         for simulator in simulators.as_array().into_iter().flatten() {
             let booted = simulator["state"] == "Booted";
-            devices.push(Device {
+            let device = Device {
                 platform: "ios",
                 id: simulator["udid"].as_str().unwrap_or_default().to_owned(),
                 name: simulator["name"].as_str().unwrap_or_default().to_owned(),
                 kind: "simulator",
                 state: if booted { "booted" } else { "shutdown" },
-                os: Some(format!("iOS {}", version.join("."))),
-            });
+                os: Some(format!("iOS {os}")),
+            };
+            devices.push((version.clone(), device));
         }
     }
-    devices
+    // simctl lists the versions in no order.
+    devices.sort_by(|(a, _), (b, _)| a.cmp(b));
+    devices.into_iter().map(|(_, device)| device).collect()
 }
 
 /// Connected Android phones and emulators from adb, then the emulators that aren't running.

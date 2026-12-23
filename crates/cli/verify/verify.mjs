@@ -342,7 +342,7 @@ async function browser() {
 // Each target's way to open the app, take a screenshot, switch to dark mode, and read its log.
 const adb = (...args) => run(settings.adb, ['-s', device.id, ...args]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const simctl = (...args) => run('xcrun', ['simctl', ...args]);
+const simctl = (...args) => run(settings.xcrun, ['simctl', ...args]);
 // The desktop app's own window, and nothing else on screen: other apps' windows and notifications
 // must never end up in a screenshot. macOS and Windows draw the window's own content, even when
 // it is covered. Wayland and X11 can only copy what is on screen, so the app's window is brought to

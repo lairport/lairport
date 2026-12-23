@@ -1,0 +1,138 @@
+{
+  "result": {
+    "devices": [
+      {
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "connected"
+        },
+        "deviceProperties": {
+          "name": "Jane’s iPhone",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "iOS",
+          "productType": "iPhone14,5",
+          "udid": "00008110-000A1C2E3F4A801E"
+        },
+        "identifier": "00008110-000A1C2E3F4A801E",
+        "visibilityClass": "default"
+      },
+      {
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "disconnected"
+        },
+        "deviceProperties": {
+          "name": "Jane's iPad",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "iOS",
+          "productType": "iPad14,1",
+          "udid": "00008120-001122334455667E"
+        },
+        "identifier": "00008120-001122334455667E",
+        "visibilityClass": "default"
+      },
+      {
+        "connectionProperties": {
+          "pairingState": "unpaired",
+          "tunnelState": "connected"
+        },
+        "deviceProperties": {
+          "name": "New iPhone",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "iOS",
+          "productType": "iPhone15,4",
+          "udid": "00008130-000000000000001E"
+        },
+        "identifier": "00008130-000000000000001E",
+        "visibilityClass": "default"
+      },
+      {
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "unavailable"
+        },
+        "deviceProperties": {
+          "name": "Old iPhone",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "iOS",
+          "productType": "iPhone11,8",
+          "udid": "00008020-000000000000002E"
+        },
+        "identifier": "00008020-000000000000002E",
+        "visibilityClass": "default"
+      },
+      {
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "connected"
+        },
+        "deviceProperties": {
+          "name": "Jane’s Apple Watch",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "watchOS",
+          "productType": "Watch7,1",
+          "udid": "00008310-000000000000003E"
+        },
+        "identifier": "00008310-000000000000003E",
+        "visibilityClass": "default"
+      },
+      {
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "disconnected"
+        },
+        "deviceProperties": {
+          "name": "iPhone 17 Pro",
+          "osVersionNumber": "26.1"
+        },
+        "hardwareProperties": {
+          "cpuType": {
+            "name": "arm64e",
+            "subType": 2,
+            "type": 16777228
+          },
+          "platform": "iOS",
+          "productType": "iPhone18,1",
+          "udid": "E60E9C71-FCE3-4257-8E2C-9413E8D82B5C"
+        },
+        "identifier": "E60E9C71-FCE3-4257-8E2C-9413E8D82B5C",
+        "visibilityClass": "simulators"
+      }
+    ]
+  }
+}

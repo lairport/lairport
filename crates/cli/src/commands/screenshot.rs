@@ -9,7 +9,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::commands::devices::{self, Device};
 use crate::process::output_within;
-use crate::{Platform, ScreenshotArgs, android, ui};
+use crate::{Platform, ScreenshotArgs, android, ios, ui};
 
 pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
     if args.platform == Some(Platform::Desktop) {
@@ -21,6 +21,14 @@ pub fn run(cwd: &Path, args: ScreenshotArgs) -> Result<u8> {
     }
     let device =
         devices::pick(args.platform, args.device.as_deref()).map_err(|candidates| no_device(&args, &candidates))?;
+    if device.is_iphone() {
+        return Err(miette!(
+            code = "screenshot::needs_simulator",
+            help = "start one with `lairport dev ios --device simulator`, then run `lairport screenshot ios`",
+            "{} is not a simulator, and on iOS screenshot captures only a simulator",
+            device.name
+        ));
+    }
     let file = match args.output {
         Some(file) => cwd.join(file),
         None => {
@@ -60,7 +68,7 @@ pub fn capture(device: &Device, file: &PathBuf) -> Result<()> {
             adb
         }
         _ => {
-            let mut simctl = Command::new("xcrun");
+            let mut simctl = Command::new(ios::xcrun().unwrap_or_else(|| "xcrun".into()));
             simctl.args(["simctl", "io", &device.id, "screenshot", "--type=png"]).arg(file);
             simctl
         }

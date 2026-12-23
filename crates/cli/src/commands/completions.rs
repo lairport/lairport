@@ -5,7 +5,7 @@ use clap::ValueEnum;
 use clap_complete::engine::CompletionCandidate;
 use miette::{IntoDiagnostic, Result, miette};
 
-use crate::{android, ui};
+use crate::{android, commands, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Shell {
@@ -44,12 +44,12 @@ pub fn install_line(shell: Shell) -> (&'static str, &'static str) {
 }
 
 /// What `--device` can be: `emulator`, the connected Android devices by name and serial, the
-/// emulators that can start, and iOS simulators on a Mac.
+/// emulators that can start, and connected iPhones and iOS simulators on a Mac.
 pub fn devices() -> Vec<CompletionCandidate> {
-    // Bash inserts a candidate as it is, so a name with spaces needs them escaped there. Only its
+    // Bash inserts a candidate as it is, so spaces and apostrophes in a name are escaped there. Only its
     // script sets this; clap has already cleared `COMPLETE`.
     let bash = std::env::var_os("_CLAP_COMPLETE_COMP_TYPE").is_some();
-    let value = |text: &str| if bash { text.replace(' ', "\\ ") } else { text.to_owned() };
+    let value = |text: &str| if bash { text.replace(' ', "\\ ").replace('\'', "\\'") } else { text.to_owned() };
     let candidate = |text: &str, help: String| CompletionCandidate::new(value(text)).help(Some(help.into()));
 
     let mut candidates = vec![candidate("emulator", "a running emulator, or start one".to_owned())];
@@ -65,8 +65,8 @@ pub fn devices() -> Vec<CompletionCandidate> {
             candidates.push(candidate(&avd, "Android emulator, starts it".to_owned()));
         }
     }
-    for simulator in crate::commands::devices::list().into_iter().filter(|device| device.platform == "ios") {
-        candidates.push(candidate(&simulator.name, simulator.os.unwrap_or_else(|| "iOS".to_owned())));
+    for device in commands::devices::ios() {
+        candidates.push(candidate(&device.name, device.os.unwrap_or_else(|| "iOS".to_owned())));
     }
     candidates
 }

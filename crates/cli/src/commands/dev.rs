@@ -15,11 +15,11 @@ use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
 
 use crate::android::{self, Device};
-use crate::commands::sync;
+use crate::commands::{devices, sync};
 use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
-use crate::{DevArgs, Platform, ui};
+use crate::{DevArgs, Platform, ios, ui};
 
 /// Where phones reach this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,12 +68,13 @@ impl Endpoints {
 
 /// The host, ports, and processes for a `dev` run. Pure apart from reading `.env` and the LAN
 /// address, so `--dry-run` and the tests see exactly what runs. `public_url` is the tunnel's
-/// address with `--tunnel`.
+/// address with `--tunnel`, and `ios` the device `dev ios` opens the app on.
 pub fn plan(
     project: &Project,
     config: &Config,
     args: &DevArgs,
     public_url: Option<&str>,
+    ios: Option<&devices::Device>,
 ) -> Result<(Endpoints, Vec<Process>)> {
     let env = project.env();
     // A connected Android phone or emulator is reached over USB unless --host says otherwise. With
@@ -167,9 +168,7 @@ pub fn plan(
         (None, _) if desktop => (LOOPBACK.to_owned(), None),
         // The iOS simulator shares this machine's network, and 127.0.0.1 keeps pages a secure
         // context, which camera and clipboard APIs need, and working without Wi-Fi.
-        (None, _)
-            if args.platform == Some(Platform::Ios) && args.host.is_none() && ios_simulator(args.device.as_deref()) =>
-        {
+        (None, _) if args.host.is_none() && ios.is_some_and(|device| !device.is_iphone()) => {
             (LOOPBACK.to_owned(), None)
         }
         (None, "auto") => {
@@ -424,40 +423,6 @@ fn lan_address() -> Result<(String, IpAddr)> {
     })
 }
 
-/// Whether `dev ios` opens a simulator rather than a connected iPhone or iPad: the simulator
-/// named with `--device`, or with no name, any simulator when no device is connected, as Tauri
-/// picks a connected device first.
-fn ios_simulator(device: Option<&str>) -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    // xctrace is slower than simctl: it also looks for devices on the network.
-    let listing = output_within(Command::new("xcrun").args(["xctrace", "list", "devices"]), Duration::from_secs(30))
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
-    let connected = connected_ios_devices(&listing);
-    match device {
-        Some(name) => !connected.iter().any(|line| line.contains(name)),
-        None => connected.is_empty(),
-    }
-}
-
-/// The iPhones and iPads in `xcrun xctrace list devices`: lines under `== Devices ==` with an
-/// OS version, such as `Jane's iPhone (18.1) (00008110-001234)`. This Mac is listed there too,
-/// without one.
-fn connected_ios_devices(listing: &str) -> Vec<&str> {
-    let mut section = "";
-    let mut devices = Vec::new();
-    for line in listing.lines().map(str::trim) {
-        if line.starts_with("==") {
-            section = line;
-        } else if section == "== Devices ==" && line.matches(" (").count() >= 2 {
-            devices.push(line);
-        }
-    }
-    devices
-}
-
 /// The best IPv4 address for phones: a private address on a physical interface (Wi-Fi or
 /// Ethernet) over one on a container bridge, VPN, or VM network, which phones cannot reach.
 /// Loopback and link-local addresses are never picked.
@@ -566,17 +531,17 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     // ends, on Ctrl+C too, as it is dropped.
     let _emulator = match args.platform {
         Some(Platform::Android) => start_emulator(&config, &mut args)?,
-        Some(Platform::Ios) if android::any_emulator(args.device.as_deref()) => {
-            boot_simulator(&mut args)?;
-            None
-        }
+        _ => None,
+    };
+    let ios = match args.platform {
+        Some(Platform::Ios) => pick_ios_device(&mut args)?,
         _ => None,
     };
     // The tunnel opens first: its address is the APP_URL the server, Vite, and the app use.
     let tunnel = match args.tunnel {
         Some(wanted) if !args.dry_run => {
             let provider = crate::tunnel::pick(wanted)?;
-            let port = plan(&project, &config, &args, Some("https://tunnel"))?.0.port;
+            let port = plan(&project, &config, &args, Some("https://tunnel"), ios.as_ref())?.0.port;
             ui::step(format!(
                 "Opening a tunnel to port {port} with {}...",
                 ui::cyan(format!("{provider:?}").to_lowercase())
@@ -590,7 +555,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         (None, Some(_), _) => Some("https://<tunnel address>"),
         (None, None, own) => own.as_deref(),
     };
-    let (endpoints, processes) = plan(&project, &config, &args, public_url)?;
+    let (endpoints, processes) = plan(&project, &config, &args, public_url, ios.as_ref())?;
     let url = endpoints.app_url();
     let open = match config.server.start_path.as_str() {
         "/" => url.clone(),
@@ -1021,14 +986,77 @@ fn choose_avd(config: &Config, avds: &[String]) -> Result<String> {
     prompt.interact().into_diagnostic()
 }
 
-/// For `dev ios --device simulator`: the booted simulator, or boots one and opens Simulator.
-fn boot_simulator(args: &mut DevArgs) -> Result<()> {
-    use crate::commands::devices;
-    let simulators: Vec<devices::Device> =
-        devices::list().into_iter().filter(|device| device.platform == "ios").collect();
+/// For `dev ios`: the iPhone or simulator `--device` names, else the connected iPhone, else a
+/// simulator, which it starts. Points `--device` at its whole name, so Tauri never asks. `None`
+/// without Xcode.
+fn pick_ios_device(args: &mut DevArgs) -> Result<Option<devices::Device>> {
+    if ios::xcrun().is_none() {
+        return Ok(None);
+    }
+    let devices = devices::ios();
+    let (phones, simulators): (Vec<_>, Vec<_>) = devices.iter().cloned().partition(devices::Device::is_iphone);
+    let any_simulator = android::any_emulator(args.device.as_deref());
+    let wanted = args.device.as_deref().filter(|_| !any_simulator);
+    let label = |device: &devices::Device| format!("{} ({})", shell_quote(&device.name), device.id);
+    let labels = |devices: &[devices::Device]| devices.iter().map(label).collect::<Vec<_>>().join(", ");
+    let picked = if let Some(wanted) = wanted {
+        let found = ios::pick(&devices, Some(wanted)).map_err(|matches| {
+            miette!(
+                code = "dev::ambiguous_device",
+                help = format!("pass more of the name, or the ID, such as `--device {}`", matches[0].id),
+                "`{wanted}` matches {} devices: {}",
+                matches.len(),
+                labels(&matches)
+            )
+        })?;
+        found.ok_or_else(|| {
+            miette!(
+                code = "dev::unknown_device",
+                help = if devices.is_empty() {
+                    "connect an iPhone, unlock it, and trust this Mac, or add a simulator in Xcode under Window, then Devices and Simulators".to_owned()
+                } else {
+                    format!("pass one of them: {}", labels(&devices))
+                },
+                "no iPhone or simulator is called `{wanted}`"
+            )
+        })?
+    } else if any_simulator || phones.is_empty() {
+        choose_simulator(&simulators)?
+    } else {
+        ios::pick(&phones, None).ok().flatten().ok_or_else(|| {
+            miette!(
+                code = "dev::several_devices",
+                help = format!("pass the one to use, such as `--device {}`", shell_quote(&phones[0].name)),
+                "{} iPhones are connected: {}",
+                phones.len(),
+                labels(&phones)
+            )
+        })?
+    };
+    if let Some(phone) = ios::mistaken_for(&picked, &phones) {
+        return Err(miette!(
+            code = "dev::devices_share_a_name",
+            help = format!(
+                "disconnect {} while dev runs, or rename it in its Settings under General, then About",
+                label(phone)
+            ),
+            "Tauri would match the name of {} to {} as well, so it can't be told which to use",
+            label(&picked),
+            label(phone)
+        ));
+    }
+    // Tauri starts a simulator that --device names.
+    if wanted.is_none() && !picked.running() {
+        start_simulator(&picked, args.dry_run);
+    }
+    args.device = Some(picked.name.clone());
+    Ok(Some(picked))
+}
+
+/// The booted simulator, else the iPhone picked in a terminal, else the newest iPhone.
+fn choose_simulator(simulators: &[devices::Device]) -> Result<devices::Device> {
     if let Some(booted) = simulators.iter().find(|device| device.running()) {
-        args.device = Some(booted.name.clone());
-        return Ok(());
+        return Ok(booted.clone());
     }
     let iphones: Vec<&devices::Device> = simulators.iter().filter(|device| device.name.starts_with("iPhone")).collect();
     let Some(newest) = iphones.last().copied() else {
@@ -1038,23 +1066,28 @@ fn boot_simulator(args: &mut DevArgs) -> Result<()> {
             "there is no iPhone simulator to start"
         ));
     };
-    let simulator = if ui::interactive() && iphones.len() > 1 {
-        let mut prompt = cliclack::select("Which simulator should dev start?").initial_value(newest.id.clone());
-        for iphone in &iphones {
-            prompt = prompt.item(iphone.id.clone(), &iphone.name, iphone.os.clone().unwrap_or_default());
-        }
-        let id = prompt.interact().into_diagnostic()?;
-        iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list")
-    } else {
-        newest
-    };
-    ui::step(format!("Starting the {} simulator...", simulator.name));
-    if !args.dry_run {
-        let _ = output_within(Command::new("xcrun").args(["simctl", "boot", &simulator.id]), Duration::from_secs(120));
-        let _ = std::process::Command::new("open").args(["-a", "Simulator"]).output();
+    if !ui::interactive() || iphones.len() == 1 {
+        return Ok(newest.clone());
     }
-    args.device = Some(simulator.name.clone());
-    Ok(())
+    let mut prompt = cliclack::select("Which simulator should dev start?").initial_value(newest.id.clone());
+    for iphone in &iphones {
+        prompt = prompt.item(iphone.id.clone(), &iphone.name, iphone.os.clone().unwrap_or_default());
+    }
+    let id = prompt.interact().into_diagnostic()?;
+    Ok(iphones.into_iter().find(|iphone| iphone.id == id).expect("picked from the list").clone())
+}
+
+/// Boots the simulator and opens Simulator.
+fn start_simulator(simulator: &devices::Device, dry_run: bool) {
+    if dry_run {
+        ui::info(format!("dev would start the {} simulator first.", simulator.name));
+        return;
+    }
+    ui::step(format!("Starting the {} simulator...", simulator.name));
+    if let Some(xcrun) = ios::xcrun() {
+        let _ = output_within(Command::new(xcrun).args(["simctl", "boot", &simulator.id]), Duration::from_secs(120));
+        let _ = Command::new("open").args(["-a", "Simulator"]).output();
+    }
 }
 
 /// The error for Tauri finding no device, in place of its Android Studio fallback.
@@ -1386,7 +1419,7 @@ mod tests {
 
     use std::net::IpAddr;
 
-    use super::{Quiet, connected_ios_devices, no_device_found, pick_lan_address, tauri_device};
+    use super::{Quiet, no_device_found, pick_lan_address, tauri_device};
     use crate::android::Device;
 
     #[test]
@@ -1470,17 +1503,6 @@ mod tests {
             "Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0."
         ));
         assert!(!shown(&mut quiet, "        Info \"libapp.so\" requires shared lib \"libc.so\""));
-    }
-
-    #[test]
-    fn connected_iphones_are_told_apart_from_this_mac_and_simulators() {
-        let listing = "== Devices ==\nMeir's MacBook Pro (00006000-001A)\nMeir's iPhone (18.1) (00008110-001234)\n\n\
-                       == Devices Offline ==\nOld iPad (17.0) (00008020-00FF)\n\n\
-                       == Simulators ==\niPhone 17 Pro Simulator (26.0) (5D1C-AA)\n";
-        assert_eq!(connected_ios_devices(listing), ["Meir's iPhone (18.1) (00008110-001234)"]);
-        assert!(
-            connected_ios_devices("== Devices ==\nMac (0000)\n== Simulators ==\niPhone 17 (26.0) (AB)\n").is_empty()
-        );
     }
 
     fn interfaces(list: &[(&str, &str)]) -> Vec<(String, IpAddr)> {

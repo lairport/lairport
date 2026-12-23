@@ -289,9 +289,13 @@ pub fn executable(program: &str) -> String {
     }
 }
 
+/// `text` as one word for the shell, in double quotes when it has an apostrophe, as in
+/// `"Jane's iPhone"`.
 pub fn shell_quote(text: &str) -> String {
     if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,".contains(c)) {
         text.to_owned()
+    } else if text.contains('\'') && !text.contains(['"', '\\', '$', '`', '!']) {
+        format!("\"{text}\"")
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
     }
