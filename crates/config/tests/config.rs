@@ -1,7 +1,7 @@
 use indoc::indoc;
 use lairport_config::{
     AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Maintainer, PLUGINS, PlayTrack, Presentation,
-    TabIcon,
+    TabIcon, app_id_problem,
 };
 use serde_json::json;
 
@@ -530,11 +530,14 @@ fn a_build_that_picks_its_server_opens_on_the_connect_page() {
 fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     let config = Config::parse(FULL, "lairport.toml").unwrap();
     let plugin = config.ios_plugin();
-    assert!(plugin.contains(r#"        Tab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
-    assert!(plugin.contains(r#"        Tab(title: "Settings", path: "/settings", symbol: "gear"),"#), "sf_symbol wins");
+    assert!(plugin.contains(r#"        LairportTab(title: "Home", path: "/dashboard", symbol: "house"),"#), "{plugin}");
+    assert!(
+        plugin.contains(r#"        LairportTab(title: "Settings", path: "/settings", symbol: "gear"),"#),
+        "sf_symbol wins"
+    );
     assert!(
         plugin.contains(
-            r#"        Rule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal"),"#
+            r#"        LairportRule(patterns: ["/new$", "/edit$"], pullToRefresh: nil, header: nil, largeTitle: nil, presentation: "modal"),"#
         ),
         "{plugin}"
     );
@@ -623,21 +626,21 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     );
     let ios = config.ios_plugin();
     assert!(ios.contains("private let hasHeader = true"), "{ios}");
-    assert!(ios.contains(r#"        Tab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
+    assert!(ios.contains(r#"        LairportTab(title: "Help", path: "/help", symbol: "bell"),"#), "{ios}");
     assert!(ios.contains(
-        r#"Rule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil),"#
+        r#"LairportRule(patterns: ["^/dashboard$"], pullToRefresh: nil, header: nil, largeTitle: true, presentation: nil),"#
     ));
     assert!(!ios.contains("LIGHT_BG") && !ios.contains("        MENU"), "{ios}");
     // Without dark_background, dark mode takes the system's colors, so the status bar stays readable.
-    assert!(ios.contains("dark ? UIColor.systemBackground : color(\"#FFFFFF\")"), "{ios}");
-    assert!(ios.contains("dark ? UIColor.label : color(\"#18181B\")"), "{ios}");
+    assert!(ios.contains("dark ? UIColor.systemBackground : lairportColor(\"#FFFFFF\")"), "{ios}");
+    assert!(ios.contains("dark ? UIColor.label : lairportColor(\"#18181B\")"), "{ios}");
     let themed = Config::parse(
         &toml.replace("[header]", "[splash]\ndark_background = \"#0A0A0A\"\n\n[header]"),
         "lairport.toml",
     )
     .unwrap();
-    assert!(themed.ios_plugin().contains("dark ? color(\"#0A0A0A\") : color(\"#FFFFFF\")"));
-    assert!(themed.ios_plugin().contains("dark ? color(\"#FAFAFA\") : color(\"#18181B\")"));
+    assert!(themed.ios_plugin().contains("dark ? lairportColor(\"#0A0A0A\") : lairportColor(\"#FFFFFF\")"));
+    assert!(themed.ios_plugin().contains("dark ? lairportColor(\"#FAFAFA\") : lairportColor(\"#18181B\")"));
     // Android only tells Tauri a page's title, so pages send it to the header themselves.
     assert!(config.plugins_rs().contains("if ('PLATFORM' === 'android') {\n        let sent = null;"));
     assert!(config.user_agent_marker("android").contains("(android; header; lairport/"));
@@ -1810,10 +1813,12 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
         ),
         "{with_compose}"
     );
+    assert!(with_compose.contains("classpath(\"org.jetbrains.kotlin:kotlin-serialization:2.2.10\")"), "{with_compose}");
     assert_eq!(screens.patch_android_root_gradle(&with_compose), with_compose, "patching again changes nothing");
     assert_eq!(off.patch_android_root_gradle(&with_compose), root);
     let app = screens.patch_android_gradle("android {\n}\n");
     assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.compose\")"), "{app}");
+    assert!(app.contains("apply(plugin = \"org.jetbrains.kotlin.plugin.serialization\")"), "{app}");
     assert!(app.contains("java.srcDir(\"../../../android/screens\")"), "{app}");
     assert!(!off.patch_android_gradle("android {\n}\n").contains("compose"));
     assert!(screens.android_plugin().contains("private var screens: ScreenHost? = LairportScreens(activity)"));
@@ -2508,4 +2513,147 @@ fn ios_privacy_and_entitlements_are_checked() {
         assert_eq!((&*found[0].0, &*found[0].2, found[0].3.as_deref()), (path, message, Some(help)));
         assert_eq!(found[0].1, Some(8), "{path} points at its own line");
     }
+}
+
+/// An app with one screen of its own on each phone.
+fn with_screens(id: &str) -> Config {
+    let mut config = Config::parse(&MINIMAL.replace("com.acme.app", id), "lairport.toml").unwrap();
+    config.native_screens.ios = true;
+    config.native_screens.android = true;
+    config
+}
+
+#[test]
+fn the_navigator_is_generated() {
+    let config = with_screens("com.acme.app");
+    assert_eq!(config.android_navigator_path(), "gen/android/app/src/main/java/screens/NativeNavigator.kt");
+    let kotlin = config.android_navigator();
+    for item in [
+        "package screens\n",
+        "import com.acme.app.ScreenActions\n",
+        "class NativeNavigator internal constructor(",
+        "fun error(field: String): String?",
+        "fun visit(url: String, replace: Boolean = false, keepState: Boolean = false)",
+        "fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap())",
+        "fun reload(only: List<String> = emptyList())",
+        "fun hasMore(prop: String): Boolean",
+        "fun loadMore(prop: String)",
+        "fun back()",
+        "fun showWebPage()",
+        "fun forgetPages()",
+        "fun theme(): String",
+        "fun setTheme(theme: String)",
+        "class NativeFile(val name: String, val type: String, val bytes: ByteArray)",
+        "class NativeScreen ",
+        "class ScreenColors(val light: ColorScheme, val dark: ColorScheme)",
+        "inline fun <reified Props> screen(noinline content: @Composable (Props, NativeNavigator) -> Unit): NativeScreen",
+        "fun FormErrors(navigator: NativeNavigator, shown: List<String>)",
+        "ignoreUnknownKeys = true\n    explicitNulls = false",
+        // The rest of the message repeats the props, which the log must not hold.
+        "error.message?.lineSequence()?.first()",
+    ] {
+        assert!(kotlin.contains(item), "{item} is not in {kotlin}");
+    }
+    let swift = config.ios_screens();
+    for item in [
+        "@MainActor\nfinal class NativeNavigator: ObservableObject {",
+        "func error(_ field: String) -> String?",
+        "func visit(_ url: String, replace: Bool = false, keepState: Bool = false)",
+        "func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:])",
+        "func reload(only: [String] = [])",
+        "func hasMore(_ prop: String) -> Bool",
+        "func loadMore(_ prop: String)",
+        "func showWebPage()",
+        "func forgetPages()",
+        "struct NativeFile {",
+        "func screen<Props: Decodable, Content: View>(_ props: Props.Type, content: @escaping @MainActor (Props, NativeNavigator) -> Content) -> NativeScreen",
+        "init(_ navigator: NativeNavigator, shown: [String])",
+    ] {
+        assert!(swift.contains(item), "{item} is not in {swift}");
+    }
+    let checked = swift.find("JSONSerialization.isValidJSONObject(data)").unwrap();
+    assert!(checked < swift.find("JSONSerialization.data(withJSONObject: data)").unwrap(), "a date can't end the app");
+
+    // A page whose props don't fit its screen opens as a web page.
+    let host = config.android_screens();
+    let refused = host.find("if (!screen.accepts(props))").unwrap();
+    assert!(refused < host.find("shown = Shown(").unwrap(), "{host}");
+    assert!(host.contains("testTagsAsResourceId = true"), "{host}");
+    assert!(config.android_plugin().contains("if (url == webPage) return hideScreen()"));
+    assert!(config.ios_plugin().contains("if url == webPage { return hideScreen() }"));
+
+    let off = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    assert!(off.android_navigator().ends_with("\npackage screens\n"), "{}", off.android_navigator());
+}
+
+#[test]
+fn generated_swift_types_leave_plain_names_to_the_apps_screens() {
+    let config = with_screens("com.acme.app");
+    let public = ["NativeNavigator", "NativeFile", "NativeScreen", "FormErrors"];
+    for source in [config.ios_plugin(), config.ios_screens()] {
+        for line in source.lines() {
+            let declared = ["final class ", "class ", "struct ", "protocol ", "enum ", "typealias "]
+                .iter()
+                .find_map(|kind| line.strip_prefix(kind));
+            let Some(declared) = declared else { continue };
+            let name = declared.split(|c: char| !c.is_alphanumeric()).next().unwrap();
+            assert!(name.starts_with("Lairport") || public.contains(&name), "{line}");
+        }
+    }
+}
+
+#[test]
+fn finds_kotlin_plugin_in_tauris_template() {
+    // The start of tauri-cli 2.13's templates/mobile/android/build.gradle.kts.
+    let template = indoc! {r#"
+        buildscript {
+            repositories {
+                google()
+                mavenCentral()
+            }
+            dependencies {
+                classpath("com.android.tools.build:gradle:9.5.2")
+                classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")
+            }
+        }
+    "#};
+    assert!(Config::finds_kotlin_plugin(template));
+    assert!(Config::finds_kotlin_plugin(&with_screens("com.acme.app").patch_android_root_gradle(template)));
+    assert!(!Config::finds_kotlin_plugin(&template.replace("kotlin-gradle-plugin", "another-plugin")));
+}
+
+#[test]
+fn an_app_id_with_a_java_keyword_is_refused() {
+    for (id, problem) in [
+        ("com.new.app", "`new` is a Java keyword, which Android rejects in app IDs; try `com.newapp.app`"),
+        ("com.native.new", "`native` is a Java keyword, which Android rejects in app IDs; try `com.nativeapp.newapp`"),
+        ("com.acme.java", "Tauri rejects app IDs that end in `java`; try `com.acme.javaapp`"),
+        ("com.acme.learnkotlin", "Tauri rejects app IDs that end in `kotlin`; try `com.acme.learnkotlinapp`"),
+        ("com.ne-w.app", "Android rejects hyphens and Tauri rejects underscores in app IDs; try `com.newapp.app`"),
+    ] {
+        assert_eq!(app_id_problem(id).as_deref(), Some(problem));
+        let error = errors(&MINIMAL.replace("com.acme.app", id));
+        assert_eq!(error.issues()[0].help_text(), Some(problem), "{id}");
+        let suggestion = problem.rsplit('`').nth(1).unwrap();
+        assert_eq!(app_id_problem(suggestion), None, "{suggestion}");
+    }
+    for id in ["com.acme.app", "in.acme.app", "com.newapp.app", "com.New.app", "com.kotlin.app"] {
+        assert_eq!(app_id_problem(id), None, "{id}");
+    }
+}
+
+#[test]
+fn kotlin_keywords_in_the_app_id_are_escaped() {
+    let config = with_screens("in.acme.app");
+    assert_eq!(config.kotlin_package(), "`in`.acme.app");
+    for source in [config.android_plugin(), config.android_screens()] {
+        assert!(source.contains("\npackage `in`.acme.app\n"), "{source}");
+    }
+    assert!(config.android_navigator().contains("import `in`.acme.app.ScreenActions\n"));
+    let off = Config::parse(&MINIMAL.replace("com.acme.app", "in.acme.app"), "lairport.toml").unwrap();
+    assert!(off.android_screens().ends_with("\npackage `in`.acme.app\n"));
+
+    // Folders and Java class names keep the plain ID.
+    assert_eq!(config.android_screens_path(), "gen/android/app/src/main/java/in/acme/app/LairportScreens.kt");
+    assert!(config.plugins_rs().contains(r#"register_android_plugin("in.acme.app", "LairportPlugin")"#));
 }

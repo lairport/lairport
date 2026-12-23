@@ -41,6 +41,7 @@ pub use plugins::{ALWAYS_ON, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGI
 pub use properties::parse_properties;
 pub use schema::*;
 pub use screens::{ANDROID_SCREENS_DIR, IOS_SCREENS_DIR};
+pub use validate::app_id_problem;
 
 /// The name of the config file at the project root.
 pub const FILE_NAME: &str = "lairport.toml";

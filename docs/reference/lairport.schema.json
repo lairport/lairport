@@ -184,7 +184,7 @@
         },
         "id": {
           "type": "string",
-          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`."
+          "description": "The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment\nstarts with a letter and uses only letters and digits, because Android rejects `-` and\nTauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in\n`java` or `kotlin`."
         },
         "version": {
           "type": "string",

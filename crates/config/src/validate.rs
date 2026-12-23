@@ -36,6 +36,100 @@ pub(crate) fn is_local(url: &Url) -> bool {
     }
 }
 
+/// Java's keywords, which Tauri's Android project refuses in an app ID, as in cargo-mobile2.
+const JAVA_KEYWORDS: [&str; 53] = [
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "true",
+    "try",
+    "void",
+    "volatile",
+    "while",
+];
+
+/// Why `id` can't be an app's ID on iOS and Android, with one to use instead, or `None` when it can.
+///
+/// ```
+/// let problem = lairport_config::app_id_problem("com.new.app").unwrap();
+/// assert_eq!(problem, "`new` is a Java keyword, which Android rejects in app IDs; try `com.newapp.app`");
+/// assert_eq!(lairport_config::app_id_problem("com.acme.app"), None);
+/// ```
+pub fn app_id_problem(id: &str) -> Option<String> {
+    // Android rejects `-` and Tauri rejects `_`, so an ID that builds everywhere has neither.
+    let plain = id.replace(['-', '_'], "");
+    if !APP_ID.is_match(&plain) {
+        return Some(
+            "use reverse-DNS form with at least two segments, such as `com.acme.app`; each segment starts with a \
+             letter and uses only letters and digits"
+                .into(),
+        );
+    }
+    let keyword = plain.split('.').find(|segment| JAVA_KEYWORDS.contains(segment));
+    let segments = plain.split('.').map(|segment| match JAVA_KEYWORDS.contains(&segment) {
+        true => format!("{segment}app"),
+        false => segment.to_owned(),
+    });
+    let mut suggestion = segments.collect::<Vec<_>>().join(".");
+    // Tauri looks at the end of the whole ID, so it refuses `com.acme.notjava` too.
+    let reserved = ["java", "kotlin"].into_iter().find(|name| plain.ends_with(name));
+    if reserved.is_some() {
+        suggestion.push_str("app");
+    }
+    if plain != id {
+        return Some(format!("Android rejects hyphens and Tauri rejects underscores in app IDs; try `{suggestion}`"));
+    }
+    if let Some(keyword) = keyword {
+        return Some(format!("`{keyword}` is a Java keyword, which Android rejects in app IDs; try `{suggestion}`"));
+    }
+    reserved.map(|name| format!("Tauri rejects app IDs that end in `{name}`; try `{suggestion}`"))
+}
+
 pub(crate) fn validate(config: &Config) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut invalid = |path: KeyPath, message: String, label: &str, help: Option<String>| {
@@ -85,18 +179,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Issue> {
         );
     }
 
-    if !APP_ID.is_match(&app.id) {
-        // Android rejects `-` and Tauri rejects `_`, so an ID that builds everywhere has neither.
-        let help = if app.id.contains(['-', '_']) {
-            format!(
-                "Android rejects hyphens and Tauri rejects underscores in app IDs; try `{}`",
-                app.id.replace(['-', '_'], "")
-            )
-        } else {
-            "use reverse-DNS form with at least two segments, such as `com.acme.app`; each segment starts with a \
-             letter and uses only letters and digits"
-                .into()
-        };
+    if let Some(help) = app_id_problem(&app.id) {
         invalid(path("app.id"), format!("`{}` is not a valid app ID", app.id), "invalid app ID", Some(help));
     }
 

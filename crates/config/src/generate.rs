@@ -274,7 +274,9 @@ let package = Package(
 /// The native iOS side of the app, which `build.rs` builds and links.
 pub const IOS_PLUGIN_PATH: &str = "ios/LairportPlugin.swift";
 
-// Three of its commands stand in for Tauri's plugins, and `LoadFailures` for WRY.
+// The app's own Swift screens compile in the same module, so every type here has the prefix
+// `Lairport`, which leaves names such as `Tab` to the developer.
+// Three of its commands stand in for Tauri's plugins, and `LairportLoadFailures` for WRY.
 // `haptic`: Upstream: https://github.com/tauri-apps/plugins-workspace/issues/2471. Remove when the
 // haptics plugin makes its generators on the main thread.
 // `messageDialog`: Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237. Remove
@@ -290,7 +292,7 @@ import UIKit
 import WebKit
 
 /// A tab from `[[tabs]]`, or a link from `[[menu]]`, in lairport.toml.
-struct Tab {
+struct LairportTab {
     let title: String
     let path: String
     let symbol: String
@@ -298,7 +300,7 @@ struct Tab {
 
 /// A rule from `[[rules]]` in lairport.toml. A page takes each setting from the last matching rule
 /// that sets it, so `nil` leaves it to the rules before.
-struct Rule {
+struct LairportRule {
     let patterns: [String]
     let pullToRefresh: Bool?
     let header: Bool?
@@ -312,15 +314,15 @@ struct Rule {
 
 /// The rules in a server's path-configuration.json, or nil when they can't stand in for the
 /// built-in ones: the first rule must set every key, as the built-in first rule does.
-func parseRules(_ data: Data) -> [Rule]? {
+func lairportRules(_ data: Data) -> [LairportRule]? {
     guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
         json["version"] as? Int == 1, let list = json["rules"] as? [[String: Any]] else { return nil }
-    var parsed: [Rule] = []
+    var parsed: [LairportRule] = []
     for rule in list {
         guard let patterns = rule["patterns"] as? [String],
             patterns.allSatisfy({ (try? NSRegularExpression(pattern: $0)) != nil }) else { return nil }
         let properties = rule["properties"] as? [String: Any] ?? [:]
-        parsed.append(Rule(
+        parsed.append(LairportRule(
             patterns: patterns, pullToRefresh: properties["pull_to_refresh"] as? Bool, header: properties["header"] as? Bool,
             largeTitle: properties["large_title"] as? Bool, presentation: properties["presentation"] as? String))
     }
@@ -328,74 +330,83 @@ func parseRules(_ data: Data) -> [Rule]? {
     return parsed
 }
 
-class VisitArgs: Decodable {
+class LairportVisitArgs: Decodable {
     let url: String
 }
 
-class PageArgs: Decodable {
+class LairportPageArgs: Decodable {
     let signedOut: Bool?
 }
 
-/// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
-/// through the WebView, as the page's own links and forms do.
-struct ScreenActions {
-    let visit: (String) -> Void
-    let post: (String, String) -> Void
+/// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
+/// the WebView, as the page's own links and forms do.
+struct LairportScreenActions {
+    /// The page's address, whether it replaces this one in the history, and whether it keeps the
+    /// page's state.
+    let visit: (String, Bool, Bool) -> Void
+    /// The form's address, and its data and files as JSON.
+    let post: (String, String, String) -> Void
     let back: () -> Void
-    /// Loads the page's props again, for pull to refresh.
-    let reload: () -> Void
+    /// Loads these props again, or all of them when the list is empty, as pull to refresh does.
+    let reload: ([String]) -> Void
+    /// Adds the next page of this `inertia::scroll` prop to its rows.
+    let loadMore: (String) -> Void
+    /// Shows this page as a web page until the user leaves it.
+    let showWebPage: () -> Void
+    /// Deletes the pages kept for offline.
+    let forgetPages: () -> Void
     /// The app's Appearance setting, `light`, `dark`, or `system`, and a way to change it.
     let theme: () -> String
     let setTheme: (String) -> Void
 }
 
 /// The app's own screens, which `LairportScreens.swift` draws when apps/native/ios/Screens has them.
-protocol ScreenHost: AnyObject {
+protocol LairportScreenHost: AnyObject {
     /// Draws the screen for `page`, an Inertia page object as JSON, over the WebView, or returns
     /// false when the app has no screen for its component. `saved` is a page kept from an earlier
     /// visit, shown while the server can't be reached.
     /// `refreshable` is the page's `pull_to_refresh`.
-    func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: ScreenActions) -> Bool
+    func show(over webview: WKWebView, page: Data, saved: Bool, refreshable: Bool, actions: LairportScreenActions) -> Bool
     func hide()
 }
 
-class ThemeArgs: Decodable {
+class LairportThemeArgs: Decodable {
     let theme: String
 }
 
-class ToastArgs: Decodable {
+class LairportToastArgs: Decodable {
     let message: String
     let duration: String?
 }
 
-struct SheetAction: Decodable {
+struct LairportSheetAction: Decodable {
     let label: String
     let destructive: Bool?
 }
 
-class ActionSheetArgs: Decodable {
+class LairportActionSheetArgs: Decodable {
     let title: String?
     let message: String?
-    let actions: [SheetAction]
+    let actions: [LairportSheetAction]
     let cancelLabel: String?
 }
 
-class OrientationArgs: Decodable {
+class LairportOrientationArgs: Decodable {
     let orientation: String?
 }
 
-class MessageDialogArgs: Decodable {
+class LairportMessageDialogArgs: Decodable {
     let title: String?
     let message: String
     let okLabel: String?
     let cancelLabel: String?
 }
 
-class ScannerCancelButtonArgs: Decodable {
+class LairportScannerCancelButtonArgs: Decodable {
     let visible: Bool
 }
 
-class HapticArgs: Decodable {
+class LairportHapticArgs: Decodable {
     /// `impact`, `notification`, or `selection`.
     let kind: String
     /// For `impact`, how hard: `light`, `medium`, `heavy`, `soft`, or `rigid`. For `notification`,
@@ -403,22 +414,22 @@ class HapticArgs: Decodable {
     let style: String?
 }
 
-class KeepAwakeArgs: Decodable {
+class LairportKeepAwakeArgs: Decodable {
     let on: Bool
 }
 
 // Xcode 16's SDK marks the handler with the main actor, and WebKit finds the method only when its
 // type is the SDK's.
 #if compiler(>=6.0)
-typealias NavigationAnswer = @MainActor (WKNavigationActionPolicy) -> Void
+typealias LairportNavigationAnswer = @MainActor (WKNavigationActionPolicy) -> Void
 #else
-typealias NavigationAnswer = (WKNavigationActionPolicy) -> Void
+typealias LairportNavigationAnswer = (WKNavigationActionPolicy) -> Void
 #endif
 
 /// Hears the WebView's failed loads and new pages alongside Tauri's own navigation handling, which
 /// it passes everything else to. A page that can't reach its server never starts, so this is where
 /// it fails.
-final class LoadFailures: NSObject, WKNavigationDelegate {
+final class LairportLoadFailures: NSObject, WKNavigationDelegate {
     private let tauri: WKNavigationDelegate?
     private let failed: (URL) -> Void
     private let started: () -> Void
@@ -432,7 +443,7 @@ final class LoadFailures: NSObject, WKNavigationDelegate {
     // Tauri hears only a load's address, not its frame, so it would open an iframe's page in the
     // browser. A page in an iframe loads in place, and still can't call native code: that goes by
     // the frame's own address.
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping NavigationAnswer) {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping LairportNavigationAnswer) {
         let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
         if let frame = navigationAction.targetFrame, !frame.isMainFrame, !navigationAction.shouldPerformDownload,
             ["http", "https", "about", "data", "blob"].contains(scheme) {
@@ -473,18 +484,18 @@ final class LoadFailures: NSObject, WKNavigationDelegate {
 }
 
 class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdaptivePresentationControllerDelegate {
-    private let tabs: [Tab] = [
+    private let tabs: [LairportTab] = [
         TABS
     ]
-    private let links: [Tab] = [
+    private let links: [LairportTab] = [
         MENU
     ]
     // Replaced by the server's own rules once they arrive, so a deploy changes them without a new build.
-    private let builtInRules: [Rule] = [
-        Rule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, presentation: "push"),
+    private let builtInRules: [LairportRule] = [
+        LairportRule(patterns: [".*"], pullToRefresh: true, header: true, largeTitle: false, presentation: "push"),
         RULES
     ]
-    private lazy var rules: [Rule] = builtInRules
+    private lazy var rules: [LairportRule] = builtInRules
     private let hasHeader = HAS_HEADER
     // The app opens on its connect page and picks its server there: Preview and development builds.
     private let picksServer = PICKS_SERVER
@@ -510,7 +521,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var sheet: UINavigationController?
     private var backdrop: UIView?
     private var nextBackdrop: (path: String, picture: UIView)?
-    private var loadFailures: LoadFailures?
+    private var loadFailures: LairportLoadFailures?
     private var onTabPage = false
     private var keyboardOpen = false
     private var toTop: NSLayoutConstraint?
@@ -518,13 +529,15 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var aboveTabBar: NSLayoutConstraint?
     private var toBottom: NSLayoutConstraint?
     // The app's own screens for `presentation = "native"` pages, from apps/native/ios/Screens.
-    private let screens: ScreenHost? = SCREENS
+    private let screens: LairportScreenHost? = SCREENS
     private var screenShown = false
+    // The page a screen asked to show as a web page, until the user leaves it.
+    private var webPage: URL?
 
     override func load(webview: WKWebView) {
         self.webview = webview
         // A page that can't reach the server shows the offline page, which returns once it answers.
-        loadFailures = LoadFailures(tauri: webview.navigationDelegate, failed: { [weak webview] url in
+        loadFailures = LairportLoadFailures(tauri: webview.navigationDelegate, failed: { [weak webview] url in
             var allowed = CharacterSet.alphanumerics
             allowed.insert(charactersIn: "-._~")
             let to = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
@@ -604,8 +617,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             // In the splash screen's colors, in dark mode too, reaching up behind the status bar.
             let appearance = UINavigationBarAppearance()
             appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : color("LIGHT_BG") }
-            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : color("LIGHT_FG") }
+            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : lairportColor("LIGHT_BG") }
+            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : lairportColor("LIGHT_FG") }
             appearance.titleTextAttributes = [.foregroundColor: text]
             appearance.largeTitleTextAttributes = [.foregroundColor: text]
             header.standardAppearance = appearance
@@ -648,8 +661,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             // In the header's colors, which are the splash screen's, in dark mode too.
             let appearance = UITabBarAppearance()
             appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : color("LIGHT_BG") }
-            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : color("LIGHT_FG") }
+            appearance.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? DARK_BG : lairportColor("LIGHT_BG") }
+            let text = UIColor { $0.userInterfaceStyle == .dark ? DARK_FG : lairportColor("LIGHT_FG") }
             for item in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
                 item.selected.iconColor = text
                 item.selected.titleTextAttributes = [.foregroundColor: text]
@@ -698,13 +711,13 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Every rule that matches, merged in order, the way CSS cascades: the first rule sets every key.
-    private func rule(for path: String) -> Rule? {
+    private func rule(for path: String) -> LairportRule? {
         let page = path.isEmpty ? "/" : path
         let matching = rules.filter { rule in
             rule.patterns.contains { page.range(of: $0, options: .regularExpression) != nil }
         }
-        func last<Value>(_ key: (Rule) -> Value?) -> Value? { matching.reversed().compactMap(key).first }
-        return Rule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation })
+        func last<Value>(_ key: (LairportRule) -> Value?) -> Value? { matching.reversed().compactMap(key).first }
+        return LairportRule(patterns: [], pullToRefresh: last { $0.pullToRefresh }, header: last { $0.header }, largeTitle: last { $0.largeTitle }, presentation: last { $0.presentation })
     }
 
     // Once a launch, from the first page's server: its /.well-known/lairport/path-configuration.json,
@@ -720,7 +733,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         rulesFrom = address
         rules = builtInRules
         URLSession.shared.dataTask(with: URLRequest(url: address, timeoutInterval: 5)) { [weak self] data, response, _ in
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, let fetched = parseRules(data) else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, let fetched = lairportRules(data) else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.rulesFrom == address else { return }
                 self.rules = fetched
@@ -872,7 +885,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var banner: UIView?
 
     @objc public func toast(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(ToastArgs.self)
+        let args = try invoke.parseArgs(LairportToastArgs.self)
         invoke.resolve()
         DispatchQueue.main.async { self.showBanner(args.message, for: args.duration == "long" ? 3.5 : 2) }
     }
@@ -933,7 +946,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `native.dialog.actionSheet`: the system's action sheet, a popover on iPad. Resolves the chosen
     // action's index, or none for Cancel.
     @objc public func actionSheet(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(ActionSheetArgs.self)
+        let args = try invoke.parseArgs(LairportActionSheetArgs.self)
         DispatchQueue.main.async {
             guard let webview = self.webview, let host = self.topController() else { return invoke.resolve([:]) }
             let sheet = UIAlertController(title: args.title, message: args.message, preferredStyle: .actionSheet)
@@ -967,7 +980,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `native.dialog.alert` and `confirm`: the system's alert. Resolves whether the user chose OK.
     // Without a `cancelLabel` it has only OK.
     @objc public func messageDialog(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(MessageDialogArgs.self)
+        let args = try invoke.parseArgs(LairportMessageDialogArgs.self)
         DispatchQueue.main.async {
             guard let host = self.topController() else {
                 return invoke.reject("The app has no window to show the dialog in. Show it once the page is on screen.")
@@ -988,7 +1001,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var scannerCancel: UIButton?
 
     @objc public func scannerCancelButton(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(ScannerCancelButtonArgs.self)
+        let args = try invoke.parseArgs(LairportScannerCancelButtonArgs.self)
         DispatchQueue.main.async {
             self.hideScannerCancel()
             guard args.visible else { return invoke.resolve() }
@@ -1025,7 +1038,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         guard hasHaptics else {
             return invoke.reject("Command haptic not found. Set `haptics = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.")
         }
-        let args = try invoke.parseArgs(HapticArgs.self)
+        let args = try invoke.parseArgs(LairportHapticArgs.self)
         DispatchQueue.main.async {
             let impacts: [String: UIImpactFeedbackGenerator.FeedbackStyle] = [
                 "light": .light, "medium": .medium, "heavy": .heavy, "soft": .soft, "rigid": .rigid,
@@ -1048,7 +1061,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // `native.screen.keepAwake` and `allowSleep`. The next full page load lets the screen sleep.
     @objc public func keepAwake(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(KeepAwakeArgs.self)
+        let args = try invoke.parseArgs(LairportKeepAwakeArgs.self)
         DispatchQueue.main.async {
             UIApplication.shared.isIdleTimerDisabled = args.on
             invoke.resolve()
@@ -1058,7 +1071,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `native.screen.lock` and `unlock`, within the ways Info.plist allows: iOS stops an app that
     // asks for a way its Info.plist leaves out.
     @objc public func lockOrientation(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(OrientationArgs.self)
+        let args = try invoke.parseArgs(LairportOrientationArgs.self)
         DispatchQueue.main.async {
             let allowed = self.appOrientations()
             let wanted: UIInterfaceOrientationMask
@@ -1103,7 +1116,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `@lairport/core` says where each Inertia visit goes before it leaves, so a sheet can open
     // over a picture of the page it leaves.
     @objc public func visiting(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(VisitArgs.self)
+        let args = try invoke.parseArgs(LairportVisitArgs.self)
         invoke.resolve()
         // The picture is taken at once, from what is on screen: a visit to a nearby server can
         // land before an asynchronous snapshot would finish.
@@ -1126,13 +1139,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // A page for a signed-out user, such as after logging out, also forgets the pages kept for
     // offline, which show the last user's data.
     @objc public func page(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(PageArgs.self)
+        let args = try invoke.parseArgs(LairportPageArgs.self)
         invoke.resolve()
         guard screens != nil else { return }
-        if args.signedOut == true, let dir = savedPages() {
-            DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: dir) }
-        }
+        if args.signedOut == true { forgetPages() }
         DispatchQueue.main.async { self.showScreen() }
+    }
+
+    private func forgetPages() {
+        guard let dir = savedPages() else { return }
+        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: dir) }
     }
 
     // A `presentation = "native"` page shows the app's own screen over the WebView, which still
@@ -1141,6 +1157,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // to show the next time the server can't be reached.
     private func showScreen() {
         guard let screens = screens, let webview = webview, let url = webview.url else { return }
+        if url == webPage { return hideScreen() }
+        webPage = nil
         if url.scheme == "lairport" {
             let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .first { $0.name == "to" }?.value.flatMap { URL(string: $0) }
@@ -1193,30 +1211,43 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         webview?.evaluateJavaScript("delete document.documentElement.dataset.lairportScreen")
     }
 
-    private lazy var screenActions = ScreenActions(
-        visit: { [weak self] url in
+    private lazy var screenActions = LairportScreenActions(
+        visit: { [weak self] url, replace, keepState in
             guard let self = self else { return }
-            self.visit(self.serverURL(url), fromTab: false)
+            self.visit(
+                self.serverURL(url), fromTab: false,
+                options: "{ replace: \(replace), preserveState: \(keepState), preserveScroll: \(keepState) }")
         },
-        post: { [weak self] url, data in
+        post: { [weak self] url, data, files in
             guard let self = self else { return }
             // A saved screen on the offline page has no server to send its form to.
             if self.offlinePage() != nil {
                 return self.showBanner("You're offline. Connect to the internet, then try again.", for: 3.5)
             }
             let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url], options: [.fragmentsAllowed]), encoding: .utf8)!
-            self.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data))")
+            self.webview?.evaluateJavaScript("window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))")
         },
         back: { [weak self] in self?.back() },
-        reload: { [weak self] in
+        reload: { [weak self] only in
             guard let self = self else { return }
             // On the offline page, a pull tries the server again, as Try again does.
             if let to = self.offlinePage() {
                 self.webview?.load(URLRequest(url: to))
             } else {
-                self.webview?.evaluateJavaScript("window.__lairportReload ? window.__lairportReload() : location.reload()")
+                let props = String(data: try! JSONSerialization.data(withJSONObject: only), encoding: .utf8)!
+                self.webview?.evaluateJavaScript("window.__lairportReload ? window.__lairportReload(\(props)) : location.reload()")
             }
         },
+        loadMore: { [weak self] prop in
+            let quoted = String(data: try! JSONSerialization.data(withJSONObject: [prop]), encoding: .utf8)!
+            self?.webview?.evaluateJavaScript("window.__lairportMore && window.__lairportMore(\(quoted)[0])")
+        },
+        showWebPage: { [weak self] in
+            guard let self = self else { return }
+            self.webPage = self.webview?.url
+            self.follow()
+        },
+        forgetPages: { [weak self] in self?.forgetPages() },
         theme: { UserDefaults.standard.string(forKey: "lairport.theme") ?? "system" },
         setTheme: { [weak self] theme in
             UserDefaults.standard.set(theme, forKey: "lairport.theme")
@@ -1335,7 +1366,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // `native.setTheme`: the app's own Appearance setting, kept for the next launch. The header,
     // tab bar, status bar, and the page's `prefers-color-scheme` all follow the window's style.
     @objc public func setTheme(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(ThemeArgs.self)
+        let args = try invoke.parseArgs(LairportThemeArgs.self)
         UserDefaults.standard.set(args.theme, forKey: "lairport.theme")
         DispatchQueue.main.async { self.applyTheme() }
         invoke.resolve()
@@ -1456,18 +1487,18 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state
     // stay, as with a `<Link>`; a full load otherwise.
-    private func visit(_ url: String, fromTab: Bool) {
+    private func visit(_ url: String, fromTab: Bool, options: String = "undefined") {
         guard let webview = webview,
             let data = try? JSONSerialization.data(withJSONObject: [url]),
             let literal = String(data: data, encoding: .utf8) else { return }
         tabTapped = fromTab
         webview.evaluateJavaScript(
-            "(u => window.__lairportVisit ? window.__lairportVisit(u) : location.assign(u))(\(literal)[0])")
+            "(u => window.__lairportVisit ? window.__lairportVisit(u, \(options)) : location.assign(u))(\(literal)[0])")
     }
 }
 
 /// A `#RRGGBB` color from lairport.toml.
-private func color(_ hex: String) -> UIColor {
+private func lairportColor(_ hex: String) -> UIColor {
     let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
     return UIColor(
         red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
@@ -1635,15 +1666,23 @@ fun parseRules(text: String): List<Rule>? {
     return if (first.pullToRefresh != null && first.header != null && first.presentation != null) parsed else null
 }
 
-/// What a native screen asks of the app: open a page, send a form as JSON, or go back. Each goes
-/// through the WebView, as the page's own links and forms do.
-/// `reload` loads the page's props again, for pull to refresh, and `theme` and `setTheme` read and
-/// change the app's Appearance setting, `light`, `dark`, or `system`.
+/// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
+/// the WebView, as the page's own links and forms do.
+/// `visit` takes the page's address, whether it replaces this one in the history, and whether it
+/// keeps the page's state. `post` takes the form's address, and its data and files as JSON.
+/// `reload` loads these props again, or all of them when the list is empty, as pull to refresh does,
+/// and `loadMore` adds the next page of an `inertia::scroll` prop to its rows. `showWebPage` shows
+/// this page as a web page until the user leaves it, and `forgetPages` deletes the pages kept for
+/// offline. `theme` and `setTheme` read and change the app's Appearance setting, `light`, `dark`,
+/// or `system`.
 class ScreenActions(
-    val visit: (String) -> Unit,
-    val post: (String, String) -> Unit,
+    val visit: (String, Boolean, Boolean) -> Unit,
+    val post: (String, String, String) -> Unit,
     val back: () -> Unit,
-    val reload: () -> Unit,
+    val reload: (List<String>) -> Unit,
+    val loadMore: (String) -> Unit,
+    val showWebPage: () -> Unit,
+    val forgetPages: () -> Unit,
     val theme: () -> String,
     val setTheme: (String) -> Unit,
 )
@@ -1721,6 +1760,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The app's own screens for `presentation = "native"` pages, from apps/native/android/screens.
     private var screens: ScreenHost? = SCREENS
     private var screenShown = false
+    // The page a screen asked to show as a web page, until the user leaves it.
+    private var webPage: String? = null
     private val back = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = goBack()
     }
@@ -2135,9 +2176,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(PageArgs::class.java)
         invoke.resolve()
         if (screens == null) return
-        if (args.signedOut) Thread { savedPages().deleteRecursively() }.start()
+        if (args.signedOut) forgetPages()
         activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
     }
+
+    private fun forgetPages() = Thread { savedPages().deleteRecursively() }.start()
 
     // A `presentation = "native"` page shows the app's own screen over the WebView, which still
     // makes each visit, so Back, the tabs, the session, and the page's title work as they do for
@@ -2146,6 +2189,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun showScreen(webView: WebView, url: String) {
         val screens = screens ?: return
         val frame = frame ?: return
+        if (url == webPage) return hideScreen()
+        webPage = null
         val page = Uri.parse(url)
         if (page.host == "lairport.localhost") {
             val to = page.getQueryParameter("to")
@@ -2216,15 +2261,28 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     private val screenActions = ScreenActions(
-        visit = { url -> webView?.let { visit(it, serverUrl(it, url), false) } },
-        post = { url, data -> sendForm(url, data) },
+        visit = { url, replace, keepState ->
+            val options = "{ replace: $replace, preserveState: $keepState, preserveScroll: $keepState }"
+            webView?.let { visit(it, serverUrl(it, url), false, options) }
+        },
+        post = { url, data, files -> sendForm(url, data, files) },
         back = { goBack() },
-        reload = { reloadPage() },
+        reload = { only -> reloadPage(only) },
+        loadMore = { prop ->
+            webView?.evaluateJavascript("window.__lairportMore && window.__lairportMore(${org.json.JSONObject.quote(prop)})", null)
+        },
+        showWebPage = {
+            webView?.let {
+                webPage = it.url
+                follow(it)
+            }
+        },
+        forgetPages = { forgetPages() },
         theme = { preferences.getString("theme", "system") ?: "system" },
         setTheme = { theme -> changeTheme(theme) },
     )
 
-    private fun sendForm(url: String, data: String) {
+    private fun sendForm(url: String, data: String, files: String) {
         val webView = webView ?: return
         // A saved screen on the offline page has no server to send its form to.
         if (offlinePage(webView) != null) {
@@ -2233,15 +2291,15 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             }.show()
             return
         }
-        webView.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data)", null)
+        webView.evaluateJavascript("window.__lairportPost && window.__lairportPost(${org.json.JSONObject.quote(url)}, $data, $files)", null)
     }
 
     // On the offline page, a pull tries the server again, as Try again does.
-    private fun reloadPage() {
+    private fun reloadPage(only: List<String>) {
         val webView = webView ?: return
         val to = offlinePage(webView)
         if (to != null) webView.loadUrl(to)
-        else webView.evaluateJavascript("window.__lairportReload ? window.__lairportReload() : location.reload()", null)
+        else webView.evaluateJavascript("window.__lairportReload ? window.__lairportReload(${org.json.JSONArray(only)}) : location.reload()", null)
     }
 
     // The web pages keep the setting too, as when a page calls `native.setTheme`.
@@ -2484,9 +2542,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // An Inertia visit when the page has `@lairport/core` set up, so the layout and its state
     // stay, as with a `<Link>`; a full load otherwise.
-    private fun visit(webView: WebView, url: String, fromTab: Boolean) {
+    private fun visit(webView: WebView, url: String, fromTab: Boolean, options: String = "undefined") {
         tabTapped = fromTab
-        val script = "(u => window.__lairportVisit ? window.__lairportVisit(u) : location.assign(u))"
+        val script = "(u => window.__lairportVisit ? window.__lairportVisit(u, $options) : location.assign(u))"
         webView.evaluateJavascript("$script(${org.json.JSONObject.quote(url)})", null)
     }
 
@@ -3853,6 +3911,17 @@ dependencies {{
         format!("gen/android/app/src/main/java/{}/MainActivity.kt", self.app.id.replace('.', "/"))
     }
 
+    /// `app.id` as Kotlin's `package` and `import` lines write it, with backticks around Kotlin's
+    /// own keywords: `` `in`.acme.app ``. File paths and Java class names keep the plain ID.
+    pub fn kotlin_package(&self) -> String {
+        const KEYWORDS: [&str; 10] = ["as", "fun", "in", "is", "object", "typealias", "typeof", "val", "var", "when"];
+        let escaped = |segment: &str| match KEYWORDS.contains(&segment) {
+            true => format!("`{segment}`"),
+            false => segment.to_owned(),
+        };
+        self.app.id.split('.').map(escaped).collect::<Vec<_>>().join(".")
+    }
+
     /// The path of the app's native Android plugin, next to `MainActivity.kt`.
     pub fn android_plugin_path(&self) -> String {
         format!("gen/android/app/src/main/java/{}/LairportPlugin.kt", self.app.id.replace('.', "/"))
@@ -3904,7 +3973,7 @@ dependencies {{
             .collect();
         ANDROID_PLUGIN
             .replace("SCREENS", if self.native_screens.android { "LairportScreens(activity)" } else { "null" })
-            .replace("PACKAGE", &self.app.id)
+            .replace("PACKAGE", &self.kotlin_package())
             .replace("HAS_HEADER", if self.header.is_some() { "true" } else { "false" })
             .replace("PICKS_SERVER", if self.picks_server() { "true" } else { "false" })
             .replace("        TABS\n", &tabs.iter().map(|line| format!("{line}\n")).collect::<String>())
@@ -3925,7 +3994,7 @@ dependencies {{
             .map(|tab| {
                 let symbol = tab.sf_symbol.as_deref().unwrap_or(tab.icon.platform_names().0);
                 format!(
-                    "        Tab(title: {}, path: {}, symbol: {}),",
+                    "        LairportTab(title: {}, path: {}, symbol: {}),",
                     quote(&tab.title),
                     quote(&tab.path),
                     quote(symbol)
@@ -3938,7 +4007,7 @@ dependencies {{
             .map(|rule| {
                 let patterns: Vec<String> = rule.patterns.iter().map(|pattern| quote(pattern)).collect();
                 format!(
-                    "        Rule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}),",
+                    "        LairportRule(patterns: [{}], pullToRefresh: {}, header: {}, largeTitle: {}, presentation: {}),",
                     patterns.join(", "),
                     optional(rule.pull_to_refresh, "nil"),
                     optional(rule.header, "nil"),
@@ -3952,7 +4021,7 @@ dependencies {{
             .iter()
             .map(|link| {
                 format!(
-                    "        Tab(title: {}, path: {}, symbol: {}),",
+                    "        LairportTab(title: {}, path: {}, symbol: {}),",
                     quote(&link.title),
                     quote(&link.path),
                     quote(link.icon.platform_names().0)
@@ -3963,7 +4032,7 @@ dependencies {{
         // Without `dark_background`, the header takes the system's dark colors, because iOS keeps the
         // status bar's text light in dark mode, which a light header would hide.
         let (dark_background, dark_text) = match &self.splash.dark_background {
-            Some(dark) => (format!("color(\"{dark}\")"), format!("color(\"{}\")", text_on(dark))),
+            Some(dark) => (format!("lairportColor(\"{dark}\")"), format!("lairportColor(\"{}\")", text_on(dark))),
             None => ("UIColor.systemBackground".to_owned(), "UIColor.label".to_owned()),
         };
         IOS_PLUGIN

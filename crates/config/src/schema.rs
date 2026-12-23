@@ -112,7 +112,8 @@ pub struct App {
     pub name: String,
     /// The reverse-DNS bundle ID and Android application ID, such as `com.acme.app`. Each segment
     /// starts with a letter and uses only letters and digits, because Android rejects `-` and
-    /// Tauri rejects `_`.
+    /// Tauri rejects `_`. A segment can't be a Java keyword, such as `new`, and the ID can't end in
+    /// `java` or `kotlin`.
     pub id: String,
     /// The version users see, as `MAJOR.MINOR.PATCH`.
     #[serde(default = "default_version")]
