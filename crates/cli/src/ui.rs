@@ -100,6 +100,12 @@ fn stdout_failed(why: &std::io::Error) -> ! {
     std::process::exit(1)
 }
 
+/// Prints one line to stderr. A terminal that was closed is no error, since `eprintln!` would panic
+/// and end the command before it has stopped what it started.
+pub fn err_line(text: impl Display) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
 fn marked(level: &str, marker: &str, color: AnsiColors, message: impl Display) {
     let message = message.to_string();
     if json() {
@@ -108,11 +114,11 @@ fn marked(level: &str, marker: &str, color: AnsiColors, message: impl Display) {
     }
     if std::io::stderr().is_terminal() {
         let message = message.replace('\n', "\n  ");
-        eprintln!("{} {message}", marker.if_supports_color(Stderr, |t| t.color(color)));
+        err_line(format_args!("{} {message}", marker.if_supports_color(Stderr, |t| t.color(color))));
     } else {
         let word = level.to_uppercase();
         let message = message.replace('\n', "\n      ");
-        eprintln!("{word:<5} {message}");
+        err_line(format_args!("{word:<5} {message}"));
     }
 }
 
@@ -137,7 +143,7 @@ pub fn error(message: impl Display) {
 }
 
 pub fn heading(message: impl Display) {
-    eprintln!("{}", message.if_supports_color(Stderr, |t| t.bold()));
+    err_line(format_args!("{}", message.if_supports_color(Stderr, |t| t.bold())));
 }
 
 pub fn dim(message: impl Display) -> String {
@@ -157,7 +163,7 @@ pub fn plan(title: &str, steps: &[String]) {
     }
     heading(title);
     for step in steps {
-        eprintln!("  {step}");
+        err_line(format_args!("  {step}"));
     }
 }
 
@@ -169,10 +175,10 @@ pub fn next_steps(steps: &[(&str, &str)]) {
             steps.iter().map(|(command, why)| json!({ "command": command, "description": why })).collect();
     }
     let width = steps.iter().map(|(command, _)| command.len()).max().unwrap_or(0);
-    eprintln!();
+    err_line("");
     heading("Next steps");
     for (index, (command, why)) in steps.iter().enumerate() {
-        eprintln!("  {}. {}  {}", index + 1, cyan(format!("{command:<width$}")), dim(why));
+        err_line(format_args!("  {}. {}  {}", index + 1, cyan(format!("{command:<width$}")), dim(why)));
     }
 }
 
@@ -185,7 +191,7 @@ pub fn qr(url: &str) {
             .light_color(qrcode::render::unicode::Dense1x2::Dark)
             .quiet_zone(true)
             .build();
-        eprintln!("{image}");
+        err_line(format_args!("{image}"));
     }
 }
 

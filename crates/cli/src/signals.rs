@@ -14,11 +14,22 @@ static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 static CLEANUPS: Mutex<Cleanups> = Mutex::new(Vec::new());
 static INSTALL: Once = Once::new();
 
-/// Runs `handler` on each interrupt from now on, instead of the cleanups and exiting.
-pub fn on_interrupt(handler: impl Fn() + Send + 'static) -> Result<()> {
+/// Runs `handler` on each interrupt until the returned guard is dropped, instead of the cleanups
+/// and exiting.
+pub fn on_interrupt(handler: impl Fn() + Send + 'static) -> Result<Interrupts> {
     install()?;
     *HANDLER.lock().expect("the handler lock is never poisoned") = Some(Box::new(handler));
-    Ok(())
+    Ok(Interrupts)
+}
+
+/// Interrupts go to the handler of [`on_interrupt`] while this lives.
+#[must_use = "dropping it removes the handler"]
+pub struct Interrupts;
+
+impl Drop for Interrupts {
+    fn drop(&mut self) {
+        *HANDLER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 /// Runs `cleanup` when an interrupt ends the command, newest first, before it exits with 130.
@@ -29,6 +40,24 @@ pub fn on_exit(cleanup: impl FnOnce() + Send + 'static) -> Result<Cleanup> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     cleanups().push((id, Box::new(cleanup)));
     Ok(Cleanup(id))
+}
+
+/// Runs `cleanup` once: when the returned [`Finally`] is dropped, or when an interrupt ends the
+/// command before that.
+pub fn finally(cleanup: impl FnOnce() + Send + 'static) -> Result<Finally> {
+    Ok(Finally(Some(on_exit(cleanup)?)))
+}
+
+/// A cleanup that runs when this is dropped.
+#[must_use = "dropping it runs the cleanup"]
+pub struct Finally(Option<Cleanup>);
+
+impl Drop for Finally {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup.run();
+        }
+    }
 }
 
 /// Holds an interrupt's cleanups back until the returned guard is dropped, so none of them runs

@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::process::{QUERY_LIMIT, output_within, shell_quote};
+use crate::process::{QUERY_LIMIT, output_within, shell_quote, stop};
+use crate::signals::{self, Finally};
 
 /// Where the SDK is, and whether `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) says so.
 pub struct Sdk {
@@ -217,15 +219,11 @@ pub fn emulator_path() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// An emulator lairport started, which it stops again when dropped, as `dev` ends.
+/// An emulator lairport started, which it stops again when dropped, as `dev` ends, or when an
+/// interrupt ends the command.
 pub struct StartedEmulator {
     pub serial: String,
-}
-
-impl Drop for StartedEmulator {
-    fn drop(&mut self) {
-        let _ = run_adb(&["-s", &self.serial, "emu", "kill"]);
-    }
+    _stop: Finally,
 }
 
 /// Starts the `avd` emulator and waits until Android has booted, so the app can install.
@@ -247,17 +245,31 @@ pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
     // Its own process group, so Ctrl+C reaches dev, which then stops it.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn().map_err(|error| {
+    let child = command.spawn().map_err(|error| {
         miette::miette!(code = "emulator::cannot_start", "cannot start the {avd} emulator: {error}")
+    })?;
+    let child = Arc::new(Mutex::new(child));
+    let known_serial = Arc::new(OnceLock::<String>::new());
+    let stop = signals::finally({
+        let (child, serial) = (child.clone(), known_serial.clone());
+        move || {
+            // Its console saves its state. Until adb knows it, or when adb fails, only a signal does.
+            let asked = serial.get().is_some_and(|serial| {
+                run_adb(&["-s", serial, "emu", "kill"]).is_ok_and(|output| output.status.success())
+            });
+            if !asked {
+                stop([&mut *child.lock().unwrap_or_else(PoisonError::into_inner)]);
+            }
+        }
     })?;
     let started = std::time::Instant::now();
     let read = |args: &[&str]| {
         let output = run_adb(args).ok()?;
         Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    let mut serial: Option<String> = None;
     while started.elapsed() < std::time::Duration::from_secs(240) {
-        if let Ok(Some(status)) = child.try_wait() {
+        let exited = child.lock().unwrap_or_else(PoisonError::into_inner).try_wait();
+        if let Ok(Some(status)) = exited {
             return Err(miette::miette!(
                 code = "emulator::exited",
                 help = format!("run `{} -avd {avd}` to see why", emulator_path().unwrap_or_default().display()),
@@ -265,19 +277,20 @@ pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
             ));
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
-        if serial.is_none() {
-            serial = devices()
+        if known_serial.get().is_none()
+            && let Some(serial) = devices()
                 .into_iter()
                 .map(|device| device.serial)
-                .find(|serial| serial.starts_with("emulator-") && !before.contains(serial));
+                .find(|serial| serial.starts_with("emulator-") && !before.contains(serial))
+        {
+            let _ = known_serial.set(serial);
         }
-        if let Some(serial) = &serial
+        if let Some(serial) = known_serial.get()
             && read(&["-s", serial, "shell", "getprop", "sys.boot_completed"]).as_deref() == Some("1")
         {
-            return Ok(StartedEmulator { serial: serial.clone() });
+            return Ok(StartedEmulator { serial: serial.clone(), _stop: stop });
         }
     }
-    let _ = child.kill();
     Err(miette::miette!(
         code = "emulator::boot_timeout",
         help = "start it once by hand to see what it waits for, or create a fresh one with `lairport emulator create`",

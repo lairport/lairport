@@ -3274,6 +3274,242 @@ fn a_killed_dev_leaves_nothing_that_blocks_build_or_dev() {
     assert!(!marker.exists());
 }
 
+/// `command` ready to start in the background, to interrupt it.
+#[cfg(unix)]
+fn in_background(command: &Command) -> std::process::Command {
+    let mut background = std::process::Command::new(command.get_program());
+    background.args(command.get_args()).current_dir(command.get_current_dir().unwrap());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => background.env(name, value),
+            None => background.env_remove(name),
+        };
+    }
+    background.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+    background.stderr(std::process::Stdio::null());
+    background
+}
+
+/// Writes a shell script a test runs in place of a real program.
+#[cfg(unix)]
+fn fake_program(path: &Path, script: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{script}")).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Waits up to `seconds` for `done`, and returns whether it happened.
+#[cfg(unix)]
+fn within(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while !done() {
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
+}
+
+/// Whether a process, or with a negative ID a process group, still runs.
+#[cfg(unix)]
+fn runs(id: i32) -> bool {
+    // SAFETY: signal 0 only checks that it exists.
+    unsafe { libc::kill(id, 0) == 0 }
+}
+
+/// Sends `signal` to `child` alone, and returns the code it exits with.
+#[cfg(unix)]
+fn interrupt(child: &mut std::process::Child, signal: i32) -> Option<i32> {
+    // SAFETY: the child is not waited for yet, so its ID is its own.
+    unsafe { libc::kill(child.id() as i32, signal) };
+    let mut status = None;
+    if !within(20, || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    }) {
+        child.kill().unwrap();
+        panic!("the command goes on after signal {signal}");
+    }
+    status.unwrap().code()
+}
+
+/// The process ID a fake program wrote to `path` as it started.
+#[cfg(unix)]
+fn process_id(path: &Path) -> i32 {
+    let read = || std::fs::read_to_string(path).ok()?.trim().parse().ok();
+    assert!(within(30, || read().is_some()), "{} was never written", path.display());
+    read().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_while_the_emulator_boots_stops_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let pid = root.join("emulator.pid");
+    std::fs::create_dir_all(root.join("avd")).unwrap();
+    std::fs::write(root.join("avd/pixel.ini"), "").unwrap();
+    let emulator = format!("echo $$ > '{0}.new' && mv '{0}.new' '{0}'\nexec sleep 300\n", pid.display());
+    fake_program(&root.join("sdk/emulator/emulator"), &emulator);
+    let adb = root.join("sdk/platform-tools/adb");
+    let mut dev = cli(root);
+    dev.args(["dev", "android", "--device", "emulator", "--no-server"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .env("ANDROID_AVD_HOME", root.join("avd"));
+
+    // Until adb lists it, only a signal reaches the emulator.
+    fake_program(&adb, "echo 'List of devices attached'\n");
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let mut child = in_background(&dev).spawn().unwrap();
+        let emulator = process_id(&pid);
+        assert_eq!(interrupt(&mut child, signal), Some(130));
+        assert!(!runs(-emulator), "signal {signal} left the emulator running");
+        std::fs::remove_file(&pid).unwrap();
+    }
+
+    // Once it does, the emulator is asked to stop, which saves its state.
+    let log = root.join("adb.log");
+    fake_program(
+        &adb,
+        &format!(
+            "echo \"$*\" >> '{log}'\ncase \"$*\" in\n  \
+             devices) echo 'List of devices attached'; [ ! -e '{pid}' ] || printf 'emulator-5554\\tdevice\\n' ;;\n  \
+             '-s emulator-5554 emu kill') kill $(cat '{pid}') ;;\nesac\n",
+            log = log.display(),
+            pid = pid.display()
+        ),
+    );
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    let mut child = in_background(&dev).spawn().unwrap();
+    let emulator = process_id(&pid);
+    assert!(within(30, || calls().contains("sys.boot_completed")), "adb never listed the emulator: {}", calls());
+    assert_eq!(interrupt(&mut child, libc::SIGINT), Some(130));
+    assert!(calls().contains("-s emulator-5554 emu kill"), "{}", calls());
+    assert!(within(5, || !runs(-emulator)));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_while_the_tunnel_opens_stops_it() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let pid = root.join("tunnel.pid");
+    fake_program(
+        &root.join("bin/cloudflared"),
+        &format!(
+            "[ \"$1\" != --version ] || exit 0\necho $$ > '{0}.new' && mv '{0}.new' '{0}'\nexec sleep 300\n",
+            pid.display()
+        ),
+    );
+    let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+    let mut dev = cli(root);
+    dev.args(["dev", "--no-server", "--tunnel", "cloudflared"]).env("PATH", path);
+
+    let mut child = in_background(&dev).spawn().unwrap();
+    let tunnel = process_id(&pid);
+    assert_eq!(interrupt(&mut child, libc::SIGTERM), Some(130));
+    assert!(!runs(tunnel), "the tunnel still runs");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_while_ports_are_forwarded_removes_them() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_program(&root.join("node_modules/.bin/tauri"), "echo 'tauri-cli 2.9.0'\n");
+    let log = root.join("adb.log");
+    // The second forward hangs, as on a phone that was just unplugged.
+    fake_program(
+        &root.join("sdk/platform-tools/adb"),
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$*\" in\n  \
+             devices) printf 'List of devices attached\\nZY22J64W7V\\tdevice\\n' ;;\n  \
+             *' reverse tcp:5173 tcp:5173') exec sleep 300 ;;\nesac\n",
+            log.display()
+        ),
+    );
+    let mut dev = cli(root);
+    dev.args(["dev", "android", "--no-server"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .env_remove("BROADCAST_CONNECTION");
+
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    let mut child = in_background(&dev).spawn().unwrap();
+    assert!(within(30, || calls().contains("reverse tcp:5173 tcp:5173")), "no forward was set: {}", calls());
+    assert_eq!(interrupt(&mut child, libc::SIGINT), Some(130));
+    assert!(calls().contains("-s ZY22J64W7V reverse --remove tcp:8080"), "{}", calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_terminal_stops_every_dev_process() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    for script in ["dev:server", "dev:queue", "dev:vite"] {
+        // The shell ignores the --host and --port that dev adds. Silent, as output that nobody reads
+        // would end it anyway.
+        package["scripts"][script] = "sh -c 'sleep 300' stub".into();
+    }
+    std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    let mut dev = cli(root);
+    dev.args(["dev", "--host", "127.0.0.1", "--port", "18083"]).env("APP_KEY", "base64:test");
+
+    let (mut terminal, mut inside) = (0, 0);
+    let none = std::ptr::null_mut();
+    // SAFETY: openpty writes both descriptors, and takes null for a name and settings it leaves out.
+    let opened = unsafe { libc::openpty(&mut terminal, &mut inside, none, none.cast(), none.cast()) };
+    assert_eq!(opened, 0);
+    // SAFETY: openpty has just opened both, and nothing else owns them.
+    let (terminal, inside_fd) = unsafe { (OwnedFd::from_raw_fd(terminal), OwnedFd::from_raw_fd(inside)) };
+    // Tests on other threads start programs too, which must not keep this terminal open.
+    // SAFETY: both descriptors are open.
+    unsafe {
+        libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&terminal), libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(inside, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    let mut dev = in_background(&dev);
+    // SAFETY: login_tty makes only system calls that are safe between fork and exec.
+    unsafe {
+        dev.pre_exec(move || match libc::login_tty(inside) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        });
+    }
+    let mut child = dev.spawn().unwrap();
+    drop(inside_fd);
+
+    let marker = root.join("target/mobile-build/lairport-dev-web.pid");
+    let groups = || -> Vec<i32> {
+        let run = std::fs::read_to_string(&marker).unwrap_or_default();
+        let run: serde_json::Value = serde_json::from_str(&run).unwrap_or_default();
+        let groups = run["groups"].as_array().cloned().unwrap_or_default();
+        groups.iter().map(|group| group["id"].as_i64().unwrap() as i32).collect()
+    };
+    let started = within(30, || groups().len() == 3);
+    let groups = groups();
+    drop(terminal);
+
+    let stopped = within(10, || child.try_wait().unwrap().is_some() && !groups.iter().any(|group| runs(-group)));
+    for group in &groups {
+        // SAFETY: a group this test started, which is gone when the test passes.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    assert!(started, "dev started {groups:?}");
+    assert!(stopped, "some of {groups:?} outlived the terminal");
+    assert!(!marker.exists(), "the marker is gone");
+}
+
 #[test]
 fn android_studios_default_sdk_works_without_android_home() {
     let app = laravel_app();

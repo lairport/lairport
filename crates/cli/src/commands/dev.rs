@@ -16,10 +16,10 @@ use serde_json::json;
 
 use crate::android::{self, Device};
 use crate::commands::{devices, sync};
-use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote};
+use crate::process::{Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
 use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, local_url, refuse_credentials};
 use crate::tauri::PackageManager;
-use crate::{DevArgs, Platform, ios, ui};
+use crate::{DevArgs, Platform, ios, signals, ui};
 
 /// Where phones reach this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -535,7 +535,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     // The emulator or simulator a dry run would start.
     let mut steps = Vec::new();
     // Started before the plan, so it is connected when dev picks a device, and stopped when dev
-    // ends, on Ctrl+C too, as it is dropped.
+    // ends, on Ctrl+C too.
     let _emulator = match args.platform {
         Some(Platform::Android) => start_emulator(&config, &mut args, &mut steps)?,
         _ => None,
@@ -576,7 +576,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         steps.extend(reverse(&endpoints, false).iter().chain(&processes).map(Process::display));
         ui::plan("lairport dev would run:", &steps);
         ui::data("app_url", &open);
-        eprintln!("  App URL: {open}");
+        ui::err_line(format_args!("  App URL: {open}"));
         return Ok(0);
     };
 
@@ -637,6 +637,13 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ));
     }
 
+    // Registered before the forwards are set, so an interrupt halfway removes those that are.
+    let mut removals: Vec<Command> = reverse(&endpoints, true).iter().map(|remove| remove.command(&project)).collect();
+    let _forwards = signals::finally(move || {
+        for remove in &mut removals {
+            let _ = output_within(remove, QUERY_LIMIT);
+        }
+    })?;
     for forward in reverse(&endpoints, false) {
         forward.run(&project)?;
     }
@@ -684,13 +691,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         supervise(&project, marker, processes, None, || {}, hear)
     } else {
         ui::step("Starting the server, queue worker, and Vite. The first build can take a few minutes...");
-        eprintln!();
+        ui::err_line("");
         supervise(&project, marker, processes, Some(endpoints.port), ready, hear)
     };
     stop_watching.store(true, std::sync::atomic::Ordering::SeqCst);
-    for remove in reverse(&endpoints, true) {
-        let _ = output_within(&mut remove.command(&project), QUERY_LIMIT);
-    }
     code
 }
 
@@ -1129,24 +1133,24 @@ fn no_android_device() -> miette::Report {
 }
 
 fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<Platform>, no_server: bool) {
-    eprintln!();
+    ui::err_line("");
     let local = endpoints.host == LOOPBACK;
     if endpoints.public_url.is_some() {
         ui::success(format!("{name} is running at a public address, which any phone can open."));
-        eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
+        ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
         if !no_server {
-            eprintln!("  {}", ui::dim("Assets rebuild when you save; pull to refresh to see them."));
+            ui::err_line(format_args!("  {}", ui::dim("Assets rebuild when you save; pull to refresh to see them.")));
         } else {
-            eprintln!(
+            ui::err_line(format_args!(
                 "  {}",
                 ui::dim(format!("Restart your server with `APP_URL={open}` so links and redirects match."))
-            );
+            ));
         }
-        eprintln!("  {}", ui::dim("Anyone with the address can open it while dev runs."));
+        ui::err_line(format_args!("  {}", ui::dim("Anyone with the address can open it while dev runs.")));
         if platform.is_none() {
             print_qr_codes(open);
         }
-        eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
+        ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
         return;
     }
     match &endpoints.usb {
@@ -1163,50 +1167,50 @@ fn print_banner(name: &str, open: &str, endpoints: &Endpoints, platform: Option<
             None => ui::success(format!("{name} is running on your network.")),
         },
     }
-    eprintln!("  {}  {}", ui::dim("App   "), ui::cyan(open));
-    eprintln!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port);
+    ui::err_line(format_args!("  {}  {}", ui::dim("App   "), ui::cyan(open)));
+    ui::err_line(format_args!("  {}  http://{}:{}", ui::dim("Vite  "), endpoints.host, endpoints.vite_port));
     if let Some(reverb) = &endpoints.reverb {
-        eprintln!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port);
+        ui::err_line(format_args!("  {}  ws://{}:{}", ui::dim("Reverb"), endpoints.host, reverb.port));
     }
     if endpoints.usb.is_none() && !local {
         let mut ports = vec![endpoints.port.to_string(), endpoints.vite_port.to_string()];
         ports.extend(endpoints.reverb.as_ref().map(|reverb| reverb.server_port.to_string()));
         let last = ports.pop().expect("at least two ports");
-        eprintln!(
+        ui::err_line(format_args!(
             "  {}",
             ui::dim(format!(
                 "If pages time out on the phone, allow ports {} and {last} through this machine's firewall.",
                 ports.join(", ")
             ))
-        );
-        eprintln!(
+        ));
+        ui::err_line(format_args!(
             "  {}",
             ui::dim(
                 "Over the network, pages are not a secure context, so camera and microphone streams are off. \
                  Plug an Android phone in over USB to use them."
             )
-        );
+        ));
     }
     if platform.is_none() {
         print_qr_codes(open);
-        eprintln!(
+        ui::err_line(format_args!(
             "  {}",
             ui::dim(
                 "Your phone must be on the same network. Run `lairport dev ios` or `dev android` for the native app."
             )
-        );
+        ));
     }
-    eprintln!("  {}\n", ui::dim("Press Ctrl+C to stop."));
+    ui::err_line(format_args!("  {}\n", ui::dim("Press Ctrl+C to stop.")));
 }
 
 /// Two QR codes for `open`: one for the phone's browser or a development build's connect screen,
 /// and one that opens it in Lairport Preview, or offers to install Preview first.
 fn print_qr_codes(open: &str) {
-    eprintln!(
+    ui::err_line(format_args!(
         "\n  Scan with your phone's camera to open the app in its browser, or from a development build's connect screen:"
-    );
+    ));
     ui::qr(open);
-    eprintln!("\n  Scan with your phone's camera to open in Lairport Preview:");
+    ui::err_line(format_args!("\n  Scan with your phone's camera to open in Lairport Preview:"));
     ui::qr(&preview_link(open));
 }
 
@@ -1230,6 +1234,16 @@ enum Event {
     Interrupted,
 }
 
+/// The processes `dev` runs, by name. Dropping them stops them, so a panic leaves none behind.
+#[derive(Default)]
+struct Children(Vec<(&'static str, Child)>);
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        stop(self.0.iter_mut().map(|(_, child)| child));
+    }
+}
+
 /// Runs every process with prefixed output, calls `ready` once the server accepts connections
 /// on `port`, and prints the lines `hear` returns true for, stopping with its error. When one process exits or Ctrl+C is pressed, stops the rest.
 fn supervise(
@@ -1243,7 +1257,17 @@ fn supervise(
     let mut ready = Some(ready);
     let mut last_check = std::time::Instant::now();
     let (tx, rx) = mpsc::channel::<Event>();
-    let mut children: Vec<(&'static str, Child)> = Vec::new();
+    // A flag, not only a message: a child printing faster than the terminal keeps the channel
+    // full, and the interrupt must not wait behind its lines.
+    let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = interrupted.clone();
+    let ctrlc_tx = tx.clone();
+    // Before the children, so it is still in place while they are stopped.
+    let _interrupts = signals::on_interrupt(move || {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = ctrlc_tx.send(Event::Interrupted);
+    })?;
+    let mut children = Children::default();
     let width = processes.iter().map(|p| p.name.len()).max().unwrap_or(0);
 
     for process in processes {
@@ -1254,7 +1278,6 @@ fn supervise(
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
-                stop(&mut children);
                 return Err(miette!(
                     code = "dev::spawn_failed",
                     help = "run `lairport doctor` to check your toolchain",
@@ -1276,30 +1299,20 @@ fn supervise(
                 read_lines(stream, |line| tx.send(Event::Line(name, color, line)).is_ok());
             });
         }
-        children.push((process.name, child));
+        children.0.push((process.name, child));
         // Each child leads its own process group, so a later dev can stop what this one leaves.
-        marker.record(&children.iter().map(|(_, child)| child.id()).collect::<Vec<_>>());
+        marker.record(&children.0.iter().map(|(_, child)| child.id()).collect::<Vec<_>>());
     }
 
     if port.is_none() {
         ready.take().expect("not yet called")();
     }
 
-    // A flag, not only a message: a child printing faster than the terminal keeps the channel
-    // full, and the interrupt must not wait behind its lines.
-    let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = interrupted.clone();
-    let ctrlc_tx = tx.clone();
-    crate::signals::on_interrupt(move || {
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = ctrlc_tx.send(Event::Interrupted);
-    })?;
-
     let mut code = 0;
     let mut last_exit_check = std::time::Instant::now();
     loop {
         if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
-            eprintln!();
+            ui::err_line("");
             ui::info("Stopping...");
             break;
         }
@@ -1317,16 +1330,13 @@ fn supervise(
             Ok(Event::Line(name, color, line)) => match hear(name, &line) {
                 Ok(true) => {
                     let prefix = format!("{name:>width$} │");
-                    eprintln!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color)));
+                    ui::err_line(format_args!("{} {line}", prefix.if_supports_color(Stderr, |t| t.color(color))));
                 }
                 Ok(false) => {}
-                Err(report) => {
-                    stop(&mut children);
-                    return Err(report);
-                }
+                Err(report) => return Err(report),
             },
             Ok(Event::Interrupted) => {
-                eprintln!();
+                ui::err_line("");
                 ui::info("Stopping...");
                 break;
             }
@@ -1338,7 +1348,7 @@ fn supervise(
         if last_exit_check.elapsed() >= std::time::Duration::from_millis(250) {
             last_exit_check = std::time::Instant::now();
             if let Some((name, status)) =
-                children.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
+                children.0.iter_mut().find_map(|(name, child)| child.try_wait().ok().flatten().map(|s| (*name, s)))
             {
                 if !status.success() {
                     ui::warn(format!("{name} exited with {status}. Stopping the others..."));
@@ -1350,7 +1360,6 @@ fn supervise(
             }
         }
     }
-    stop(&mut children);
     Ok(code)
 }
 
@@ -1380,35 +1389,6 @@ fn stop_orphans(project: &Project) {
         }
         project.clear_dev_marker(platform);
         ui::info("Stopped the server, Vite, and app processes an earlier lairport dev left running.");
-    }
-}
-
-fn stop(children: &mut [(&'static str, Child)]) {
-    for (_, child) in children.iter_mut() {
-        #[cfg(unix)]
-        // SAFETY: kill with a negative PID signals the process group this child leads.
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGTERM);
-        }
-        // Windows has no process groups to signal: end the child's whole tree, such as npm's
-        // node and cargo, which would otherwise keep the ports.
-        #[cfg(not(unix))]
-        let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
-    }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    for (_, child) in children.iter_mut() {
-        while child.try_wait().ok().flatten().is_none() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        // The whole group, not only the child: nodemon can start the server again while it stops,
-        // such as when a desktop build has just rewritten Cargo.lock, and that server must not outlive dev.
-        #[cfg(unix)]
-        // SAFETY: as above; the group had 5 seconds to stop on SIGTERM.
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGKILL);
-        }
-        let _ = child.kill();
-        let _ = child.wait();
     }
 }
 

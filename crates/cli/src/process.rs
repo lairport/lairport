@@ -1,7 +1,7 @@
 //! A command the CLI runs, shown exactly as it runs in `--dry-run` output and errors.
 
-use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read};
-use std::process::{Command, Output, Stdio};
+use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write as _};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -169,7 +169,7 @@ impl Process {
         if status.success() {
             return Ok(());
         }
-        eprint!("{}", String::from_utf8_lossy(&output));
+        let _ = std::io::stderr().write_all(&output);
         Err(Failure {
             report: miette!(
                 code = "process::failed",
@@ -191,7 +191,6 @@ struct Failure {
 /// Copies `from` to this process's stdout or stderr as it arrives, and sets `seen` once `text`
 /// passes, even split across reads.
 fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::sync::atomic::AtomicBool) {
-    use std::io::Write as _;
     let mut buffer = [0u8; 8192];
     let mut tail: Vec<u8> = Vec::new();
     loop {
@@ -211,6 +210,38 @@ fn echo(mut from: impl std::io::Read, to_stdout: bool, text: &[u8], seen: &std::
         }
         let keep = tail.len().saturating_sub(text.len());
         tail.drain(..keep);
+    }
+}
+
+/// Stops `children`, each with the process group it leads: SIGTERM, then SIGKILL for what still
+/// runs after 5 seconds.
+pub fn stop<'a>(children: impl IntoIterator<Item = &'a mut Child>) {
+    let mut children: Vec<&mut Child> = children.into_iter().collect();
+    for child in &mut children {
+        #[cfg(unix)]
+        // SAFETY: kill with a negative PID signals the process group this child leads.
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGTERM);
+        }
+        // Windows has no process groups to signal: end the child's whole tree, such as npm's
+        // node and cargo, which would otherwise keep the ports.
+        #[cfg(not(unix))]
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for child in &mut children {
+        while child.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The whole group, not only the child: nodemon can start the server again while it stops,
+        // such as when a desktop build has just rewritten Cargo.lock, and that server must not outlive dev.
+        #[cfg(unix)]
+        // SAFETY: as above; the group had 5 seconds to stop on SIGTERM.
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 

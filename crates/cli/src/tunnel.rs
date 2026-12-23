@@ -2,13 +2,14 @@
 //! machine's network. It uses whichever tunnel the developer has installed.
 
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use miette::{Result, miette};
 
 use crate::process::read_lines;
+use crate::signals::{self, Finally};
 
 /// A tunnel program `dev --tunnel` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -93,17 +94,10 @@ fn install_help() -> String {
         .into()
 }
 
-/// A running tunnel, stopped when dropped.
+/// A running tunnel, stopped when dropped or when an interrupt ends the command.
 pub struct Tunnel {
     pub url: String,
-    child: Child,
-}
-
-impl Drop for Tunnel {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+    _stop: Finally,
 }
 
 /// Opens a tunnel to `port` on this machine and waits for its public address.
@@ -143,6 +137,10 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
         });
     }
     drop(tx);
+    let stop = signals::finally(move || {
+        let _ = child.kill();
+        let _ = child.wait();
+    })?;
 
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut output = Vec::new();
@@ -158,7 +156,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
                     found_url = Some(url);
                     if registered {
                         std::thread::spawn(move || for _ in rx {});
-                        return Ok(Tunnel { url: found_url.expect("just set"), child });
+                        return Ok(Tunnel { url: found_url.expect("just set"), _stop: stop });
                     }
                     continue;
                 }
@@ -166,7 +164,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
                     registered = true;
                     if let Some(url) = found_url {
                         std::thread::spawn(move || for _ in rx {});
-                        return Ok(Tunnel { url, child });
+                        return Ok(Tunnel { url, _stop: stop });
                     }
                 }
                 if provider == Provider::Cloudflared && line.contains("Failed to dial a quic connection") {
@@ -180,8 +178,7 @@ fn open_with(provider: Provider, port: u16, http2: bool) -> Result<Tunnel> {
             Err(mpsc::RecvTimeoutError::Timeout) => break,
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(stop);
     let tail: Vec<&str> = output.iter().rev().take(8).rev().map(String::as_str).collect();
     Err(miette!(
         code = "dev::tunnel_failed",
