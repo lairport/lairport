@@ -27,6 +27,11 @@
 //! When Firebase or Apple says a device is gone, the channel skips it and dispatches
 //! [`DeviceGone`], so a listener can delete it.
 //!
+//! Send from the queue with `notification::to(&user).queue(ReceiptApproved { .. })`, so that a
+//! failed push is tried again. The default cache store remembers for an hour which phones a message
+//! reached, and another try skips them. When several workers send push, give them a store they
+//! share, such as `database` or `redis`.
+//!
 //! Android devices receive push through Firebase Cloud Messaging and iPhones through the Apple
 //! Push Notification service. Set the credentials in `.env`; each takes a file path, relative to
 //! the application, or the file's contents:
@@ -45,18 +50,28 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{LazyLock, Mutex, Once};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::stream::{self, StreamExt};
+use laravel::cache;
 use laravel::config::{Config, Env, Section};
 use laravel::http::client::{self, Client, PendingRequest};
 use laravel::notification;
+use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 pub use crate::request::Platform;
 
 /// The most an Apple or Firebase push payload may hold.
 const PAYLOAD_LIMIT: usize = 4096;
+
+/// How many phones are sent to at the same time.
+const SENDS_AT_ONCE: usize = 8;
+
+/// How long Google or Apple may take to answer. A queued job has 60 seconds for all its phones.
+const TIME_LIMIT: Duration = Duration::from_secs(10);
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
@@ -94,7 +109,10 @@ pub struct DeviceGone {
 }
 
 /// What a push notification says. Tapping it opens the app at [`url`](Self::url).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Each message from [`new`](Self::new) is a push of its own, and a phone gets it once: sending the
+/// same message, or a clone of it, again within an hour skips the phones it reached.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PushMessage {
     pub title: String,
     pub body: Option<String>,
@@ -105,11 +123,29 @@ pub struct PushMessage {
     /// The number on the app's icon, such as unread messages. `0` clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<u32>,
+    /// Stays the same on each try of a queued send, to skip the phones that were served. Empty for
+    /// a message that an older version queued, which is sent to every phone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    id: String,
 }
+
+/// Messages are equal when they say the same, whichever push they belong to.
+impl PartialEq for PushMessage {
+    fn eq(&self, other: &Self) -> bool {
+        let Self { title, body, url, data, badge, id: _ } = self;
+        *title == other.title
+            && *body == other.body
+            && *url == other.url
+            && *data == other.data
+            && *badge == other.badge
+    }
+}
+
+impl Eq for PushMessage {}
 
 impl PushMessage {
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), ..Self::default() }
+        Self { title: title.into(), id: laravel::str::random(40), ..Self::default() }
     }
 
     #[must_use]
@@ -214,48 +250,56 @@ pub(crate) fn configure(config: &mut Config, env: &Env, manifest: Option<&lairpo
 impl Push {
     async fn send(devices: Vec<Device>, message: PushMessage) -> laravel::Result<()> {
         let settings = laravel::config().section::<PushSettings>().clone();
-        // One device's failure doesn't keep the others from their push; the first is reported after.
-        let mut failure = None;
+        let mut waiting = Vec::new();
+        let mut served = false;
         for device in devices {
-            let sent = match device.platform {
-                Platform::Android => firebase(&settings, &device.token, &message).await,
-                // An APNs token is hex. Anything else would change the request's path, so it is
-                // never sent and the device is forgotten, as both of Apple's hosts would refuse it.
-                Platform::Ios if !is_apns_token(&device.token) => Err(SendError::BadToken),
-                Platform::Ios => apple(&settings, &device.token, &message).await,
-                // The desktop app has no push, so a desktop device is never sent one.
-                Platform::Macos | Platform::Windows | Platform::Linux => Err(SendError::BadToken),
-            };
-            match sent {
-                Ok(()) => {}
-                // The app was uninstalled, or the token replaced.
-                Err(SendError::BadToken) => {
-                    if let Err(error) = (DeviceGone { device }).dispatch().await {
-                        laravel::report(error);
-                    }
-                }
-                Err(SendError::Provider(error)) if gone(&error) => {
-                    if let Err(error) = (DeviceGone { device }).dispatch().await {
-                        laravel::report(error);
-                    }
-                }
-                Err(SendError::Provider(error)) => {
-                    failure.get_or_insert(laravel::Error::from(error).context("couldn't send the push notification"));
-                }
-                Err(SendError::Environment(error)) => {
-                    failure.get_or_insert(error.context("couldn't send the push notification"));
-                }
-                Err(SendError::Setup(message)) => return Err(laravel::Error::msg(message)),
+            if was_served(&device, &message).await {
+                served = true;
+            } else {
+                waiting.push(device);
             }
         }
-        failure.map_or(Ok(()), Err)
+
+        let mut problems = Problems::default();
+        let firebase = if waiting.iter().any(|device| device.platform == Platform::Android) {
+            problems.signed_in(Firebase::sign_in(&settings).await)
+        } else {
+            None
+        };
+        let apple = if waiting.iter().any(|device| device.platform == Platform::Ios && is_apns_token(&device.token)) {
+            problems.signed_in(Apple::sign_in(&settings))
+        } else {
+            None
+        };
+
+        let sends = waiting.into_iter().map(|device| async {
+            let sent = deliver(firebase.as_ref(), apple.as_ref(), &device, &message).await;
+            (device, sent)
+        });
+        let sent: Vec<_> = stream::iter(sends).buffered(SENDS_AT_ONCE).collect().await;
+
+        // One device's failure doesn't keep the others from their push; it is returned after.
+        for (device, sent) in sent {
+            match sent {
+                None => {}
+                Some(Ok(())) => served = true,
+                // The app was uninstalled, or the token replaced.
+                Some(Err(SendError::BadToken)) => forget(device).await,
+                Some(Err(SendError::Provider(error))) if gone(&error) => forget(device).await,
+                Some(Err(SendError::Provider(error))) => problems.failures.push(error.into()),
+                Some(Err(SendError::Environment(error))) => problems.failures.push(error),
+            }
+        }
+        problems.settle(served)
     }
 
     fn check(message: &PushMessage) -> laravel::Result<()> {
         if message.title.trim().is_empty() {
             return Err(laravel::Error::msg("a push notification needs a title"));
         }
-        let size = serde_json::to_vec(message).map_or(0, |payload| payload.len());
+        // The phone never gets the message's ID.
+        let payload = PushMessage { id: String::new(), ..message.clone() };
+        let size = serde_json::to_vec(&payload).map_or(0, |payload| payload.len());
         if size > PAYLOAD_LIMIT {
             return Err(laravel::Error::msg(format!(
                 "the push notification is {size} bytes; phones accept at most {PAYLOAD_LIMIT}"
@@ -263,6 +307,106 @@ impl Push {
         }
         Ok(())
     }
+}
+
+/// Sends the push to one device, and remembers that it arrived. `None` when its platform isn't
+/// signed in.
+async fn deliver(
+    firebase: Option<&Firebase>,
+    apple: Option<&Apple>,
+    device: &Device,
+    message: &PushMessage,
+) -> Option<Result<(), SendError>> {
+    let sent = match device.platform {
+        Platform::Android => firebase?.send(&device.token, message).await,
+        // An APNs token is hex. Anything else would change the request's path, so it is
+        // never sent and the device is forgotten, as both of Apple's hosts would refuse it.
+        Platform::Ios if !is_apns_token(&device.token) => Err(SendError::BadToken),
+        Platform::Ios => apple?.send(&device.token, message).await,
+        // The desktop app has no push, so a desktop device is never sent one.
+        Platform::Macos | Platform::Windows | Platform::Linux => Err(SendError::BadToken),
+    };
+    if sent.is_ok() {
+        remember_served(device, message).await;
+    }
+    Some(sent)
+}
+
+/// Tells the application that a device is gone.
+async fn forget(device: Device) {
+    if let Err(error) = (DeviceGone { device }).dispatch().await {
+        laravel::report(error);
+    }
+}
+
+/// Where the cache remembers that a device got a message. `None` for a message without an ID.
+fn served_key(device: &Device, message: &PushMessage) -> Option<String> {
+    if message.id.is_empty() {
+        return None;
+    }
+    let token: String = Sha256::digest(&device.token).iter().map(|byte| format!("{byte:02x}")).collect();
+    Some(format!("lairport:push:{}:{token}", message.id))
+}
+
+/// Whether an earlier try reached the device. A cache that can't be read doesn't stop the push.
+async fn was_served(device: &Device, message: &PushMessage) -> bool {
+    match served_key(device, message) {
+        Some(key) => cache::has(&key).await.unwrap_or(false),
+        None => false,
+    }
+}
+
+async fn remember_served(device: &Device, message: &PushMessage) {
+    if let Some(key) = served_key(device, message) {
+        // The phone has its push, so a cache that is down is no reason to fail the send.
+        let _ = cache::put(&key, true, 1.hour()).await;
+    }
+}
+
+/// What went wrong in a send.
+#[derive(Default)]
+struct Problems {
+    /// Platforms without usable credentials, whose phones were skipped.
+    setup: Vec<laravel::Error>,
+    failures: Vec<laravel::Error>,
+}
+
+impl Problems {
+    /// The signed-in provider, or `None` after noting why there is none.
+    fn signed_in<T>(&mut self, provider: Result<T, SignInError>) -> Option<T> {
+        match provider {
+            Ok(provider) => return Some(provider),
+            Err(SignInError::Setup(message)) => self.setup.push(laravel::Error::msg(message)),
+            Err(SignInError::Failed(error)) => self.failures.push(error),
+        }
+        None
+    }
+
+    /// The send's result. The queue ends a job for good when the error is permanent, so a failure
+    /// that another try can fix comes first. Missing credentials are the result only when no phone
+    /// could be sent to, and are reported otherwise.
+    fn settle(mut self, served: bool) -> laravel::Result<()> {
+        let retryable = self.failures.iter().position(|error| !is_permanent(error)).unwrap_or(0);
+        let result = if !self.failures.is_empty() {
+            Err(self.failures.swap_remove(retryable).context("couldn't send the push notification"))
+        } else if !served && !self.setup.is_empty() {
+            Err(self.setup.remove(0))
+        } else {
+            Ok(())
+        };
+        self.setup.into_iter().for_each(laravel::report);
+        result
+    }
+}
+
+/// Whether the provider refused the push for good, by the rule `laravel-rust`'s queue uses.
+fn is_permanent(error: &laravel::Error) -> bool {
+    error.chain().any(|source| {
+        source.downcast_ref::<client::Error>().and_then(client::Error::response).is_some_and(|response| {
+            let status = response.status().as_u16();
+            (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
+        })
+    })
 }
 
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
@@ -323,36 +467,48 @@ struct ServiceAccount {
     private_key: String,
 }
 
-async fn firebase(settings: &PushSettings, token: &str, message: &PushMessage) -> Result<(), SendError> {
-    let credentials = settings.firebase_credentials.as_deref().ok_or(SendError::Setup(
-        "Android push needs `FIREBASE_CREDENTIALS`, the Firebase service account's JSON key".into(),
-    ))?;
-    let account: ServiceAccount = serde_json::from_str(&contents(credentials, "FIREBASE_CREDENTIALS", |value| {
-        value.trim_start().starts_with('{')
-    })?)
-    .map_err(|error| format!("`FIREBASE_CREDENTIALS` isn't a service account's JSON key: {error}"))?;
-    let bearer = google_token(&account).await?;
-
-    let mut notification = json!({ "title": message.title });
-    if let Some(body) = &message.body {
-        notification["body"] = json!(body);
-    }
-    let mut fcm = json!({ "token": token, "notification": notification, "data": message.values() });
-    if let Some(count) = message.badge {
-        fcm["android"] = json!({ "notification": { "notification_count": count } });
-    }
-    CLIENT
-        .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", account.project_id))
-        .token(bearer)
-        .json(json!({ "message": fcm }))
-        .timeout(std::time::Duration::from_secs(30))
-        .ensure_successful()
-        .send()
-        .await?;
-    Ok(())
+/// Firebase, signed in to send to Android phones.
+struct Firebase {
+    project_id: String,
+    bearer: String,
 }
 
-async fn google_token(account: &ServiceAccount) -> Result<String, SendError> {
+impl Firebase {
+    async fn sign_in(settings: &PushSettings) -> Result<Self, SignInError> {
+        let credentials = settings
+            .firebase_credentials
+            .as_deref()
+            .ok_or("Android push needs `FIREBASE_CREDENTIALS`, the Firebase service account's JSON key")?;
+        let account: ServiceAccount = serde_json::from_str(&contents(credentials, "FIREBASE_CREDENTIALS", |value| {
+            value.trim_start().starts_with('{')
+        })?)
+        .map_err(|error| format!("`FIREBASE_CREDENTIALS` isn't a service account's JSON key: {error}"))?;
+        let bearer = google_token(&account).await?;
+        Ok(Self { project_id: account.project_id, bearer })
+    }
+
+    async fn send(&self, token: &str, message: &PushMessage) -> Result<(), SendError> {
+        let mut notification = json!({ "title": message.title });
+        if let Some(body) = &message.body {
+            notification["body"] = json!(body);
+        }
+        let mut fcm = json!({ "token": token, "notification": notification, "data": message.values() });
+        if let Some(count) = message.badge {
+            fcm["android"] = json!({ "notification": { "notification_count": count } });
+        }
+        CLIENT
+            .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", self.project_id))
+            .token(&self.bearer)
+            .json(json!({ "message": fcm }))
+            .timeout(TIME_LIMIT)
+            .ensure_successful()
+            .send()
+            .await?;
+        Ok(())
+    }
+}
+
+async fn google_token(account: &ServiceAccount) -> Result<String, SignInError> {
     if let Some(token) = cached(&account.client_email) {
         return Ok(token);
     }
@@ -368,96 +524,114 @@ async fn google_token(account: &ServiceAccount) -> Result<String, SendError> {
         .map_err(|error| format!("the Firebase service account's private_key isn't usable: {error}"))?;
     let assertion = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256), &claims, &key)
         .map_err(|error| format!("couldn't sign in to Firebase: {error}"))?;
+    let failed = |error: laravel::Error| SignInError::Failed(error.context("couldn't sign in to Firebase"));
     let response = CLIENT
         .post(GOOGLE_TOKEN_URL)
         .form([("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", assertion.as_str())])
+        .timeout(TIME_LIMIT)
         .ensure_successful()
         .send()
-        .await?;
-    let answer: Value = response.json().map_err(|error| format!("Google's sign-in answer isn't JSON: {error}"))?;
-    let token = answer["access_token"].as_str().ok_or("Google's sign-in answer has no access token")?;
+        .await
+        .map_err(|error| failed(error.into()))?;
+    let answer: Value = response
+        .json()
+        .map_err(|error| failed(laravel::Error::msg(format!("Google's sign-in answer isn't JSON: {error}"))))?;
+    let token = answer["access_token"]
+        .as_str()
+        .ok_or_else(|| failed(laravel::Error::msg("Google's sign-in answer has no access token")))?;
     remember(account.client_email.clone(), token, answer["expires_in"].as_u64().unwrap_or(3600));
     Ok(token.to_owned())
 }
 
-/// Sends to the environment `APNS_PRODUCTION` picks, and once to the other when Apple doesn't know
-/// the token there: Apple gives a token of the other environment and a wrong one the same answer.
-async fn apple(settings: &PushSettings, token: &str, message: &PushMessage) -> Result<(), SendError> {
-    static MISMATCH: Once = Once::new();
-
-    let (picked, other) = if settings.apns_production {
-        (APNS_PRODUCTION_URL, APNS_DEVELOPMENT_URL)
-    } else {
-        (APNS_DEVELOPMENT_URL, APNS_PRODUCTION_URL)
-    };
-    match apple_request(settings, picked, token, message)?.send().await {
-        Ok(_) => return Ok(()),
-        Err(error) if refused_for(&error, "BadDeviceToken") => {}
-        Err(error) if refused_for(&error, "BadEnvironmentKeyIdInToken") => {
-            return Err(SendError::Environment(laravel::Error::from(error).context(
-                "`APNS_KEY` doesn't work in the environment `APNS_PRODUCTION` picks. Use a key for both of Apple's \
-                 push environments, or change `APNS_PRODUCTION` to match the key",
-            )));
-        }
-        Err(error) => return Err(error.into()),
-    }
-    match apple_request(settings, other, token, message)?.send().await {
-        Ok(_) => {
-            MISMATCH.call_once(|| {
-                tracing::warn!(
-                    "an iPhone's token belongs to Apple's other push environment. Set `APNS_PRODUCTION=true` for App \
-                     Store and TestFlight builds, or remove it for development builds."
-                );
-            });
-            Ok(())
-        }
-        Err(error) if gone(&error) || refused_for(&error, "BadDeviceToken") => Err(SendError::BadToken),
-        Err(error) => Err(SendError::Environment(laravel::Error::from(error).context(
-            "Apple refused the token in the environment `APNS_PRODUCTION` picks, and the other one could not be checked",
-        ))),
-    }
+/// Apple's push service, signed in to send to iPhones.
+struct Apple {
+    bearer: String,
+    topic: String,
+    production: bool,
 }
 
-/// The push to one device, for one of Apple's hosts.
-fn apple_request(
-    settings: &PushSettings,
-    host: &str,
-    token: &str,
-    message: &PushMessage,
-) -> Result<PendingRequest, SendError> {
-    let missing = |name: &str| SendError::Setup(format!("iPhone push needs `{name}`"));
-    let key = settings.apns_key.as_deref().ok_or_else(|| missing("APNS_KEY"))?;
-    let key_id = settings.apns_key_id.as_deref().ok_or_else(|| missing("APNS_KEY_ID"))?;
-    let team_id =
-        settings.apns_team_id.as_deref().ok_or_else(|| missing("APNS_TEAM_ID or ios.team_id in lairport.toml"))?;
-    let topic = settings.apns_topic.as_deref().ok_or_else(|| missing("APNS_TOPIC or app.id in lairport.toml"))?;
-    // A one-line key in `.env` writes its line breaks as `\n`.
-    let key = contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?.replace("\\n", "\n");
-    let bearer = apple_token(&key, key_id, team_id)?;
+impl Apple {
+    fn sign_in(settings: &PushSettings) -> Result<Self, SignInError> {
+        let missing = |name: &str| format!("iPhone push needs {name}");
+        let key = settings.apns_key.as_deref().ok_or_else(|| missing("`APNS_KEY`"))?;
+        let key_id = settings.apns_key_id.as_deref().ok_or_else(|| missing("`APNS_KEY_ID`"))?;
+        let team_id = settings
+            .apns_team_id
+            .as_deref()
+            .ok_or_else(|| missing("`APNS_TEAM_ID`, or `ios.team_id` in `lairport.toml`"))?;
+        let topic =
+            settings.apns_topic.clone().ok_or_else(|| missing("`APNS_TOPIC`, or `app.id` in `lairport.toml`"))?;
+        // A one-line key in `.env` writes its line breaks as `\n`.
+        let key = contents(key, "APNS_KEY", |value| value.contains("-----BEGIN"))?.replace("\\n", "\n");
+        Ok(Self { bearer: apple_token(&key, key_id, team_id)?, topic, production: settings.apns_production })
+    }
 
-    let mut alert = json!({ "title": message.title });
-    if let Some(body) = &message.body {
-        alert["body"] = json!(body);
+    /// Sends to the environment `APNS_PRODUCTION` picks, and once to the other when Apple doesn't
+    /// know the token there: Apple gives a token of the other environment and a wrong one the same
+    /// answer.
+    async fn send(&self, token: &str, message: &PushMessage) -> Result<(), SendError> {
+        static MISMATCH: Once = Once::new();
+
+        let (picked, other) = if self.production {
+            (APNS_PRODUCTION_URL, APNS_DEVELOPMENT_URL)
+        } else {
+            (APNS_DEVELOPMENT_URL, APNS_PRODUCTION_URL)
+        };
+        match self.request(picked, token, message).send().await {
+            Ok(_) => return Ok(()),
+            Err(error) if refused_for(&error, "BadDeviceToken") => {}
+            Err(error) if refused_for(&error, "BadEnvironmentKeyIdInToken") => {
+                return Err(SendError::Environment(laravel::Error::from(error).context(
+                    "`APNS_KEY` doesn't work in the environment `APNS_PRODUCTION` picks. Use a key for both of Apple's \
+                     push environments, or change `APNS_PRODUCTION` to match the key",
+                )));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        match self.request(other, token, message).send().await {
+            Ok(_) => {
+                MISMATCH.call_once(|| {
+                    tracing::warn!(
+                        "an iPhone's token belongs to Apple's other push environment. Set `APNS_PRODUCTION=true` for \
+                         App Store and TestFlight builds, or remove it for development builds."
+                    );
+                });
+                Ok(())
+            }
+            Err(error) if gone(&error) || refused_for(&error, "BadDeviceToken") => Err(SendError::BadToken),
+            Err(error) => Err(SendError::Environment(laravel::Error::from(error).context(
+                "Apple refused the token in the environment `APNS_PRODUCTION` picks, and the other one could not be \
+                 checked",
+            ))),
+        }
     }
-    let mut payload = json!({ "aps": { "alert": alert, "sound": "default" } });
-    if let Some(count) = message.badge {
-        payload["aps"]["badge"] = json!(count);
+
+    /// The push to one device, for one of Apple's hosts.
+    fn request(&self, host: &str, token: &str, message: &PushMessage) -> PendingRequest {
+        let mut alert = json!({ "title": message.title });
+        if let Some(body) = &message.body {
+            alert["body"] = json!(body);
+        }
+        let mut payload = json!({ "aps": { "alert": alert, "sound": "default" } });
+        if let Some(count) = message.badge {
+            payload["aps"]["badge"] = json!(count);
+        }
+        for (key, value) in message.values() {
+            payload[key] = json!(value);
+        }
+        CLIENT
+            .post(format!("{host}/3/device/{token}"))
+            .header("authorization", format!("bearer {}", self.bearer))
+            .header("apns-topic", &self.topic)
+            .header("apns-push-type", "alert")
+            .json(payload)
+            .timeout(TIME_LIMIT)
+            .ensure_successful()
     }
-    for (key, value) in message.values() {
-        payload[key] = json!(value);
-    }
-    Ok(CLIENT
-        .post(format!("{host}/3/device/{token}"))
-        .header("authorization", format!("bearer {bearer}"))
-        .header("apns-topic", topic)
-        .header("apns-push-type", "alert")
-        .json(payload)
-        .timeout(std::time::Duration::from_secs(30))
-        .ensure_successful())
 }
 
 /// Apple's provider token, which Apple asks to be reused for up to an hour.
-fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, SendError> {
+fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, String> {
     let cache = format!("{team_id}.{key_id}");
     if let Some(token) = cached(&cache) {
         return Ok(token);
@@ -472,9 +646,28 @@ fn apple_token(key: &str, key_id: &str, team_id: &str) -> Result<String, SendErr
     Ok(token)
 }
 
+/// Why a platform's phones can't be sent to.
+enum SignInError {
+    /// The credentials are missing or can't be used. The message names the `.env` key.
+    Setup(String),
+    /// Google didn't sign in the account.
+    Failed(laravel::Error),
+}
+
+impl From<String> for SignInError {
+    fn from(message: String) -> Self {
+        Self::Setup(message)
+    }
+}
+
+impl From<&str> for SignInError {
+    fn from(message: &str) -> Self {
+        Self::Setup(message.into())
+    }
+}
+
 #[derive(Debug)]
 enum SendError {
-    Setup(String),
     Provider(client::Error),
     /// The push failed because of Apple's environments, which says nothing about the device.
     Environment(laravel::Error),
@@ -484,18 +677,6 @@ enum SendError {
 /// Whether `token` looks like an APNs device token: 64 or more hex digits.
 fn is_apns_token(token: &str) -> bool {
     (64..=200).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-impl From<String> for SendError {
-    fn from(message: String) -> Self {
-        Self::Setup(message)
-    }
-}
-
-impl From<&str> for SendError {
-    fn from(message: &str) -> Self {
-        Self::Setup(message.into())
-    }
 }
 
 impl From<client::Error> for SendError {

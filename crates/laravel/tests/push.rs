@@ -1,13 +1,18 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lairport::NativeServiceProvider;
 use lairport::push::{Device, DeviceGone, Platform, Push, PushMessage};
 use laravel::Application;
+use laravel::cache::Store;
+use laravel::config::cache::StoreConfig;
+use laravel::foundation::ApplicationBuilder;
 use laravel::http::client;
 use laravel::notification;
-use laravel::notification::Receives;
+use laravel::notification::{Channel, Receives};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 struct User {
     devices: Vec<Device>,
@@ -31,22 +36,27 @@ impl ReceiptApproved {
     }
 }
 
-fn app(envs: &[(&str, &str)]) -> Application {
+fn configure(envs: &[(&str, &str)]) -> ApplicationBuilder {
     Application::configure()
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app"))
         .with_envs(envs.iter().copied())
         .with_providers(|providers| {
             providers.add(NativeServiceProvider);
         })
-        .create()
 }
 
+fn app(envs: &[(&str, &str)]) -> Application {
+    configure(envs).create()
+}
+
+const CREDENTIALS: [(&str, &str); 3] = [
+    ("FIREBASE_CREDENTIALS", "../push/firebase.json"),
+    ("APNS_KEY", "../push/AuthKey_TEST123456.p8"),
+    ("APNS_KEY_ID", "TEST123456"),
+];
+
 fn credentials() -> Application {
-    app(&[
-        ("FIREBASE_CREDENTIALS", "../push/firebase.json"),
-        ("APNS_KEY", "../push/AuthKey_TEST123456.p8"),
-        ("APNS_KEY_ID", "TEST123456"),
-    ])
+    app(&CREDENTIALS)
 }
 
 /// An APNs device token: 64 hex digits.
@@ -389,6 +399,264 @@ async fn missing_credentials_name_the_variable_to_set() {
 
             assert!(error.to_string().contains("FIREBASE_CREDENTIALS"), "{error}");
             http.assert_nothing_sent();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn missing_credentials_for_both_platforms_return_one_error_and_report_the_other() {
+    let (app, reports) = reporting(&[]);
+    app.scope(async || {
+        let http = client::fake();
+        let devices = vec![phone("fcm-token", Platform::Android), phone(IPHONE, Platform::Ios)];
+
+        let error = Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap_err();
+
+        assert!(error.to_string().contains("`FIREBASE_CREDENTIALS`"), "{error}");
+        http.assert_nothing_sent();
+    })
+    .await;
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("`APNS_KEY`"), "{reports:?}");
+}
+
+/// The errors the application reported.
+type Reports = Arc<Mutex<Vec<String>>>;
+
+/// An application that keeps the errors it reports, for a test to read.
+fn reporting(envs: &[(&str, &str)]) -> (Application, Reports) {
+    let reports = Reports::default();
+    let app = configure(envs)
+        .with_errors({
+            let reports = Arc::clone(&reports);
+            move |errors, _| {
+                errors.report_all(move |error| reports.lock().unwrap().push(error.to_string()));
+            }
+        })
+        .create();
+    (app, reports)
+}
+
+/// How many of the requests were for the phone with this token.
+fn sent_to(http: &client::HttpFake, token: &str) -> usize {
+    let token = token.as_bytes();
+    let has = |bytes: &[u8]| bytes.windows(token.len()).any(|window| window == token);
+    http.sent().iter().filter(|request| has(request.url().as_bytes()) || has(request.body())).count()
+}
+
+/// Firebase's sign-in, and its answers to the pushes.
+fn firebase(answers: impl Into<client::FakeHandler>) -> client::HttpFake {
+    client::fake()
+        .with("oauth2.googleapis.com/*", json!({ "access_token": "ya29.test", "expires_in": 3600 }))
+        .with("fcm.googleapis.com/*", answers)
+        .prevent_stray_requests()
+}
+
+#[tokio::test]
+async fn a_second_try_skips_phones_already_served() {
+    credentials()
+        .scope(async || {
+            let http = firebase(
+                client::sequence()
+                    .push(json!({ "name": "projects/acme-push/messages/1" }))
+                    .push(client::response().status(503))
+                    .when_empty(json!({ "name": "projects/acme-push/messages/2" })),
+            );
+            let devices = vec![phone("first-phone", Platform::Android), phone("second-phone", Platform::Android)];
+            // The queue keeps the message as JSON between tries.
+            let queued = serde_json::to_string(&PushMessage::new("Receipt approved")).unwrap();
+            let message = || serde_json::from_str::<PushMessage>(&queued).unwrap();
+
+            assert!(Push::send(devices.clone(), message()).await.is_err());
+            Push::send(devices.clone(), message()).await.unwrap();
+            assert_eq!((sent_to(&http, "first-phone"), sent_to(&http, "second-phone")), (1, 2));
+
+            // Every phone is served, so another try sends nothing.
+            Push::send(devices.clone(), message()).await.unwrap();
+            assert_eq!((sent_to(&http, "first-phone"), sent_to(&http, "second-phone")), (1, 2));
+
+            // The same words in a new message are a new push.
+            Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap();
+            assert_eq!((sent_to(&http, "first-phone"), sent_to(&http, "second-phone")), (2, 3));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_message_queued_by_an_older_version_is_sent_on_each_try() {
+    credentials()
+        .scope(async || {
+            let http = fake_providers();
+            let queued = json!({ "title": "Receipt approved", "body": null, "url": null, "data": {} });
+
+            for _ in 0..2 {
+                let message = serde_json::from_value::<PushMessage>(queued.clone()).unwrap();
+                Push::send(vec![phone("fcm-token", Platform::Android)], message).await.unwrap();
+            }
+
+            assert_eq!(sent_to(&http, "fcm-token"), 2);
+        })
+        .await;
+}
+
+#[test]
+fn messages_that_say_the_same_are_equal() {
+    assert_eq!(PushMessage::new("Receipt approved").badge(1), PushMessage::new("Receipt approved").badge(1));
+    assert_ne!(PushMessage::new("Receipt approved").badge(1), PushMessage::new("Receipt approved").badge(2));
+}
+
+#[tokio::test]
+async fn an_unconfigured_platform_does_not_stop_the_other() {
+    let (app, reports) = reporting(&CREDENTIALS[1..]);
+    app.scope(async || {
+        let http = fake_providers();
+        let user = User {
+            devices: vec![
+                phone("fcm-token", Platform::Android),
+                phone("other-fcm-token", Platform::Android),
+                phone(IPHONE, Platform::Ios),
+            ],
+        };
+
+        notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap();
+
+        assert_eq!(http.sent().len(), 1);
+        assert_eq!(sent_to(&http, IPHONE), 1);
+    })
+    .await;
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("`FIREBASE_CREDENTIALS`"), "{reports:?}");
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_does_not_stop_the_other_platform() {
+    // An account of its own, because the process keeps the token of the one the other tests use.
+    let account = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/push/firebase.json")).unwrap();
+    let mut account: Value = serde_json::from_str(&account).unwrap();
+    account["client_email"] = json!("closed@acme-push.iam.gserviceaccount.com");
+    app(&[("FIREBASE_CREDENTIALS", &account.to_string()), CREDENTIALS[1], CREDENTIALS[2]])
+        .scope(async || {
+            let http = client::fake()
+                .with("oauth2.googleapis.com/*", client::response().status(404))
+                .with("api.sandbox.push.apple.com/*", client::response())
+                .prevent_stray_requests();
+            let events = laravel::event::fake();
+            let user = User {
+                devices: vec![
+                    phone("fcm-token", Platform::Android),
+                    phone("other-fcm-token", Platform::Android),
+                    phone(IPHONE, Platform::Ios),
+                ],
+            };
+
+            let error = notification::to(&user).send(ReceiptApproved { title: "Receipt approved" }).await.unwrap_err();
+
+            // One sign-in for both Android phones, whose 404 says nothing about them.
+            assert_eq!(http.sent().iter().filter(|request| request.url().contains("oauth2")).count(), 1);
+            assert_eq!(sent_to(&http, IPHONE), 1);
+            assert!(events.dispatched::<DeviceGone>().is_empty());
+            assert!(format!("{error:#}").contains("couldn't sign in to Firebase"), "{error:#}");
+        })
+        .await;
+}
+
+/// A cache that takes a second to save a value, or can't be reached.
+struct SlowCache {
+    down: bool,
+}
+
+impl Store for SlowCache {
+    async fn get(&self, _key: &str) -> laravel::Result<Option<String>> {
+        if self.down { Err(laravel::Error::msg("The cache is down.")) } else { Ok(None) }
+    }
+
+    async fn put(&self, _key: &str, _value: String, _ttl: Duration) -> laravel::Result<()> {
+        if self.down {
+            return Err(laravel::Error::msg("The cache is down."));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Ok(())
+    }
+
+    async fn add(&self, _key: &str, _value: String, _ttl: Duration) -> laravel::Result<bool> {
+        unimplemented!()
+    }
+
+    async fn increment(&self, _key: &str, _by: i64) -> laravel::Result<Option<i64>> {
+        unimplemented!()
+    }
+
+    async fn forget(&self, _key: &str) -> laravel::Result<bool> {
+        unimplemented!()
+    }
+
+    async fn flush(&self) -> laravel::Result<()> {
+        unimplemented!()
+    }
+}
+
+fn with_slow_cache(down: bool) -> Application {
+    configure(&CREDENTIALS)
+        .with_config(|config, _| {
+            config.cache.add_store("slow", StoreConfig::custom("slow"));
+            config.cache.default = "slow".into();
+        })
+        .with_services(move |app| {
+            app.cache().extend("slow", move |_, _| async move { Ok(SlowCache { down }) });
+        })
+        .create()
+}
+
+// The HTTP fakes answer at once, so the second each phone takes comes from the cache.
+#[tokio::test(start_paused = true)]
+async fn devices_are_sent_at_the_same_time() {
+    with_slow_cache(false)
+        .scope(async || {
+            let http = fake_providers();
+            for (phones, seconds) in [(8, 1), (9, 2)] {
+                let devices = (0..phones).map(|n| phone(&format!("phone-{n}"), Platform::Android)).collect();
+                let started = Instant::now();
+
+                Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap();
+
+                assert_eq!(started.elapsed().as_secs(), seconds, "for {phones} phones");
+            }
+            assert_eq!(sent_to(&http, "phone-"), 17);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_cache_that_is_down_does_not_stop_the_push() {
+    with_slow_cache(true)
+        .scope(async || {
+            let http = fake_providers();
+
+            Push::send(vec![phone("fcm-token", Platform::Android)], PushMessage::new("Hello")).await.unwrap();
+
+            assert_eq!(sent_to(&http, "fcm-token"), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_failure_that_can_be_retried_is_returned_first() {
+    credentials()
+        .scope(async || {
+            let refused =
+                || client::response().status(400).json(json!({ "error": { "message": "Invalid data payload key" } }));
+            let busy = client::response().status(503).json(json!({ "error": { "message": "Try again" } }));
+            let _http = firebase(client::sequence().push(refused()).push(busy).push(refused()));
+            let devices = ["one", "two", "three"].map(|token| phone(token, Platform::Android)).to_vec();
+
+            let error = Push::send(devices, PushMessage::new("Receipt approved")).await.unwrap_err();
+
+            // The queue ends a job for the 400, and then the second phone would get no other try.
+            assert!(format!("{error:#}").contains("Try again"), "{error:#}");
         })
         .await;
 }

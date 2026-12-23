@@ -19,11 +19,12 @@ name = "lairport"
 
 [features]
 default = ["push"]
-push = ["dep:jsonwebtoken", "dep:reqwest"]
+push = ["dep:futures-util", "dep:jsonwebtoken", "dep:reqwest"]
 oauth = ["dep:jsonwebtoken", "dep:tokio"]
 
 [dependencies]
 laravel = { package = "laravel-rust", version = ">=0.2, <1", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"], optional = true }
 lairport-config = { path = "../config", version = "0.13.1" }
 # APNs only speaks HTTP/2; Laravel's HTTP client negotiates it once reqwest has it.
