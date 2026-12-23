@@ -29,7 +29,7 @@ pub enum Feature {
     NativeScreens,
     /// Push notifications through Firebase and APNs, with `native.push`.
     PushNotifications,
-    /// Local notifications scheduled on the device, with `native.notifications`.
+    /// Local notifications your page shows at once, with `native.notifications`.
     Notification,
     /// Photos, videos, and the photo library, with `native.camera` and `native.gallery`.
     Camera,

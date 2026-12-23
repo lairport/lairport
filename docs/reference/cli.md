@@ -152,7 +152,7 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:
-    Local notifications scheduled on the device, with `native.notifications`
+    Local notifications your page shows at once, with `native.notifications`
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
@@ -231,7 +231,7 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
   - `push-notifications`:
     Push notifications through Firebase and APNs, with `native.push`
   - `notification`:
-    Local notifications scheduled on the device, with `native.notifications`
+    Local notifications your page shows at once, with `native.notifications`
   - `camera`:
     Photos, videos, and the photo library, with `native.camera` and `native.gallery`
   - `barcode-scanner`:
@@ -288,17 +288,20 @@ Check that this machine can build and run the app.
 
 Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, Android, and desktop toolchains. A failed check prints the command that fixes it, or what to do. --fix runs those commands, except the ones that are yours to run: it never runs `lairport init`, accepts the Android SDK licenses, or creates keys and accounts.
 
-**Usage:** `lairport doctor [OPTIONS]`
+**Usage:** `lairport doctor [OPTIONS] [PLATFORM]`
 
-###### **Options:**
+###### **Arguments:**
 
-* `--platform <PLATFORM>` — Check only this platform's toolchain
+* `<PLATFORM>` — Check only this platform's toolchain
 
   Possible values:
   - `ios`
   - `android`
   - `desktop`:
     The desktop app for this computer: macOS, Windows, or Linux
+
+
+###### **Options:**
 
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
 * `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
@@ -542,15 +545,15 @@ Create an Android emulator to run the app on
 
 ###### **Subcommands:**
 
-* `create` — Create an Android emulator: a Pixel 9 with the newest system image the SDK has
+* `create` — Create an Android emulator: a Pixel 9 with the SDK's newest Google APIs system image
 
 
 
 ## `lairport emulator create`
 
-Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+Create an Android emulator: a Pixel 9 with the SDK's newest Google APIs system image.
 
-Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor` and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the app on it. Without a Google APIs image it uses a default one, which can't receive push notifications. When the SDK has neither, prints the sdkmanager command that adds one.
 
 **Usage:** `lairport emulator create [NAME]`
 

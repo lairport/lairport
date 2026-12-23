@@ -233,7 +233,7 @@ const CAUSES: [(&[&str], Cause); 7] = [
             code: "build::licenses_not_accepted",
             message: "the Android SDK licenses are not accepted, so Gradle cannot install what the build needs",
             help: "run `sdkmanager --licenses`, or accept them in Android Studio's SDK Manager; \
-                   `lairport doctor --platform android` shows the full command",
+                   `lairport doctor android` shows the full command",
         },
     ),
     (
@@ -257,7 +257,7 @@ const CAUSES: [(&[&str], Cause); 7] = [
         Cause {
             code: "build::no_ndk",
             message: "the Android NDK is not installed, or NDK_HOME does not point to it",
-            help: "run `lairport doctor --platform android`, which shows the command that installs it",
+            help: "run `lairport doctor android`, which shows the command that installs it",
         },
     ),
     (
@@ -284,7 +284,7 @@ const CAUSES: [(&[&str], Cause); 7] = [
             code: "build::no_jdk",
             message: "there is no JDK for Gradle to run with, or JAVA_HOME does not point to it",
             help: "install a JDK, or set JAVA_HOME to the one bundled with Android Studio; \
-                   `lairport doctor --platform android` says which version you need",
+                   `lairport doctor android` says which version you need",
         },
     ),
     (

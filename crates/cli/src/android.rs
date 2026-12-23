@@ -253,7 +253,7 @@ pub fn start_emulator(avd: &str) -> miette::Result<StartedEmulator> {
     let Some(emulator) = emulator_path() else {
         return Err(miette::miette!(
             code = "emulator::not_installed",
-            help = "install the Android Emulator in Android Studio's SDK Manager, or run `lairport doctor --platform android`",
+            help = "install the Android Emulator in Android Studio's SDK Manager, or run `lairport doctor android`",
             "the Android SDK has no emulator"
         ));
     };

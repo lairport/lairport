@@ -16,19 +16,34 @@ fn host_abi() -> &'static str {
     if cfg!(target_arch = "aarch64") { "arm64-v8a" } else { "x86_64" }
 }
 
-/// The `sdkmanager` package of the newest installed system image for this computer, such as
-/// `system-images;android-35;google_apis;x86_64`. Google APIs images come first, as they have
-/// the WebView updates and Play services push needs.
+/// The phone system images with Google APIs, some with 16 KB memory pages.
+const GOOGLE_TAGS: [&str; 4] =
+    ["google_apis", "google_apis_playstore", "google_apis_ps16k", "google_apis_playstore_ps16k"];
+
+/// The phone system image without Google APIs.
+const PLAIN_TAG: &str = "default";
+
+/// The API level of a system image folder, such as `(36, 1)` for `android-36.1`. Previews, such as
+/// `android-Baklava`, and extension levels, such as `android-35-ext15`, have none.
+fn api_level(folder: &str) -> Option<(u32, u32)> {
+    let level = folder.strip_prefix("android-")?;
+    let (major, minor) = level.split_once('.').unwrap_or((level, "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The `sdkmanager` package of the newest installed phone system image for this computer, such as
+/// `system-images;android-35;google_apis;x86_64`. Any Google APIs image comes before one without
+/// them, as they have the WebView updates and Play services push needs.
 pub fn newest_image(sdk: &Path) -> Option<String> {
-    let mut images: Vec<(u32, bool, String)> = Vec::new();
+    let mut images: Vec<(bool, (u32, u32), String)> = Vec::new();
     for level in std::fs::read_dir(sdk.join("system-images")).into_iter().flatten().flatten() {
         let level_name = level.file_name().to_string_lossy().into_owned();
-        let Some(api) = level_name.strip_prefix("android-").and_then(|n| n.parse::<u32>().ok()) else { continue };
+        let Some(api) = api_level(&level_name) else { continue };
         for tag in std::fs::read_dir(level.path()).into_iter().flatten().flatten() {
             let tag_name = tag.file_name().to_string_lossy().into_owned();
-            if tag.path().join(host_abi()).is_dir() {
-                let google = tag_name.starts_with("google_apis");
-                images.push((api, google, format!("system-images;{level_name};{tag_name};{}", host_abi())));
+            let google = GOOGLE_TAGS.contains(&tag_name.as_str());
+            if (google || tag_name == PLAIN_TAG) && tag.path().join(host_abi()).is_dir() {
+                images.push((google, api, format!("system-images;{level_name};{tag_name};{}", host_abi())));
             }
         }
     }
@@ -53,7 +68,7 @@ pub fn create(name: &str) -> Result<u8> {
     let Some(sdk) = android::sdk() else {
         return Err(miette!(
             code = "emulator::no_sdk",
-            help = "install the Android SDK, then run `lairport doctor --platform android`",
+            help = "install the Android SDK, then run `lairport doctor android`",
             "the Android SDK isn't installed"
         ));
     };
@@ -70,7 +85,7 @@ pub fn create(name: &str) -> Result<u8> {
         return Err(miette!(
             code = "emulator::no_system_image",
             help = format!("add one with `{}`, then run this again", install_image_command(&sdk.path)),
-            "the Android SDK has no {} system image to run an emulator on",
+            "the Android SDK has no {} phone system image to run an emulator on",
             host_abi()
         ));
     };
@@ -84,6 +99,12 @@ pub fn create(name: &str) -> Result<u8> {
             home.display()
         ));
     }
+    if image.split(';').nth(2) == Some(PLAIN_TAG) {
+        ui::warn(format!(
+            "{image} has no Google APIs, so you can't test push notifications on this emulator. For an image that has them, run `{}`, then create another emulator.",
+            install_image_command(&sdk.path)
+        ));
+    }
     std::fs::create_dir_all(&home).map_err(cannot_write(&home))?;
     ui::step(format!("Creating the {name} emulator from {image}..."));
     let mut avdmanager = Command::new(&tool);
@@ -95,7 +116,7 @@ pub fn create(name: &str) -> Result<u8> {
     let failed = |why: &str| {
         miette!(
             code = "emulator::create_failed",
-            help = "run `lairport doctor --platform android` to check the SDK",
+            help = "run `lairport doctor android` to check the SDK",
             "avdmanager couldn't create {name}: {why}"
         )
     };
@@ -119,21 +140,45 @@ pub fn create(name: &str) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::{api_level, host_abi, newest_image};
+
+    /// The image picked from these `<level>/<tag>` folders for this computer, in the same form.
+    fn picked(images: &[&str]) -> Option<String> {
+        let sdk = tempfile::tempdir().unwrap();
+        for image in images {
+            std::fs::create_dir_all(sdk.path().join("system-images").join(image).join(host_abi())).unwrap();
+        }
+        // Another computer's image never counts.
+        std::fs::create_dir_all(sdk.path().join("system-images/android-99/google_apis/mips")).unwrap();
+        newest_image(sdk.path()).map(|package| {
+            let parts: Vec<&str> = package.split(';').collect();
+            assert_eq!((parts[0], parts[3]), ("system-images", host_abi()));
+            format!("{}/{}", parts[1], parts[2])
+        })
+    }
+
     #[test]
     fn the_newest_google_apis_image_for_this_computer_is_picked() {
-        let sdk = tempfile::tempdir().unwrap();
-        let abi = super::host_abi();
-        for path in [
-            format!("system-images/android-34/google_apis/{abi}"),
-            format!("system-images/android-35/default/{abi}"),
-            format!("system-images/android-35/google_apis/{abi}"),
-            "system-images/android-36/google_apis/mips".to_owned(),
-        ] {
-            std::fs::create_dir_all(sdk.path().join(path)).unwrap();
-        }
-        assert_eq!(
-            super::newest_image(sdk.path()).as_deref(),
-            Some(format!("system-images;android-35;google_apis;{abi}").as_str())
+        let pick = |images: &[&str], want: &str| assert_eq!(picked(images).as_deref(), Some(want), "{images:?}");
+        pick(&["android-34/google_apis", "android-35/default", "android-35/google_apis"], "android-35/google_apis");
+        pick(&["android-36/default", "android-36/android-tv", "android-35/google_apis"], "android-35/google_apis");
+        pick(
+            &["android-35/google_apis", "android-36/google_apis_playstore_ps16k"],
+            "android-36/google_apis_playstore_ps16k",
         );
+        pick(&["android-36/default", "android-36/android-wear"], "android-36/default");
+        assert_eq!(picked(&["android-36/android-tv", "android-36/google_atd"]), None);
+    }
+
+    #[test]
+    fn minor_api_levels_count() {
+        assert_eq!(
+            picked(&["android-36.1/google_apis", "android-36/google_apis"]).unwrap(),
+            "android-36.1/google_apis"
+        );
+        assert_eq!(picked(&["android-36.1/google_apis"]).unwrap(), "android-36.1/google_apis");
+        assert_eq!(api_level("android-36"), Some((36, 0)));
+        assert_eq!(api_level("android-Baklava"), None);
+        assert_eq!(api_level("android-35-ext15"), None);
     }
 }

@@ -173,7 +173,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
         return Err(miette!(
             code = "native::desktop_prerequisites",
             help = match &missing.fix {
-                Some(fix) => format!("install it with `{fix}`; `lairport doctor --platform desktop` checks again"),
+                Some(fix) => format!("install it with `{fix}`; `lairport doctor desktop` checks again"),
                 None => missing.hint.clone(),
             },
             "the {} app needs {}, which is not installed",
@@ -190,7 +190,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
         if !added || needs_llvm_tools() {
             return Err(miette!(
                 code = "native::no_llvm_tools",
-                help = "run `rustup component add llvm-tools`; `lairport doctor --platform ios` checks again",
+                help = "run `rustup component add llvm-tools`; `lairport doctor ios` checks again",
                 "Xcode 27 cannot link the app's Swift plugins without rustup's llvm-tools, which is not installed"
             ));
         }
@@ -198,7 +198,7 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
     if platform == Platform::Android && crate::android::sdk().is_none() {
         return Err(miette!(
             code = "native::no_android_sdk",
-            help = "install it with Android Studio, or set ANDROID_HOME to where it is; `lairport doctor --platform android` lists every step",
+            help = "install it with Android Studio, or set ANDROID_HOME to where it is; `lairport doctor android` lists every step",
             "the Android SDK is not installed, or ANDROID_HOME does not point to it"
         ));
     }
@@ -209,6 +209,8 @@ fn check_toolchain(project: &Project, platform: Platform) -> Result<()> {
 /// the `@_cdecl` entry points of the app's Swift plugins from Rust, and swift-rs restores them with
 /// llvm-objcopy; without it, the build only warns, and linking fails later with "Undefined
 /// symbols: _init_plugin_…".
+// Upstream: https://github.com/Brendonovich/swift-rs/issues/83. Remove when swift-rs links with
+// Xcode 27 without llvm-tools.
 pub fn needs_llvm_tools() -> bool {
     let output = |program: &str, args: &[&str]| {
         let output = std::process::Command::new(program).args(args).output().ok()?;

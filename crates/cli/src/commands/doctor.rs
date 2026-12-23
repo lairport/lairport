@@ -938,7 +938,7 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
 }
 
 /// What the desktop app needs on this computer. Phones are what most apps ship, so a missing
-/// desktop toolchain fails doctor only when asked about it with `--platform desktop`.
+/// desktop toolchain fails doctor only when asked about it with `lairport doctor desktop`.
 fn desktop_checks(required: bool) -> Vec<Check> {
     const G: &str = "Desktop";
     let name = format!("{} WebView", crate::desktop_name());
@@ -1099,7 +1099,8 @@ fn print(checks: &[Check]) {
 }
 
 pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
-    let mut results = checks(cwd, args.platform, args.release);
+    let platform = args.platform();
+    let mut results = checks(cwd, platform, args.release);
 
     if args.fix {
         let fixes: Vec<String> = fixes(&results).into_iter().map(str::to_owned).collect();
@@ -1145,7 +1146,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
             ran.push(serde_json::json!({ "command": fix, "ok": ok }));
         }
         ui::data("fixes", ran);
-        results = checks(cwd, args.platform, args.release);
+        results = checks(cwd, platform, args.release);
     }
 
     report(&results, !args.fix);

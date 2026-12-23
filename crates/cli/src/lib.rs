@@ -311,11 +311,12 @@ pub enum AuthCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum EmulatorCommand {
-    /// Create an Android emulator: a Pixel 9 with the newest system image the SDK has.
+    /// Create an Android emulator: a Pixel 9 with the SDK's newest Google APIs system image.
     ///
     /// Uses avdmanager from the Android SDK, with 4 GB of memory, in the folder `lairport doctor`
     /// and `dev` look in. Then `lairport dev android --device emulator` starts it and opens the
-    /// app on it. When the SDK has no system image, prints the sdkmanager command that adds one.
+    /// app on it. Without a Google APIs image it uses a default one, which can't receive push
+    /// notifications. When the SDK has neither, prints the sdkmanager command that adds one.
     Create {
         /// The emulator's name.
         #[arg(default_value = "lairport_pixel")]
@@ -810,8 +811,12 @@ pub struct DocsArgs {
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
     /// Check only this platform's toolchain.
-    #[arg(long, value_enum)]
+    #[arg(value_enum)]
     pub platform: Option<Platform>,
+
+    /// The platform as an option, as before 0.14. Lairport Cloud's build scripts still pass it.
+    #[arg(long = "platform", value_enum, value_name = "PLATFORM", hide = true, conflicts_with = "platform")]
+    pub platform_option: Option<Platform>,
 
     /// Also check what a store release needs: a production server.url, signing keys, and the
     /// store credentials `submit` uses.
@@ -826,6 +831,13 @@ pub struct DoctorArgs {
     /// With --fix, run the fixes without asking. The ones you run yourself still don't run.
     #[arg(long, short)]
     pub yes: bool,
+}
+
+impl DoctorArgs {
+    /// The platform to check, as a word or as the old `--platform` option.
+    pub fn platform(&self) -> Option<Platform> {
+        self.platform.or(self.platform_option)
+    }
 }
 
 #[derive(Debug, Args)]
@@ -1123,16 +1135,53 @@ pub fn desktop_name() -> &'static str {
     }
 }
 
+/// Whether `command` works on the app it is run in. The others run anywhere, so an app that still
+/// has the names from before Lairport 0.5 doesn't stop them.
+fn needs_project(command: &Command) -> bool {
+    match command {
+        Command::Upgrade(_)
+        | Command::RegistryToken
+        | Command::Completions { .. }
+        | Command::Config(ConfigCommand::Schema)
+        | Command::Login
+        | Command::Logout
+        | Command::Auth(_)
+        | Command::Devices
+        | Command::Emulator(_)
+        | Command::Docs(_) => false,
+        Command::Init(_)
+        | Command::Install(_)
+        | Command::Doctor(_)
+        | Command::Dev(_)
+        | Command::Build(_)
+        | Command::Submit(_)
+        | Command::Sync(_)
+        | Command::Config(ConfigCommand::Check | ConfigCommand::PathConfig | ConfigCommand::Set { .. })
+        | Command::Screenshot(_)
+        | Command::Verify(_)
+        | Command::Credentials(_)
+        | Command::Builds(_)
+        | Command::Profiles(_)
+        | Command::Environments(_)
+        | Command::Destinations(_)
+        | Command::Promote(_)
+        | Command::Rollout(_)
+        | Command::Link { .. }
+        | Command::Unlink
+        | Command::Agent(_) => true,
+    }
+}
+
 /// The parts of the release in alpha that `command` uses on `host`. Android builds and `submit
 /// android` are stable, and the CLI on Linux and iOS are beta; push notifications on iOS, desktop,
-/// other hosts, the newer paid plugins, and App Store submission are alpha. `push` is whether the app
-/// has push notifications.
+/// other hosts, the newer paid plugins, and App Store submission are alpha. Only `init` and `doctor`
+/// name the host. `push` is whether the app has push notifications.
 fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     use commands::install::Feature;
 
     let mut parts = Vec::new();
     let platform = match command {
-        Command::Doctor(args) => args.platform,
+        Command::Doctor(args) => args.platform(),
         Command::Dev(args) => {
             // It may run several.
             if push && args.platforms.contains(&Platform::Ios) {
@@ -1145,8 +1194,6 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
         Command::Credentials(CredentialsCommand::Ios(_)) => Some(Platform::Ios),
         Command::Screenshot(args) => args.platform,
         Command::Verify(args) => args.target.and_then(commands::verify::Target::platform),
-        // Commands whose output another program reads, such as Cargo, get no warning.
-        Command::RegistryToken | Command::Config(ConfigCommand::Schema) => return Vec::new(),
         _ => None,
     };
     match platform {
@@ -1156,7 +1203,7 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     }
     match command {
         Command::Submit(args) if args.platform == Platform::Ios => parts.push("store submission on iOS".to_owned()),
-        Command::Doctor(args) if args.release && args.platform != Some(Platform::Android) => {
+        Command::Doctor(args) if args.release && args.platform() != Some(Platform::Android) => {
             parts.push("the store release check".to_owned())
         }
         Command::Install(args) => {
@@ -1176,7 +1223,7 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
         _ => {}
     }
     // Last, so "the CLI on macOS, iOS" can't read as "the CLI on macOS and on iOS".
-    if host != "Linux" {
+    if host != "Linux" && matches!(command, Command::Init(_) | Command::Doctor(_)) {
         parts.push(format!("the CLI on {host}"));
     }
     parts
@@ -1227,7 +1274,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
     {
         ui::warn(warning);
     }
-    if !matches!(cli.command, Command::Upgrade(_) | Command::RegistryToken)
+    if needs_project(&cli.command)
         && let Ok(project) = project::Project::find(&cwd)
     {
         project.require_current_names()?;
@@ -1343,7 +1390,8 @@ fn unquoted_device(args: &[String]) -> Option<String> {
 }
 
 /// `args` with `--android`, `--ios`, or `--desktop` written as the platform word, such as
-/// `lairport dev android`, when they hold one. No command has those flags.
+/// `lairport dev android`, when they hold one and the command then takes it. No command has those
+/// flags, and some, such as `install`, take no platform.
 fn platform_as_word(args: &[String]) -> Option<String> {
     let platforms = ["--android", "--ios", "--desktop"];
     if !args.iter().any(|arg| platforms.contains(&arg.as_str())) {
@@ -1353,7 +1401,8 @@ fn platform_as_word(args: &[String]) -> Option<String> {
         .chain(args.iter().skip(1).map(String::as_str).filter(|arg| *arg != "--"))
         .map(|arg| if platforms.contains(&arg) { &arg[2..] } else { arg })
         .collect();
-    Some(words.join(" "))
+    Cli::try_parse_from(&words).ok()?;
+    Some(words.into_iter().map(process::shell_quote).collect::<Vec<_>>().join(" "))
 }
 
 /// Runs the `lairport` command with this process's arguments.
@@ -1430,6 +1479,26 @@ mod tests {
             Some("lairport build ios --release")
         );
         assert_eq!(super::platform_as_word(&args("lairport dev androidd")), None);
+        assert_eq!(
+            super::platform_as_word(&args("lairport doctor --android")).as_deref(),
+            Some("lairport doctor android")
+        );
+        assert_eq!(super::platform_as_word(&args("lairport install --ios")), None, "ios is no feature");
+        let mut quoted = args("lairport dev --android --device");
+        quoted.push("moto g".to_owned());
+        assert_eq!(super::platform_as_word(&quoted).as_deref(), Some("lairport dev android --device 'moto g'"));
+    }
+
+    #[test]
+    fn doctor_takes_the_platform_as_a_word_or_the_old_option() {
+        let platform = |args: &[&str]| match Cli::try_parse_from([&["lairport", "doctor"], args].concat()) {
+            Ok(Cli { command: Command::Doctor(args), .. }) => args.platform(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(platform(&["android"]), Some(Platform::Android));
+        assert_eq!(platform(&["--platform", "android"]), Some(Platform::Android));
+        assert_eq!(platform(&[]), None);
+        assert!(Cli::try_parse_from(["lairport", "doctor", "ios", "--platform", "android"]).is_err());
     }
 
     use super::*;
@@ -1465,7 +1534,23 @@ mod tests {
         );
         assert_eq!(
             warning("macOS", &["submit", "ios"]).as_deref(),
-            Some("Store submission on iOS and the CLI on macOS are in alpha, so expect rough edges.")
+            Some("Store submission on iOS is in alpha, so expect rough edges.")
+        );
+        // Only the commands that look at this computer say its CLI is alpha.
+        for args in [
+            &["completions", "zsh"][..],
+            &["docs"],
+            &["registry-token"],
+            &["config", "check"],
+            &["config", "schema"],
+            &["build", "android"],
+            &["dev"],
+        ] {
+            assert_eq!(warning("macOS", args), None, "{args:?}");
+        }
+        assert_eq!(
+            warning("macOS", &["doctor"]).as_deref(),
+            Some("The CLI on macOS is in alpha, so expect rough edges.")
         );
         assert_eq!(
             warning("Windows", &["doctor", "--release"]).as_deref(),

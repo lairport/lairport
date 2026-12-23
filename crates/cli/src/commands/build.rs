@@ -452,6 +452,8 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     if args.platform == Platform::Android {
         // Each Android plugin's build copies Tauri's Android library into its own folder, and with
         // several targets those copies can race and lose a file. A second run passes.
+        // Upstream: not reported yet. Remove when Tauri's plugin build copies the library safely in
+        // parallel builds.
         build.run_retrying(
             &project,
             &log,

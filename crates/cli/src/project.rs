@@ -417,7 +417,7 @@ impl Project {
         Err(miette!(
             code = "project::old_names",
             help = "run `lairport upgrade` to rename them, then run this command again",
-            "this app still uses {list}, the names from before Lairport 0.5, which Lairport 0.9 no longer reads"
+            "this app still uses {list}, the names from before Lairport 0.5, which Lairport no longer reads"
         ))
     }
 

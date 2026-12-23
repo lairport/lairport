@@ -7121,6 +7121,20 @@ fn init_starter_kit_goes_on_a_new_app_only() {
 }
 
 #[test]
+fn completions_json_holds_the_script() {
+    let app = tempfile::tempdir().unwrap();
+    let output = cli(app.path()).args(["completions", "bash", "--json"]).output().unwrap();
+    assert!(output.status.success());
+    // One document: the script isn't printed before it.
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["shell"], "bash");
+    assert!(report["script"].as_str().unwrap().contains("complete"), "{report}");
+
+    let output = cli(app.path()).args(["completions", "bash"]).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), report["script"].as_str().unwrap());
+}
+
+#[test]
 fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
     let app = laravel_app();
     let root = app.path();
@@ -7143,7 +7157,11 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
     )
     .unwrap();
 
-    // Every command but upgrade stops and names it.
+    // Commands that don't work on the app still run.
+    for args in [&["completions", "bash"][..], &["config", "schema"]] {
+        cli(root).args(args).assert().success().stderr(predicate::str::contains("names from before").not());
+    }
+    // The others, except upgrade, stop and name it.
     for args in [&["config", "check"][..], &["doctor", "--json"], &["sync"]] {
         cli(root)
             .args(args)
@@ -7151,7 +7169,7 @@ fn apps_from_before_0_5_stop_until_upgrade_renames_them() {
             .code(1)
             .stderr(predicate::str::contains("project::old_names"))
             .stderr(predicate::str::contains(
-                "this app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5",
+                "this app still uses mobile.toml, apps/mobile and resources/mobile, the names from before Lairport 0.5, which Lairport no longer reads",
             ))
             .stderr(predicate::str::contains("run `lairport upgrade`"));
     }

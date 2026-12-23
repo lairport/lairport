@@ -31,7 +31,11 @@ pub fn run(shell: Shell) -> Result<u8> {
     if !output.status.success() || output.stdout.is_empty() {
         return Err(failed("lairport answered with nothing"));
     }
-    ui::out(String::from_utf8_lossy(&output.stdout));
+    let script = String::from_utf8_lossy(&output.stdout);
+    match ui::json() {
+        true => ui::data("script", script),
+        false => ui::out(script),
+    }
     ui::data("shell", name);
     Ok(0)
 }
