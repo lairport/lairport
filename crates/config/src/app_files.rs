@@ -169,6 +169,10 @@ impl Places {
         Ok(real)
     }
 
+    fn delete_file(&self, path: &str) -> Answer<()> {
+        fs::remove_file(self.file(path)?).map_err(fail)
+    }
+
     fn file(&self, path: &str) -> Answer<PathBuf> {
         let real = self.inside(Path::new(path))?;
         if real.is_file() {
@@ -588,6 +592,34 @@ mod tests {
                 .unwrap_err()
                 .starts_with("There is no file at")
         );
+    }
+
+    #[test]
+    fn a_page_deletes_only_the_apps_files() {
+        let device = Device::new();
+        let phone = device.phone();
+        device.write("documents/a.pdf", "a");
+        phone.delete_file("a.pdf").unwrap();
+        assert!(device.names("documents").is_empty());
+        let missing = phone.delete_file("a.pdf").unwrap_err();
+        assert!(missing.starts_with("There is no file at"), "{missing}");
+
+        let folder = shown(&device.0.join("documents/photos"));
+        device.write("documents/photos/a.jpg", "a");
+        assert!(phone.delete_file(&folder).is_err());
+        assert_eq!(device.names("documents/photos"), ["a.jpg"]);
+
+        let cookies = device.write("data/app_webview/Default/Cookies", "secret");
+        assert!(phone.delete_file(&cookies).is_err());
+        assert_eq!(device.read("data/app_webview/Default/Cookies"), "secret");
+
+        // In Downloads, only a file the app saved.
+        let mut desktop = device.desktop();
+        let report = device.write("Downloads/report.pdf", "a");
+        assert!(desktop.delete_file(&report).is_err());
+        assert!(desktop.remember(Path::new(&report)));
+        desktop.delete_file(&report).unwrap();
+        assert!(device.names("Downloads").is_empty());
     }
 
     #[test]

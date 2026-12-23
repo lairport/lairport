@@ -189,8 +189,8 @@ pub struct Server {
     pub start_path: String,
     /// Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or
     /// `*.acme.com` for every subdomain. Links to every other host open in the system browser,
-    /// and `mailto:` and `tel:` links in the mail and phone apps. On iOS, also list hosts that
-    /// pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
+    /// and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also
+    /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
     /// Set by the CLI for a build with the built-in `development` profile, never in the file: the

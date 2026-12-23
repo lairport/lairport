@@ -968,9 +968,12 @@ fn ios_ipad_false_builds_for_iphone_only() {
 fn the_files_plugin_keeps_to_the_apps_own_folders() {
     let files = Config::parse(MINIMAL, "lairport.toml").unwrap().generated_files(&[]);
     let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
-    assert!(contents("build.rs").contains(r#".commands(&["move_file", "copy_file", "list", "destination"])"#));
+    assert!(
+        contents("build.rs")
+            .contains(r#".commands(&["move_file", "copy_file", "list", "destination", "delete_file"])"#)
+    );
     let plugins = contents("src/plugins.rs");
-    assert!(plugins.contains("generate_handler![move_file, copy_file, list, destination]"));
+    assert!(plugins.contains("generate_handler![move_file, copy_file, list, destination, delete_file]"));
     // On the desktop, the documents folder is the user's own.
     assert_eq!(plugins.matches("document_dir()").count(), 1);
     assert!(plugins.contains("if cfg!(mobile) {\n            own.insert(0, path.document_dir()"));
@@ -2062,6 +2065,64 @@ fn released_commands_stay() {
     for command in ["move_file", "copy_file", "list"] {
         assert!(files.contains(&format!("{command:?}")), "`{command}` is in released apps");
     }
+}
+
+#[test]
+fn the_apps_own_plugin_has_each_command_on_both_phones() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let files = config.generated_files(&[]);
+    let build = &files.iter().find(|file| file.path == "build.rs").unwrap().contents;
+    let own = between(build, "const COMMANDS: &[&str] = &[", "];");
+    let (swift, kotlin) = (config.ios_plugin(), config.android_plugin());
+    for (command, method) in [
+        ("message_dialog", "messageDialog"),
+        ("scanner_cancel_button", "scannerCancelButton"),
+        ("haptic", "haptic"),
+        ("keep_awake", "keepAwake"),
+    ] {
+        assert!(own.contains(&format!("{command:?}")), "{command}");
+        assert!(swift.contains(&format!("@objc public func {method}(_ invoke: Invoke) throws {{")), "{command}");
+        assert!(kotlin.contains(&format!("@Command\n    fun {method}(invoke: Invoke)")), "{command}");
+    }
+
+    assert!(swift.contains(r#"evaluateJavaScript("window.__lairportScannerCancel?.()")"#));
+    // The start of the message is what `@lairport/core` reads as a command the app lacks.
+    assert!(kotlin.contains(r#"invoke.reject("Command message_dialog not found"#));
+    assert!(kotlin.contains(r#"invoke.reject("Command haptic not found"#));
+}
+
+#[test]
+fn haptics_on_ios_run_on_the_main_thread_and_need_the_plugin() {
+    let without = Config::parse(MINIMAL, "lairport.toml").unwrap().ios_plugin();
+    let with = Config::parse(&format!("{MINIMAL}\n[plugins]\nhaptics = true\n"), "lairport.toml").unwrap().ios_plugin();
+    assert!(without.contains("private let hasHaptics = false"));
+    assert!(with.contains("private let hasHaptics = true"));
+    let haptic = between(&with, "public func haptic(", "\n    }\n");
+    let (before, on_main) = haptic.split_once("DispatchQueue.main.async {").unwrap();
+    assert!(before.contains(r#"invoke.reject("Command haptic not found."#) && !before.contains("FeedbackGenerator"));
+    assert_eq!(on_main.matches("FeedbackGenerator(").count(), 3, "{haptic}");
+}
+
+/// The screen may sleep again once a full load replaces the page that kept it awake.
+#[test]
+fn a_new_page_lets_the_screen_sleep() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let swift = config.ios_plugin();
+    let commit = between(&swift, "didCommit navigation: WKNavigation!) {", "\n    }\n");
+    assert!(commit.contains("tauri?.webView?(webView, didCommit: navigation)") && commit.contains("started()"));
+    assert!(between(&swift, "started: { [weak self] in", "})").contains("isIdleTimerDisabled = false"));
+    let kotlin = config.android_plugin();
+    let visit = between(&kotlin, "override fun onWebViewHistoryChanged(webView: WebView) {", "\n    }\n");
+    assert!(visit.contains("sleepOnNewPage(webView)"), "{visit}");
+}
+
+#[test]
+fn iframes_on_ios_load_in_place() {
+    let swift = Config::parse(MINIMAL, "lairport.toml").unwrap().ios_plugin();
+    let decide = between(&swift, "decidePolicyFor navigationAction: WKNavigationAction", "\n    }\n");
+    assert!(decide.contains("!frame.isMainFrame, !navigationAction.shouldPerformDownload"), "{decide}");
+    assert!(decide.contains(r#"["http", "https", "about", "data", "blob"].contains(scheme)"#), "{decide}");
+    assert!(decide.contains("tauri?.webView?(webView, decidePolicyFor: navigationAction"), "{decide}");
 }
 
 #[test]
