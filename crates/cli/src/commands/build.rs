@@ -81,7 +81,8 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     };
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { config.clone() };
     if built.server.connect.is_none() && local(profile.as_deref()) {
-        if store && local_url(&built.server.url) {
+        // A profile's own address is not production's, so check_local_server names its key below.
+        if store && local_url(&built.server.url) && server_key(project, profile.as_deref())? == SERVER_URL {
             set_production_url(project, &built, args.platform)?;
         } else if !store && on_this_machine(&built.server.url) {
             ui::info(format!(
@@ -93,11 +94,10 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     }
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { built };
     refuse_development_for_stores(&built, store)?;
-    if built.server.connect.is_none() {
-        if local(profile.as_deref()) {
-            check_local_server(project, &built, args.platform, store)?;
-        }
-        check_quick_tunnel(project, &built, store)?;
+    if built.server.connect.is_none() && local(profile.as_deref()) {
+        let key = server_key(project, profile.as_deref())?;
+        check_local_server(project, &built, &key, args.platform, store)?;
+        check_quick_tunnel(project, &built, &key, store)?;
     }
     // The cloud installs with `npm ci`, which refuses a lockfile that doesn't match package.json.
     // Say so here rather than after an upload and a queued build.
@@ -151,6 +151,31 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     )
 }
 
+const SERVER_URL: &str = "server.url";
+
+/// The lairport.toml key the build's server comes from: the profile's own, such as
+/// `profiles.staging.server.url`, or the file's `server.url`.
+fn server_key(project: &Project, profile: Option<&str>) -> Result<String> {
+    // A config with a profile over it has no profiles left.
+    let profiles = project.config_with(None)?.profiles;
+    let names_server = |name: &&str| profiles.get(*name).and_then(|table| table.get("server")?.get("url")).is_some();
+    Ok(match profile.filter(names_server) {
+        Some(name) => format!("profiles.{name}.{SERVER_URL}"),
+        None => SERVER_URL.to_owned(),
+    })
+}
+
+/// How to give `key`, from [`server_key`], a server everyone reaches.
+fn set_public_url(project: &Project, key: &str) -> String {
+    if key == SERVER_URL {
+        let file = project.config_file();
+        return format!(
+            "set your production URL with `lairport profiles set production --url https://acme.com` (server.url in {file})"
+        );
+    }
+    format!("set the profile's public URL with `lairport config set {key} https://staging.acme.com`")
+}
+
 /// What makes `url` unfit for an app other people install: only this machine has it, or only its network.
 fn unreachable(url: &str, platform: Platform) -> &'static str {
     match (on_this_machine(url), platform.is_phone()) {
@@ -163,7 +188,7 @@ fn unreachable(url: &str, platform: Platform) -> &'static str {
 /// Stops a build that loads this machine's own address, and a store build that loads one only its
 /// network reaches. Any other build may load a company's server on its own network, so that's a
 /// warning.
-fn check_local_server(project: &Project, config: &Config, platform: Platform, store: bool) -> Result<()> {
+fn check_local_server(project: &Project, config: &Config, key: &str, platform: Platform, store: bool) -> Result<()> {
     let url = &config.server.url;
     let here = on_this_machine(url);
     if !here && !local_url(url) {
@@ -171,19 +196,18 @@ fn check_local_server(project: &Project, config: &Config, platform: Platform, st
     }
     let why = unreachable(url, platform);
     if !here && !store {
-        ui::warn(format!("server.url is {url}, {why}. For the stores, set your production URL."));
+        ui::warn(format!("{key} is {url}, {why}. For the stores, {}.", set_public_url(project, key)));
         return Ok(());
     }
     let help = if here {
-        local_url_help(project, platform)
+        local_url_help(project, key, platform)
     } else {
         format!(
-            "set your production URL with `lairport profiles set production --url https://acme.com` (server.url in \
-             {}), or drop --release, --aab, and --submit to build for devices on that network",
-            project.config_file()
+            "{}, or drop --release, --aab, and --submit to build for devices on that network",
+            set_public_url(project, key)
         )
     };
-    Err(miette!(code = "build::local_server_url", help = help, "server.url is {url}, {why}"))
+    Err(miette!(code = "build::local_server_url", help = help, "{key} is {url}, {why}"))
 }
 
 /// A store build needs the server everyone who installs the app reaches: ask for it in a terminal
@@ -237,25 +261,27 @@ fn refuse_development_for_stores(config: &Config, store: bool) -> Result<()> {
 /// A quick tunnel's address stops working when `lairport dev` stops, and the next one differs, so
 /// a build that loads it works for a few hours of testing at most. That's a warning, except for a
 /// store build, which surely breaks for everyone who installs it.
-fn check_quick_tunnel(project: &Project, config: &Config, for_stores: bool) -> Result<()> {
-    if !crate::tunnel::is_quick(&config.server_host()) {
+fn check_quick_tunnel(project: &Project, config: &Config, key: &str, for_stores: bool) -> Result<()> {
+    if !crate::tunnel::is_quick(&config.server.url) {
         return Ok(());
     }
-    let fix = format!(
-        "set server.url in {} to a server that stays up, such as your own tunnel's address in [dev] url, or give a \
-         profile one: `[profiles.staging]` with `server.url = \"https://staging.acme.com\"`",
+    let mut fix = format!(
+        "set {key} in {} to a server that stays up, such as your own tunnel's address in [dev] url",
         project.config_file()
     );
+    if key == SERVER_URL {
+        fix.push_str(", or give a profile one: `[profiles.staging]` with `server.url = \"https://staging.acme.com\"`");
+    }
     if for_stores {
         return Err(miette!(
             code = "build::tunnel_server_url",
             help = fix,
-            "server.url is {}, a quick tunnel that stops working when `lairport dev` stops, so a store build would break for everyone",
+            "{key} is {}, a quick tunnel that stops working when `lairport dev` stops, so a store build would break for everyone",
             config.server.url
         ));
     }
     ui::warn(format!(
-        "server.url is {}, a quick tunnel: this build stops working when `lairport dev` stops. For builds you share, use a profile with a server that stays up.",
+        "{key} is {}, a quick tunnel: this build stops working when `lairport dev` stops. For builds you share, use a profile with a server that stays up.",
         config.server.url
     ));
     Ok(())
@@ -289,8 +315,9 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
 
     refuse_development_for_stores(config, args.release || args.aab)?;
     if !args.debug && config.server.connect.is_none() {
-        check_local_server(project, config, args.platform, args.release || args.aab)?;
-        check_quick_tunnel(project, config, args.release || args.aab)?;
+        let key = server_key(project, args.profile.as_deref())?;
+        check_local_server(project, config, &key, args.platform, args.release || args.aab)?;
+        check_quick_tunnel(project, config, &key, args.release || args.aab)?;
     }
 
     let signed_for_devices = args.platform == Platform::Ios && !args.simulator && !passes(args, "--no-sign");
@@ -564,7 +591,7 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
 fn for_stores(config: &Config, args: &BuildArgs) -> bool {
     let everyone_reaches_it = config.server.connect.is_none()
         && !local_url(&config.server.url)
-        && !crate::tunnel::is_quick(&config.server_host());
+        && !crate::tunnel::is_quick(&config.server.url);
     let signed = args.platform != Platform::Ios || (args.release && !passes(args, "--no-sign"));
     everyone_reaches_it && signed && !is_debug(args)
 }
@@ -740,16 +767,21 @@ fn newest(dir: &Path, extension: &str, debug: bool) -> Option<PathBuf> {
     outputs(dir, SystemTime::UNIX_EPOCH, &[extension]).into_iter().find(|path| says_debug(path) == debug)
 }
 
-/// The ways past `build::local_server_url`: a production URL, `dev` to try the app, or a debug
+/// The ways past `build::local_server_url`: a public URL for `key`, `dev` to try the app, or a debug
 /// build, which keeps the local URL.
-fn local_url_help(project: &Project, platform: Platform) -> String {
+fn local_url_help(project: &Project, key: &str, platform: Platform) -> String {
     let p = platform.tauri();
-    let mut help = format!(
-        "make a development build, which picks its server on the phone, with `lairport build {p} --profile development`, \
-         or set your production URL with `lairport profiles set production --url https://acme.com` (server.url in {}).\n\
-         To try the app instead, run `lairport dev {p}`",
-        project.config_file()
-    );
+    let public = set_public_url(project, key);
+    // A development profile with a server.url of its own doesn't pick its server on the phone.
+    let mut help = if key == format!("profiles.{DEVELOPMENT}.{SERVER_URL}") {
+        public
+    } else {
+        format!(
+            "make a development build, which picks its server on the phone, with \
+             `lairport build {p} --profile development`, or {public}"
+        )
+    };
+    help.push_str(&format!(".\nTo try the app instead, run `lairport dev {p}`"));
     if platform.is_phone() {
         help.push_str(&format!(", or `lairport dev {p} --tunnel` for a public HTTPS address"));
     }

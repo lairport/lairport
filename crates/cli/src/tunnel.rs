@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use miette::{Result, miette};
 
 use crate::process::{read_lines, stop};
-use crate::project::DevMarker;
+use crate::project::{DevMarker, host};
 use crate::signals::{self, Finally};
 
 /// A tunnel program `dev --tunnel` can run.
@@ -64,10 +64,12 @@ impl Provider {
     }
 }
 
-/// Whether a host is a quick tunnel's random address, from cloudflared or Expose's shared
+/// Whether `url` is a quick tunnel's random address, from cloudflared or Expose's shared
 /// server: it stops working when `lairport dev` stops, and the next run gets another one.
-pub fn is_quick(host: &str) -> bool {
-    [".trycloudflare.com", ".sharedwithexpose.com"].iter().any(|domain| host.ends_with(domain))
+pub fn is_quick(url: &str) -> bool {
+    host(url).is_some_and(|(host, _)| {
+        [".trycloudflare.com", ".sharedwithexpose.com"].iter().any(|domain| host.ends_with(domain))
+    })
 }
 
 /// The provider to use: the one asked for, else the first one installed.
@@ -229,5 +231,20 @@ mod tests {
             Some("https://acme.sharedwithexpose.com")
         );
         assert_eq!(Provider::Expose.public_url("Dashboard: https://expose.dev/dashboard"), None);
+    }
+
+    #[test]
+    fn a_quick_tunnel_is_known_by_its_host() {
+        for url in [
+            "https://a-b.trycloudflare.com",
+            "https://a-b.trycloudflare.com/",
+            "https://a-b.trycloudflare.com:8443",
+            "https://acme.sharedwithexpose.com/app",
+        ] {
+            assert!(is_quick(url), "{url}");
+        }
+        for url in ["https://acme.com", "https://acme.com/a.trycloudflare.com", "https://mytrycloudflare.com"] {
+            assert!(!is_quick(url), "{url}");
+        }
     }
 }

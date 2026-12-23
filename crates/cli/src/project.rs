@@ -150,7 +150,7 @@ pub fn refuse_older_cli(recorded: &Version) -> Result<()> {
 
 /// The host of `url` in lowercase, such as `acme.com`, and its IP address when it is one. An
 /// IPv4 address written as IPv6 counts as the IPv4 address.
-fn host(url: &str) -> Option<(String, Option<IpAddr>)> {
+pub(crate) fn host(url: &str) -> Option<(String, Option<IpAddr>)> {
     let url = if url.contains("://") { Url::parse(url) } else { Url::parse(&format!("http://{url}")) }.ok()?;
     let host = url.host_str()?.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
     let address = host.parse::<IpAddr>().ok().map(|address| address.to_canonical());

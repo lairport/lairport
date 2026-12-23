@@ -1320,6 +1320,56 @@ fn a_store_build_refuses_a_private_server() {
         .code(1)
         .stderr(predicate::str::contains("build::local_server_url").not())
         .stderr(predicate::str::contains("development build").not());
+    build("https://calm-river.trycloudflare.com/", &["--cloud", "--submit", "--profile", "qa"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build::tunnel_server_url").not());
+}
+
+#[test]
+fn a_profiles_own_private_server_is_the_one_to_change() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let write = |url: &str| {
+        let text = format!("{config}\n[profiles.staging]\nserver.url = \"{url}\"\n");
+        std::fs::write(&path, &text).unwrap();
+        text
+    };
+    let store = [&["--aab", "--dry-run"][..], &["--cloud", "--submit"]];
+
+    for url in ["https://192.168.1.20", "http://localhost:8000"] {
+        let text = write(url);
+        for args in store {
+            cli(root)
+                .args(["build", "android", "--profile", "staging"])
+                .args(args)
+                .assert()
+                .code(1)
+                .stderr(predicate::str::contains("build::local_server_url"))
+                .stderr(predicate::str::contains(format!("profiles.staging.server.url is {url}")))
+                .stderr(predicate::str::contains("lairport config set profiles.staging.server.url"))
+                .stderr(predicate::str::contains("profiles set production").not())
+                .stderr(predicate::str::contains("--profile staging").not());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+    write("https://calm-river.trycloudflare.com");
+    for args in store {
+        cli(root)
+            .args(["build", "android", "--profile", "staging"])
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("build::tunnel_server_url"))
+            .stderr(predicate::str::contains("set profiles.staging.server.url in lairport.toml"));
+    }
+
+    // The command the help gives works.
+    cli(root).args(["config", "set", "profiles.staging.server.url", "https://staging.acme.com"]).assert().success();
+    cli(root).args(["build", "android", "--aab", "--dry-run", "--profile", "staging"]).assert().success();
 }
 
 #[test]
@@ -2970,6 +3020,15 @@ fn submit_refuses_a_build_that_is_not_for_the_stores() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Build 7 is a debug build. You named it with --path"));
+    // server.url may end in a slash, and the reason is still the tunnel.
+    kept_build(root, 7, b"tunnel bundle", |record| {
+        record["server_url"] = "https://a-b.trycloudflare.com/".into();
+        record["store"] = false.into();
+    });
+    submit_dry_run(root, &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("build 7 loads https://a-b.trycloudflare.com/, a quick tunnel"));
 
     kept_build(root, 8, b"development bundle", |record| {
         record["profile"] = "development".into();
