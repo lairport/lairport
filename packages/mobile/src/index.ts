@@ -5544,6 +5544,7 @@ interface InertiaRouter {
     reload(options?: InertiaVisitOptions): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: PendingVisit }>) => void): unknown;
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
+    on(event: 'clientVisit', callback: () => void): unknown;
     on(event: 'networkError', callback: (event: CustomEvent<{ error: unknown }>) => void): unknown;
     on(event: 'exception', callback: (event: CustomEvent<{ exception: unknown }>) => void): unknown;
     on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
@@ -5575,6 +5576,8 @@ interface InertiaVisit {
     /** Older Inertia versions have none. */
     id?: string;
     method: string;
+    only?: string[];
+    except?: string[];
     cancelled?: boolean;
     interrupted?: boolean;
 }
@@ -5603,10 +5606,11 @@ const headers: MountedHeader[] = [];
 let headerItems = new Map<string, HeaderItem>();
 const NO_HEADER_ITEMS = JSON.stringify({ actions: [], menu: [] });
 let sentHeaderItems = NO_HEADER_ITEMS;
+let sentHeaderUrl: string | undefined;
 let lastHeaderItemId = 0;
 
-/** Sends the app the last header's items when they changed, or `again` for a page at a new URL. */
-function sendHeaderItems(again = false): void {
+/** Sends the app the last header's items when they or the URL changed. The app shows them only at the URL they came with. */
+function sendHeaderItems(): void {
     const { actions = [], menu = [], ids = new Map<string, string>() } = headers.at(-1) ?? {};
     const labels = new Map<string, number>();
     headerItems = new Map();
@@ -5625,12 +5629,13 @@ function sendHeaderItems(again = false): void {
     const items = { actions: actions.map(described), menu: menu.map(described) };
     const json = JSON.stringify(items);
 
-    if (json === sentHeaderItems && (!again || json === NO_HEADER_ITEMS)) {
+    if (json === sentHeaderItems && (json === NO_HEADER_ITEMS || window.location.href === sentHeaderUrl)) {
         return;
     }
 
     sentHeaderItems = json;
-    tellApp('plugin:lairport|header_actions', { url: window.location.href, ...items });
+    sentHeaderUrl = window.location.href;
+    tellApp('plugin:lairport|header_actions', { url: sentHeaderUrl, ...items });
 }
 
 /**
@@ -5939,6 +5944,8 @@ export function connectRouter(router: InertiaRouter): void {
         const animate = !switchingTab && !replace && !viewTransition && url.pathname !== window.location.pathname;
         tellApp('plugin:lairport|visiting', { url: url.href, animate });
     });
+    // The page object before the one in `__lairportPage`.
+    let pageBefore: InertiaPage | undefined;
     // `navigate` is each new page, `success` also a form that comes back to the same URL, and
     // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
     // page. The app reads the page object itself only for a native screen.
@@ -5946,6 +5953,12 @@ export function connectRouter(router: InertiaRouter): void {
     // forget the native pages it kept for offline, which show the last user's data. Guests see such
     // pages all the time, so `userChanged` says once that a user left or another took over.
     const changed = (page: InertiaPage, userChanged = false) => {
+        const last = shell.__lairportPage as InertiaPage | undefined;
+
+        if (page !== last) {
+            pageBefore = last;
+        }
+
         shell.__lairportPage = page;
 
         // A reload or a form can start the list again while more of it loads. Those rows would then
@@ -5955,6 +5968,23 @@ export function connectRouter(router: InertiaRouter): void {
         }
 
         tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null, userChanged });
+        // `navigate` is not fired for a visit with `replace`.
+        sendHeaderItems();
+    };
+    // The visits that run now, for the props they ask for.
+    const visits = new Map<string | undefined, InertiaVisit>();
+    // Reads the user from an answer, unless it's a partial one that left the user out. Inertia fills
+    // such a page up with the props it had, which after going back can name a user who has left.
+    const readAnswer = (page: InertiaPage, visitId?: string) => {
+        const { only = [], except = [] } = visits.get(visitId) ?? {};
+        const names = (props: string[]) => props.some((prop) => ['auth', 'auth.user', 'auth.user.id'].includes(prop));
+        const asked = only.length > 0 ? names(only) && !names(except) : !names(except);
+
+        // The server can still send the user, such as with the login page after the session ended.
+        const last = page === shell.__lairportPage ? pageBefore : (shell.__lairportPage as InertiaPage | undefined);
+        const sent = last !== undefined && JSON.stringify(sharedUser(page)) !== JSON.stringify(sharedUser(last));
+
+        return (asked || sent) && readPageUser(sharedUser(page));
     };
     router.on('navigate', (event) => {
         const { page, type } = event.detail;
@@ -5968,20 +5998,20 @@ export function connectRouter(router: InertiaRouter): void {
         }
 
         changed(page, userChanged);
-        // The app shows the buttons only at the URL they came with.
-        sendHeaderItems(true);
     });
+    // `router.replace()` changes the page without the server, and fires only this.
+    router.on('clientVisit', () => sendHeaderItems());
     // The forms that no page object has answered yet. Older Inertia versions don't name the visit.
     const unanswered = new Set<string | undefined>();
     const answered = (visitId?: string) => (visitId === undefined ? unanswered.clear() : unanswered.delete(visitId));
     router.on('success', (event) => {
         const { page, visitId } = event.detail;
         answered(visitId);
-        changed(page, readPageUser(sharedUser(page)));
+        changed(page, readAnswer(page, visitId));
     });
     router.on('error', (event) => {
         answered(event.detail.visitId);
-        const userChanged = event.detail.page !== undefined && readPageUser(sharedUser(event.detail.page));
+        const userChanged = event.detail.page !== undefined && readAnswer(event.detail.page, event.detail.visitId);
         const last = shell.__lairportPage as InertiaPage | undefined;
         const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
         if (page) {
@@ -5993,6 +6023,7 @@ export function connectRouter(router: InertiaRouter): void {
     // or answered with `Inertia::location`, only the next page says who is signed in.
     router.on('start', (event) => {
         const { id, method } = event.detail.visit;
+        visits.set(id, event.detail.visit);
 
         if (method !== 'get') {
             loginsRunning++;
@@ -6006,6 +6037,7 @@ export function connectRouter(router: InertiaRouter): void {
         const { id, method, cancelled, interrupted } = event.detail.visit;
         const lost = visitLost;
         visitLost = false;
+        visits.delete(id);
 
         if (method !== 'get') {
             loginsRunning = Math.max(0, loginsRunning - 1);

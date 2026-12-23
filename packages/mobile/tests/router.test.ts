@@ -16,6 +16,7 @@ interface Shell {
 
 let router: Router;
 let native: typeof import('../src/index').native;
+let headerButtons: typeof import('../src/index').headerButtons;
 let shell: Shell;
 let invoke: ReturnType<typeof inApp>;
 /** What the app kept in the session, which a full load leaves alone. */
@@ -43,14 +44,11 @@ async function load(url: string, props: Record<string, unknown> = {}, reply?: Pa
         clearTimeout: () => {},
         sessionStorage: { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value) },
     });
-    const history = {
-        state: null as unknown,
-        replaceState: (state: unknown) => (history.state = state),
-        pushState: (state: unknown, _: string, to: string) => {
-            history.state = state;
-            view.location.href = new URL(to, view.location.href).href;
-        },
+    const enter = (state: unknown, _?: string, to = '') => {
+        history.state = structuredClone(state);
+        view.location.href = new URL(to, view.location.href).href;
     };
+    const history = { state: null as unknown, replaceState: enter, pushState: enter };
     globals.window = Object.assign(view, { history });
     globals.location = view.location;
     globals.document = Object.assign(new EventTarget(), {
@@ -67,6 +65,7 @@ async function load(url: string, props: Record<string, unknown> = {}, reply?: Pa
     inertia.http.setClient({ request: async () => ({ status: 200, data: JSON.stringify(next), headers: { 'x-inertia': 'true' } }) });
     const core = await import('../src/index');
     native = core.native;
+    headerButtons = core.headerButtons;
     core.connectRouter(router as unknown as Parameters<typeof core.connectRouter>[0]);
     router.init({
         initialPage: page(url, props) as never,
@@ -82,6 +81,20 @@ async function answered(url: string, props: Record<string, unknown>, visit: () =
     next = page(url, props);
     visit();
     await settle();
+}
+
+/** Remembers the page shown now. Calling the result goes back to it. */
+function entry() {
+    const view = globals.window as EventTarget & { location: URL; history: { state: unknown } };
+    const { href } = view.location;
+    const { state } = view.history;
+
+    return async () => {
+        view.location.href = href;
+        view.history.state = state;
+        view.dispatchEvent(Object.assign(new Event('popstate'), { state }));
+        await settle();
+    };
 }
 
 beforeEach(() => {
@@ -135,6 +148,35 @@ describe('visiting', () => {
     });
 });
 
+describe('the header items of a page that stays mounted', () => {
+    const urls = () => heard('header_actions').map(({ url }) => url);
+
+    beforeEach(async () => {
+        await load('/notes/1');
+        headerButtons().show({ actions: [{ label: 'Save' }] });
+        expect(urls()).toEqual(['https://acme.com/notes/1']);
+    });
+
+    it.each<[string, () => void]>([
+        ['a visit', () => router.visit('/notes/2', { preserveState: true })],
+        ['a visit that replaces the page', () => router.visit('/notes/2', { replace: true, preserveState: true })],
+        ['a replace without the server', () => router.replace({ url: '/notes/2', preserveState: true })],
+    ])('are sent once for the new URL of %s', async (_, visit) => {
+        await answered('/notes/2', {}, visit);
+        expect(urls()).toEqual(['https://acme.com/notes/1', 'https://acme.com/notes/2']);
+    });
+
+    it('are sent for the new URL of a form that comes back with errors', async () => {
+        await answered('/notes/2', { errors: { title: 'Missing' } }, () => router.post('/notes', {}, { replace: true }));
+        expect(urls()).toEqual(['https://acme.com/notes/1', 'https://acme.com/notes/2']);
+    });
+
+    it('are not sent again for a reload', async () => {
+        await answered('/notes/1', {}, () => router.reload());
+        expect(urls()).toHaveLength(1);
+    });
+});
+
 describe('userChanged', () => {
     it('is sent once when another user takes over', async () => {
         await load('/login', user(1));
@@ -171,6 +213,51 @@ describe('userChanged', () => {
     it('is sent for a login that comes back with errors for another user', async () => {
         await load('/login', user(1));
         await answered('/login', { ...guest, errors: { email: 'Wrong' } }, () => router.post('/login', {}));
+        expect(heard('page').at(-1)).toEqual({ signedOut: true, userChanged: true });
+        expect(userChanges()).toBe(1);
+    });
+
+    describe('after going back to a page of the last user', () => {
+        const saved = () => JSON.parse(session.get('lairport.user')!).user.id;
+
+        beforeEach(async () => {
+            await load('/a', { ...user(1), drafts: [] });
+            const back = entry();
+            await answered('/b', user(2), () => router.visit('/b'));
+            await back();
+            expect(userChanges()).toBe(1);
+            expect(saved()).toBe('2');
+        });
+
+        it.each<[string, () => void]>([
+            ['a reload of some props', () => router.reload({ only: ['drafts'] })],
+            ['a reload of all props but the user', () => router.reload({ except: ['auth'] })],
+            ['a form that asks for some props', () => router.post('/a', {}, { only: ['drafts'] })],
+            ['a reload of another part of the user', () => router.reload({ only: ['auth.user.name'] })],
+            ['some props at another URL', () => router.visit('/a?page=2', { only: ['drafts'] })],
+        ])('is not sent for %s', async (_, visit) => {
+            await answered('/a', { drafts: ['milk'] }, visit);
+            expect(heard('page').at(-1)).toEqual({ signedOut: false, userChanged: false });
+            expect(userChanges()).toBe(1);
+            expect(saved()).toBe('2');
+            await answered('/b', user(2), () => router.visit('/b'));
+            expect(userChanges()).toBe(1);
+        });
+
+        it.each<[string, ReturnType<typeof user>, () => void]>([
+            ['a full reload', user(1), () => router.reload()],
+            ['a reload that asks for the user', user(1), () => router.reload({ only: ['auth'] })],
+            ['a partial reload that the server answers with another user', user(3), () => router.reload({ only: ['drafts'] })],
+        ])('is sent for %s', async (_, props, visit) => {
+            await answered('/a', props, visit);
+            expect(userChanges()).toBe(2);
+            expect(saved()).toBe(String(props.auth.user.id));
+        });
+    });
+
+    it('is sent when a partial reload ends on the login page', async () => {
+        await load('/a', user(1));
+        await answered('/login', guest, () => router.reload({ only: ['drafts'] }));
         expect(heard('page').at(-1)).toEqual({ signedOut: true, userChanged: true });
         expect(userChanges()).toBe(1);
     });
