@@ -2480,6 +2480,170 @@ esac
     assert_eq!(records("production/1.0.0-1")[0]["sha256"], production[0]["sha256"]);
 }
 
+/// A committed app with a Tauri CLI that makes the Android project for the app ID it is given, writes
+/// an .aab, and changes Cargo.lock as Cargo would. Then it runs `then`, from `apps/native`.
+#[cfg(unix)]
+fn committed_app_with_a_tauri_that(then: &str) -> TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    std::fs::write(root.join("Cargo.lock"), "version = 4\n").unwrap();
+    std::fs::write(root.join(".gitignore"), "/target\n/node_modules\n/sdk\n").unwrap();
+    std::fs::create_dir_all(root.join("sdk/platform-tools")).unwrap();
+    let bin = root.join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+out=gen/android/app/build/outputs/bundle/universalRelease
+case "$*" in
+  "android init"*)
+    main=gen/android/app/src/main/java/$(sed -n 's/.*"identifier": "\(.*\)".*/\1/p' tauri.conf.json | tr . /)
+    mkdir -p $main && touch $main/MainActivity.kt ;;
+  icon*) echo small > icons/icon.png; echo small > icons/32x32.png ;;
+  "android build"*)
+    mkdir -p $out && cp tauri.conf.json $out/app-universal-release.aab
+    echo '# Changed by Cargo.' >> ../../Cargo.lock
+    {then} ;;
+esac
+"#
+    );
+    std::fs::write(bin.join("tauri"), script).unwrap();
+    std::fs::set_permissions(bin.join("tauri"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--message", "Start"]);
+    app
+}
+
+/// What `git status --porcelain` lists.
+#[cfg(unix)]
+fn git_status(root: &Path) -> String {
+    let status = std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(root).output().unwrap();
+    assert!(status.status.success(), "{status:?}");
+    String::from_utf8(status.stdout).unwrap()
+}
+
+#[cfg(unix)]
+const PUT_BACK: &str = "Put the native files back to lairport.toml's own values.";
+
+#[cfg(unix)]
+#[test]
+fn a_profile_build_leaves_the_tracked_files_as_they_were() {
+    let app = committed_app_with_a_tauri_that("[ ! -e ../../target/fail ]");
+    let root = app.path();
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "android", "--aab"]).args(args).env("ANDROID_HOME", root.join("sdk"));
+        command.assert()
+    };
+    let builds = root.join("target/lairport/builds");
+
+    // Cargo's change to Cargo.lock stays after a production build, whose files are the committed ones.
+    build(&[]).success().stderr(predicate::str::contains(PUT_BACK).not());
+    assert_eq!(git_status(root), " M Cargo.lock\n");
+    git(root, &["commit", "--quiet", "--all", "--message", "Lock"]);
+    let production = builds.join("production/1.0.0-1/app-universal-release.aab");
+    assert!(production.exists());
+
+    build(&["--profile", "staging"])
+        .success()
+        .stderr(predicate::str::contains(
+            "was made for another app.id. Recreating it; it is generated from lairport.toml. Your finished builds stay in target/lairport/builds.",
+        ))
+        .stderr(predicate::str::contains(PUT_BACK));
+    assert_eq!(git_status(root), "");
+    let staging = std::fs::read_to_string(builds.join("staging/1.0.0-1/app-universal-release.aab")).unwrap();
+    assert!(staging.contains("com.acme.staging"), "the build itself had the profile's values: {staging}");
+    assert!(production.exists(), "the earlier build is still there");
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // A development build adds a plugin crate and a connect page of its own.
+    let connect = root.join("apps/native/connect/index.html");
+    assert!(!connect.exists());
+    cli(root)
+        .args(["build", "android", "--profile", "development"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .success();
+    assert_eq!(git_status(root), "");
+    assert!(!connect.exists());
+
+    std::fs::write(root.join("target/fail"), "").unwrap();
+    build(&["--profile", "staging"])
+        .failure()
+        .stderr(predicate::str::contains("process::failed"))
+        .stderr(predicate::str::contains(PUT_BACK));
+    assert_eq!(git_status(root), "");
+    cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_profile_build_keeps_your_own_edits() {
+    // An edit made while Tauri builds, to a file that has the profile's values by then.
+    let app = committed_app_with_a_tauri_that("echo >> tauri.conf.json");
+    let root = app.path();
+    let edit = |path: &str| {
+        let path = root.join(path);
+        let text = std::fs::read_to_string(&path).unwrap() + "# Mine.\n";
+        std::fs::write(&path, &text).unwrap();
+        (path, text)
+    };
+    let edits = [edit("apps/native/Cargo.toml"), edit("Cargo.toml"), edit("Cargo.lock")];
+    cli(root)
+        .args(["build", "android", "--profile", "development"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("apps/native/tauri.conf.json changed during the build"));
+    for (path, text) in edits {
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{}", path.display());
+    }
+    assert!(std::fs::read_to_string(root.join("apps/native/tauri.conf.json")).unwrap().ends_with("\n\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupted_profile_build_puts_the_files_back_too() {
+    for signal in ["INT", "TERM"] {
+        let app = committed_app_with_a_tauri_that("echo $$ > ../../target/building; exec sleep 60");
+        let root = app.path();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        let mut command = std::process::Command::new(assert_cmd::cargo::cargo_bin("lairport"));
+        command
+            .args(["build", "android", "--profile", "staging"])
+            .current_dir(root)
+            .env("ANDROID_HOME", root.join("sdk"))
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let build = command.spawn().unwrap();
+        let building = root.join("target/building");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !std::fs::read_to_string(&building).is_ok_and(|pid| pid.ends_with('\n')) {
+            assert!(std::time::Instant::now() < deadline, "the build never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(git_status(root).contains("apps/native/tauri.conf.json"));
+
+        let kill = |args: &[&str]| std::process::Command::new("kill").args(args).output().unwrap().status.success();
+        assert!(kill(&[&format!("-{signal}"), &build.id().to_string()]));
+        let output = build.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(PUT_BACK), "{output:?}");
+        assert_eq!(git_status(root), "");
+        let tauri = std::fs::read_to_string(&building).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while kill(&["-0", tauri.trim()]) {
+            assert!(std::time::Instant::now() < deadline, "the Tauri CLI still runs");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
 #[test]
 fn submit_android_uploads_the_newest_bundle_to_the_track() {
     let app = laravel_app();

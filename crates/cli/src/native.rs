@@ -6,6 +6,7 @@
 use lairport_config::Config;
 use miette::{Result, miette};
 
+use crate::artifact::BUILDS_DIR;
 use crate::commands::sync;
 use crate::process::Process;
 use crate::project::Project;
@@ -88,8 +89,12 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
         && let Some(dir) = gen_dir(platform)
     {
         let dir = project.native_dir().join(dir);
+        let kept = match project.path(BUILDS_DIR).exists() {
+            true => format!(" Your finished builds stay in {BUILDS_DIR}."),
+            false => String::new(),
+        };
         ui::step(format!(
-            "{} {reason}. Recreating it; it is generated from {}.",
+            "{} {reason}. Recreating it; it is generated from {}.{kept}",
             ui::relative(&dir, &project.root),
             project.config_file()
         ));

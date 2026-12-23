@@ -123,20 +123,21 @@ impl Process {
         }
         let seen = std::sync::atomic::AtomicBool::new(false);
         let result = command.spawn().and_then(|mut child| {
-            if forward {
-                let group = child.id() as i32;
-                crate::signals::on_interrupt(move || {
-                    #[cfg(unix)]
-                    // SAFETY: kill with a negative PID signals the process group the child leads.
-                    unsafe {
-                        libc::kill(-group, libc::SIGTERM);
-                    }
-                    let _ = group;
-                    std::process::exit(130);
+            let group = child.id() as i32;
+            let _stop = forward
+                .then(|| {
+                    crate::signals::on_exit(move || {
+                        #[cfg(unix)]
+                        // SAFETY: kill with a negative PID signals the process group the child leads.
+                        unsafe {
+                            libc::kill(-group, libc::SIGTERM);
+                        }
+                        let _ = group;
+                    })
                 })
+                .transpose()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            }
-            let output = match watch.filter(|_| !self.quiet) {
+            match watch.filter(|_| !self.quiet) {
                 Some(flake) => {
                     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
                     std::thread::scope(|scope| {
@@ -153,11 +154,7 @@ impl Process {
                     })
                 }
                 None => child.wait_with_output(),
-            };
-            if forward {
-                crate::signals::clear();
             }
-            output
         });
         let (status, output) =
             result.map(|output| (output.status, [output.stdout, output.stderr].concat())).map_err(|error| Failure {

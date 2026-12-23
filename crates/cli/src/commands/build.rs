@@ -426,6 +426,8 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     }
 
     let plan = sync::plan(&project, &config)?;
+    let other_profile = args.profile.as_deref().is_some_and(|name| name != PRODUCTION);
+    let _restore = other_profile.then(|| sync::Restore::new(&project, &plan)).transpose()?;
     sync::write(&plan)?;
     native::prepare(&project, &config, args.platform)?;
 

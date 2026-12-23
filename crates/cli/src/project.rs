@@ -517,7 +517,7 @@ impl Project {
     }
 
     /// The `Cargo.lock` the server builds with. An app inside a parent workspace shares the parent's.
-    fn server_lock(&self) -> PathBuf {
+    pub fn server_lock(&self) -> PathBuf {
         let own = self.path("Cargo.lock");
         match self.enclosing_workspace() {
             Some((manifest, _)) if !own.exists() => manifest.with_file_name("Cargo.lock"),

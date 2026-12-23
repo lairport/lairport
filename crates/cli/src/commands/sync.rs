@@ -16,7 +16,7 @@ use crate::paid;
 use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cli_version, lowest_version, refuse_older_cli, skips_version_check,
 };
-use crate::{split, ui};
+use crate::{signals, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -350,6 +350,8 @@ fn handler_commands(text: &str) -> Vec<String> {
 }
 
 pub fn write(plan: &Plan) -> Result<()> {
+    // An interrupted profile build puts these files back once they are all written.
+    let held = signals::hold();
     for path in &plan.removals {
         std::fs::remove_file(path)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot remove {}: {error}", path.display()))?;
@@ -361,6 +363,7 @@ pub fn write(plan: &Plan) -> Result<()> {
         std::fs::write(path, contents)
             .map_err(|error| miette!(code = "sync::cannot_write", "cannot write {}: {error}", path.display()))?;
     }
+    drop(held);
     for change in &plan.changes {
         ui::info(change);
     }
@@ -374,6 +377,103 @@ pub fn write(plan: &Plan) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Puts back the files outside `gen/` that a build with a profile writes, once it is dropped or an
+/// interrupt ends the command, so the profile's app ID and server are never committed by accident.
+pub struct Restore(Option<signals::Cleanup>);
+
+/// A file as it was before the build.
+struct Kept {
+    path: PathBuf,
+    /// `None` when there was no such file.
+    before: Option<Vec<u8>>,
+    /// What `sync` writes there. `None` for a file that Cargo or the Tauri CLI writes too.
+    written: Option<Vec<u8>>,
+}
+
+impl Restore {
+    /// Keeps the files `plan`, the first of the build, is about to change.
+    pub fn new(project: &Project, plan: &Plan) -> Result<Self> {
+        let dir = project.native_dir();
+        // `tauri icon` writes its own size over the source icon, and Cargo updates the lock files.
+        let mut paths = vec![dir.join("icons/icon.png"), project.server_lock(), dir.join("Cargo.lock")];
+        paths.extend(plan.removals.iter().cloned());
+        let mut files: Vec<(PathBuf, Option<Vec<u8>>)> = paths.into_iter().map(|path| (path, None)).collect();
+        for (path, contents) in &plan.writes {
+            if !files.iter().any(|(known, _)| known == path) {
+                files.push((path.clone(), Some(contents.clone())));
+            }
+        }
+        let kept = files
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with(dir.join("gen")))
+            .map(|(path, written)| {
+                let before = match std::fs::read(&path) {
+                    Ok(bytes) => Some(bytes),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => {
+                        return Err(miette!(
+                            code = "sync::cannot_read",
+                            help = "make the file readable for your user, then build again",
+                            "cannot read {}, which a build with a profile changes and puts back: {error}",
+                            path.display()
+                        ));
+                    }
+                };
+                Ok(Kept { path, before, written })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let root = project.root.clone();
+        Ok(Self(Some(signals::on_exit(move || put_back(&kept, &root))?)))
+    }
+}
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup.run();
+        }
+    }
+}
+
+fn put_back(files: &[Kept], root: &Path) {
+    let (mut restored, mut warnings) = (false, Vec::new());
+    for Kept { path, before, written } in files {
+        let now = std::fs::read(path).ok();
+        if now == *before {
+            continue;
+        }
+        let file = ui::relative(path, root);
+        if written.is_some() && now != *written {
+            warnings.push(format!(
+                "{file} changed during the build, so it keeps that change and the profile's values. Run `lairport sync` to give it lairport.toml's own values."
+            ));
+            continue;
+        }
+        let result = match before {
+            Some(bytes) => {
+                path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, bytes))
+            }
+            None => std::fs::remove_file(path).inspect(|()| {
+                // The folder too, when it was made for this file. One with other files in it stays.
+                let _ = path.parent().map(std::fs::remove_dir);
+            }),
+        };
+        match result {
+            Ok(()) => restored = true,
+            Err(error) => warnings.push(format!(
+                "Could not put {file} back, so it still has the profile's build in it: {error}. Run `lairport sync` before you commit."
+            )),
+        }
+    }
+    // Last, because a message to a closed terminal panics.
+    if restored {
+        ui::info("Put the native files back to lairport.toml's own values.");
+    }
+    for warning in warnings {
+        ui::warn(warning);
+    }
 }
 
 /// The app's `apps/native/Cargo.toml` as `sync` writes it, and what to tell the developer.
