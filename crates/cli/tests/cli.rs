@@ -455,12 +455,15 @@ fn init_in_a_virtual_workspace_takes_lairport_from_the_workspace() {
         "pub fn app() -> Application {\n    Application::configure()\n        .create()\n}\n",
     )
     .unwrap();
+    std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
 
     cli(root)
         .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
         .assert()
         .success()
         .stderr(predicate::str::contains("Registered NativeServiceProvider in crates/server/src/app.rs."));
+    let workflow = std::fs::read_to_string(root.join(".github/workflows/lairport.yml")).unwrap();
+    assert!(workflow.contains(" resources/native/ crates/server/lang/ Cargo.toml "), "{workflow}");
 
     let workspace: toml_edit::DocumentMut = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
     assert!(workspace.get("dependencies").is_none(), "a virtual manifest can't have [dependencies]");
@@ -10553,7 +10556,7 @@ fn link_writes_paths_for_a_0_14_app() {
 }
 
 #[test]
-fn a_new_automation_watches_the_translations() {
+fn a_new_automation_watches_the_translations_and_the_icon() {
     let (app, mut server) = linked_app("0.14.0", r#"{"cloud":null}"#);
     let root = app.path();
     // A server in a folder of its own keeps its translations there.
@@ -10567,7 +10570,7 @@ fn a_new_automation_watches_the_translations() {
     let section =
         "\n[cloud]\nrepo = \"acme/notes\"\n\n[[cloud.automations]]\nname = \"Staging\"\nbranch = \"staging\"\n";
     let before = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, before + section).unwrap();
+    std::fs::write(&file, format!("icon.source = \"public/logo.png\"\n\n{before}{section}")).unwrap();
     server
         .mock("PUT", "/v1/projects/com.acme.app/settings")
         .with_body(r#"{"created":["the automation Staging"],"changed":[],"only_in_cloud":[],"missing_values":[]}"#)
@@ -10575,6 +10578,8 @@ fn a_new_automation_watches_the_translations() {
     link(root, &server);
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(written.contains("\"server/lang/**\""), "{written}");
+    // The icon can be outside resources/native.
+    assert!(written.contains("\"public/logo.png\""), "{written}");
 }
 
 #[test]

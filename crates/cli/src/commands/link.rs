@@ -9,7 +9,7 @@ use toml_edit::Array;
 
 use crate::cloud::Cloud;
 use crate::commands::init::PACKAGE_NAME;
-use crate::project::{Project, minor_version};
+use crate::project::{Project, RESOURCES_DIR, minor_version};
 use crate::tauri::PackageManager;
 use crate::ui;
 
@@ -72,7 +72,7 @@ fn takes_paths(project: &Project) -> bool {
 }
 
 /// What a new automation's builds depend on, as the dashboard fills it in: the app, not the website.
-fn new_paths(project: &Project) -> Vec<String> {
+fn new_paths(project: &Project, config: &Config) -> Vec<String> {
     let mut paths: Vec<String> = [
         project.config_file(),
         "apps/native/**",
@@ -87,6 +87,12 @@ fn new_paths(project: &Project) -> Vec<String> {
     .into();
     // The tabs, buttons and messages of the native app are translated from here.
     paths.push(format!("{}/**", project.server_path("lang")));
+    // The app's icon can be elsewhere in the app. A path has no way to name a folder above it.
+    let icon = config.icon.source.trim_start_matches("./");
+    let outside = icon.starts_with('/') || icon.split('/').any(|part| part == "..");
+    if !outside && !icon.starts_with(&format!("{RESOURCES_DIR}/")) {
+        paths.push(icon.to_owned());
+    }
     // Not one in a folder above the app: these paths start at the repo's root, which is the app's.
     let lock = PackageManager::lock_file(&project.root);
     paths.extend(lock.and_then(|lock| Some(lock.strip_prefix(&project.root).ok()?.to_str()?.to_owned())));
@@ -103,10 +109,11 @@ fn add_paths(cloud: &Cloud, project: &Project, app: &str, settings: &mut CloudSe
     let held = cloud.call("GET", &format!("/v1/projects/{app}/settings"), None)?;
     let held: Vec<&Value> = held["cloud"]["automations"].as_array().into_iter().flatten().collect();
     let mut document = project.document()?;
+    let config = project.config()?;
     let mut added = Vec::new();
     for (index, automation) in settings.automations.iter_mut().enumerate() {
         if unset(automation) && !held.iter().any(|each| each["name"] == automation.name.as_str()) {
-            let paths = new_paths(project);
+            let paths = new_paths(project, &config);
             document["cloud"]["automations"][index]["paths"] = toml_edit::value(paths.iter().collect::<Array>());
             automation.paths = Some(paths);
             added.push(automation.name.as_str());

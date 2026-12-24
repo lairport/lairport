@@ -219,6 +219,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             if !project.path(path).exists() {
                 let workflow = workflow
                     .replace("cargo test -p shared", &format!("cargo test -p {shared}"))
+                    .replace(" lang/ ", &format!(" {}/ ", project.server_path("lang")))
                     .replace("run: npm ci", &format!("run: {}", manager.install_in_ci()));
                 files.push((path.into(), workflow.into_bytes()));
             }
