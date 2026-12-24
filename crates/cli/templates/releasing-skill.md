@@ -110,7 +110,7 @@ What Google Play answers:
 - **403, or no permission:** the service account isn't invited, or lacks a permission for this app. Testing tracks need `Release to testing tracks`; production needs `Release to production, exclude devices, and use Play App Signing` (step 5).
 - **404, package not found:** Play has no app with `app.id` as its package name (step 4.1), or `app.id` differs from it.
 - **Invalid JWT Signature:** a new key Google hasn't accepted yet. Wait two minutes and try again.
-- **"This App Bundle contains native code, and you've not uploaded debug symbols":** a warning, not a refusal; the release goes out. Bundles built with a Lairport release after 0.9.1 carry the symbol tables (`debugSymbolLevel = "SYMBOL_TABLE"` in the generated Gradle file), and the warning stops; until then, ignore it.
+- **"This App Bundle contains native code, and you've not uploaded debug symbols":** a warning, not a refusal; the release goes out. Lairport's bundles carry no separate symbols file yet, so ignore it, or make the file and upload it as https://docs.lairport.app/crash-reporting/ shows.
 - **400 "Precondition check failed", with no other detail:** usually on the first release to production (`promote --to production` or `--submit=production`), when the developer account has no production access yet. New personal accounts need a closed test with 12 testers for 14 days, then Apply for production on Play Console's Dashboard; ask the developer to check there. Otherwise, Publishing overview and Policy status show what blocks releases.
 - **Version code already used:** from this machine, build again with `--build-number auto`, or raise `[app] build`; cloud builds number above Play's highest on their own. For an upload by hand, use Add from library instead.
 

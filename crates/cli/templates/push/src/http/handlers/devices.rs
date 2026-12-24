@@ -5,7 +5,7 @@ use laravel::prelude::*;
 
 use crate::models::{Device, User};
 
-/// The `{ token, platform }` that `native.push.register()` resolves.
+/// The `{ token, platform }` that `native.push.registerWith('/devices')` posts.
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreDevice {
