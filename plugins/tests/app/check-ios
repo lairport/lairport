@@ -5,7 +5,7 @@
 # simulator records from the Mac's audio input, or silence without one. Writes server.log and a
 # screenshot to out/, and exits non-zero unless every other check passes. Runs on macOS with Xcode.
 #
-#   plugins/tests/app/check-ios --without transfer
+#   plugins/tests/app/check-ios
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

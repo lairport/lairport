@@ -141,7 +141,8 @@ await step('stop listening', async () => {
     const stop = native.keyboard.onChange(() => heard++);
     stop();
     const keyboard = await next((keyboard) => keyboard.open);
-    await native.keyboard.hide();
+    // The command itself, by the plugin's own name.
+    await native.invoke('plugin:lairport-keyboard|hide');
     return [keyboard?.open === true && heard === 0, `${describe(keyboard)}, stopped listener heard ${heard}`];
 });
 

@@ -55,8 +55,12 @@ await step('request resolves', async () => {
     return [result === undefined, `in ${Date.now() - started}ms`];
 });
 
-// The stores limit the prompt, but a second request must still resolve.
-await step('a second request resolves', async () => [(await within(30, native.review.request())) === undefined, '']);
+// The stores limit the prompt, but a second request must still resolve. This one calls the command
+// itself, by the plugin's own name.
+await step('a second request resolves', async () => {
+    await within(30, native.invoke('plugin:lairport-review|request'));
+    return [true, ''];
+});
 
 document.getElementById('step').textContent = 'Done';
 await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);

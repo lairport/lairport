@@ -44,9 +44,7 @@ npm install --no-audit --no-fund --loglevel=error
 perl -pi -e 's/^\[plugins\]$/[plugins]\nbrowser = true/' lairport.toml
 grep -q '^browser = true' lairport.toml
 "$lairport" sync
-# Build the plugin from this repository rather than crates.io.
-REPO="$repo" perl -pi -e 's|^lairport-browser = .*|lairport-browser = { path = "$ENV{REPO}/plugins/browser" }|' apps/native/Cargo.toml
-grep -q 'plugins/browser' apps/native/Cargo.toml
+"$here/../../tests/use-plugins" "$PWD" browser
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

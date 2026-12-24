@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Makes a test app in <dir> with every plugin in plugins/, so a new one joins without an edit here.
-# The page uses only the plugins' own JavaScript packages, such as @lairport/plugin-camera, bundled
-# with @tauri-apps/api as any Tauri app would. It loads the page from http://127.0.0.1:8000.
+# The page uses the plugins' own JavaScript packages, such as @lairport/plugin-camera, bundled with
+# @tauri-apps/api as any Tauri app would, and one step has @lairport/core 0.13.1 from npm. It loads the page from http://127.0.0.1:8000.
 # `--without <plugin>` leaves one out, and the page then skips its steps.
 #
-#   plugins/tests/app/make-app /tmp/packages-app --without transfer
+#   plugins/tests/app/make-app /tmp/packages-app
 #   cd /tmp/packages-app && lairport build android --debug --apk
 set -euo pipefail
 
@@ -32,6 +32,7 @@ done
 
 mkdir -p "$dir/src"
 cd "$dir"
+app="$PWD"
 cat > Cargo.toml <<'TOML'
 [package]
 name = "packages-check"
@@ -68,18 +69,14 @@ microphone = "Record audio for the packages check."
 save_photos = "Save photos for the packages check."
 TOML
 "$lairport" sync
-# Build the plugins from this repository rather than crates.io.
-for plugin in "${plugins[@]}"; do
-    REPO="$repo" PLUGIN="$plugin" perl -pi -e 's|^lairport-$ENV{PLUGIN} = .*|lairport-$ENV{PLUGIN} = { path = "$ENV{REPO}/plugins/$ENV{PLUGIN}" }|' apps/native/Cargo.toml
-    grep -qF "plugins/$plugin\"" apps/native/Cargo.toml || {
-        echo "\`lairport sync\` did not add lairport-$plugin to apps/native/Cargo.toml. Add the plugin to crates/config/src/plugins.rs, or pass \`--without $plugin\`." >&2
-        exit 1
-    }
-done
+"$here/../use-plugins" "$app" "${plugins[@]}"
 
+# The @lairport/core before the plugins' new names, which pages deployed earlier still have.
+npm install --no-save --no-audit --no-fund --loglevel=error 'released-core@npm:@lairport/core@0.13.1'
 # The page's script, bundled from the packages as they are in this repository. npm links each of
 # them into node_modules, so install again in case a plugin is new.
 (cd "$repo/plugins" && npm ci --no-audit --no-fund --loglevel=error && npm run -s build \
     && npx esbuild "$here/page/check.js" --bundle --format=esm --define:WITHOUT="\"$without\"" \
+        --alias:released-core="$app/node_modules/released-core/dist/index.js" \
         --outfile="$here/page/bundle.js" --log-level=warning)
 echo "Made $dir with ${plugins[*]}. Serve the page with: python3 $here/server.py"

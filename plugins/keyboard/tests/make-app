@@ -54,9 +54,7 @@ if [[ "$mode" == tabs ]]; then
     printf '\n[[tabs]]\ntitle = "Settings"\npath = "/settings"\nicon = "settings"\n' >> lairport.toml
 fi
 "$lairport" sync
-# Build the plugin from this repository rather than crates.io.
-REPO="$repo" perl -pi -e 's|^lairport-keyboard = .*|lairport-keyboard = { path = "$ENV{REPO}/plugins/keyboard" }|' apps/native/Cargo.toml
-grep -q 'plugins/keyboard' apps/native/Cargo.toml
+"$here/../../tests/use-plugins" "$PWD" keyboard
 
 if [[ "$mode" == covered ]]; then
     # A build writes Lairport's inset listener to MainActivity again, so another one after it

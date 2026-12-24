@@ -1,5 +1,5 @@
-// The packages check page, bundled into bundle.js by make-app with @tauri-apps/api and nothing of
-// @lairport/core. It has a step for each folder in plugins/, by the folder's name. Each step reports
+// The packages check page, bundled into bundle.js by make-app with @tauri-apps/api and without this
+// repository's @lairport/core. It has a step for each folder in plugins/, by the folder's name. Each step reports
 // `step <name>` first, so check-android knows when to press Back to close what the step opened.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { close, open } from '@lairport/plugin-browser';
@@ -10,6 +10,8 @@ import * as media from '@lairport/plugin-media';
 import * as microphone from '@lairport/plugin-microphone';
 import { request } from '@lairport/plugin-review';
 import { share } from '@lairport/plugin-share';
+// The @lairport/core that make-app installs from npm, as pages from before the new plugin names have it.
+import { native as released } from 'released-core';
 
 // make-app fills in WITHOUT, the plugins it left out of the app.
 const without = WITHOUT.trim().split(' ');
@@ -207,6 +209,21 @@ await step('transfer', async () => {
         download === 'notAllowed';
     return [ok, JSON.stringify({ ...saved, answer, cancelled, upload, download })];
 });
+
+// A page deployed with @lairport/core 0.13.1 opens in this app until the server has the new one. It
+// calls the plugins by their old names, which are gone, and must say to rebuild the app. Its
+// downloads and uploads must still work.
+await step('released', async () => {
+    const text = new File(['hello'], 'hello.txt', { type: 'text/plain' });
+    const refused = [];
+    for (const call of [() => released.camera.takePhoto(), () => released.share({ files: [text] }), () => released.device.installId()]) {
+        refused.push(await refusal(call()));
+    }
+    const saved = await released.files.download('/report.txt', { name: 'check-released.txt' });
+    const answer = await released.files.upload(new URL('/upload', location.href).href, saved.path);
+    const ok = refused.every((message) => message.includes('run `lairport sync` and rebuild the app')) && answer === 'hello report';
+    return [ok, JSON.stringify({ refused, ...saved, answer })];
+}, { plugins: ['camera', 'share', 'device', 'transfer'] });
 
 // Last, since the iOS simulator leaves the prompt open over the page.
 await step('review', async () => {

@@ -2,7 +2,20 @@
 import { describe, expect, it } from 'vitest';
 
 const scripts = import.meta.glob<string>('../*/tests/check-*', { query: '?raw', import: 'default', eager: true });
-const pages = import.meta.glob<string>('../share/tests/page/index.html', { query: '?raw', import: 'default', eager: true });
+const pages = import.meta.glob<string>('../*/tests/page/index.html', { query: '?raw', import: 'default', eager: true });
+const makers = import.meta.glob<string>('../*/tests/make-app', { query: '?raw', import: 'default', eager: true });
+
+describe('the check apps', () => {
+    // native falls back to the old name, so only a call of the command itself proves the new one.
+    it.each(Object.entries(pages))('%s calls its plugin by its own name', (path, page) => {
+        expect(page).toContain(`plugin:lairport-${path.split('/')[1]}|`);
+    });
+
+    it.each(Object.entries(makers))('%s leaves the generated Cargo.toml as Lairport writes it', (path, script) => {
+        expect(script).toMatch(new RegExp(`^"\\$here/../../tests/use-plugins" "\\$PWD" .*\\b${path.split('/')[1]}\\b`, 'm'));
+        expect(script).not.toContain('apps/native/Cargo.toml');
+    });
+});
 
 describe('the device checks read all that a phone answers', () => {
     // adb and axe fail when their reader stops at its first match, and pipefail passes that on.
@@ -25,7 +38,7 @@ describe('the device checks read all that a phone answers', () => {
         const script = scripts['../share/tests/check-ios'];
         const [, waited] = script.match(/\^PASS (open [^']+)'/) ?? [];
 
-        expect(Object.values(pages)[0]).toContain(`await step('${waited}',`);
+        expect(pages['../share/tests/page/index.html']).toContain(`await step('${waited}',`);
         expect(waited).not.toMatch(/link|space/);
         expect(script).toMatch(/^echo 'Not checked: the link/m);
     });

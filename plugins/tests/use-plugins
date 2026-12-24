@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Builds the check app in <dir> with plugins from this repository rather than crates.io. Run it after
+# `lairport sync`. The paths go under [patch.crates-io] in the app's own Cargo.toml, so the files that
+# Lairport generates stay as they are.
+#
+#   plugins/tests/use-plugins /tmp/camera-app camera transfer
+set -euo pipefail
+
+usage='usage: use-plugins <dir> <plugin>...'
+dir="${1:?$usage}"
+shift
+[[ $# -gt 0 ]] || { echo "$usage" >&2; exit 1; }
+plugins="$(cd "$(dirname "$0")/.." && pwd)"
+
+printf '\n[patch.crates-io]\n' >> "$dir/Cargo.toml"
+for plugin in "$@"; do
+    [[ -f "$plugins/$plugin/Cargo.toml" ]] || { echo "There is no \"$plugin\" plugin in $plugins." >&2; exit 1; }
+    version="$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$plugins/$plugin/Cargo.toml")"
+    wanted="$(grep "^lairport-$plugin = " "$dir/apps/native/Cargo.toml" || true)"
+    # Cargo builds the published plugin, without an error, when the app asks for another version.
+    [[ "$wanted" == *"\"=$version\""* ]] || {
+        echo "apps/native/Cargo.toml should have lairport-$plugin at \"=$version\", but it has: ${wanted:-no lairport-$plugin}. Set that version in crates/config/src/plugins.rs." >&2
+        exit 1
+    }
+    echo "lairport-$plugin = { path = \"$plugins/$plugin\" }" >> "$dir/Cargo.toml"
+done

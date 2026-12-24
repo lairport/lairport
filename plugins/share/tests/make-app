@@ -44,9 +44,7 @@ npm install --no-audit --no-fund --loglevel=error
 perl -pi -e 's/^\[plugins\]$/[plugins]\nshare = true/' lairport.toml
 grep -q '^share = true' lairport.toml
 "$lairport" sync
-# Build the plugin from this repository rather than crates.io.
-REPO="$repo" perl -pi -e 's|^lairport-share = .*|lairport-share = { path = "$ENV{REPO}/plugins/share" }|' apps/native/Cargo.toml
-grep -q 'plugins/share' apps/native/Cargo.toml
+"$here/../../tests/use-plugins" "$PWD" share
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

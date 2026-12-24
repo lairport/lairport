@@ -105,9 +105,6 @@ async function hear(event, action) {
     return heard(event, since);
 }
 
-// The page's @lairport/core may not have this yet, so call the command itself.
-const remove = (recording) => native.invoke('plugin:lairport-microphone|delete', { path: recording.path });
-
 /** The loudest sound of a recording, as the WebView decodes it. */
 async function loudest(recording) {
     const file = await recording.file();
@@ -118,7 +115,8 @@ async function loudest(recording) {
 async function stops() {
     await step('stop() ends it', async () => {
         await hear('stopped', () => native.media.stop());
-        const { playing, url } = await native.media.state();
+        // The command itself, by the plugin's own name.
+        const { playing, url } = await native.invoke('plugin:lairport-media|state');
         const code = await refusal(() => native.media.resume());
         return [!playing && url === null && code === 'notPlaying', JSON.stringify({ playing, url, code })];
     });
@@ -184,7 +182,7 @@ async function recordsOnAndroid() {
         const during = await native.media.state();
         let recording;
         await hear('playing', async () => (recording = await native.microphone.stop()));
-        await remove(recording);
+        await native.microphone.delete(recording.path);
         await native.media.stop();
         return [!during.playing && recording.duration >= 1, `playing=${during.playing} duration=${recording.duration}`];
     });
@@ -198,7 +196,7 @@ async function recordsOnAndroid() {
         await wait(500);
         const recording = await native.microphone.stop();
         stop();
-        await remove(recording);
+        await native.microphone.delete(recording.path);
         await native.media.stop();
         return [interrupted && recording.duration >= 1, `interrupted=${interrupted} duration=${recording.duration}`];
     });
@@ -216,7 +214,7 @@ async function recordsOnIos() {
         await wait(1500);
         const during = await native.media.state();
         const recording = await native.microphone.stop();
-        await remove(recording);
+        await native.microphone.delete(recording.path);
         await wait(1000);
         const after = await native.media.state();
         const ok =
@@ -245,7 +243,7 @@ async function recordsOnIos() {
         await wait(2000);
         const recording = await native.microphone.stop();
         const loud = await loudest(recording);
-        await remove(recording);
+        await native.microphone.delete(recording.path);
         return [recording.duration >= 1.5 && (!expected.sound || loud > 0), `duration=${recording.duration} loud=${loud}`];
     });
 }

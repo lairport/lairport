@@ -50,16 +50,13 @@ function receipt() {
 
 await step('runs in the app', async () => [native.isMobile(), native.platform()]);
 
-// The new files of the share command, which native.share does not send yet.
-const share = (share) => native.invoke('plugin:lairport-share|share', { share });
-
-/** The code the command is refused with, or `none` when it is not refused. */
+/** The code a call is refused with, or `none` when it is not refused. */
 async function refusal(call) {
     try {
         await call;
         return 'none';
     } catch (error) {
-        return (error?.cause ?? error)?.code ?? String(error?.message ?? error);
+        return error?.code ?? String(error?.message ?? error);
     }
 }
 
@@ -80,28 +77,27 @@ async function sharesOnAndroid() {
         return [shared === false, String(shared)];
     });
 
+    // The command itself, by the plugin's own name, as native.share refuses this before it sends it.
     await step('refuse nothing to share', async () => {
-        const code = await refusal(share({ title: 'Receipt 42', text: '' }));
+        const code = await refusal(native.invoke('plugin:lairport-share|share', { share: { title: 'Receipt 42', text: '' } }));
         return [code === 'nothingToShare', code];
     });
 
     await step('refuse a file outside the app folders', async () => {
-        const code = await refusal(share({ files: [{ path: '/data/data/app.lairport.sharecheck/shared_prefs/check.xml' }] }));
+        const code = await refusal(native.share({ files: ['/data/data/app.lairport.sharecheck/shared_prefs/check.xml'] }));
         return [code === 'notAllowed', code];
     });
 
     await step('cancel a file written in pieces', async () => {
-        const file = { id: 'notes-1', name: 'Notes.txt' };
-        for (const text of ['one ', 'two']) {
-            await native.invoke('plugin:lairport-share|write', { ...file, data: btoa(text) });
-        }
-        const { shared } = await share({ files: [file] });
+        // Over the 1 MiB that native.share sends at a time.
+        const notes = new File(['a note\n'.repeat(200_000)], 'Notes.txt', { type: 'text/plain' });
+        const shared = await native.share({ files: [notes] });
         return [shared === false, String(shared)];
     });
 
     // check-android puts the file there before the app starts.
     await step('cancel a large file by its path', async () => {
-        const { shared } = await share({ files: [{ path: '/data/data/app.lairport.sharecheck/cache/lairport-files/Tour.mp4' }] });
+        const shared = await native.share({ files: ['/data/data/app.lairport.sharecheck/cache/lairport-files/Tour.mp4'] });
         return [shared === false, String(shared)];
     });
 }
@@ -112,15 +108,15 @@ async function opensOnIos() {
     // A second call is refused with `busy` only while the first one's sheet is open. That doesn't show
     // what the sheet shares, so check-ios says that the link is not checked.
     await step('open the sheet', async () => {
-        closed = share({ title: 'Acme', url: 'https://acme.com/receipts/May 2026' });
+        closed = native.share({ title: 'Acme', url: 'https://acme.com/receipts/May 2026' });
         const refused = closed.then(() => 'the sheet closed by itself', (error) => String(error?.message ?? error));
         const early = await Promise.race([refused, new Promise((resolve) => setTimeout(resolve, 3000))]);
-        const code = early ?? (await refusal(share({ text: 'Another' })));
+        const code = early ?? (await refusal(native.share({ text: 'Another' })));
         return [code === 'busy', code];
     });
 
     await step('close the sheet', async () => {
-        const { shared } = await closed;
+        const shared = await closed;
         return [shared === false, String(shared)];
     });
 }

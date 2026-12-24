@@ -48,8 +48,9 @@ await step('runs in the app', async () => [native.isMobile(), native.platform()]
 
 await step('install id', async () => {
     const id = await native.device.installId();
-    const again = await native.device.installId();
-    return [/^[0-9a-f-]{36}$/.test(id) && id === again, id];
+    // The command itself, by the plugin's own name.
+    const again = await native.invoke('plugin:lairport-device|install_id');
+    return [/^[0-9a-f-]{36}$/.test(id) && id === again.id, id];
 });
 
 await step('model', async () => {

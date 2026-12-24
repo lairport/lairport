@@ -59,10 +59,6 @@ async function refusal(run) {
     }
 }
 
-// The page's @lairport/core may not have these yet, so call the commands themselves.
-const recordings = () => native.invoke('plugin:lairport-microphone|recordings');
-const remove = (path) => native.invoke('plugin:lairport-microphone|delete', { path });
-
 /** The seconds and the loudest sound of an audio file, as the WebView decodes it. */
 async function listen(file) {
     const audio = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await file.arrayBuffer());
@@ -84,17 +80,16 @@ if (expected.refuse) {
         await wait(1000);
         await native.microphone.resume();
         await wait(2000);
-        const running = await recordings();
+        const running = await native.microphone.recordings();
         await fetch(`/result?${new URLSearchParams({ name: 'close now', pass: true })}`);
         return [running.length === 0, `while it records, recordings() lists ${running.length}`];
     });
 } else if (expected.found) {
     await step('finds the recording of the closed app', async () => {
-        const found = await recordings();
+        const found = await native.microphone.recordings();
         const [recording] = found;
         if (!recording) return [false, 'none'];
-        const bytes = await native.invoke('plugin:lairport-microphone|read', { path: recording.path });
-        const { seconds, loud } = await listen(new File([new Uint8Array(bytes)], recording.name));
+        const { seconds, loud } = await listen(await recording.file());
         const answer = JSON.parse(await native.files.upload('http://127.0.0.1:8000/found', recording.path, { method: 'PUT' }));
         const ok =
             found.length === 1 &&
@@ -109,10 +104,10 @@ if (expected.refuse) {
     });
 
     await step('deletes it', async () => {
-        const [recording] = await recordings();
-        await remove(recording.path);
-        const left = await recordings();
-        const again = await remove(recording.path).then(() => 'none', (error) => error.code);
+        const [recording] = await native.microphone.recordings();
+        await native.microphone.delete(recording.path);
+        const left = await native.microphone.recordings();
+        const again = await refusal(() => native.microphone.delete(recording.path));
         return [left.length === 0 && again === 'notFound', `left=${left.length} again=${again}`];
     });
 } else {
@@ -192,9 +187,10 @@ if (expected.refuse) {
     });
 
     await step('lists both recordings, newest first, and deletes them', async () => {
-        const saved = await recordings();
-        for (const { path } of saved) await remove(path);
-        const left = await recordings();
+        const saved = await native.microphone.recordings();
+        for (const { path } of saved) await native.microphone.delete(path);
+        // The command itself, by the plugin's own name.
+        const left = await native.invoke('plugin:lairport-microphone|recordings');
         return [saved.length === 2 && saved[1].path === recording.path && left.length === 0, `saved=${saved.length} left=${left.length}`];
     });
 }
