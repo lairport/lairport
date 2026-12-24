@@ -418,6 +418,34 @@ describe('progress', () => {
         expect(progress.length).toBeLessThanOrEqual(12);
         expect(progress.at(-1)).toEqual({ loaded: 1000, total: null });
     });
+
+    it('does not fail a transfer that worked when the page throws', async () => {
+        const failure = new TypeError('The progress bar is gone.');
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onProgress = () => {
+            throw failure;
+        };
+
+        const app = inTransferApp(android, (command) => {
+            app.send({ loaded: 5, total: 10 });
+
+            return command.endsWith('|upload') ? 'stored' : { path: '/docs/a.pdf', name: 'a.pdf', size: 10 };
+        });
+        expect((await native.files.download('https://acme.com/a.pdf', { onProgress })).path).toBe('/docs/a.pdf');
+        expect(await native.files.upload('https://acme.com/up', 'a.pdf', { onProgress })).toBe('stored');
+
+        const older = inOlderApp(android, (command) => {
+            if (command === 'plugin:path|resolve_directory') {
+                return '/docs/a.pdf';
+            }
+            older.send({ progress: 5, progressTotal: 5, total: 0, transferSpeed: 0 });
+            older.send({ progress: 5, progressTotal: 10, total: 0, transferSpeed: 0 });
+        });
+        logged.mockClear();
+        expect((await native.files.download('https://acme.com/a.pdf', { onProgress })).size).toBe(10);
+        expect(logged.mock.calls).toEqual([[failure], [failure]]);
+        logged.mockRestore();
+    });
 });
 
 describe('cancelling a transfer', () => {
@@ -451,6 +479,31 @@ describe('cancelling a transfer', () => {
         expect(await download).toMatchObject({ name: 'AbortError' });
         const [{ id }] = app.calls('plugin:lairport-transfer|download') as { id: string }[];
         expect(app.calls('plugin:lairport-transfer|cancel')).toEqual([{ id }]);
+    });
+
+    it('resolves when the cancel came too late, as the file is already there', async () => {
+        const saved = { path: '/docs/a.pdf', name: 'a.pdf', size: 10 };
+        const controller = new AbortController();
+        const { signal } = controller;
+        const app = inTransferApp(android, (command) => {
+            if (command === 'plugin:lairport-transfer|cancel') {
+                return;
+            }
+            controller.abort();
+
+            return saved;
+        });
+
+        expect(await native.files.download('https://acme.com/a.pdf', { signal })).toEqual(saved);
+        expect(app.calls('plugin:lairport-transfer|cancel')).toHaveLength(1);
+
+        const second = new AbortController();
+        inTransferApp(android, (command) => {
+            second.abort();
+
+            return command.endsWith('|upload') ? 'stored' : undefined;
+        });
+        expect(await native.files.upload('https://acme.com/up', 'a.pdf', { signal: second.signal })).toBe('stored');
     });
 
     it('cancels again when progress shows that the first came too early', async () => {

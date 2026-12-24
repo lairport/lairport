@@ -4980,8 +4980,9 @@ export interface DownloadOptions {
     /** Called as the file arrives, at most every 100 ms, and with the whole size before the promise resolves. */
     onProgress?: (progress: TransferProgress) => void;
     /**
-     * Cancels the download, which rejects with an `AbortError` and leaves no file. In an app from
-     * before 0.14 it rejects at once, but the app goes on with the download.
+     * Cancels the download, which rejects with an `AbortError` and leaves no file. Once the app has
+     * the whole file it is too late to cancel, and the download resolves. In an app from before
+     * 0.14 it rejects at once, but the app goes on with the download.
      */
     signal?: AbortSignal;
     /**
@@ -5105,8 +5106,9 @@ export interface UploadOptions {
     /** Called as the file goes, at most every 100 ms, and with the whole size before the promise resolves. */
     onProgress?: (progress: TransferProgress) => void;
     /**
-     * Cancels the upload, which rejects with an `AbortError`. In an app from before 0.14, an upload
-     * by path rejects at once, but the app goes on with it.
+     * Cancels the upload, which rejects with an `AbortError`. Once the server has answered it is too
+     * late to cancel, and an upload by path resolves. In an app from before 0.14, an upload by path
+     * rejects at once, but the app goes on with it.
      */
     signal?: AbortSignal;
 }
@@ -5151,7 +5153,13 @@ function progressReport({ onProgress, signal }: DownloadOptions | UploadOptions)
         if (latest && latest !== told && !signal?.aborted) {
             told = latest;
             toldAt = performance.now();
-            onProgress?.(latest);
+
+            // A page that throws, such as after it closed, must not fail a transfer that worked.
+            try {
+                onProgress?.(latest);
+            } catch (error) {
+                console.error(error);
+            }
         }
     };
 
@@ -5231,10 +5239,9 @@ async function transfer<T>(
     signal?.addEventListener('abort', cancel, { once: true });
 
     try {
-        const answer = (await call<T>(command, { id, url: absolute(url), headers, ...args, onProgress })) as T;
-        throwIfAborted(signal);
-
-        return answer;
+        // An answer after an abort means that the cancel came too late. The page gets it, as the file
+        // is already on the device or the server.
+        return (await call<T>(command, { id, url: absolute(url), headers, ...args, onProgress })) as T;
     } catch (error) {
         throwIfAborted(signal);
 
