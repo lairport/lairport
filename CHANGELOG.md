@@ -211,7 +211,6 @@ This release ties offline requests to the user who made them, limits what a scri
 
 - New guides: [Updating Installed Apps](https://docs.lairport.app/updating-installed-apps/), [Native Screens](https://docs.lairport.app/native-screens/), [Writing Your Own Plugins](https://docs.lairport.app/custom-plugins/), [Releasing Web and Native from One Repository](https://docs.lairport.app/releasing-web-and-native/), [Crash Reporting](https://docs.lairport.app/crash-reporting/), [Local Databases](https://docs.lairport.app/local-databases/), [Network Requests](https://docs.lairport.app/network-requests/), [NFC Tags](https://docs.lairport.app/nfc/), [Logging](https://docs.lairport.app/logging/), [Desktop Plugins](https://docs.lairport.app/desktop-plugins/), [Purchases](https://docs.lairport.app/purchases/), and [Social Sign-In](https://docs.lairport.app/social-sign-in/).
 - [App Store Readiness](https://docs.lairport.app/app-store-readiness/) is a checklist for both stores, and [Releasing from GitHub Actions](https://docs.lairport.app/releasing-to-the-stores/#releasing-from-github-actions) has a workflow that builds and uploads your apps when you push a tag. Its iOS job has not run with a real Apple account.
-- The [support policy](https://docs.lairport.app/support-policy/) says which versions get fixes: the newest two minor versions.
 
 ### Changed
 
