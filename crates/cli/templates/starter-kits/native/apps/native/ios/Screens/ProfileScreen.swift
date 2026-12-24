@@ -9,8 +9,8 @@ struct ProfileScreen: View {
 
     @State private var name: String
     @State private var email: String
-    @State private var password = ""
-    @State private var confirmingDelete = false
+    @State private var deleting = false
+    @FocusState private var focus: String?
 
     init(props: AccountProps, navigator: NativeNavigator) {
         self.props = props
@@ -21,17 +21,14 @@ struct ProfileScreen: View {
 
     var body: some View {
         Form {
-            StatusMessage(status: props.status)
-
             Section {
-                FormField(navigator, "name", "Name", $name, .name)
-                FormField(navigator, "email", "Email address", $email, .username)
-                SubmitButton(navigator, "Save") {
-                    navigator.post("/settings/profile", ["_method": "patch", "name": name, "email": email])
-                }
+                StatusMessage(status: props.status)
+                FormField(navigator, "name", "Name", $name, .name, $focus, next: "email")
+                FormField(navigator, "email", "Email address", $email, .username, $focus) { save() }
+                SubmitButton(navigator, "Save") { save() }
                 FormErrors(navigator, shown: ["name", "email", "password"])
             } header: {
-                Text("Profile")
+                Heading("Profile")
             }
 
             if props.auth.user.email_verified_at == nil {
@@ -43,28 +40,54 @@ struct ProfileScreen: View {
                 }
             }
 
-            Section("Settings") {
+            Section {
                 Button("Password") { navigator.visit("/settings/password") }
                 Button("Appearance") { navigator.visit("/settings/appearance") }
             }
 
             Section {
-                FormField(navigator, "password", "Password", $password, .password)
-                Button("Delete account", role: .destructive) { confirmingDelete = true }
-                    .disabled(password.isEmpty || navigator.processing)
-            } header: {
-                Text("Delete account")
+                Button("Delete account", role: .destructive) { deleting = true }
+                    .disabled(navigator.processing)
             } footer: {
-                Text("Enter your password to delete your account and all of its data.")
+                Text("Delete your account and all of its data.")
             }
         }
-        // A destructive form asks first, as the web page's dialog does.
-        .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete account", role: .destructive) {
-                navigator.post("/settings/profile", ["_method": "delete", "password": password])
+        .sheet(isPresented: $deleting) { DeleteAccountSheet(navigator: navigator) }
+    }
+
+    private func save() {
+        navigator.post("/settings/profile", ["_method": "patch", "name": name, "email": email])
+    }
+}
+
+/// Asks for the password first, as the web page's dialog does, and shows here when it is wrong.
+private struct DeleteAccountSheet: View {
+    @ObservedObject var navigator: NativeNavigator
+
+    @State private var password = ""
+    @FocusState private var focus: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                FormField(navigator, "password", "Password", $password, .password, $focus) { send() }
+                SubmitButton(navigator, "Delete account", enabled: !password.isEmpty, role: .destructive) { send() }
+                FormErrors(navigator, shown: ["name", "email", "password"])
+            } header: {
+                Heading(
+                    "Delete your account?",
+                    "Enter your password to delete your account and all of its data. This can't be undone."
+                )
             }
-        } message: {
-            Text("This can't be undone.")
+
+            Section {
+                Button("Cancel", role: .cancel) { dismiss() }
+            }
         }
+    }
+
+    private func send() {
+        if !password.isEmpty { navigator.post("/settings/profile", ["_method": "delete", "password": password]) }
     }
 }

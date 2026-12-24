@@ -9,23 +9,28 @@ struct LoginScreen: View {
     @State private var email = ""
     @State private var password = ""
     @State private var remember = true
+    @FocusState private var focus: String?
 
     var body: some View {
         Form {
-            StatusMessage(status: props.status)
-
             Section {
-                FormField(navigator, "email", "Email address", $email, .username)
-                FormField(navigator, "password", "Password", $password, .password)
-                Toggle("Remember me", isOn: $remember)
+                StatusMessage(status: props.status)
+                FormField(navigator, "email", "Email address", $email, .username, $focus, next: "password")
+                FormField(navigator, "password", "Password", $password, .password, $focus) { send() }
+                Toggle(isOn: $remember) {
+                    // A tap on the label counts too.
+                    Text("Remember me")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { remember.toggle() }
+                }
+                .accessibilityIdentifier("remember")
             } header: {
-                Text("Log in to your account")
+                Heading("Log in to your account")
             }
 
             Section {
-                SubmitButton(navigator, "Log in", enabled: !email.isEmpty && !password.isEmpty) {
-                    navigator.post("/login", ["email": email, "password": password, "remember": remember])
-                }
+                SubmitButton(navigator, "Log in", enabled: ready) { send() }
                 FormErrors(navigator, shown: ["email", "password"])
             }
 
@@ -34,5 +39,11 @@ struct LoginScreen: View {
                 Button("Create an account") { navigator.visit("/register") }
             }
         }
+    }
+
+    private var ready: Bool { !email.isEmpty && !password.isEmpty }
+
+    private func send() {
+        if ready { navigator.post("/login", ["email": email, "password": password, "remember": remember]) }
     }
 }

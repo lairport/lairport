@@ -8,16 +8,12 @@ struct DashboardScreen: View {
     var body: some View {
         List {
             Section {
-                Text("Welcome back, \(props.auth.user.name).")
-                    .font(.headline)
-            }
-
-            StatusMessage(status: props.status)
-
-            Section("Account") {
+                StatusMessage(status: props.status)
                 Button("Settings") { navigator.visit("/settings/profile") }
                 Button("Log out", role: .destructive) { navigator.post("/logout") }
                     .disabled(navigator.processing)
+            } header: {
+                Heading("Welcome back, \(props.auth.user.name).")
             }
         }
     }

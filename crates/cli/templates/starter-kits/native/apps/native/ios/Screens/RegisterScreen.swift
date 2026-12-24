@@ -10,26 +10,22 @@ struct RegisterScreen: View {
     @State private var email = ""
     @State private var password = ""
     @State private var confirmation = ""
+    @FocusState private var focus: String?
 
     var body: some View {
         Form {
-            StatusMessage(status: props.status)
-
             Section {
-                FormField(navigator, "name", "Name", $name, .name)
-                FormField(navigator, "email", "Email address", $email, .username)
-                FormField(navigator, "password", "Password", $password, .newPassword)
-                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword)
+                StatusMessage(status: props.status)
+                FormField(navigator, "name", "Name", $name, .name, $focus, next: "email")
+                FormField(navigator, "email", "Email address", $email, .username, $focus, next: "password")
+                FormField(navigator, "password", "Password", $password, .newPassword, $focus, next: "password_confirmation")
+                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword, $focus) { send() }
             } header: {
-                Text("Create an account")
+                Heading("Create an account")
             }
 
             Section {
-                SubmitButton(navigator, "Create account", enabled: !name.isEmpty && !email.isEmpty && !password.isEmpty) {
-                    navigator.post("/register", [
-                        "name": name, "email": email, "password": password, "password_confirmation": confirmation,
-                    ])
-                }
+                SubmitButton(navigator, "Create account", enabled: ready) { send() }
                 FormErrors(navigator, shown: ["name", "email", "password", "password_confirmation"])
             }
 
@@ -37,5 +33,14 @@ struct RegisterScreen: View {
                 Button("Already have an account? Log in") { navigator.visit("/login") }
             }
         }
+    }
+
+    private var ready: Bool { !name.isEmpty && !email.isEmpty && !password.isEmpty }
+
+    private func send() {
+        guard ready else { return }
+        navigator.post("/register", [
+            "name": name, "email": email, "password": password, "password_confirmation": confirmation,
+        ])
     }
 }

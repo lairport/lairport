@@ -13,6 +13,18 @@ struct AccountProps: Decodable {
     let status: String?
 }
 
+/// The props of the page a password reset link opens. The token and the email come from the link.
+struct ResetPasswordProps: Decodable {
+    let token: String
+    let email: String
+}
+
+/// The props of the page that asks a new user to verify their email address.
+struct VerifyEmailProps: Decodable {
+    let email: String
+    let status: String?
+}
+
 struct Auth: Decodable {
     let user: User
 }

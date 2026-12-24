@@ -9,24 +9,19 @@ struct PasswordScreen: View {
     @State private var current = ""
     @State private var password = ""
     @State private var confirmation = ""
+    @FocusState private var focus: String?
 
     var body: some View {
         Form {
-            StatusMessage(status: props.status)
-
             Section {
-                FormField(navigator, "current_password", "Current password", $current, .password)
-                FormField(navigator, "password", "New password", $password, .newPassword)
-                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword)
-
-                SubmitButton(navigator, "Save password", enabled: !current.isEmpty && !password.isEmpty) {
-                    navigator.post("/settings/password", [
-                        "_method": "put", "current_password": current, "password": password, "password_confirmation": confirmation,
-                    ])
-                }
+                StatusMessage(status: props.status)
+                FormField(navigator, "current_password", "Current password", $current, .password, $focus, next: "password")
+                FormField(navigator, "password", "New password", $password, .newPassword, $focus, next: "password_confirmation")
+                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword, $focus) { send() }
+                SubmitButton(navigator, "Save password", enabled: ready) { send() }
                 FormErrors(navigator, shown: ["current_password", "password", "password_confirmation"])
             } header: {
-                Text("Update password")
+                Heading("Update password")
             }
         }
         // The same screen gets the page again after the form, so it reacts to the new props.
@@ -37,5 +32,14 @@ struct PasswordScreen: View {
                 confirmation = ""
             }
         }
+    }
+
+    private var ready: Bool { !current.isEmpty && !password.isEmpty }
+
+    private func send() {
+        guard ready else { return }
+        navigator.post("/settings/password", [
+            "_method": "put", "current_password": current, "password": password, "password_confirmation": confirmation,
+        ])
     }
 }

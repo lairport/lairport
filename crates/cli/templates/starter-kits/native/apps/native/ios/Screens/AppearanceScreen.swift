@@ -16,9 +16,8 @@ struct AppearanceScreen: View {
 
     var body: some View {
         Form {
-            StatusMessage(status: props.status)
-
             Section {
+                StatusMessage(status: props.status)
                 Picker("Appearance", selection: $theme) {
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
@@ -27,7 +26,7 @@ struct AppearanceScreen: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Appearance")
+                Heading("Appearance")
             } footer: {
                 Text("System follows your phone's setting.")
             }
