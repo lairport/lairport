@@ -20,7 +20,7 @@ use crate::commands::upgrade::{self, Skew};
 use crate::project::{ANDROID_SCREENS, IOS_SCREENS, PRODUCTION, Project, SHARED_DIR, cli_version, local_url};
 use crate::source::without_comments;
 use crate::tauri::{self, CORE_PACKAGE, PackageManager, Probe, Source};
-use crate::{DoctorArgs, Platform, ui};
+use crate::{DoctorArgs, Platform, macos, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -1730,7 +1730,54 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
         checks.extend(build_number_check(project, config, Platform::Ios));
         checks.extend(app_review_checks(project, config, routes.as_deref()));
     }
+
+    // Most apps ship only phones, so a Developer ID is asked for only with `doctor desktop`.
+    if platform == Some(Platform::Desktop) && cfg!(target_os = "macos") {
+        let identities = output("security", &["find-identity", "-v", "-p", "codesigning"]).unwrap_or_default();
+        checks.extend(macos_checks(&macos::env, &project.native_dir(), &identities));
+    }
     checks
+}
+
+/// What `build desktop --release` needs on a Mac. `identities` is what `security find-identity`
+/// prints: a line such as `1) 0A1B... "Developer ID Application: Acme (ABCDE12345)"` for each.
+fn macos_checks(env: macos::Env, native: &Path, identities: &str) -> Vec<Check> {
+    const G: &str = "Release";
+    const NAME: &str = "Developer ID";
+    let named = |line: &str| line.split('"').nth(1).map(str::to_owned);
+    let mut installed = identities.lines().filter(|line| line.contains(macos::DEVELOPER_ID));
+    let create = format!(
+        "create a {} certificate at https://developer.apple.com/account/resources/certificates, which only the \
+         account holder can do, and open it on this Mac. Then set {} to its name",
+        macos::DEVELOPER_ID,
+        macos::IDENTITY
+    );
+    let signature = if macos::signs_ad_hoc(env) {
+        match installed.next().and_then(named) {
+            Some(name) => Check::fail(G, NAME, format!("{} is not set", macos::IDENTITY))
+                .hint(format!("run `export {}=\"{name}\"`, and add it to your shell profile", macos::IDENTITY)),
+            None => Check::fail(G, NAME, "this Mac has none to sign the app with").hint(create),
+        }
+    } else if macos::has_certificate(env) {
+        Check::ok(G, NAME, "from APPLE_CERTIFICATE")
+    } else {
+        // `codesign` takes part of the name, or the certificate's hash.
+        let wanted = env(macos::IDENTITY).unwrap_or_default();
+        match installed.find(|line| line.contains(&wanted)).and_then(named) {
+            Some(name) => Check::ok(G, NAME, name),
+            None => Check::fail(
+                G,
+                NAME,
+                format!("{} is {wanted}, and this Mac has no Developer ID with that name", macos::IDENTITY),
+            )
+            .hint(create),
+        }
+    };
+    let notarization = match macos::notarization(env, native) {
+        Ok(with) => Check::ok(G, "Notarization", with),
+        Err(why) => Check::fail(G, "Notarization", why).hint(macos::NOTARIZATION_HELP),
+    };
+    vec![signature, notarization]
 }
 
 /// What App Review and App Store Connect ask that Lairport can't answer for the app. `routes` tell
@@ -2072,6 +2119,46 @@ mod tests {
 
     fn named<'a>(checks: &'a [Check], name: &str) -> &'a Check {
         checks.iter().find(|check| check.name == name).unwrap_or_else(|| panic!("no {name} in {checks:?}"))
+    }
+
+    #[test]
+    fn a_macos_release_needs_a_developer_id_and_notarization() {
+        const KEYCHAIN: &str = "  1) 0A1B2C \"Apple Development: Meir (XYZ)\"\n  2) 3D4E5F \"Developer ID Application: Acme (ABCDE12345)\"\n     2 valid identities found\n";
+        let check = |vars: &[(&str, &str)], identities: &str| {
+            let env = |name: &str| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string());
+            macos_checks(&env, Path::new("/nowhere"), identities)
+        };
+
+        let none = check(&[], "     0 valid identities found\n");
+        assert_eq!(named(&none, "Developer ID").status, Status::Fail);
+        assert!(named(&none, "Developer ID").hint.as_ref().unwrap().contains("only the account holder"));
+        assert_eq!(named(&none, "Notarization").detail, "the notarization key is not set");
+        assert_eq!(named(&none, "Notarization").status, Status::Fail);
+
+        let unset = check(&[], KEYCHAIN);
+        let hint = named(&unset, "Developer ID").hint.clone().unwrap();
+        assert!(
+            hint.contains("export APPLE_SIGNING_IDENTITY=\"Developer ID Application: Acme (ABCDE12345)\""),
+            "{hint}"
+        );
+
+        for identity in ["Developer ID Application: Acme (ABCDE12345)", "3D4E5F", "Developer ID Application"] {
+            let ready = check(
+                &[
+                    ("APPLE_SIGNING_IDENTITY", identity),
+                    ("APPLE_ID", "a@acme.com"),
+                    ("APPLE_PASSWORD", "x"),
+                    ("APPLE_TEAM_ID", "ABCDE12345"),
+                ],
+                KEYCHAIN,
+            );
+            assert!(ready.iter().all(|check| check.status == Status::Ok), "{ready:?}");
+        }
+        let development = check(&[("APPLE_SIGNING_IDENTITY", "Apple Development: Meir (XYZ)")], KEYCHAIN);
+        assert_eq!(named(&development, "Developer ID").status, Status::Fail);
+
+        let ci = check(&[("APPLE_CERTIFICATE", "MIIK"), ("APPLE_CERTIFICATE_PASSWORD", "x")], "");
+        assert_eq!(named(&ci, "Developer ID").status, Status::Ok);
     }
 
     #[test]

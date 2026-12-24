@@ -310,7 +310,7 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
 
 ### Options
 
-* `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
+* `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses. `doctor desktop --release` on a Mac checks your Developer ID and the notarization key
 * `--profile <NAME>` — With --release, check the app this build profile makes, such as staging. Default: production
 * `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
 * `-y`, `--yes` — With --fix, run the fixes without asking. The ones you run yourself still don't run
@@ -377,7 +377,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--simulator` — iOS only: build an .app for the simulator, which needs no signing
 * `--apk` — Android only: build an APK
 * `--aab` — Android only: build an AAB for Google Play
-* `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
+* `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets. On a Mac, `build desktop --release` stops unless the app will be signed with your Developer ID and notarized, so that every Mac opens it
 * `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen. `auto` is one above the highest number in Google Play or App Store Connect, or app.build if that is higher. It reads the store with the key that `submit` uses
 * `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's Linux and Windows installers (alpha), signed with the keys on the app's Signing page in the dashboard. An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
 * `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon

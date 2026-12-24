@@ -3458,6 +3458,33 @@ fn plugins_that_also_run_on_the_desktop_move_out_of_the_phone_table() {
 }
 
 #[test]
+fn a_macos_release_stops_before_the_build_without_a_developer_id() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "desktop", "--dry-run"]).args(args);
+        for name in ["APPLE_SIGNING_IDENTITY", "APPLE_CERTIFICATE", "APPLE_ID", "APPLE_API_KEY", "APPLE_API_ISSUER"] {
+            command.env_remove(name);
+        }
+        command
+    };
+    build(&[]).assert().success();
+    let release = build(&["--release"]).assert();
+    if !cfg!(target_os = "macos") {
+        release.success();
+        return;
+    }
+    release.failure().stderr(predicate::str::contains("build::ad_hoc_signature"));
+    build(&["--release"])
+        .env("APPLE_SIGNING_IDENTITY", "Developer ID Application: Acme (ABCDE12345)")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("build::not_notarized"));
+}
+
+#[test]
 fn the_desktop_app_runs_and_builds_with_the_same_commands() {
     let app = laravel_app();
     let root = app.path();

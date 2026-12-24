@@ -13,6 +13,7 @@ pub mod commands;
 mod desktop;
 mod http;
 mod ios;
+mod macos;
 mod native;
 mod overlay;
 mod paid;
@@ -868,7 +869,8 @@ pub struct DoctorArgs {
     pub platform_option: Option<Platform>,
 
     /// Also check what a store release needs: a production server.url, signing keys, and the
-    /// store credentials `submit` uses.
+    /// store credentials `submit` uses. `doctor desktop --release` on a Mac checks your Developer
+    /// ID and the notarization key.
     #[arg(long)]
     pub release: bool,
 
@@ -985,7 +987,8 @@ pub struct BuildArgs {
     pub aab: bool,
 
     /// Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in
-    /// release.android_targets.
+    /// release.android_targets. On a Mac, `build desktop --release` stops unless the app will be
+    /// signed with your Developer ID and notarized, so that every Mac opens it.
     #[arg(long, conflicts_with_all = ["debug", "simulator", "apk"])]
     pub release: bool,
 

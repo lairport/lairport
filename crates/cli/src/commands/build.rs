@@ -15,7 +15,7 @@ use crate::play::{Play, ServiceAccount};
 use crate::process::Process;
 use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
 use crate::tauri::PackageManager;
-use crate::{BuildArgs, BuildNumber, DesktopTarget, Platform, native, tauri, ui, updater};
+use crate::{BuildArgs, BuildNumber, DesktopTarget, Platform, macos, native, tauri, ui, updater};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
 /// developer, then builds there.
@@ -452,6 +452,9 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
     if args.release && args.platform == Platform::Android {
         check_upload_key(config, args.profile.as_deref())?;
     }
+    if args.release && args.platform == Platform::Desktop && cfg!(target_os = "macos") {
+        macos::check_release(args, &macos::env, &project.native_dir())?;
+    }
 
     let mut tauri: Vec<String> = Vec::new();
     if args.debug {
@@ -477,8 +480,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
                     tauri.extend(["--target".into(), target.as_str().into()]);
                 }
             }
-            // Desktop installers are release builds already; Tauri signs them when its signing
-            // variables, such as APPLE_SIGNING_IDENTITY, are set.
+            // Desktop installers are release builds already.
             Platform::Desktop => {}
         }
     }
@@ -499,14 +501,10 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
     let mut process = tauri::process(project, "build", &args.platform.tauri_args("build"));
     process.args.extend(tauri);
     process.env.extend(signing_env);
-    // Tauri notarizes whenever it finds these, such as the App Store Connect key that `submit ios`
-    // uses, and Apple refuses to notarize an ad-hoc signature.
-    if signs_ad_hoc(args) {
-        process.unset = NOTARIZATION_ENV
-            .iter()
-            .filter(|name| std::env::var_os(name).is_some())
-            .map(|name| (*name).to_owned())
-            .collect();
+    if cfg!(target_os = "macos") && args.platform == Platform::Desktop && !passes(args, "--no-sign") {
+        let (set, unset) = macos::tauri_env(&macos::env, |name| std::env::var_os(name).is_some());
+        process.env.extend(set);
+        process.unset = unset;
     }
     Ok(process)
 }
@@ -514,21 +512,6 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
 /// Whether `flag` is among the arguments passed on to Tauri, after `--`.
 fn passes(args: &BuildArgs, flag: &str) -> bool {
     args.tauri_args.iter().any(|arg| arg == flag)
-}
-
-/// The variables Tauri notarizes the macOS app with.
-const NOTARIZATION_ENV: [&str; 6] =
-    ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID", "APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"];
-
-/// Whether Tauri signs the macOS app with the generated ad-hoc identity, because neither of
-/// Tauri's Developer ID variables is set and `--no-sign` doesn't skip signing altogether.
-fn signs_ad_hoc(args: &BuildArgs) -> bool {
-    cfg!(target_os = "macos")
-        && args.platform == Platform::Desktop
-        && !passes(args, "--no-sign")
-        && ["APPLE_SIGNING_IDENTITY", "APPLE_CERTIFICATE"]
-            .iter()
-            .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
 }
 
 pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
@@ -602,10 +585,13 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         return Err(native::template_changed(&project, &unpatched));
     }
 
-    if signs_ad_hoc(&args) {
+    if cfg!(target_os = "macos")
+        && args.platform == Platform::Desktop
+        && macos::check_release(&args, &macos::env, &project.native_dir()).is_err()
+    {
         ui::info(
-            "Signing the app ad-hoc, so macOS asks people to allow it once in Privacy & Security. Set \
-             APPLE_SIGNING_IDENTITY to sign it with your Developer ID.",
+            "This is a test build: without your Developer ID and Apple's notarization, other Macs ask people to allow \
+             the app in Privacy & Security. `lairport doctor desktop --release` says what a release needs.",
         );
     }
     // Read before the build, which can take long enough for another commit.
