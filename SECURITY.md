@@ -10,4 +10,4 @@ The report covers everything in this repository: the `lairport` command, the nat
 
 We answer in the report, and publish an advisory together with the fixed version.
 
-The [support policy](https://docs.lairport.app/support-policy/) lists the versions that get fixes.
+We fix security problems in the newest release. To get a fix, upgrade to it.
