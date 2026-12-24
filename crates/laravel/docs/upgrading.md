@@ -96,10 +96,10 @@ This table lists what `lairport upgrade` leaves to you. Read each row after the 
 
 | Release | What you do by hand |
 | --- | --- |
-| 0.14 | Run `rustup update`, because `lairport-laravel` needs Rust 1.99. Before your next native build, [move your own changes out of `apps/native/gen`](#the-xcode-and-gradle-projects). Ask everyone on your team to [install 0.14](#keeping-your-team-on-one-version). The [changelog](/changelog/) lists changes that depend on the features you use. |
+| 0.14 | Run `rustup update`, because `lairport-laravel` needs Rust 1.99. Deploy your site before you release the new app, and check what your pages may no longer do, as [Upgrading to Lairport 0.14](#upgrading-to-lairport-014) describes. Before your next native build, [move your own changes out of `apps/native/gen`](#the-xcode-and-gradle-projects). Ask everyone on your team to [install 0.14](#keeping-your-team-on-one-version). The [changelog](/changelog/) lists changes that depend on the features you use. |
 | 0.13 | Nothing. |
 | 0.12 | Nothing. |
-| 0.11 | If your server sends push notifications and turns off the default features of `lairport-laravel`, add `features = ["push"]` to the dependency. The `preview` profile is now `staging`: point your staging server at the `lairport/staging` branch, and add the app ID `<app.id>.staging` wherever you registered the old one, such as in Firebase. |
+| 0.11 | Move your staging server and your test app to their new names, and check your push feature and saved passwords. [Upgrading From Lairport 0.10](#upgrading-from-lairport-010) lists each step. |
 | 0.10 | Nothing. |
 | 0.9 | Rename the `mobile` names in your own code, which this release removed. [Renaming the Mobile Names](#renaming-the-mobile-names) lists them. |
 | 0.8 | Nothing, unless your own Rust builds a `lairport_config::Config`. Add its new `cloud` field there. |
@@ -108,6 +108,121 @@ This table lists what `lairport upgrade` leaves to you. Read each row after the 
 | 0.5 | Nothing more than the names in the row for 0.9. |
 
 An app made with `laravel-mobile-cli` 0.1, from before Lairport had its name, can't be moved, and `upgrade` stops with `upgrade::too_old`. Run `lairport init` in a new branch and copy your settings.
+
+## Upgrading to Lairport 0.14
+
+Lairport 0.14 gives your pages less access to the phone and the computer than earlier versions did, and gives Lairport's own plugins new names in Tauri. The methods of `@lairport/core` need no change for the new names. Read the parts below that match what your app uses.
+
+### Deploying Before You Release
+
+Deploy your site with the new `@lairport/core` before you release an app built with 0.14. The new package tries a plugin's new name first and then its old one, so it works with the new app and with the apps your users already have. An older package knows only the old names, which the new app doesn't have.
+
+If you release the app first, a page with `@lairport/core` 0.13.1 fails with an error that asks for a key you have already set:
+
+```text
+Enable it with `camera = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.
+```
+
+The key is not the problem, and neither is the build. Deploy your site with the new `@lairport/core`. Downloads and uploads keep their old names, so they go on working in the meantime.
+
+### Renamed Plugins
+
+In Tauri, the name of each of these plugins now starts with `lairport-`:
+
+- The free plugins `browser`, `camera`, `device`, `keyboard`, `media`, `microphone`, `review`, and `share`.
+- The paid plugins `biometric-login`, `oauth`, `offline`, `privacy-screen`, `secure-storage`, and `sqlite`.
+
+Their keys in `lairport.toml` and their crates keep their names, and what they stored in your users' apps stays. You only have work to do if you wrote one of the old names yourself:
+
+- In a capability file of your own, change `camera:default` to `lairport-camera:default`.
+- In your pages, change `native.invoke('plugin:camera|pick')` to the method of `@lairport/core` for it, `native.gallery.pick()`. The method also works in the apps people already have, which know only the old name.
+
+### Tested Plugin Versions
+
+Each official Tauri plugin now has a lowest version that Lairport was tested with, such as 2.5 for `tauri-plugin-geolocation`, in place of any version 2. The upgrade raises an older one in `apps/native/Cargo.toml` and in the lock file. If you hold one back with a `path` or `git` source, move that source to a version at least as new.
+
+### Files and Stores
+
+Your pages now reach only the files that belong to them:
+
+- `native.files` reaches the `lairport-files` folder in the app's data and cache folders, and on a phone also the documents folder and recordings. If a page lists or opens another folder there, save those files in `lairport-files` instead.
+- On the desktop, `native.files` keeps files in `lairport-files` too, not in the user's Documents. In Downloads, it reaches only the files your app saved. Files that an earlier version kept stay on the user's disk, but `native.files.list()` no longer shows them.
+- If a page calls the `store` plugin itself, name the store with one file name that ends in `.json`, such as `draft.json`. A path is refused.
+- If a page calls the `upload` plugin itself, pass the full path that `native.files` or `native.microphone` gave you.
+
+[Files](/files/) describes each folder.
+
+### Tauri's Own Commands
+
+Your pages may now call only the commands of Tauri itself that `@lairport/core` uses, not all of `core:default`. The `opener` plugin still opens links, but no longer shows a file in the file manager.
+
+If your pages call another command, such as `getVersion` from `@tauri-apps/api/app` or `revealItemInDir` from `@tauri-apps/plugin-opener`, list its permission in a table under `[plugins.custom]`. You choose the table's name, which can't be the key of a built-in plugin:
+
+```toml title="lairport.toml"
+[plugins.custom.app-version]
+permissions = ["core:app:allow-version"]
+
+[plugins.custom.opener-extras]
+permissions = ["opener:allow-reveal-item-in-dir"]
+```
+
+Then run `lairport sync` and make a new build. Every script on your pages may use the permissions you list, so list only the ones you need.
+
+### Reading the Photo Library on Android
+
+The `photos` key under `[permissions]` now only sets the reason that iOS shows. It no longer adds the Android permissions to read every photo, which Google Play restricts. Picking photos with `native.gallery` or a file input needs no permission.
+
+If a plugin of your own lists the photos on the phone, through Android's MediaStore, set the new `photo_library` key:
+
+```toml title="lairport.toml"
+[android]
+photo_library = true
+```
+
+Google Play then asks you to declare why your app reads every photo.
+
+### Layouts That Test `chrome.tabs`
+
+The `native.chrome` prop now describes the current page, not the whole app, so `chrome.tabs` is `false` on a page under no tab, such as `/login`. A layout that shows your sidebar when `chrome.tabs` is `false` now shows it there in the phone app too. Test the platform instead, which Inertia's `usePage()` gives you:
+
+```tsx
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+    const platform = usePage().props.native?.platform;
+    const phone = platform === 'ios' || platform === 'android';
+
+    return phone ? <main>{children}</main> : <SidebarLayout>{children}</SidebarLayout>;
+}
+```
+
+An app made from a starter kit has its own copy of the layouts, so change them there. Keep `chrome.header` for hiding a page's own header.
+
+### Releasing the Mac App
+
+On a Mac, `lairport build desktop --release` now stops before the build unless the app will be signed with your Developer ID and notarized by Apple, because other Macs refuse to open it otherwise. To see what is missing, run `doctor` for the desktop app:
+
+```sh
+lairport doctor desktop --release
+```
+
+For a test build, leave out `--release`.
+
+## Upgrading From Lairport 0.10
+
+Lairport 0.11 renamed the built-in `preview` profile to `staging`. The old name still works for the profile itself, but what the profile builds and deploys has changed. If you come from 0.10 or older, make these changes as well:
+
+- **The branch.** The dashboard's agent runs push to `lairport/staging`, not `lairport/preview`. Point your staging server at the new branch, or it stays on the last run from before.
+- **The app ID.** The test app is now `<app.id>.staging`, so it installs as a second app. Ask your testers to install it and remove the old one.
+- **Firebase.** If your app uses push notifications, add an Android app with the new ID to your Firebase project. Download `google-services.json` again and save it in `resources/native`.
+- **Links.** If links open your test app, define the profile in `lairport.toml`, as a `[profiles.staging]` table with its `app.id`, and not in the dashboard. Then set `LAIRPORT_PROFILE=staging` in the staging server's `.env` file. The server then names the test app in the files that phones check.
+- **Push from your server.** Push is now the `push` feature of `lairport-laravel`, which is on by default. If you turn the default features off and send push, add `features = ["push"]` to the dependency.
+- **Saved passwords.** With `deep_links.android_fingerprints` set, the Android app may now use your site's passkeys and saved passwords. List only the keys of your release builds there, because an app signed with any of them gets that access. If you don't want it at all, set `credentials` to `false`:
+
+```toml title="lairport.toml"
+[deep_links]
+credentials = false
+```
+
+[Build Profiles](/building/#build-profiles) explains how to set up the staging app.
 
 ## Renaming the Mobile Names
 
@@ -130,9 +245,29 @@ The `native.isMobile()` method is not an old name. It returns `true` on an iPhon
 
 ## Laravel Rust Versions
 
-Lairport works with Laravel Rust 0.2, 0.3, 0.4 and 0.5, and new apps from `laravel new --rust` use 0.5. An app on 0.1 needs a newer one first, so `init` and `upgrade` stop there. Set `laravel-rust = "0.5"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow [Laravel Rust's upgrade guide](https://docs.rs/crate/laravel-rust/latest/source/docs/upgrade.md) for its code changes.
+Lairport is tested with Laravel Rust 0.2, 0.3, 0.4 and 0.5, and new apps from `laravel new --rust` use 0.5. An app on 0.1 needs a newer one first, so `init` and `upgrade` stop there. Set `laravel-rust = "0.5"` in `Cargo.toml`, run `cargo update -p laravel-rust`, and follow [Laravel Rust's upgrade guide](https://docs.rs/crate/laravel-rust/latest/source/docs/upgrade.md) for its code changes. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
 
-When your app uses a Laravel Rust that is newer than the ones your Lairport was tested with, `init` and `doctor` warn you. That guide belongs to Laravel Rust. Lairport is not affiliated with, endorsed by, or sponsored by Laravel.
+You don't have to wait for Lairport when a newer Laravel Rust comes out. The `lairport-laravel` crate accepts `>=0.2, <1`, so Cargo builds it with the version your app uses. When that version is newer than the ones your Lairport was tested with, `init` warns you and goes on, and `doctor` warns you too:
+
+```text
+▲ This app uses laravel-rust 0.6, which this Lairport hasn't been tested with. If the server doesn't compile, set `laravel-rust = "0.5"` in Cargo.toml.
+```
+
+A version before 1.0 may still change something that Lairport uses. To find that early, a scheduled check makes a new app several times a day, adds Lairport to it, and tests it with the newest release of Laravel Rust and with its unreleased code.
+
+### Two Copies of `laravel-rust`
+
+After a new minor version of Laravel Rust, `cargo update` can leave two versions in `Cargo.lock`: the one your app asks for, and the newest one for `lairport-laravel`. Your server then stops compiling, with errors such as "the trait bound is not satisfied". Go back to one copy, your app's own:
+
+```sh
+cargo update -p lairport-laravel
+```
+
+The `lairport sync` command does the same when it finds two versions, and so do `init` and `upgrade`. The `doctor` command names both versions.
+
+## Tauri Versions
+
+Lairport uses Tauri 2. Tauri 3 is in alpha, and Lairport doesn't support it yet. Neither `lairport sync` nor `lairport upgrade` moves your app to it, so keep `tauri`, `tauri-build`, and the `tauri-plugin-*` crates in `apps/native/Cargo.toml` on version 2, and `@tauri-apps/cli` in `package.json` too.
 
 ## Keeping Your Team on One Version
 

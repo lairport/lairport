@@ -25,7 +25,7 @@ No matter which platform you build for, you'll need:
 
 - Rust (stable) with `cargo`.
 - Node 22.18 or newer, for Vite.
-- A Laravel Rust (`laravel-rust` 0.2, 0.3, 0.4 or 0.5) application using Inertia with React or Vue.
+- A Laravel Rust application using Inertia with React or Vue. Lairport is tested with `laravel-rust` 0.2, 0.3, 0.4 and 0.5, and [works with newer versions](/upgrading/#laravel-rust-versions) below 1.0 unless one changes something Lairport uses.
 
 ### The Tauri CLI
 

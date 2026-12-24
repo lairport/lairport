@@ -74,16 +74,17 @@ cargo run -- key:generate
 
 ## Your Server Builds Two Copies of `laravel-rust`
 
-If your server stops compiling after `lairport init` with errors such as "the trait bound is not satisfied" or "there are multiple different versions of crate `laravel`", Cargo is building two versions of `laravel-rust`: your app's own, and the one `lairport-laravel` asked for. The `doctor` command lists both under `laravel-rust`.
+If your server stops compiling with errors such as "the trait bound is not satisfied" or "there are multiple different versions of crate `laravel`", Cargo is building two versions of `laravel-rust`: your app's own, and a newer one for `lairport-laravel`. This usually happens when you run `cargo update` after Laravel Rust has released a new minor version. The `doctor` command lists both under `laravel-rust`.
 
-This happens when your app moves to a `laravel-rust` that your `lairport-laravel` doesn't accept yet, such as 0.5, which Lairport 0.13.0 and earlier don't accept. Lairport 0.13.1 works with 0.2, 0.3, 0.4 and 0.5, so update the CLI and the library, and Cargo goes back to one copy, your app's own:
+Go back to one copy, your app's own:
 
 ```sh
-cargo install lairport
 cargo update -p lairport-laravel
 ```
 
-Make sure the `lairport` dependency in your `Cargo.toml` file asks for `"0.13"`, so the update can reach 0.13.1. The same `cargo update -p lairport-laravel` fixes an app whose lock file picked up a second `laravel-rust` alongside its own.
+The `lairport sync` command does the same when it finds two versions.
+
+If two versions stay, your `lairport-laravel` may be too old for your app's `laravel-rust`. Lairport 0.13.1 and older accept only the versions that were out when they were released. Install the newest CLI and run `lairport upgrade`, as [Upgrading Your App](/upgrading/#upgrading-your-app) shows.
 
 If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or later. Change the `laravel-rust` line in your `Cargo.toml` file to `0.5`, then update the lock file:
 
@@ -91,17 +92,15 @@ If your app still depends on `laravel-rust` 0.1, Lairport needs 0.2 or later. Ch
 cargo update -p laravel-rust
 ```
 
-## Init Stops for a Newer Laravel Rust
+## Init Warns About a Newer Laravel Rust
 
-If `init` reports that your app uses a `laravel-rust` version that came out after your Lairport, Laravel Rust has released a version this Lairport hasn't been checked against yet. Adding Lairport anyway would build two copies of the framework, so `init` stops before it changes anything, and `doctor` shows a warning.
-
-Update Lairport, then run `init` again:
+If `init` says that this Lairport hasn't been tested with your app's `laravel-rust`, Laravel Rust has released a version that is newer than your Lairport. The command goes on and sets up your app. The `doctor` command shows a warning too, until you install a Lairport that was tested with that version:
 
 ```sh
-cargo install lairport
+cargo install lairport --locked --force
 ```
 
-If no release supports that version yet, set the `laravel-rust` line in your `Cargo.toml` file back to the newest version Lairport names, such as `0.5`, and run `cargo update -p laravel-rust`.
+If your server doesn't compile and there is no newer Lairport yet, set the `laravel-rust` line in your `Cargo.toml` file to the version the warning names, such as `0.5`, and run `cargo update -p laravel-rust`. [Laravel Rust Versions](/upgrading/#laravel-rust-versions) explains how Lairport follows new versions.
 
 ## The App Shows the Web Header and Navigation
 
