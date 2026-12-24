@@ -249,6 +249,8 @@ Plugins to install, such as `haptics = true`.
 
 Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants its permissions.
 
+[Available Plugins](/native-plugins/#available-plugins) lists who maintains each plugin, its stage, and its platforms.
+
 The `store` plugin opens only `.json` files in the app's own data folder.
 
 | Key | Type | Default | Description |
