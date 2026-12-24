@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Runs `lairport dev ios` as a developer with several simulators does. The dry run must name the
+# booted simulator, as Tauri otherwise asks which one to use, and dev can't answer. Then it starts
+# the app for real, checks that the simulator runs it, presses Ctrl+C, and checks that the server,
+# Vite, Reverb, the queue worker and Tauri have stopped. Runs on macOS with Xcode, several
+# simulators and one of them booted. Needs a built and migrated app, and its DATABASE_URL.
+#
+#   tests/starter-kits/check-dev-ios /tmp/hybrid-app
+#   tests/starter-kits/check-dev-ios /tmp/hybrid-app --dry-run   # without the real start
+#
+# LAIRPORT_XCRUN names a stand-in for xcrun, so the dry run also works off a Mac. DEV_LIMIT is how
+# many seconds the app has to open: 1800 unless you set it.
+set -euo pipefail
+
+usage='usage: check-dev-ios <app dir> [--dry-run]'
+app="$(cd "${1:?$usage}" && pwd)"
+[[ $# -lt 2 || "$2" == --dry-run ]] || { echo "$usage" >&2; exit 2; }
+here="$(cd "$(dirname "$0")" && pwd)"
+lairport="${LAIRPORT:-$(git -C "$here" rev-parse --show-toplevel)/target/debug/lairport}"
+xcrun="${LAIRPORT_XCRUN:-xcrun}"
+work="$(mktemp -d)"
+log="$work/dev.log"
+dev=
+groups=
+
+fail() {
+    [[ ! -s "$log" ]] || { echo "The output of lairport dev ios:"; cat "$log"; echo; } >&2
+    echo "$1" >&2
+    exit 1
+}
+running() { kill -0 "$dev" 2> /dev/null; }
+clean_up() {
+    if [[ -n "$dev" ]] && running; then
+        kill -INT "$dev"
+        for _ in $(seq 1 20); do running || break; sleep 1; done
+        for group in $groups; do kill -KILL -- "-$group" 2> /dev/null || true; done
+        kill -KILL "$dev" 2> /dev/null || true
+    fi
+    for file in Cargo.toml Cargo.lock; do
+        [[ ! -f "$work/$file" ]] || cp "$work/$file" "$app/$file"
+    done
+    rm -rf "$work"
+}
+trap clean_up EXIT
+trap 'exit 130' INT TERM
+
+cd "$app"
+
+echo "== The dry run"
+simulators="$("$xcrun" simctl list devices available --json | jq -r \
+    '.devices | to_entries[] | select(.key | test("\\.iOS-")) | .value[] | [.state, .udid, .name] | @tsv')"
+booted="$(grep '^Booted' <<< "$simulators" || true)"
+[[ "$(grep -c . <<< "$simulators")" -gt 1 && "$(grep -c . <<< "$booted")" -eq 1 ]] \
+    || fail "This check needs several iOS simulators, with one of them booted."
+IFS=$'\t' read -r _ udid name <<< "$booted"
+# macOS has no `timeout`. A dev that asks for something would wait forever.
+perl -e 'alarm shift; exec @ARGV' 120 "$lairport" dev ios --dry-run <&- > "$log" 2>&1 \
+    || fail "lairport dev ios --dry-run failed, or asked for something."
+# Tauri takes the device as a word after `ios dev`, which the plan quotes for the shell.
+device="$(sed -n 's/.*tauri ios dev \(.*\) --config .*/\1/p' "$log" | tr -d "\"'")"
+[[ -n "$device" ]] || fail "lairport dev ios names no device to Tauri, which would ask for one."
+[[ "$device" == "$(tr -d "\"'" <<< "$name")" ]] || fail "lairport dev ios would open $device, not the booted $name."
+echo "It opens the app in the booted $name simulator."
+[[ "${2:-}" != --dry-run ]] || exit 0
+
+echo "== The real start"
+# The kit has no Reverb of its own, so this run turns it on.
+cp Cargo.toml Cargo.lock "$work/"
+# Asks crates.io for its versions first. `cargo add` trusts an older cached list, which can lack the
+# one that this laravel-rust needs.
+cargo info -q laravel-rust-reverb > /dev/null
+cargo add -q laravel-rust --features reverb
+export BROADCAST_CONNECTION=reverb REVERB_APP_ID=check REVERB_APP_KEY=check REVERB_APP_SECRET=check
+export REVERB_HOST=localhost REVERB_PORT=8011 REVERB_SERVER_PORT=8011
+id="$(sed -n 's/^id = "\(.*\)"/\1/p' lairport.toml | head -1)"
+# An earlier check may have left the app open.
+"$xcrun" simctl terminate "$udid" "$id" > /dev/null 2>&1 || true
+
+# Not 8000, which belongs to tests/visual/run.mjs.
+"$lairport" dev ios --port 8010 < /dev/null > "$log" 2>&1 &
+dev=$!
+deadline=$((SECONDS + ${DEV_LIMIT:-1800}))
+# Waits until the command after the first argument succeeds. The first says what it waits for.
+await() {
+    local what="$1"
+    shift
+    until "$@"; do
+        running || fail "lairport dev ios stopped before $what."
+        ((SECONDS < deadline)) || fail "Gave up waiting until $what."
+        sleep 1
+    done
+}
+banner() { grep -qF " is running in the $name simulator." "$log" && grep -qF "Press Ctrl+C to stop." "$log"; }
+in_simulator() {
+    "$xcrun" simctl spawn "$udid" launchctl list \
+        | awk -v label="UIKitApplication:${id}[" '$1 ~ /^[0-9]+$/ && index($3, label) == 1 { found = 1 } END { exit !found }'
+}
+# The port that the banner shows for the App, Vite or Reverb.
+port() { sed -nE "s#^ *$1 +[a-z]+://127\.0\.0\.1:([0-9]+).*#\1#p" "$log" | head -1; }
+answers() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+
+await "it said that the app runs" banner
+in_simulator || fail "lairport dev ios says that the app runs, but the $name simulator has no process of $id."
+servers=
+for server in App Vite Reverb; do
+    port="$(port "$server")"
+    [[ -n "$port" ]] || fail "The banner has no address on this machine for $server."
+    await "$server answered on port $port" answers "$port"
+    servers="$servers $server:$port"
+done
+# Each process that dev starts leads a process group of its own.
+groups="$(pgrep -P "$dev" | xargs)"
+[[ -n "$groups" ]] || fail "lairport dev ios runs no processes."
+echo "The app runs in the simulator, with$servers."
+
+echo "== Ctrl+C"
+kill -INT "$dev"
+for _ in $(seq 1 60); do running || break; sleep 1; done
+! running || fail "lairport dev ios still runs a minute after Ctrl+C."
+code=0
+wait "$dev" || code=$?
+[[ "$code" -eq 0 ]] || fail "lairport dev ios ended with $code after Ctrl+C."
+for server in $servers; do
+    ! answers "${server#*:}" || fail "${server%:*} still answers on port ${server#*:} after Ctrl+C."
+done
+for group in $groups; do
+    ! pgrep -g "$group" > /dev/null || fail "Processes of lairport dev ios still run after Ctrl+C: $(pgrep -lg "$group" | xargs)."
+done
+echo "Everything that lairport dev ios started has stopped."

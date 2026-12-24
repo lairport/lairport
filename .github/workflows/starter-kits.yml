@@ -299,6 +299,12 @@ jobs:
           id="$(sed -n 's/^id = "\(.*\)"/\1/p' "$APP/lairport.toml" | head -1)"
           tests/perf/measure ios "$BUNDLE" --app "$id" --only launch --simulator "$SIMULATOR" --json "$OUT/launch.json"
 
+      # Before the release build, which gives the app a production server.url. DATABASE_URL is the
+      # workflow's.
+      - name: Start lairport dev ios
+        if: "!cancelled() && matrix.platform == 'ios' && matrix.kit == 'hybrid' && env.SIMULATOR != ''"
+        run: tests/starter-kits/check-dev-ios "$APP"
+
       # The store builds: a release build can fail where a debug one passes, so build each the way
       # a store upload would, with a production server.url, and check what goes to the store. They
       # run even when a screen differs.
