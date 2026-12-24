@@ -201,7 +201,7 @@ function androidDemoMode() {
 const platforms = {
     android: {
         native: android,
-        prepare() {
+        async prepare() {
             process.on('exit', saveAndroidSettings(adb, appId));
             adb('reverse', `tcp:${port}`, `tcp:${port}`);
             if (controlPort) adb('reverse', `tcp:${controlPort}`, `tcp:${controlPort}`);
@@ -215,6 +215,8 @@ const platforms = {
             adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1');
             // The app's messages go after 3 seconds, and reading the screen can take as long.
             if (plan.some((step) => step.nativeBanner)) adb('shell', 'settings', 'put', 'secure', MESSAGE_TIME, '10000');
+            // hide_error_dialogs stops new ones, but one from before it would cover the app.
+            await this.closeDialogs();
         },
         stop() {
             adb('shell', 'am', 'force-stop', appId);
@@ -285,9 +287,9 @@ const platforms = {
         capture() {
             return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
         },
-        async screenshot() {
-            // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
-            // tap Wait until it's gone, so the screenshot shows the app.
+        // A loaded CI emulator shows "System UI isn't responding" and the like over the app; tap
+        // Wait until it's gone.
+        async closeDialogs() {
             for (let tries = 0; tries < 5; tries++) {
                 const nodes = (await android.nodes(1)) ?? [];
                 if (!nodes.some((node) => node.text.includes("isn't responding"))) break;
@@ -296,6 +298,9 @@ const platforms = {
                 if (nodes.some((node) => node.text === 'Wait')) await android.tap('Wait').catch(() => {});
                 await sleep(1500);
             }
+        },
+        async screenshot() {
+            await this.closeDialogs();
             return this.capture();
         },
         finish() {
@@ -592,7 +597,7 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore, h
 }
 
 try {
-    device.prepare();
+    await device.prepare();
     let after = reports.length;
     device.launch();
     let landed = await nextReport(after, 240);
