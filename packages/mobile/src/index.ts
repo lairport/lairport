@@ -1620,6 +1620,13 @@ function wakeOnReturn(): void {
     }
 }
 
+/** iOS lets the screen sleep when the page goes, so asks again once WebKit takes the page back from its cache. */
+function wakeOnPageShow(event: PageTransitionEvent): void {
+    if (event.persisted && awake) {
+        tellApp('plugin:lairport|keep_awake', { on: true });
+    }
+}
+
 /**
  * Which way the screen turns, and whether it sleeps. Locks stay within `orientation` under [app] in
  * lairport.toml, and last until `unlock()` or the app restarts. A browser and the desktop app don't
@@ -1646,6 +1653,8 @@ const screen = {
      */
     async keepAwake(): Promise<void> {
         if (phone()) {
+            awake = true;
+            window.addEventListener?.('pageshow', wakeOnPageShow);
             await callExtra('plugin:lairport|keep_awake', { on: true });
 
             return;
@@ -1663,6 +1672,8 @@ const screen = {
     /** Lets the screen sleep again after `keepAwake()`. */
     async allowSleep(): Promise<void> {
         if (phone()) {
+            awake = false;
+            window.removeEventListener?.('pageshow', wakeOnPageShow);
             await callExtra('plugin:lairport|keep_awake', { on: false }, 'screen.allowSleep');
 
             return;

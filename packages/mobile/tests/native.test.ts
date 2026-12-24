@@ -1636,6 +1636,28 @@ describe('native.screen.keepAwake', () => {
         expect(asked).not.toHaveBeenCalled();
     });
 
+    it('asks the phone app again when WebKit takes the page back from its cache, until `allowSleep`', async () => {
+        const invoke = inApp('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+        const page = new EventTarget();
+        Object.assign(globals.window as object, {
+            addEventListener: page.addEventListener.bind(page),
+            removeEventListener: page.removeEventListener.bind(page),
+        });
+        const show = (persisted: boolean) => page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+        const asked = () => invoke.mock.calls.map(([, args]) => (args as unknown as { on: boolean }).on);
+
+        await native.screen.keepAwake();
+        await native.screen.keepAwake();
+        show(false);
+        expect(asked()).toEqual([true, true]);
+        show(true);
+        expect(asked()).toEqual([true, true, true]);
+
+        await native.screen.allowSleep();
+        show(true);
+        expect(asked()).toEqual([true, true, true, false]);
+    });
+
     it('does nothing in an app older than the command', async () => {
         inApp('Mozilla/5.0 (Linux; Android 14)').mockImplementation(async () => {
             throw 'lairport.keep_awake not allowed. Command not found';
