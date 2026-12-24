@@ -13,7 +13,8 @@
 // server, so the app signs in to and saves on a real server. There's no database to query, so the
 // plan's SQL is skipped and each check on what the server stored reads the page instead.
 //
-// The app must be built and migrated, with DATABASE_URL set. Android needs a running emulator,
+// The app must be built and migrated, with DATABASE_URL set. The chrome app has no database, and
+// takes no screenshots: it checks tabs, sheets, Back and pull to refresh. Android needs a running emulator,
 // iOS a booted simulator. Exits 1 when a screen differs from its reference or can't be taken; a
 // screen without a reference yet is reported as new and doesn't fail the run.
 //
@@ -81,12 +82,15 @@ const publicUrl = args.url ? new URL(args.url) : null;
 const upstreamUrl = args.upstream ? new URL(args.upstream) : null;
 const serverUrl = upstreamUrl?.origin ?? `http://127.0.0.1:${port + 1}`;
 const serverLog = createWriteStream(join(out, 'server.log'));
-const server = upstreamUrl ? null : spawn(process.platform === 'win32' ? 'cargo.exe' : 'cargo', ['run', '-q'], {
+// An app whose `dev:server` isn't Laravel's, such as the chrome app, starts with that script.
+const devServer = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).scripts?.['dev:server'] ?? 'cargo run';
+const serverCommand = /\bcargo\b/.test(devServer) ? [process.platform === 'win32' ? 'cargo.exe' : 'cargo', 'run', '-q'] : ['npm', 'run', '-s', 'dev:server'];
+const server = upstreamUrl ? null : spawn(serverCommand[0], serverCommand.slice(1), {
     cwd: app,
     env: { ...process.env, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port + 1), APP_URL: appUrl },
     detached: process.platform !== 'win32',
 });
-// `cargo run` starts the server as its child, so stop the whole tree.
+// `cargo run` and `npm run` start the server as their child, so stop the whole tree.
 const stopTree = (child) => {
     if (!child?.pid) return;
     if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)]);
@@ -109,11 +113,13 @@ server?.stderr.pipe(serverLog);
 // release build whose server.url names a host that resolves to 127.0.0.1, such as
 // ci-device.lairport.app: adb reverse carries the device's 127.0.0.1 to this machine.
 const tlsPort = publicUrl?.protocol === 'https:' && process.env.TLS_CERT ? Number(publicUrl.port || 443) : null;
+const plan = plans[args.kit] ?? plans.default;
 const proxy = await startProxy({
     port,
     serverPort: port + 1,
     publicUrl,
     upstreamUrl,
+    where: plan.some((step) => step.at !== undefined),
     tls: tlsPort && { port: tlsPort, cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
     log,
 });
@@ -379,7 +385,6 @@ async function relaunch() {
     device.launch();
     return nextReport(after, 240);
 }
-const plan = plans[args.kit] ?? plans.default;
 let clickError = null;
 
 async function screen(step, landed) {
@@ -408,6 +413,52 @@ async function screen(step, landed) {
     results.screens.push(entry);
 }
 
+// Checks where a step left the page, what the app shows around it, and how often it loaded in full.
+async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
+    if (step.loads !== undefined) {
+        // The new page reports itself, which must not pass for the answer to a later command.
+        if (step.loads > 0) await nextReport(reportsBefore, 30);
+        // Long enough for a load too many to show up.
+        await sleep(3000);
+    }
+    const wanted = [step.at];
+    if (step.scrolled) wanted.push('scrolled down');
+    if (step.nativeSelected !== undefined) wanted.push(step.nativeSelected === null ? 'no tab bar' : `under ${step.nativeSelected}`);
+    if (step.nativeHidden) wanted.push(`without ${step.nativeHidden.join(', ')}`);
+    if (step.loads !== undefined) wanted.push(`full loads: ${step.loads}`);
+
+    let got = [];
+    let ok = false;
+    // The visit takes a moment. The first look waits too, so that a page that must stay has had time
+    // to leave.
+    for (let tries = 0; tries < 8 && !ok; tries++) {
+        await sleep(2000);
+        const where = proxy.where();
+        got = [where?.at ?? 'no page'];
+        ok = !pageError && where?.at === step.at;
+        if (step.scrolled) {
+            got.push(where?.scroll > 0 ? 'scrolled down' : 'at the top');
+            ok &&= where?.scroll > 0;
+        }
+        if (step.nativeSelected !== undefined) {
+            const selected = await device.native.selected();
+            got.push(selected === null ? 'a screen that could not be read' : selected.length ? `under ${selected.join(', ')}` : 'no tab bar');
+            ok &&= selected !== null && (step.nativeSelected === null ? selected.length === 0 : selected.includes(step.nativeSelected));
+        }
+        if (step.nativeHidden) {
+            const names = await device.native.names();
+            const found = step.nativeHidden.filter((name) => names?.includes(name));
+            got.push(names === null ? 'a screen that could not be read' : found.length ? `with ${found.join(', ')}` : `without ${step.nativeHidden.join(', ')}`);
+            ok &&= names !== null && found.length === 0;
+        }
+        if (step.loads !== undefined) {
+            got.push(`full loads: ${loaded() - loadsBefore}`);
+            ok &&= loaded() - loadsBefore === step.loads;
+        }
+    }
+    check(step.label, ok, wanted.join(', '), [pageError, ...got].filter(Boolean).join(', '));
+}
+
 try {
     device.prepare();
     let after = reports.length;
@@ -420,6 +471,9 @@ try {
     let dark = false;
     // One step of the plan; a step a platform skips returns early.
     const runStep = async (step) => {
+        if (step.only && !platform.startsWith(step.only)) return;
+        const loaded = () => [...pageLoads.values()].reduce((sum, count) => sum + count, 0);
+        const [loadsBefore, reportsBefore] = [loaded(), reports.length];
         if (step.dark !== undefined) {
             dark = step.dark;
             device.dark?.(dark);
@@ -540,8 +594,13 @@ try {
                 for (const [name, value] of Object.entries(step.nativeFill ?? {})) await device.native.fill(name, value);
                 if (step.nativeScroll) await device.native.scrollTo(step.nativeScroll);
                 if (step.nativeTap) await device.native.tap(step.nativeTap);
+                if (step.nativeMenu) await device.native.menu(step.nativeMenu);
+                if (step.nativeBack) await device.native.back();
+                if (step.nativePull) await device.native.pull();
+                if (step.nativeSwipeDown) await device.native.swipeDown();
+                if (step.nativeEdgeSwipe) await device.native.edgeSwipe(step.nativeEdgeSwipe);
             } catch (error) {
-                check(step.label ?? `Use ${step.nativeTap ?? step.nativeScroll ?? Object.keys(step.nativeFill).join(', ')} on the native screen`, false, 'the control to answer', error.message);
+                check(step.label ?? `Use ${step.nativeTap ?? step.nativeScroll ?? step.nativeMenu ?? Object.keys(step.nativeFill ?? step).join(', ')} on the native screen`, false, 'the control to answer', error.message);
                 return;
             }
             // A screen draws a moment after its page, and a form takes the server a moment, so read
@@ -572,6 +631,7 @@ try {
             check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
+        if (device.native && step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore);
         if (step.sql && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
             log(`SQL: ${step.sql} → ${(result.stdout || result.stderr).trim()}`);

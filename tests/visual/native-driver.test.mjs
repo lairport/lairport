@@ -105,6 +105,81 @@ test('scrolling stops when the control is on screen', async () => {
     await assert.rejects(androidDriver({ adb: phone([dump()]).adb, sleep }).scrollTo('submit'), /No submit on the native screen/);
 });
 
+// The bars around a page: a header with an overflow menu, and three tabs.
+const bars = ({ about = false, menu = '' } = {}) => dump(
+    node({ text: 'All notes', bounds: '[40,100][400,200]' }),
+    about ? node({ 'content-desc': 'About', clickable: 'true', bounds: '[700,100][800,200]' }) : '',
+    node({ 'content-desc': 'More options', clickable: 'true', bounds: '[900,100][1000,200]' }),
+    node({ class: 'android.webkit.WebView' }, node({ text: 'Notes', selected: 'true', bounds: '[0,300][100,400]' })),
+    node({ 'content-desc': 'Home', clickable: 'true', bounds: '[0,2200][360,2400]' }, node({ text: 'Home', bounds: '[100,2300][200,2400]' })),
+    node({ 'content-desc': 'Notes', selected: 'true', bounds: '[360,2200][720,2400]' }, node({ text: 'Notes', selected: 'true', bounds: '[460,2300][560,2400]' })),
+    menu,
+);
+
+test('the selected tab is read from the tab bar, not from the page', async () => {
+    const { adb, actions } = phone([bars()]);
+    const android = androidDriver({ adb, sleep });
+    assert.deepEqual(await android.selected(), ['Notes']);
+    assert.deepEqual(await androidDriver({ adb: phone([dump()]).adb, sleep }).selected(), [], 'no tab bar');
+    assert.equal(await androidDriver({ adb: phone(['']).adb, sleep }).selected(), null, 'no dump');
+    // The dump says that the selected tab can't be tapped, but a tap on it does go through.
+    await android.tap('Notes');
+    assert.deepEqual(actions(), ['shell input tap 540 2300']);
+});
+
+test('the names a screen reader finds come from the compressed dump', async () => {
+    const { adb, calls } = phone([bars()]);
+    assert.deepEqual(await androidDriver({ adb, sleep }).names(), ['All notes', 'More options', 'Home', 'Notes']);
+    assert.match(calls[0], /uiautomator dump --compressed \/sdcard/);
+    assert.equal(await androidDriver({ adb: phone(['']).adb, sleep }).names(), null);
+});
+
+test('a menu item is tapped in the header, or in the menu once that is open', async () => {
+    const inHeader = phone([bars({ about: true })]);
+    await androidDriver({ adb: inHeader.adb, sleep }).menu('About');
+    assert.deepEqual(inHeader.actions(), ['shell input tap 750 150']);
+    const inMenu = phone([bars(), dump(node({ clickable: 'true', bounds: '[600,100][1000,240]' }, node({ text: 'About', bounds: '[640,140][800,200]' })))]);
+    await androidDriver({ adb: inMenu.adb, sleep }).menu('About');
+    assert.deepEqual(inMenu.actions(), ['shell input tap 950 150', 'shell input tap 720 170']);
+});
+
+test('Android goes back with its own button and pulls the page down', async () => {
+    const { adb, actions } = phone([bars()]);
+    const android = androidDriver({ adb, sleep });
+    await android.back();
+    await android.pull();
+    assert.deepEqual(actions(), ['shell input keyevent KEYCODE_BACK', 'shell input swipe 540 720 540 1800 600']);
+});
+
+test('iOS swipes from the edges, from the bar of a sheet, and down the page', async () => {
+    const calls = [];
+    let shown = [];
+    const axe = (...list) => {
+        if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Chrome', frame: { width: 400, height: 800 }, children: shown }]) };
+        calls.push(list.join(' '));
+        return { status: list.includes('--id') ? 1 : 0 };
+    };
+    const ios = iosDriver({ axe, sleep, log() {} });
+    await ios.edgeSwipe('left');
+    await ios.edgeSwipe('right');
+    await ios.pull();
+    await assert.rejects(ios.swipeDown(), /No sheet/);
+    shown = [{ AXLabel: 'Close', frame: { x: 10, y: 70, width: 40, height: 20 } }, { AXLabel: 'Notes', AXValue: '1' }, { AXLabel: 'Home', AXValue: null }];
+    await ios.swipeDown();
+    assert.deepEqual(calls, [
+        'swipe --start-x 1 --start-y 400 --end-x 320 --end-y 400 --duration 0.4',
+        'swipe --start-x 399 --start-y 400 --end-x 80 --end-y 400 --duration 0.4',
+        'swipe --start-x 200 --start-y 240 --end-x 200 --end-y 600 --duration 0.6',
+        'swipe --start-x 200 --start-y 80 --end-x 200 --end-y 760 --duration 0.3',
+    ]);
+    assert.deepEqual(await ios.selected(), ['Notes']);
+    assert.deepEqual(await ios.names(), ['Chrome', 'Close', 'Notes', 'Home']);
+    calls.length = 0;
+    await ios.back();
+    await ios.menu('About');
+    assert.deepEqual(calls.filter((line) => line.includes('--label')), ['tap --label Back', 'tap --label Menu', 'tap --label About']);
+});
+
 test('iOS taps by ID, then by label, and types over the old text', async () => {
     const calls = [];
     const axe = (...list) => {
@@ -211,9 +286,28 @@ test('the proxy breaks the requests a fault names, and counts them', async (t) =
     assert.deepEqual(await (await get('/json')).json(), { name: 'Ada' });
 });
 
+test('a page says where it is, only when asked to', async (t) => {
+    const server = http.createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<head></head>'));
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    const proxy = await startProxy({ port: 0, serverPort: server.address().port, where: true });
+    t.after(() => {
+        proxy.close();
+        server.closeAllConnections();
+        server.close();
+    });
+    assert.match(await (await fetch(`http://127.0.0.1:${proxy.port}/`)).text(), /__lairport\/where/);
+    assert.equal(proxy.where(), null);
+    await fetch(`http://127.0.0.1:${proxy.port}/__lairport/where`, { method: 'POST', body: JSON.stringify({ at: '/notes?show=open', scroll: 40 }) });
+    assert.deepEqual([proxy.where().at, proxy.where().scroll], ['/notes?show=open', 40]);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6000 });
+    assert.equal(proxy.where(), null, 'a page that went quiet is not on screen');
+});
+
 test('each check on a native screen has a label for the report', () => {
     for (const step of Object.values(plans).flat()) {
-        if (step.nativeText || step.nativeGone || step.requests) assert.ok(step.label, JSON.stringify(step));
+        if (step.nativeText || step.nativeGone || step.requests || step.at) assert.ok(step.label, JSON.stringify(step));
+        // These are read together with `at`, and would otherwise be skipped.
+        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden) assert.ok(step.at, JSON.stringify(step));
         assert.ok(!('native' in step), `${step.label} uses \`native\`, which is now \`nativeText\``);
     }
 });

@@ -58,28 +58,58 @@ const FILE = '/sdcard/lairport-ui.xml';
 export function androidDriver({ adb, sleep }) {
     // The nodes on screen, or null when no dump could be made. `uiautomator` refuses while something
     // moves, such as a spinner, and then leaves the last dump in place, so that is deleted first.
-    async function nodes(tries = 5) {
+    async function nodes(tries = 5, ...options) {
         for (let left = tries; left > 0; left--) {
-            const dump = adb('shell', `rm -f ${FILE}; uiautomator dump ${FILE} >/dev/null 2>&1; cat ${FILE}; rm -f ${FILE}`).stdout ?? '';
+            const dump = adb('shell', `rm -f ${FILE}; uiautomator dump ${[...options, FILE].join(' ')} >/dev/null 2>&1; cat ${FILE}; rm -f ${FILE}`).stdout ?? '';
             if (dump.includes('</hierarchy>')) return parseDump(dump);
             if (left > 1) await sleep(1000);
         }
         return null;
     }
     // A screen draws a moment after its page, and a button is off while a form is on its way.
-    async function find(name) {
+    async function find(...names) {
         let node = null;
         for (let tries = 0; tries < 10; tries++) {
-            node = findNode((await nodes()) ?? [], name);
+            const shown = (await nodes()) ?? [];
+            node = names.map((name) => findNode(shown, name)).find(Boolean);
             if (node?.enabled) return node;
             await sleep(1000);
         }
-        throw new Error(node ? `${name} is on the native screen, but it is disabled.` : `No ${name} on the native screen.`);
+        throw new Error(node ? `${names[0]} is on the native screen, but it is disabled.` : `No ${names.join(' or ')} on the native screen.`);
     }
     const touch = ({ bounds }) => adb('shell', 'input', 'tap', String((bounds.left + bounds.right) >> 1), String((bounds.top + bounds.bottom) >> 1));
+    const named = (list) => [...new Set(list.filter((node) => !node.web).flatMap((node) => [node.text, node.description]).filter(Boolean))];
 
     return {
         nodes,
+        // The tab the tab bar shows as selected, in a list that is empty without a tab bar, or null
+        // when the screen can't be read.
+        async selected() {
+            const shown = await nodes();
+            return shown && named(shown.filter((node) => node.selected));
+        },
+        // The names a screen reader finds outside the page. The plain dump may also list views that
+        // are hidden from it.
+        async names() {
+            const shown = await nodes(5, '--compressed');
+            return shown && named(shown);
+        },
+        async back() {
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+        },
+        // Pulls the page down from near its top.
+        async pull() {
+            const { right = 0, bottom = 0 } = (await nodes())?.[0]?.bounds ?? {};
+            if (!bottom) throw new Error('The screen could not be read.');
+            const middle = String(right >> 1);
+            adb('shell', 'input', 'swipe', middle, String(Math.round(bottom * 0.3)), middle, String(Math.round(bottom * 0.75)), '600');
+        },
+        // Taps an item of the header's menu, or its button when the header has room for one.
+        async menu(name) {
+            const first = await find(name, 'More options');
+            touch(first);
+            if (![first.text, first.description].includes(name)) touch(await find(name));
+        },
         // What the native views show, without the page under them, or null when it can't be read.
         async text() {
             const shown = await nodes();
@@ -151,7 +181,48 @@ export function iosDriver({ axe, sleep, log }) {
         if (result.status !== 0) throw new Error(`axe ${list[0]} failed: ${(result.stderr || result.stdout || result.error?.message || '').trim()}`);
     };
 
+    // Moves a finger between two points, given as shares of the screen's width and height.
+    function swipe([startX, startY], [endX, endY], seconds) {
+        const { width, height } = nodes()[0]?.frame ?? {};
+        if (!width) throw new Error('The screen could not be read.');
+        // A swipe from the edge must start on the screen's first point.
+        const x = (share) => String(Math.min(Math.max(Math.round(width * share), 1), width - 1));
+        const y = (share) => String(Math.round(height * share));
+        must('swipe', '--start-x', x(startX), '--start-y', y(startY), '--end-x', x(endX), '--end-y', y(endY), '--duration', String(seconds));
+    }
+
     return {
+        // The tab the tab bar shows as selected, in a list that is empty without a tab bar, or null
+        // when the screen can't be read. A selected tab has the value 1.
+        async selected() {
+            const shown = nodes();
+            return shown.length ? shown.filter((node) => node.AXValue === '1' && node.AXLabel).map((node) => node.AXLabel) : null;
+        },
+        async names() {
+            const shown = nodes();
+            return shown.length ? shown.map((node) => node.AXLabel).filter(Boolean) : null;
+        },
+        async back() {
+            await tap('Back');
+        },
+        async pull() {
+            swipe([0.5, 0.3], [0.5, 0.75], 0.6);
+        },
+        // Closes a sheet: from its bar, at the height of its Close button, to the bottom.
+        async swipeDown() {
+            const shown = nodes();
+            const close = shown.find((node) => node.AXLabel === 'Close')?.frame;
+            if (!close) throw new Error('No sheet with a Close button is open.');
+            swipe([0.5, (close.y + close.height / 2) / shown[0].frame.height], [0.5, 0.95], 0.3);
+        },
+        // From the `left` or `right` edge to the other side.
+        async edgeSwipe(side) {
+            swipe([side === 'left' ? 0 : 1, 0.5], [side === 'left' ? 0.8 : 0.2, 0.5], 0.4);
+        },
+        async menu(name) {
+            await tap('Menu');
+            await tap(name);
+        },
         // What the app shows, or null while the tree is empty, as it can be until it settles.
         async text() {
             return nodes().flatMap((node) => [node.AXLabel, node.AXValue]).filter((text) => typeof text === 'string' && text).join(' | ') || null;

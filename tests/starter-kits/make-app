@@ -13,18 +13,23 @@
 #   native    laravel new --rust, then lairport init --starter-kit=native (use case 3)
 #   huis      an open source app (p-kiser/huis-app, MIT) at a pinned commit, then lairport init,
 #             and nothing else: the showcase on lairport.app links this run
+#   chrome    tests/visual/chrome, a small app with a Node server, for tabs, sheets, and Back
 #   dont-text-them  the same for jonaspauleta/dont-text-them (MIT), a game with no database
 #
 # With LARAVEL_RUST_BRANCH set, such as `0.x`, the app builds laravel-rust from that branch of
 # laravel/rust-framework instead of crates.io, as tests/starter-kits/next-laravel-rust does.
 set -euo pipefail
 
-kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native|huis|dont-text-them> <dir>}"
+kit="${1:?usage: make-app <existing|flux|shadcn|hybrid|native|chrome|huis|dont-text-them> <dir>}"
 dir="${2:?usage: make-app <kit> <dir>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 lairport="${LAIRPORT:-$repo/target/debug/lairport}"
 [[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
+
+if [[ "$kit" == chrome ]]; then
+    LAIRPORT="$lairport" exec "$here/../visual/chrome/make-app" "$dir"
+fi
 
 . "$here/kits.sh"
 make_kit

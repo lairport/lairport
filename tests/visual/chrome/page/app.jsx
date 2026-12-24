@@ -1,0 +1,143 @@
+// The chrome app's pages. Their titles differ from the tabs' names, so that the check never takes
+// the header's title for a tab.
+import { createInertiaApp, Head, Link, router } from '@inertiajs/react';
+import { native, NativeHeader } from '@lairport/core/react';
+import { useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+
+function Page({ title, children }) {
+    return (
+        <main>
+            <Head title={title} />
+            {children}
+        </main>
+    );
+}
+
+// Changes the query of the page in place of its history entry, as a filter does.
+const replaceQuery = (query) => router.visit(`${location.pathname}?${query}`, { replace: true, preserveState: true });
+const createNote = (event) => {
+    event?.preventDefault();
+    router.post('/notes', Object.fromEntries(new FormData(document.querySelector('form'))));
+};
+
+const pages = {
+    Home: () => (
+        <Page title="Welcome">
+            <Link href="/home/buttons">Header buttons</Link>
+            <Link href="/home/unsaved">Unsaved changes</Link>
+        </Page>
+    ),
+
+    // Three actions, of which the header has room for two, and a menu. The address says which one
+    // was pressed.
+    Buttons: () => {
+        const press = (name) => () => replaceQuery(`pressed=${name}`);
+        return (
+            <Page title="Header buttons">
+                <NativeHeader
+                    actions={[
+                        { label: 'Star', onClick: press('star') },
+                        { label: 'Share', icon: 'share', onClick: press('share') },
+                        { label: 'Print', onClick: press('print') },
+                    ]}
+                    menu={[{ label: 'Archive', destructive: true, onClick: press('archive') }]}
+                />
+                <p>The buttons are in the header.</p>
+            </Page>
+        );
+    },
+
+    // Takes every Back itself, and counts them in the address.
+    Unsaved: () => {
+        useEffect(
+            () =>
+                native.app.onBack(() => {
+                    const asked = Number(new URLSearchParams(location.search).get('asked') ?? 0);
+                    replaceQuery(`asked=${asked + 1}`);
+                    return true;
+                }),
+            [],
+        );
+        return (
+            <Page title="Unsaved changes">
+                <p>Back asks this page first.</p>
+            </Page>
+        );
+    },
+
+    Notes: ({ count }) => (
+        <Page title="All notes">
+            <Link href="/notes/create">New note</Link>
+            <button onClick={() => window.scrollTo(0, document.body.scrollHeight)}>Go to the last note</button>
+            {Array.from({ length: count }, (_, index) => (
+                <Link key={index} href={`/notes/${index + 1}`}>{`Note ${index + 1}`}</Link>
+            ))}
+        </Page>
+    ),
+
+    Note: ({ id, title, show }) => (
+        <Page title={title}>
+            <NativeHeader actions={[{ label: 'Next filter', icon: 'filter', onClick: () => replaceQuery(show === 'open' ? 'show=done' : 'show=open') }]} />
+            <p>Shows: {show}</p>
+            {['open', 'done', 'all'].map((value) => (
+                <button key={value} onClick={() => replaceQuery(`show=${value}`)}>{`Show ${value}`}</button>
+            ))}
+            <Link href={`/notes/${id + 1}`}>Next note</Link>
+        </Page>
+    ),
+
+    CreateNote: () => (
+        <Page title="New note">
+            <NativeHeader actions={[{ label: 'Save', icon: 'check', onClick: createNote }]} />
+            <form onSubmit={createNote}>
+                <input name="title" aria-label="Title" />
+            </form>
+            <Link href="/notes/create/tags">Add tags</Link>
+        </Page>
+    ),
+
+    CreateTags: () => (
+        <Page title="Tags">
+            <p>The second page of the sheet.</p>
+        </Page>
+    ),
+
+    Account: ({ auth }) => (
+        <Page title="Your account">
+            <p>Signed in as {auth.user.name}</p>
+            <Link href="/account/details">Details</Link>
+        </Page>
+    ),
+
+    AccountDetails: () => (
+        <Page title="Your details">
+            <button onClick={() => router.post('/logout')}>Log out</button>
+        </Page>
+    ),
+
+    About: () => (
+        <Page title="About this app">
+            <p>This page is under no tab.</p>
+        </Page>
+    ),
+
+    Login: () => (
+        <Page title="Log in">
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    router.post('/login', Object.fromEntries(new FormData(event.currentTarget)));
+                }}
+            >
+                <input name="name" aria-label="Name" />
+                <button type="submit">Log in</button>
+            </form>
+        </Page>
+    ),
+};
+
+createInertiaApp({
+    resolve: (name) => pages[name],
+    setup: ({ el, App, props }) => createRoot(el).render(<App {...props} />),
+});

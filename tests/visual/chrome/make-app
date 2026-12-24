@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Makes a small app in <dir> that shows everything the app draws around a page: three tabs, a
+# header with a menu and the page's own buttons, and a sheet of two pages. tests/visual/run.mjs
+# works it by touch. Its server is one Node file, so it needs no database.
+#
+#   tests/visual/chrome/make-app /tmp/chrome-app
+#   cd /tmp/chrome-app && lairport build android --debug --apk
+#
+# LAIRPORT names another `lairport` to make the app with, such as a released one.
+set -euo pipefail
+
+dir="${1:?usage: make-app <dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
+
+rm -rf "$dir"
+mkdir -p "$dir/src"
+cp -R "$here/page" "$here/server.mjs" "$dir"
+cd "$dir"
+cat > Cargo.toml <<'TOML'
+[package]
+name = "chrome-check"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = "0.5"
+TOML
+touch src/lib.rs
+cat > package.json <<'JSON'
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev:server": "node server.mjs",
+        "build": "esbuild page/app.jsx --bundle --minify --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=public/app.js --log-level=warning"
+    },
+    "dependencies": {
+        "@inertiajs/react": "^3.11.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1"
+    },
+    "devDependencies": {
+        "esbuild": "^0.28.2"
+    }
+}
+JSON
+"$lairport" init --yes --name "Chrome" --id app.lairport.chrome --url http://127.0.0.1:8000 --no-install
+# The server isn't Laravel, so it needs no crate.
+perl -ni -e 'print unless /^lairport/' Cargo.toml
+perl -pi -e 's|^start_path = .*|start_path = "/home"|' lairport.toml
+grep -q '^start_path = "/home"' lairport.toml
+cat >> lairport.toml <<'TOML'
+
+[header]
+
+[[tabs]]
+title = "Home"
+path = "/home"
+icon = "home"
+
+[[tabs]]
+title = "Notes"
+path = "/notes"
+icon = "list"
+
+[[tabs]]
+title = "Account"
+path = "/account"
+icon = "user"
+
+[[menu]]
+title = "About"
+path = "/about"
+icon = "book"
+
+[[rules]]
+patterns = ["^/notes/create"]
+presentation = "modal"
+pull_to_refresh = false
+
+[[rules]]
+patterns = ["^/about$"]
+pull_to_refresh = false
+TOML
+"$lairport" sync
+
+# A packed @lairport/core from this repository installs as the published one does. A `file:` link
+# would load the package's own React, and React refuses to run twice.
+(cd "$repo/packages/mobile" && { [[ -d node_modules ]] || npm ci --silent; } && npm pack --silent --pack-destination "$dir" > /dev/null)
+tarball="$(ls "$PWD"/lairport-core-*.tgz)"
+TARBALL="$tarball" perl -pi -e 's|"\@lairport/core": ".*?"|"\@lairport/core": "file:$ENV{TARBALL}"|' package.json
+grep -q "file:$tarball" package.json
+npm install --no-audit --no-fund --loglevel=error
+npm run -s build
+echo "Made the chrome app in $PWD."

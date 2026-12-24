@@ -26,10 +26,16 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 <body><main><h1>Safe areas</h1><p>The page starts below the status bar, and the field stays above the keyboard.</p></main>
 <textarea aria-label="Note" placeholder="Type a note"></textarea></body></html>`;
 
+// Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
+// control starts isn't reported by driver.js.
+const whereScript = `<script>setInterval(() => fetch('/__lairport/where', { method: 'POST',
+  body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY) }) }).catch(() => {}), 500)</script>`;
+
 // Starts the proxy on `port`, in front of the Laravel server on `serverPort` or the deployed one at
 // `upstreamUrl`. `publicUrl` is the address the app loads when it isn't the proxy's own. With
-// `tls`, `{ port, cert, key }`, it also answers HTTPS there.
-export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, log = () => {} }) {
+// `tls`, `{ port, cert, key }`, it also answers HTTPS there. With `where`, each page keeps saying
+// where it is.
+export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, log = () => {} }) {
     const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8');
     const reports = [];
     const commands = [];
@@ -43,6 +49,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
     const pageLoads = new Map();
     let faults = [];
     let requests = new Map();
+    let lastWhere = null;
 
     const check = {
         reports,
@@ -52,6 +59,12 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         rtl: false,
         // With a deployed server, the props of the last full page it sent, such as auth.user.
         lastProps: null,
+
+        // The path and query of the page on screen, and how far it is scrolled, or null when none has
+        // said so for 5 seconds.
+        where() {
+            return lastWhere && Date.now() - lastWhere.time < 5000 ? lastWhere : null;
+        },
 
         // Waits for driver.js to report after the given count of reports.
         async nextReport(after, seconds) {
@@ -126,6 +139,15 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                 waiting = waiting.filter((other) => other !== poll);
             });
             return deliver();
+        }
+        if (request.url === '/__lairport/where') {
+            let body = '';
+            request.on('data', (chunk) => (body += chunk));
+            request.on('end', () => {
+                lastWhere = { ...JSON.parse(body), time: Date.now() };
+                response.writeHead(204).end();
+            });
+            return;
         }
         if (request.url === '/__lairport/report') {
             let body = '';
@@ -204,7 +226,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                 let page = Buffer.concat(chunks).toString('utf8');
                 if (fault?.rewrite) page = fault.rewrite(page);
                 if (html) {
-                    const tag = `${check.rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>`;
+                    const tag = `${check.rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript : ''}`;
                     if (upstreamUrl) {
                         page = page.replaceAll(upstreamUrl.origin, '');
                         if (request.method === 'GET') check.lastProps = pageProps(page);
