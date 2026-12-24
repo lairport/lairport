@@ -36,6 +36,8 @@
 //   sameHistory: true              the step added no page for Back
 //   noFrame: true                  the page shows no raw answer of a server, which Inertia puts in a frame
 //   wide: true                     the page is wider than tall, or taller with `false`
+// `textLargerThan: 'settings'`, on a step with a screen, checks on phones that the page's text is larger
+// than it was on that earlier screen of the same page.
 // A step with `only: 'ios'`, `only: 'android'` or `only: 'desktop'` runs there alone. `restart: true`
 // closes the app and starts it again. `relaunch: true` does it as soon as the step's form opens the
 // page `at`. `installOver: true` installs the app over the one on the device, which on android-upgrade
@@ -635,7 +637,7 @@ export const plans = {
         { link: 'settings/profile?from=link', cold: true, expectPath: '/settings/profile', expectSearch: '?from=link', label: 'A deep link that starts the app opens its page with its query, once' },
         // Larger text and right to left, as people set their phones.
         { textSize: true },
-        { visit: '/settings/profile', screen: 'settings-large-text', label: 'Settings with a larger text size', expect: '^/settings/profile$' },
+        { visit: '/settings/profile', screen: 'settings-large-text', label: 'Settings with a larger text size', expect: '^/settings/profile$', textLargerThan: 'settings' },
         { textSize: false },
         { rtl: true },
         { visit: '/dashboard', screen: 'dashboard-rtl', label: 'Dashboard, right to left', expect: '^/dashboard$' },

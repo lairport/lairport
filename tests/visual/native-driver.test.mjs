@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings, savedPages } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { linkTo, plain, recreateActivity, serverCommand, stepsBefore, sameColor } from './runner.mjs';
+import { linkTo, plain, recreateActivity, serverCommand, stepsBefore, sameColor, textGrew } from './runner.mjs';
 
 const node = (attributes, children = '') => {
     const all = { text: '', 'resource-id': '', class: 'android.view.View', 'content-desc': '', clickable: 'false', enabled: 'true', password: 'false', selected: 'false', bounds: '[0,0][1080,2400]', ...attributes };
@@ -297,6 +297,24 @@ test('an address is compared without its encoding, and a color without the profi
     assert.equal(plain('/notes?search=100%'), '/notes?search=100%');
     assert.ok(sameColor('#2563eb', '#3462e4'));
     assert.ok(!sameColor('#2563eb', '#ffffff'));
+});
+
+test('a page that keeps its text size fails the large text check', () => {
+    assert.ok(textGrew(52.6, 62.6), 'iOS makes body text 1.19 times as large');
+    assert.ok(textGrew(52.6, 68.4), 'Android 1.3 times');
+    assert.ok(!textGrew(52.6, 52.6));
+    assert.ok(!textGrew(undefined, 62.6));
+    assert.ok(!textGrew(52.6, null));
+});
+
+test('a large text check compares two screens of the same page', () => {
+    const steps = plans.hybrid.filter((step) => step.textLargerThan);
+    assert.equal(steps.length, 1);
+    for (const step of steps) {
+        const before = plans.hybrid.slice(0, plans.hybrid.indexOf(step)).find(({ screen }) => screen === step.textLargerThan);
+        assert.equal(before?.visit, step.visit);
+        assert.ok(step.screen);
+    }
 });
 
 test('each Android setting goes back to its old value, once', () => {

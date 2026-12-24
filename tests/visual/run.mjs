@@ -37,7 +37,7 @@ import { compare, middleColor } from './compare.mjs';
 import { androidDriver, CUTOUT_OVERLAY, iosDriver, MESSAGE_TIME, saveAndroidSettings, savedPages } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { linkTo, plain, recreateActivity, sameColor, serverCommand, stepsBefore } from './runner.mjs';
+import { linkTo, plain, recreateActivity, sameColor, serverCommand, stepsBefore, textGrew } from './runner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -488,6 +488,8 @@ async function setServer(mode) {
     await proxy.setServer(mode);
 }
 
+// How wide the first word of each screen's text was.
+const words = new Map();
 async function screen(step, landed) {
     const entry = { name: step.screen, label: step.label, path: landed?.path ?? null, expected: step.path ?? null };
     try {
@@ -495,6 +497,7 @@ async function screen(step, landed) {
         await sleep(1500);
         const raw = await device.screenshot();
         writeFileSync(join(out, `${step.screen}.full.png`), raw);
+        words.set(step.screen, proxy.where()?.word ?? null);
         Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen, step.tolerance));
         if (!landed) {
             entry.status = 'error';
@@ -873,6 +876,11 @@ try {
             log(`${step.label}: ${status} (expected ${step.equals}, got ${got})`);
         }
         if (step.screen) await screen(step, landed);
+        // Only a phone has a text size to change.
+        if (step.textLargerThan && device.textSize) {
+            const [before, now] = [step.textLargerThan, step.screen].map((name) => words.get(name));
+            check("The page's text follows the phone's text size", textGrew(before, now), `a word at least 1.15 times as wide as ${before ?? 'none'}`, String(now ?? 'none'));
+        }
     };
     for (const [index, step] of plan.entries()) {
         if (skips(step)) continue;

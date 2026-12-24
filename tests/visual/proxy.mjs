@@ -29,13 +29,23 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 
 // Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
 // control starts isn't reported by driver.js. It adds what the page shows and what its fields hold,
-// how long its history is, whether a native screen draws it, whether it is wider than tall, and
-// whether it has a frame, which is where Inertia shows an answer that is no page of the app.
+// how long its history is, whether a native screen draws it, whether it is wider than tall, whether
+// it has a frame, which is where Inertia shows an answer that is no page of the app, and how wide the
+// first word of its first paragraph is. A width tells the text's size: unlike a height, it isn't rounded.
 const whereScript = (origin, nonce) => `<script${nonce}>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
   body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), history: history.length,
     wide: innerWidth > innerHeight, frame: document.querySelector('iframe') !== null,
     drawn: document.documentElement.dataset.lairportScreen === undefined ? 'web' : 'native', text: document.body.innerText,
-    typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
+    typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])),
+    word: (() => {
+      const text = document.createTreeWalker(document.querySelector('p') ?? document.createElement('p'), NodeFilter.SHOW_TEXT).nextNode();
+      const word = /\\S+/.exec(text?.data);
+      if (!text || !word) return null;
+      const range = document.createRange();
+      range.setStart(text, word.index);
+      range.setEnd(text, word.index + word[0].length);
+      return range.getBoundingClientRect().width;
+    })() }) }).catch(() => {}), 500)</script>`;
 
 // Reports each promise that a page leaves rejected, which a user never sees and a test easily misses.
 const rejectionScript = (origin, nonce) => `<script${nonce}>addEventListener('unhandledrejection', ({ reason }) => fetch('${origin}/__lairport/rejection', { method: 'POST', keepalive: true,
