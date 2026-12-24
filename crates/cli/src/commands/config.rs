@@ -34,6 +34,8 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
             sync::show_config_warnings(&project, &config);
             ui::data("config", &config);
             let mut plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
+            // `transfer` has two crates, and so two entries.
+            plugins.dedup();
             plugins.extend(config.plugins.custom.keys().map(String::as_str));
             ui::data("plugins", &plugins);
             let rows = [

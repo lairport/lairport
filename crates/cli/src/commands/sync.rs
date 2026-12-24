@@ -348,7 +348,7 @@ fn plan_files(
                 }
             }
             Err(_) => warnings.push(format!(
-                "Push notifications need your Firebase project's google-services.json at {google_services} to work on Android. The app builds without it; `native.push.register()` fails until it is there."
+                "Push notifications need your Firebase project's google-services.json at {google_services} to work on Android. Download it from your Android app in the Firebase console. The app builds without it; `native.push.register()` fails until it is there."
             )),
         }
     }

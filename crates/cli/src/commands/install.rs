@@ -495,7 +495,6 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                 config.app.id.to_lowercase()
             ));
         }
-        let google_services = project.resource(sync::GOOGLE_SERVICES);
         if *feature == Feature::PushNotifications {
             if !installed.files.is_empty() {
                 ui::success(format!("Created {}.", installed.files.join(", ")));
@@ -504,11 +503,6 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                 ui::warn(
                     "Lairport wrote no server files for push, because this app has no database feature. Add one to `laravel-rust` in Cargo.toml, such as `database-sqlite`, and run `lairport install push-notifications` again. To keep the phones elsewhere, call `native.push.register()` after login and send its token to your server.",
                 );
-            }
-            if !project.path(&google_services).exists() {
-                ui::info(format!(
-                    "Download google-services.json from your Firebase project's Android app and save it as {google_services}.",
-                ));
             }
         }
         if *feature == Feature::Offline {

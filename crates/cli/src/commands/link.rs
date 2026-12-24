@@ -85,6 +85,8 @@ fn new_paths(project: &Project) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
+    // The tabs, buttons and messages of the native app are translated from here.
+    paths.push(format!("{}/**", project.server_path("lang")));
     // Not one in a folder above the app: these paths start at the repo's root, which is the app's.
     let lock = PackageManager::lock_file(&project.root);
     paths.extend(lock.and_then(|lock| Some(lock.strip_prefix(&project.root).ok()?.to_str()?.to_owned())));

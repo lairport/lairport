@@ -26,6 +26,8 @@ fn main() {
         println!("cargo:rerun-if-changed={git_dir}/packed-refs");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    // `include_dir!` doesn't tell Cargo which files it read.
+    println!("cargo:rerun-if-changed=templates/starter-kits");
 }
 
 /// The commit in `.cargo_vcs_info.json`, which `cargo publish` writes into the crate.

@@ -388,10 +388,7 @@ pub fn shell_quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
-    use super::{Process, output_within, read_lines};
+    use super::{Process, read_lines};
     use crate::project::Project;
 
     /// A process that fails with `output` on its first run and passes on its second.
@@ -496,6 +493,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_within_stops_a_stuck_command() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        use super::output_within;
+
         let sh = |script: &str, limit| output_within(Command::new("sh").args(["-c", script]), limit);
 
         let output = sh("echo out; echo err >&2; exit 3", Duration::from_secs(30)).unwrap();

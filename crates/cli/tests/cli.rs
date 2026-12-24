@@ -253,6 +253,23 @@ fn init_refuses_a_name_that_crates_shared_has() {
 }
 
 #[test]
+fn the_workflows_keep_paid_crates_out_of_a_public_cache() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    for (file, job) in [("lairport.yml", "native"), ("lairport-android.yml", "build")] {
+        let text = std::fs::read_to_string(root.join(".github/workflows").join(file)).unwrap();
+        assert_eq!(text.matches("rust-cache@").count(), 1, "{file}");
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+        let steps = workflow["jobs"][job]["steps"].as_vec().unwrap();
+        let cache = steps.iter().find(|step| step["uses"].as_str().is_some_and(|uses| uses.contains("rust-cache@")));
+        let condition = cache.unwrap()["if"].as_str().unwrap_or_default();
+        assert!(condition.contains(".outputs.paid == 'false'"), "{file}: {condition}");
+        assert!(condition.contains("github.event.repository.private"), "{file}: {condition}");
+    }
+}
+
+#[test]
 fn init_installs_with_the_apps_package_manager_in_ci() {
     for (lock, install) in [
         ("package-lock.json", "npm ci"),
@@ -1673,6 +1690,22 @@ fn config_check_lists_custom_plugins() {
     let output = cli(root).args(["config", "check", "--json"]).output().unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(report["plugins"].as_array().unwrap().contains(&"hello".into()), "{report}");
+}
+
+#[test]
+fn config_check_names_each_plugin_once() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // `transfer` is two crates.
+    edit_config(root, "[plugins]\n", "[plugins]\ntransfer = true\n");
+    let output = cli(root).args(["config", "check"]).output().unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(text.matches("transfer").count(), 1, "{text}");
+    let output = cli(root).args(["config", "check", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let plugins = report["plugins"].as_array().unwrap();
+    assert_eq!(plugins.iter().filter(|plugin| **plugin == "transfer").count(), 1, "{plugins:?}");
 }
 
 /// The major and minor parts of this CLI's version.
@@ -4842,6 +4875,21 @@ fn git_status(root: &Path) -> String {
 #[cfg(unix)]
 const PUT_BACK: &str = "Put the native files back to lairport.toml's own values.";
 
+#[test]
+fn install_push_notifications_says_once_where_the_firebase_file_goes() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root)
+        .args(["install", "push-notifications"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("google-services.json").count(2))
+        .stderr(predicate::str::contains(
+            "google-services.json at resources/native/google-services.json to work on Android. Download it from your Android app in the Firebase console.",
+        ));
+}
+
 #[cfg(unix)]
 #[test]
 fn commands_that_sync_show_each_warning_once() {
@@ -7564,7 +7612,6 @@ route.get("/settings/password", passwords::edit);
         .args(["install", "push-notifications"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("save it as resources/native/google-services.json"))
         .stderr(predicate::str::contains("paid plugin").not());
     assert!(mobile().contains("push-notifications = true") && mobile().contains("notifications = true"));
     cli(root).args(["sync", "--check"]).assert().success();
@@ -10317,6 +10364,7 @@ fn link_writes_paths_for_a_0_14_app() {
         "Cargo.toml",
         "Cargo.lock",
         "package.json",
+        "lang/**",
         "pnpm-lock.yaml",
     ];
     let applied = server
@@ -10344,6 +10392,31 @@ fn link_writes_paths_for_a_0_14_app() {
     link(app.path(), &server).stderr(predicate::str::contains("Added `paths`").not());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
     applied.assert();
+}
+
+#[test]
+fn a_new_automation_watches_the_translations() {
+    let (app, mut server) = linked_app("0.14.0", r#"{"cloud":null}"#);
+    let root = app.path();
+    // A server in a folder of its own keeps its translations there.
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let (package, workspace) = manifest.split_once("[workspace]").unwrap();
+    std::fs::create_dir_all(root.join("server")).unwrap();
+    std::fs::write(root.join("server/Cargo.toml"), package).unwrap();
+    let workspace = workspace.replacen("members = [", "members = [\"server\", ", 1);
+    std::fs::write(root.join("Cargo.toml"), format!("[workspace]{workspace}")).unwrap();
+    let file = root.join("lairport.toml");
+    let section =
+        "\n[cloud]\nrepo = \"acme/notes\"\n\n[[cloud.automations]]\nname = \"Staging\"\nbranch = \"staging\"\n";
+    let before = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, before + section).unwrap();
+    server
+        .mock("PUT", "/v1/projects/com.acme.app/settings")
+        .with_body(r#"{"created":["the automation Staging"],"changed":[],"only_in_cloud":[],"missing_values":[]}"#)
+        .create();
+    link(root, &server);
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("\"server/lang/**\""), "{written}");
 }
 
 #[test]
@@ -10586,6 +10659,7 @@ fn agent_pull_refuses_git_folders_and_symlinked_parents() {
     let outside = TempDir::new().unwrap();
     std::fs::write(outside.path().join("kept.txt"), "kept").unwrap();
 
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds the links"))]
     let mut unsafe_paths = vec![
         (".git/hooks/pre-commit", "is in Git's own folder"),
         (".GIT/hooks/pre-commit", "is in Git's own folder"),

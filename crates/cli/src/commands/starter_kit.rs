@@ -228,9 +228,9 @@ fn has_other_routes(text: &str, known: &str) -> bool {
     })
 }
 
-/// The root view of a `laravel new` app, made to fit the kit: marked in the app, with fonts that
-/// load later and a nonce on its inline scripts, which the content security policy asks for. `None`
-/// when it already fits, or when it isn't a whole page.
+/// The root view of a `laravel new` app, made to fit the kit: marked in the app, dark from the first
+/// paint when that is the setting, with fonts that load later and a nonce on its inline scripts, which
+/// the content security policy asks for. `None` when it already fits, or when it isn't a whole page.
 pub fn fit_view(view: &str) -> Option<String> {
     let html = view.find("<html")? + "<html".len();
     let mut updated = view.to_owned();
@@ -239,8 +239,39 @@ pub fn fit_view(view: &str) -> Option<String> {
     if !view.contains(" data-app") {
         updated.insert_str(html, APP_ATTRIBUTE);
     }
-    let updated = add_nonces(&load_fonts_later(&updated));
+    let updated = add_nonces(&load_fonts_later(&set_theme_first(&updated)));
     (updated != view).then_some(updated)
+}
+
+/// Applies the saved appearance as the kit's `hooks/use-appearance.tsx` does, which runs only once
+/// the page's scripts have loaded.
+const SET_THEME: &str = r#"<script nonce="{{ csp_nonce() }}">
+    (() => {
+        let appearance;
+        try { appearance = localStorage.getItem('appearance'); } catch {}
+        const system = !appearance || appearance === 'system';
+        const dark = system ? matchMedia('(prefers-color-scheme: dark)').matches : appearance === 'dark';
+        const html = document.documentElement;
+        html.classList.toggle('dark', dark);
+        html.style.colorScheme = dark ? 'dark' : 'light';
+    })();
+</script>"#;
+
+/// `view` with the theme set before anything else in its `<head>` loads, unless a script of its own
+/// sets it.
+fn set_theme_first(view: &str) -> String {
+    let sets_theme = view.split("<script").skip(1).any(|rest| {
+        let script = rest.split("</script").next().unwrap_or_default();
+        script.contains("classList") && script.contains("dark")
+    });
+    let Some(end) = view.find("</head>").filter(|_| !sets_theme) else { return view.to_owned() };
+    let head = view[..end].find("<head").unwrap_or(end);
+    let loads = ["<link", "<script", "<style", "{{ vite"].iter().filter_map(|tag| view[head..end].find(tag)).min();
+    let at = loads.map_or(end, |loads| head + loads);
+    let line = view[..at].rsplit('\n').next().unwrap_or_default();
+    let indent = if line.trim().is_empty() { line } else { "" };
+    let script = SET_THEME.replace('\n', &format!("\n{indent}"));
+    format!("{}{script}\n{indent}{}", &view[..at], &view[at..])
 }
 
 /// Applies the stylesheet right before it once that has loaded. A stylesheet from the cache can be
@@ -352,6 +383,62 @@ mod tests {
         );
         assert!(!updated.contains("onload="), "the content security policy blocks inline handlers");
         assert_eq!(load_fonts_later(&updated), updated, "a second run changes nothing");
+    }
+
+    #[test]
+    fn the_kits_view_sets_the_theme_first() {
+        let view = "<html>
+    <head>
+        <meta charset=\"utf-8\">
+        <link rel=\"stylesheet\" href=\"https://fonts.bunny.net/css?family=inter\">
+        {{ vite_react_refresh() }}
+    </head>
+    <body>{{ inertia }}</body>
+</html>
+";
+        let fitted = fit_view(view).unwrap();
+        let script = "        <meta charset=\"utf-8\">
+        <script nonce=\"{{ csp_nonce() }}\">
+            (() => {
+                let appearance;
+";
+        assert!(fitted.contains(script), "{fitted}");
+        assert!(fitted.contains("\n        </script>\n        <link rel=\"stylesheet\""), "{fitted}");
+        assert_eq!(fit_view(&fitted), None, "a second run changes nothing");
+
+        // The page's scripts set it again from the same key, in the same way.
+        let hook = HYBRID.get_file("resources/js/hooks/use-appearance.tsx").and_then(|file| file.contents_utf8());
+        for shared in ["localStorage.getItem('appearance')", "classList.toggle('dark', ", "style.colorScheme = "] {
+            assert!(SET_THEME.contains(shared) && hook.unwrap().contains(shared), "{shared}");
+        }
+
+        let own = "<html><head><script>document.documentElement.classList.add('dark')</script></head></html>";
+        assert_eq!(set_theme_first(own), own, "a view that sets the theme stays");
+        // Scripts that don't set it, and a head with nothing to load.
+        let other = "<html><head><script>let a = 'dark';</script></head></html>";
+        assert!(set_theme_first(other).starts_with(&format!("<html><head>{SET_THEME}\n<script>let a")));
+        assert_eq!(set_theme_first("<head></head>"), format!("<head>{SET_THEME}\n</head>"));
+        let without_its_tag = "<html></head><header></header></html>";
+        assert!(set_theme_first(without_its_tag).starts_with("<html><script"));
+    }
+
+    #[test]
+    fn the_native_kit_has_the_same_screens_on_both_phones() {
+        // Each line of a registry: the component, and the type that holds its props.
+        let screens = |path: &str, before: &str, after: &str| -> BTreeMap<String, String> {
+            let registry = NATIVE.get_file(path).and_then(|file| file.contents_utf8()).unwrap();
+            let entries = registry.lines().filter(|line| line.contains("Screen(props"));
+            entries
+                .map(|line| {
+                    let (component, rest) = line.trim().strip_prefix('"').unwrap().split_once('"').unwrap();
+                    let props = rest.split_once(before).unwrap().1.split_once(after).unwrap().0;
+                    (component.to_owned(), props.to_owned())
+                })
+                .collect()
+        };
+        let ios = screens("apps/native/ios/Screens/Screens.swift", "screen(", ".self)");
+        assert!(ios.contains_key("Dashboard"), "{ios:?}");
+        assert_eq!(ios, screens("apps/native/android/screens/Screens.kt", "screen<", ">"));
     }
 
     #[test]
