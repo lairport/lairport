@@ -56,7 +56,8 @@ fun NoteScreen(props: NoteProps, navigator: NativeNavigator) {
 @Composable
 private fun DeleteNoteDialog(note: Note, navigator: NativeNavigator, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        // Closing the dialog would not stop a form on its way.
+        onDismissRequest = { if (!navigator.processing) onDismiss() },
         // A dialog is a window of its own, so UI tests need this here too.
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text("Delete this note?") },
@@ -71,6 +72,6 @@ private fun DeleteNoteDialog(note: Note, navigator: NativeNavigator, onDismiss: 
                 navigator.post("/notes/${note.id}", mapOf("_method" to "delete"))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !navigator.processing) { Text("Cancel") } },
     )
 }

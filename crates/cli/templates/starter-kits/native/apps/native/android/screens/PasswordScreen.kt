@@ -19,10 +19,10 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The password settings page, drawn natively. It sends PUT through `_method`, a wrong password shows
- * under its field, and the fields clear once the server says "Password updated.".
+ * under its field, and the fields clear once the server has changed the password.
  */
 @Composable
-fun PasswordScreen(props: StatusProps, navigator: NativeNavigator) {
+fun PasswordScreen(props: AccountProps, navigator: NativeNavigator) {
     var current by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
@@ -36,13 +36,12 @@ fun PasswordScreen(props: StatusProps, navigator: NativeNavigator) {
         )
     }
 
-    // The same screen gets the page again after the form, so it reacts to the new props.
-    LaunchedEffect(props.status) {
-        if (props.status != null) {
-            current = ""
-            password = ""
-            confirmation = ""
-        }
+    // The same screen gets the page again after the form. The status is the same text each time, but
+    // the user's `updated_at` changes with every new password.
+    LaunchedEffect(props.auth.user.updated_at) {
+        current = ""
+        password = ""
+        confirmation = ""
     }
 
     Column(

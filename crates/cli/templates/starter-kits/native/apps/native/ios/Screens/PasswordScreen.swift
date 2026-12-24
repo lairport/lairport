@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// The password settings page, drawn natively. It sends PUT through `_method`, a wrong password
-/// shows under its field, and the fields clear once the server says "Password updated.".
+/// shows under its field, and the fields clear once the server has changed the password.
 struct PasswordScreen: View {
-    let props: StatusProps
+    let props: AccountProps
     @ObservedObject var navigator: NativeNavigator
 
     @State private var current = ""
@@ -24,13 +24,12 @@ struct PasswordScreen: View {
                 Heading("Update password")
             }
         }
-        // The same screen gets the page again after the form, so it reacts to the new props.
-        .onChange(of: props.status) { status in
-            if status != nil {
-                current = ""
-                password = ""
-                confirmation = ""
-            }
+        // The same screen gets the page again after the form. The status is the same text each time,
+        // but the user's `updated_at` changes with every new password.
+        .onChange(of: props.auth.user.updated_at) { _ in
+            current = ""
+            password = ""
+            confirmation = ""
         }
     }
 

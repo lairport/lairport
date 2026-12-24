@@ -45,7 +45,10 @@ private struct DeleteNoteSheet: View {
 
             Section {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(navigator.processing)
             }
         }
+        // Closing the sheet would not stop a form on its way.
+        .interactiveDismissDisabled(navigator.processing)
     }
 }

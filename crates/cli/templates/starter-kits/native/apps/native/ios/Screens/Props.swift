@@ -58,6 +58,7 @@ struct User: Decodable {
     let name: String
     let email: String
     let email_verified_at: String?
+    let updated_at: String
 }
 
 struct Note: Decodable, Identifiable {

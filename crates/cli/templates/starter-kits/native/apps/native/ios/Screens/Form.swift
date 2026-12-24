@@ -36,7 +36,7 @@ struct Heading: View {
 /// content type picks the keyboard, hides a password, and lets a password manager fill the field in.
 /// The keyboard's Next key moves to the field that `next` names. Without `next`, the key is Done, and
 /// runs `onDone`, which sends the form. A field with `multiline` is taller, and the key starts a new
-/// line there.
+/// line there. With `showError` off, it hides the error, such as one from before a sheet opened.
 struct FormField: View {
     @ObservedObject private var navigator: NativeNavigator
     private let field: String
@@ -46,12 +46,13 @@ struct FormField: View {
     private let focus: FocusState<String?>.Binding
     private let next: String?
     private let multiline: Bool
+    private let showError: Bool
     private let onDone: () -> Void
 
     init(
         _ navigator: NativeNavigator, _ field: String, _ label: String, _ value: Binding<String>,
         _ contentType: UITextContentType?, _ focus: FocusState<String?>.Binding, next: String? = nil,
-        multiline: Bool = false, onDone: @escaping () -> Void = {}
+        multiline: Bool = false, showError: Bool = true, onDone: @escaping () -> Void = {}
     ) {
         self.navigator = navigator
         self.field = field
@@ -61,11 +62,12 @@ struct FormField: View {
         self.focus = focus
         self.next = next
         self.multiline = multiline
+        self.showError = showError
         self.onDone = onDone
     }
 
     var body: some View {
-        let error = navigator.error(field)
+        let error = showError ? navigator.error(field) : nil
         // VoiceOver reads the label and the error with the field, so it skips the two texts.
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.subheadline).foregroundColor(.secondary).accessibilityHidden(true)
@@ -141,18 +143,14 @@ struct SubmitButton: View {
     }
 }
 
-/// The message a handler flashed with `.with("status", ...)`, when there is one. Put it first in the
-/// section under the heading.
+/// The message a handler flashed with `.with("status", ...)`, when there is one. It can say that
+/// something failed too, so it has no icon. Put it first in the section under the heading.
 struct StatusMessage: View {
     let status: String?
 
     var body: some View {
         if let status = status {
-            Label {
-                Text(status)
-            } icon: {
-                Image(systemName: "checkmark.circle").foregroundColor(.green).accessibilityHidden(true)
-            }
+            Text(status)
         }
     }
 }

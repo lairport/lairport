@@ -48,6 +48,6 @@ val screens = mapOf<String, NativeScreen>(
     "notes/Show" to screen<NoteProps> { props, navigator -> NoteScreen(props, navigator) },
     "notes/Form" to screen<NoteFormProps> { props, navigator -> NoteFormScreen(props, navigator) },
     "settings/Profile" to screen<AccountProps> { props, navigator -> ProfileScreen(props, navigator) },
-    "settings/Password" to screen<StatusProps> { props, navigator -> PasswordScreen(props, navigator) },
+    "settings/Password" to screen<AccountProps> { props, navigator -> PasswordScreen(props, navigator) },
     "settings/Appearance" to screen<StatusProps> { props, navigator -> AppearanceScreen(props, navigator) },
 )

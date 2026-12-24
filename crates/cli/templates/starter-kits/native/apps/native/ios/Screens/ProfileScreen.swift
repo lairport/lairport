@@ -43,6 +43,12 @@ struct ProfileScreen: View {
             Section {
                 Button("Password") { navigator.visit("/settings/password") }
                 Button("Appearance") { navigator.visit("/settings/appearance") }
+                Button("Log out", role: .destructive) {
+                    // The phone keeps the dashboard for offline, and the next user must not see it.
+                    navigator.forgetPages()
+                    navigator.post("/logout")
+                }
+                .disabled(navigator.processing)
             }
 
             Section {
@@ -65,15 +71,17 @@ private struct DeleteAccountSheet: View {
     @ObservedObject var navigator: NativeNavigator
 
     @State private var password = ""
+    // The navigator keeps the last form's errors, which can be from before this sheet opened.
+    @State private var sent = false
     @FocusState private var focus: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
             Section {
-                FormField(navigator, "password", "Password", $password, .password, $focus) { send() }
+                FormField(navigator, "password", "Password", $password, .password, $focus, showError: sent) { send() }
                 SubmitButton(navigator, "Delete account", enabled: !password.isEmpty, role: .destructive) { send() }
-                FormErrors(navigator, shown: ["name", "email", "password"])
+                if sent { FormErrors(navigator, shown: ["name", "email", "password"]) }
             } header: {
                 Heading(
                     "Delete your account?",
@@ -83,11 +91,16 @@ private struct DeleteAccountSheet: View {
 
             Section {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(navigator.processing)
             }
         }
+        // Closing the sheet would not stop a form on its way.
+        .interactiveDismissDisabled(navigator.processing)
     }
 
     private func send() {
-        if !password.isEmpty { navigator.post("/settings/profile", ["_method": "delete", "password": password]) }
+        guard !password.isEmpty else { return }
+        sent = true
+        navigator.post("/settings/profile", ["_method": "delete", "password": password])
     }
 }

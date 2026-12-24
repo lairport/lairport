@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +62,18 @@ fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
         HorizontalDivider()
         OutlinedButton(onClick = { navigator.visit("/settings/password") }, modifier = Modifier.fillMaxWidth()) { Text("Password") }
         OutlinedButton(onClick = { navigator.visit("/settings/appearance") }, modifier = Modifier.fillMaxWidth()) { Text("Appearance") }
+        TextButton(
+            onClick = {
+                // The phone keeps the dashboard for offline, and the next user must not see it.
+                navigator.forgetPages()
+                navigator.post("/logout")
+            },
+            enabled = !navigator.processing,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Log out")
+        }
 
         HorizontalDivider()
         Heading("Delete account", MaterialTheme.typography.titleMedium)
@@ -83,26 +96,31 @@ fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
 @Composable
 private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Unit) {
     var password by remember { mutableStateOf("") }
+    // The navigator keeps the last form's errors, which can be from before this dialog opened.
+    var sent by remember { mutableStateOf(false) }
 
     fun send() {
-        if (password.isNotEmpty()) navigator.post("/settings/profile", mapOf("_method" to "delete", "password" to password))
+        if (password.isEmpty()) return
+        sent = true
+        navigator.post("/settings/profile", mapOf("_method" to "delete", "password" to password))
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        // Closing the dialog would not stop a form on its way.
+        onDismissRequest = { if (!navigator.processing) onDismiss() },
         // A dialog is a window of its own, so UI tests need this here too.
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text("Delete your account?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Enter your password to delete your account and all of its data. This can't be undone.")
-                FormField(navigator, "password", "Password", password, { password = it }, ContentType.Password, onDone = ::send)
-                FormErrors(navigator, shown = listOf("name", "email", "password"))
+                FormField(navigator, "password", "Password", password, { password = it }, ContentType.Password, showError = sent, onDone = ::send)
+                if (sent) FormErrors(navigator, shown = listOf("name", "email", "password"))
             }
         },
         confirmButton = {
             SubmitButton(navigator, "Delete account", password.isNotEmpty(), destructiveColors(), onClick = ::send)
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !navigator.processing) { Text("Cancel") } },
     )
 }

@@ -1,5 +1,5 @@
 import { Form } from '@inertiajs/react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
@@ -17,6 +17,8 @@ import { Label } from '@/components/ui/label';
 
 export default function DeleteUser() {
     const passwordInput = useRef<HTMLInputElement>(null);
+    const [open, setOpen] = useState(false);
+    const [deleting, setDeleting] = useState(false);
 
     return (
         <div className="space-y-6">
@@ -33,7 +35,8 @@ export default function DeleteUser() {
                     </p>
                 </div>
 
-                <Dialog>
+                {/* Closing the dialog would not stop a request on its way. */}
+                <Dialog open={open} onOpenChange={(next) => !deleting && setOpen(next)}>
                     <DialogTrigger
                         render={
                             <Button
@@ -60,6 +63,8 @@ export default function DeleteUser() {
                             options={{
                                 preserveScroll: true,
                             }}
+                            onStart={() => setDeleting(true)}
+                            onFinish={() => setDeleting(false)}
                             onError={() => passwordInput.current?.focus()}
                             resetOnSuccess
                             className="space-y-6"
@@ -90,6 +95,7 @@ export default function DeleteUser() {
                                             render={
                                                 <Button
                                                     variant="secondary"
+                                                    disabled={processing}
                                                     onClick={() =>
                                                         resetAndClearErrors()
                                                     }

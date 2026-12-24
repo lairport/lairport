@@ -23,7 +23,7 @@ enum Screens {
         "notes/Show": screen(NoteProps.self) { props, navigator in NoteScreen(props: props, navigator: navigator) },
         "notes/Form": screen(NoteFormProps.self) { props, navigator in NoteFormScreen(props: props, navigator: navigator) },
         "settings/Profile": screen(AccountProps.self) { props, navigator in ProfileScreen(props: props, navigator: navigator) },
-        "settings/Password": screen(StatusProps.self) { props, navigator in PasswordScreen(props: props, navigator: navigator) },
+        "settings/Password": screen(AccountProps.self) { props, navigator in PasswordScreen(props: props, navigator: navigator) },
         "settings/Appearance": screen(StatusProps.self) { props, navigator in AppearanceScreen(props: props, navigator: navigator) },
     ]
 }

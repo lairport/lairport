@@ -41,7 +41,8 @@ fun Heading(text: String, style: TextStyle = MaterialTheme.typography.headlineSm
  * A text field for one field of a form, with its validation error from the last form sent. The
  * content type picks the keyboard, hides a password, and lets a password manager fill the field in.
  * The keyboard's Next key moves to the next field. Give the last one `onDone`, which sends the form.
- * A field with `multiline` grows with its text, and the key starts a new line there.
+ * A field with `multiline` grows with its text, and the key starts a new line there. With `showError`
+ * off, it hides the error, such as one from before a dialog opened.
  */
 @Composable
 fun FormField(
@@ -53,9 +54,10 @@ fun FormField(
     contentType: ContentType? = null,
     readOnly: Boolean = false,
     multiline: Boolean = false,
+    showError: Boolean = true,
     onDone: (() -> Unit)? = null,
 ) {
-    val error = navigator.error(field)
+    val error = if (showError) navigator.error(field) else null
     val secret = contentType == ContentType.Password || contentType == ContentType.NewPassword
     val keyboardType = when {
         secret -> KeyboardType.Password
