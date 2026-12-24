@@ -186,8 +186,16 @@ jobs:
       - run: cargo check -p native
         working-directory: ${{ runner.temp }}/packages
 
+      # Tauri needs icons/icon.ico on Windows, and only `lairport dev` and `lairport build` make it.
+      - name: Make the icons
+        run: ../../node_modules/.bin/tauri icon ../../resources/native/icon.png --output icons
+        working-directory: ${{ runner.temp }}/packages/apps/native
+
       # Last, since it takes this checkout's path out of the app.
-      - run: tests/starter-kits/pack-app "$RUNNER_TEMP/packages" "$RUNNER_TEMP/packages.tar.gz"
+      - name: Pack the app for Windows
+        run: |
+          tests/starter-kits/pack-app "$RUNNER_TEMP/packages" "$RUNNER_TEMP/packages.tar.gz"
+          tar -tzf "$RUNNER_TEMP/packages.tar.gz" ./apps/native/icons/icon.ico
       - uses: actions/upload-artifact@v7
         with:
           name: plugins-app
