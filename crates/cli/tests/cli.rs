@@ -3218,6 +3218,8 @@ fn a_stuck_adb_does_not_hang_devices() {
     cli(app.path())
         .arg("devices")
         .env("ANDROID_HOME", app.path().join("sdk"))
+        // On a Mac, the real Xcode's lists may take longer than the limit by themselves.
+        .env("LAIRPORT_XCRUN", fake_xcrun(app.path(), &[], &[]))
         .timeout(std::time::Duration::from_secs(15))
         .assert()
         .success()
